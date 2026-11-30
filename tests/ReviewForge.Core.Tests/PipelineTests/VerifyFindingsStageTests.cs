@@ -63,6 +63,20 @@ public sealed class VerifyFindingsStageTests : IDisposable
             options ?? new VerifyFindingsOptions {Enabled = true},
             NullLogger<VerifyFindingsStage>.Instance);
 
+    [Theory]
+    [InlineData(RunKind.Review)]
+    [InlineData(RunKind.ReviewDraft)]
+    public async Task Separate_verifier_client_retries_malformed_response_without_an_agent_session(RunKind kind)
+    {
+        var chat = new ScriptedChatClient(ScriptedChatClient.Text("malformed private-response"),
+            ScriptedChatClient.Text("""[{"key":"k1","verdict":"confirmed","reason":"private-source"}]"""));
+        using var ctx = Ctx(Finding("k1"));
+        ctx.RunKind = kind;
+        await Stage(chat).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        Assert.Equal(2, chat.Calls);
+        Assert.Equal("k1", Assert.Single(ctx.Validation.AcceptedFindings).DedupeKey);
+    }
+
     [Fact]
     public async Task Confirmed_verdicts_keep_all_findings()
     {

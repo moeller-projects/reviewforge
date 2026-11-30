@@ -30,7 +30,7 @@ public sealed class ResponsesStreamingVariantsTests
         var terminal = Assert.Single(updates, update => update.FinishReason is not null);
         Assert.Equal("resp-rich", terminal.ResponseId);
         Assert.Equal("gpt-rich", terminal.ModelId);
-        Assert.Equal("resp-rich", terminal.ConversationId);
+        Assert.Null(terminal.ConversationId); // Factory explicitly disables stored Responses history.
         var usage = Assert.Single(terminal.Contents.OfType<UsageContent>()).Details;
         Assert.Equal(11, usage.InputTokenCount);
         Assert.Equal(9, usage.OutputTokenCount);

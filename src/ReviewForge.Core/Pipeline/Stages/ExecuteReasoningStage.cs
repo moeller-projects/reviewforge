@@ -70,6 +70,9 @@ public sealed class ExecuteReasoningStage(
                     }
                     else
                     {
+                        finding.DedupeKey = key;
+                        if (!ctx.Reasoning.Collector.RegressedKeys.Contains(key))
+                            ctx.Reasoning.Collector.RecordSuppressedFinding(finding);
                         ctx.Reasoning.Collector.MarkRedetected(key);
                     }
                 }
@@ -111,6 +114,7 @@ public sealed class ExecuteReasoningStage(
         var rootFiles = Directory.Exists(repoDir) ? Directory.GetFiles(repoDir, "*", SearchOption.TopDirectoryOnly) : [];
 
         var ruleBook = agent.ComposeRuleBook(ctx.Fetch.ChangedFiles, rootFiles);
+        ctx.DiagnosticRuleBookVersion = ruleBook.VersionHash;
         var prompt = PromptBuilder.Build(new PromptInput(
             Pr: ctx.RequirePullRequest(), Kind: ctx.Classification.Kind, WorkItems: ctx.Fetch.WorkItems, ChangedFiles: ctx.Fetch.ChangedFiles,
             PendingReplies: ctx.Classification.PendingReplies, DiffText: ctx.Repository.DiffText, Enrichment: null, ContextNames: ctx.Reasoning.ContextStore.Names,
@@ -123,7 +127,8 @@ public sealed class ExecuteReasoningStage(
             Result = await agent.RunAsync(new AgentRunRequest(
                 prompt, ctx.Reasoning.Collector, ctx.Reasoning.ContextStore, repoDir, ToolProfile.Review,
                 ruleBook, ctx.Fetch.ChangedFiles.ToHashSet(RepoPath.PathComparer), ctx.Repository.Diff, ctx.Repository.DiffText,
-                ctx.Fetch.ResolvedKeys, Tier: ctx.Classification.Kind == ReviewKind.FollowUp ? ChatTier.Fast : ChatTier.Full), ct),
+                ctx.Fetch.ResolvedKeys, Tier: ctx.Classification.Kind == ReviewKind.FollowUp ? ChatTier.Fast : ChatTier.Full,
+                Capture: ctx.Transcript is { } transcript ? new AgentTranscriptCapture(transcript, "ExecuteReasoning", "main") : null), ct),
         };
         logger?.LogDebug("reasoning agent completed for {Pr}: findings={FindingCount}", ctx.Pr, ctx.Reasoning.Result?.Findings.Count ?? 0);
     }

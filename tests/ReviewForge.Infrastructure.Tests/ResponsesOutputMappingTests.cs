@@ -27,7 +27,7 @@ public sealed class ResponsesOutputMappingTests
         Assert.Equal(12, response.Usage!.InputTokenCount);
         Assert.Equal(7, response.Usage.OutputTokenCount);
         Assert.Equal(19, response.Usage.TotalTokenCount);
-        Assert.Equal("resp-42", response.ConversationId);
+        Assert.Null(response.ConversationId); // Local session history owns context; never resume provider storage.
         var text = Assert.Single(response.Messages.SelectMany(message => message.Contents).OfType<TextContent>());
         var annotation = Assert.Single(text.Annotations!.OfType<CitationAnnotation>());
         Assert.Equal(new Uri("https://example.test/source"), annotation.Url);
@@ -70,7 +70,7 @@ public sealed class ResponsesOutputMappingTests
         var final = Assert.Single(updates, update => update.FinishReason is not null);
         Assert.Equal("resp-stream", final.ResponseId);
         Assert.Equal("gpt-stream", final.ModelId);
-        Assert.Equal("resp-stream", final.ConversationId);
+        Assert.Null(final.ConversationId);
         var usage = Assert.Single(final.Contents.OfType<UsageContent>()).Details;
         Assert.Equal(5, usage.InputTokenCount);
         Assert.Equal(3, usage.OutputTokenCount);

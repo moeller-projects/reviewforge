@@ -10,69 +10,61 @@ internal sealed class RetryingChatClient(IChatClient inner, Func<Exception, bool
     private const int MaxAttempts = 3;
     private static readonly TimeSpan BaseDelay = TimeSpan.FromMilliseconds(250);
 
-    public override Task<ChatResponse> GetResponseAsync(
-        IEnumerable<ChatMessage> messages,
-        ChatOptions? options = null,
-        CancellationToken cancellationToken = default)
-        => ExecuteAsync(token => base.GetResponseAsync(messages, options, token), cancellationToken);
-
-    public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
-        IEnumerable<ChatMessage> messages,
-        ChatOptions? options = null,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    public override async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages,
+        ChatOptions? options = null, CancellationToken cancellationToken = default)
     {
-        var materialized = messages as ChatMessage[] ?? messages.ToArray();
-        for (var attempt = 1;; attempt++)
+        for (var number = 1;; number++)
         {
-            var stream = base.GetStreamingResponseAsync(materialized, options, cancellationToken)
-                .GetAsyncEnumerator(cancellationToken);
-            var observedUpdate = false;
-            while (true)
+            try { return await base.GetResponseAsync(messages, options, cancellationToken).ConfigureAwait(false); }
+            catch (Exception ex)
             {
-                ChatResponseUpdate update;
-                try
-                {
-                    if (!await stream.MoveNextAsync().ConfigureAwait(false))
-                    {
-                        await stream.DisposeAsync().ConfigureAwait(false);
-                        yield break;
-                    }
-
-                    update = stream.Current;
-                }
-                catch (Exception ex) when (!observedUpdate && ShouldRetry(ex, attempt, cancellationToken))
-                {
-                    await stream.DisposeAsync().ConfigureAwait(false);
-                    await DelayAsync(attempt, ex, cancellationToken).ConfigureAwait(false);
-                    break;
-                }
-
-                observedUpdate = true;
-                yield return update;
+                if (!ShouldRetry(ex, number, cancellationToken)) throw;
+                await DelayAsync(number, ex, cancellationToken).ConfigureAwait(false);
             }
         }
     }
 
-    private async Task<T> ExecuteAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken ct)
+    public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
+        ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        for (var attempt = 1;; attempt++)
+        var materialized = messages as ChatMessage[] ?? messages.ToArray();
+        for (var number = 1;; number++)
         {
+            IAsyncEnumerator<ChatResponseUpdate>? stream = null;
+            var observedUpdate = false;
+            Exception? failure = null;
             try
             {
-                return await operation(ct).ConfigureAwait(false);
+                // Synchronous stream creation failures retain their original behavior: no retry.
+                try { stream = base.GetStreamingResponseAsync(materialized, options, cancellationToken).GetAsyncEnumerator(cancellationToken); }
+                catch (Exception ex) { failure = ex; throw; }
+                while (true)
+                {
+                    bool next;
+                    try { next = await stream.MoveNextAsync().ConfigureAwait(false); }
+                    catch (Exception ex)
+                    {
+                        failure = ex;
+                        if (!observedUpdate && ShouldRetry(ex, number, cancellationToken)) break;
+                        throw;
+                    }
+                    if (!next) yield break;
+                    observedUpdate = true;
+                    yield return stream.Current;
+                }
             }
-            catch (Exception ex) when (ShouldRetry(ex, attempt, ct))
+            finally
             {
-                await DelayAsync(attempt, ex, ct).ConfigureAwait(false);
+                try { if (stream is not null) await stream.DisposeAsync().ConfigureAwait(false); }
+                catch when (failure is not null) { /* Preserve the original transport failure, not a secondary disposal error. */ }
             }
+            await DelayAsync(number, failure!, cancellationToken).ConfigureAwait(false);
         }
     }
 
     private bool ShouldRetry(Exception exception, int attempt, CancellationToken ct)
     {
-        if (attempt >= MaxAttempts || ct.IsCancellationRequested || exception is OperationCanceledException)
-            return false;
-
+        if (attempt >= MaxAttempts || ct.IsCancellationRequested || exception is OperationCanceledException) return false;
         return isTransientFailure(exception);
     }
 

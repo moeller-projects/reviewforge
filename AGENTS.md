@@ -112,6 +112,16 @@ triage prompts are intentionally not overridable.
    filtering, rejects drafts, and shares the PR claim. Resolve outcomes are persisted before replies so a retry can reconcile them.
    Bot replies never close human threads by default. Never resolve another person's thread.
    Never leave a pooled checkout dirty.
+9. **Session transcripts.** Source-bearing capture is enabled by default
+   (`SessionTranscripts:Enabled=true`); disable it where retaining repository/PR content is not
+   authorized. Capture is terminal-only and isolated from ordinary status, logs and telemetry.
+   Use framework history with a separate session per pass; never restore a diagnostic transcript
+   as agent context. Project only approved typed text/tool content and readable provider-exposed
+   reasoning; omit protected reasoning, raw SDK bags and arbitrary exceptions. Redaction does not
+   guarantee source text is secret-free. Keep content behind `ISessionTranscriptStore` with
+   retention/size limits and existing authentication.
+   `IRunExecutionStore` completion markers must remain independent of capture/expiry;
+   transcript persistence precedes execution finalization. See `docs/session-transcripts.md`.
 
 ## Conventions
 
@@ -119,7 +129,8 @@ triage prompts are intentionally not overridable.
   Experimental APIs suppressed centrally (`MAAI001`, `OPENAI001`, `MEAI001`).
 - Options are typed records/classes with DataAnnotations, validated fail-fast at startup.
   Config sections: `Ado`, `Reasoning`, `Review`, `Workspace`, `Persistence`, `Git`, `Host`, `Api`,
-  `ApiDocs`, `AutoFix`, `Resolve`, `VerifyFindings`, `Enrichment`, `Discovery`, `RepoReadTools`.
+  `ApiDocs`, `AutoFix`, `Resolve`, `VerifyFindings`, `Enrichment`, `Discovery`, `RepoReadTools`,
+  `SessionTranscripts`.
   Environment overrides use double underscore, e.g. `Review__MaxIterations=50`.
 - Tests: xUnit, no mocking framework — hand-written fakes live in `ReviewForge.Testing`.
   Service tests run the real host in-process via `WebApplicationFactory<Program>` with
@@ -137,7 +148,7 @@ triage prompts are intentionally not overridable.
 dotnet build                                        # build everything
 dotnet test                                         # full suite incl. coverage gates
 dotnet test tests/ReviewForge.Core.Tests /p:CollectCoverage=true
-dotnet run --project src/ReviewForge.Service        # serves http://localhost:5080
+dotnet run --project src/ReviewForge.Service        # serves https://localhost:9090 (requires a certificate)
 ```
 
 Service endpoints: `POST /reviews` and opt-in `POST /resolutions` → 202 `{runId, statusUrl}`
@@ -166,7 +177,7 @@ runtime (non-root `app` user, uid 1654; healthcheck on `/health`). LibGit2Sharp 
 SQLite use their bundled native binaries; no `git` binary is needed.
 
 ```bash
-docker compose up --build        # needs REVIEWFORGE_ADO_PAT (plus ADO_ORG_URL/ADO_PROJECT)
+docker compose up --build        # needs ADO/API credentials and TLS paths/password; see docs/dashboard.md
 docker logs -f reviewforge
 ```
 
@@ -187,7 +198,16 @@ Mounts (see `docker-compose.yml`):
   (atomic token rotation rewrites auth.json), owner-only because it holds a long-lived
   refresh token: `sudo chown -R 1654:1654 ~/.codex && chmod 700 ~/.codex && chmod 600 ~/.codex/auth.json`.
 
-Container listens on 8080; compose maps host 5080 → 8080 to match the CLI default.
+Service, CLI, browser and MCP use `https://localhost:9090` by default. Aspire exposes that
+port directly without a proxy; do not run a standalone Service on the same port concurrently.
+Container HTTPS listens on 9090; Compose maps host 9090 → 9090. Set
+`REVIEWFORGE_TLS_CERT_PATH` (PFX with private key/chain), `REVIEWFORGE_TLS_CA_PATH`
+(public CA PEM), and `REVIEWFORGE_TLS_CERT_PASSWORD` in the environment. Compose mounts
+the files read-only at `/https/reviewforge.pfx` and `/https/ca.pem`; both must be readable by
+uid 1654. The curl healthcheck validates HTTPS using the mounted CA, including the localhost
+hostname. Never disable certificate verification. Runtime TLS material, `.env*` files and
+local `config.*.toml` overrides are excluded from Docker build context. See `docs/dashboard.md`
+for certificate setup, client trust and deployment verification gaps.
 
 ## Extension points (recap)
 

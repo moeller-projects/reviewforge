@@ -1,4 +1,4 @@
-Urls = "http://localhost:5080"
+Urls = "https://localhost:9090"
 
 [Ado]
 OrgUrl = "https://dev.azure.com/your-org"
@@ -120,6 +120,8 @@ WarmupMaxPerSweep = 5
 FailureBackoffBase = "00:30:00"
 FailureBackoffMax = "08:00:00"
 
+[SessionTranscripts]
+Enabled = true
 
 [Logging.LogLevel]
 Default = "Information"

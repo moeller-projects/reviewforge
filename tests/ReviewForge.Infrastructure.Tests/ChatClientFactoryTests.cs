@@ -365,6 +365,32 @@ public class ChatClientFactoryTests
     }
 
     [Fact]
+    public async Task Codex_nonstreaming_entry_aggregates_underlying_provider_stream_usage()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "reviewforge-profile-codex-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var credentialPath = Path.Combine(directory, "auth.json");
+            File.WriteAllText(credentialPath, JsonSerializer.Serialize(new { tokens = new {
+                access_token = CodexCredentialTests.Jwt(DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds()),
+                refresh_token = "private-refresh", account_id = "private-account" } }));
+            var handler = new StreamingResponseHandler("""
+                event: response.completed
+                data: {"type":"response.completed","sequence_number":0,"response":{"id":"resp_1","object":"response","created_at":1760000000,"status":"completed","model":"gpt-5","output":[],"usage":{"input_tokens":8,"output_tokens":4,"total_tokens":12}}}
+
+                """);
+            using var factory = new ChatClientFactory(new ChatProviderOptions {
+                Provider = ChatProviderKind.OpenAiCodex, Model = "gpt-5", CredentialPath = credentialPath }, handler);
+            var response = await factory.Create(ChatTier.Full).GetResponseAsync([new ChatMessage(ChatRole.User, "private-source")],
+                new ChatOptions { ModelId = "gpt-5" }, TestContext.Current.CancellationToken);
+            Assert.Equal(8, response.Usage!.InputTokenCount);
+            Assert.Equal(4, response.Usage.OutputTokenCount);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [Fact]
     public async Task Codex_request_disables_storage_and_enables_streaming()
     {
         var directory = Path.Combine(Path.GetTempPath(), "reviewforge-chat-" + Guid.NewGuid().ToString("N"));
@@ -401,6 +427,44 @@ public class ChatClientFactoryTests
         {
             Directory.Delete(directory, recursive: true);
         }
+    }
+
+    [Theory]
+    [InlineData(false, "failed")]
+    [InlineData(true, "failed")]
+    [InlineData(false, "incomplete")]
+    [InlineData(true, "incomplete")]
+    public async Task Typed_provider_failure_status_does_not_require_profiling(bool streaming, string status)
+    {
+        var previous = Environment.GetEnvironmentVariable("OPENAI_API_KEY");
+        Environment.SetEnvironmentVariable("OPENAI_API_KEY", "test-key");
+        try
+        {
+            var response = JsonSerializer.Serialize(new { id = "resp_1", @object = "response", created_at = 1760000000,
+                status, model = "gpt-5", output = Array.Empty<object>(),
+                error = status == "failed" ? new { code = "server_error", message = "private-provider-error" } : null,
+                incomplete_details = status == "incomplete" ? new { reason = "max_output_tokens" } : null });
+            var eventBody = "event: response." + status + "\ndata: {\"type\":\"response." + status + "\",\"sequence_number\":0,\"response\":" + response + "}";
+            using HttpMessageHandler handler = streaming ? new StreamingResponseHandler(eventBody) : new JsonResponseHandler(response);
+            using var factory = new ChatClientFactory(new ChatProviderOptions { Provider = ChatProviderKind.OpenAi, Model = "gpt-5" }, handler);
+            var client = factory.Create(ChatTier.Full);
+            if (streaming)
+            {
+                var updates = new List<ChatResponseUpdate>();
+                await foreach (var update in client.GetStreamingResponseAsync([], cancellationToken: TestContext.Current.CancellationToken))
+                    updates.Add(update);
+                Assert.Contains(updates, update => update.ResponseId == "resp_1");
+                Assert.All(updates, update => Assert.False(update.AdditionalProperties?.ContainsKey("reviewforge.profile.outcome") ?? false));
+            }
+            else
+            {
+                var result = await client.GetResponseAsync([], cancellationToken: TestContext.Current.CancellationToken);
+                Assert.Equal("resp_1", result.ResponseId);
+                Assert.False(result.AdditionalProperties?.ContainsKey("reviewforge.profile.outcome") ?? false);
+            }
+
+        }
+        finally { Environment.SetEnvironmentVariable("OPENAI_API_KEY", previous); }
     }
 
     [Fact]
@@ -548,6 +612,7 @@ public class ChatClientFactoryTests
             var call = Assert.Single(updates.SelectMany(update => update.Contents).OfType<FunctionCallContent>());
             Assert.Equal("echo", call.Name);
             Assert.Equal("call_1", call.CallId);
+            Assert.Equal(2, Assert.Single(updates.SelectMany(u => u.Contents).OfType<UsageContent>()).Details.InputTokenCount);
             using var body = JsonDocument.Parse(handler.RequestBody!);
             Assert.Equal("echo", body.RootElement.GetProperty("tools")[0].GetProperty("name").GetString());
         }
@@ -570,7 +635,8 @@ public class ChatClientFactoryTests
             RequestBody = await request.Content!.ReadAsStringAsync(cancellationToken);
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent(responseBody, null, "text/event-stream"),
+                // SSE dispatch requires a blank line, including after the terminal event.
+                Content = new StringContent(responseBody + "\n\n", null, "text/event-stream"),
             };
         }
     }

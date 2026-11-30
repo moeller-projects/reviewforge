@@ -62,7 +62,12 @@ public sealed record AgentRunRequest(
     IReadOnlySet<long>? AllowedThreadIds = null,
     IReadOnlySet<string>? WritablePaths = null,
     int? MaxIterationsOverride = null,
-    ChatTier Tier = ChatTier.Full);
+    ChatTier Tier = ChatTier.Full,
+    AgentTranscriptCapture? Capture = null);
+
+/// <summary>Explicit per-pass ownership; never ambient or attached to a cached provider client.</summary>
+public sealed record AgentTranscriptCapture(ReviewForge.Core.Transcripts.RunTranscriptCollector Collector,
+    string Stage, string Pass);
 
 /// <summary>Builds and runs the native review agent with profile-specific tools.</summary>
 public sealed class NativeReviewAgent(
@@ -82,10 +87,12 @@ public sealed class NativeReviewAgent(
         return BuildAgent(request, new TokenUsage(), out _);
     }
 
-    private AIAgent BuildAgent(AgentRunRequest request, TokenUsage usage, out HashLineEditor? editor)
+    private ChatClientAgent BuildAgent(AgentRunRequest request, TokenUsage usage, out HashLineEditor? editor)
     {
         editor = null;
         var tools = new List<AITool>();
+        // The agent SDK can dispatch streaming tools outside the client iterator's execution context.
+        // An immutable pass identity joins those dispatches without any shared current-run state.
         var instructions = request.Profile switch
         {
             ToolProfile.Review => SystemPromptComposer.Compose(_Options.PromptOverridePath, request.RuleBook),
@@ -148,11 +155,10 @@ public sealed class NativeReviewAgent(
                 _ => "reviewforge-native",
             },
             ChatOptions = chatOptions,
-            AIContextProviders =
-            [
-                new CompactionProvider(new SlidingWindowCompactionStrategy(
-                    CompactionTriggers.TokensExceed(_Options.MaxContextTokens)))
-            ],
+            UseProvidedChatClientAsIs = true,
+            RequirePerServiceCallChatHistoryPersistence = true,
+            ThrowOnChatHistoryProviderConflict = true,
+            ChatHistoryProvider = new InMemoryChatHistoryProvider(),
         });
     }
 
@@ -162,6 +168,11 @@ public sealed class NativeReviewAgent(
         IChatClient retrying = new RetryingChatClient(guarded, chatClientFactory.IsTransientFailure, _Logger);
         IChatClient invoking = new ChatClientBuilder(retrying)
             .UseFunctionInvocation(configure: c => c.MaximumIterationsPerRequest = maxIterations)
+            .UsePerServiceCallChatHistoryPersistence()
+            // UseProvidedChatClientAsIs disables automatic context decorators. Compact
+            // each loaded request inside history persistence, not the archival history.
+            .UseAIContextProviders(new CompactionProvider(new SlidingWindowCompactionStrategy(
+                CompactionTriggers.TokensExceed(_Options.MaxContextTokens))))
             .Build();
         return new UsageTrackingChatClient(invoking, usage, _Logger, _Options.DebugLogging);
     }
@@ -175,8 +186,45 @@ public sealed class NativeReviewAgent(
     {
         Validate(request);
         var usage = new TokenUsage();
-        var agent = BuildAgent(request, usage, out var editor);
-        await agent.RunAsync(request.UserPrompt, cancellationToken: ct).ConfigureAwait(false);
+        var startedAt = DateTimeOffset.UtcNow;
+        ChatClientAgent? agent = null;
+        HashLineEditor? editor = null;
+        AgentSession? session = null;
+        var incomplete = true;
+        Exception? executionFailure = null;
+        try
+        {
+            agent = BuildAgent(request, usage, out editor);
+            session = await agent.CreateSessionAsync(cancellationToken: ct).ConfigureAwait(false);
+            await agent.RunAsync(request.UserPrompt, session, cancellationToken: ct).ConfigureAwait(false);
+            incomplete = !request.Collector.Done;
+        }
+        catch (Exception ex)
+        {
+            executionFailure = ex;
+            throw;
+        }
+        finally
+        {
+            // Only framework-observed history: compaction and failed in-flight calls can omit content.
+            if (request.Capture is { Collector.Enabled: true } capture)
+            {
+                try
+                {
+                    capture.Collector.Retain(capture.Stage, request.Profile.ToString(), capture.Pass,
+                        startedAt, DateTimeOffset.UtcNow, incomplete,
+                        session is null ? [] : ((InMemoryChatHistoryProvider)agent!.ChatHistoryProvider!).GetMessages(session));
+                }
+                catch
+                {
+                    // Keep the original agent failure/cancellation. The worker checks this
+                    // flag and reports failed capture through its bounded failure journal;
+                    // successful execution must still fail immediately on capture failure.
+                    capture.Collector.MarkCaptureFailed();
+                    if (executionFailure is null) throw;
+                }
+            }
+        }
         EmitTelemetry(request, usage);
         var result = request.Collector.ToResult(
             request.Collector.Done ? "agentic tool loop" : "iteration cap reached — task_done missing",
@@ -211,19 +259,19 @@ public sealed class NativeReviewAgent(
     public async Task<IReadOnlyList<ThreadVerdict>> RunTriageAsync(
         string userPrompt, ReviewCollector collector, ContextStore contextStore, string repoDir,
         IReadOnlySet<string>? changedFiles, DiffIndex? diff, string? diffText,
-        IReadOnlySet<long>? allowedThreadIds, CancellationToken ct)
+        IReadOnlySet<long>? allowedThreadIds, CancellationToken ct, AgentTranscriptCapture? capture = null)
     {
         var request = new AgentRunRequest(userPrompt, collector, contextStore, repoDir, ToolProfile.Triage,
-            ChangedFiles: changedFiles, Diff: diff, DiffText: diffText, AllowedThreadIds: allowedThreadIds);
+            ChangedFiles: changedFiles, Diff: diff, DiffText: diffText, AllowedThreadIds: allowedThreadIds, Capture: capture);
         return (await RunCoreAsync(request, ct).ConfigureAwait(false)).Verdicts;
     }
 
     public async Task<FixPassResult> RunWithEditToolsAsync(
         string userPrompt, ReviewCollector collector, ContextStore contextStore, string repoDir,
-        IReadOnlySet<string> writablePaths, int maxIterations, CancellationToken ct)
+        IReadOnlySet<string> writablePaths, int maxIterations, CancellationToken ct, AgentTranscriptCapture? capture = null)
     {
         var request = new AgentRunRequest(userPrompt, collector, contextStore, repoDir, ToolProfile.Fix,
-            WritablePaths: writablePaths, MaxIterationsOverride: maxIterations);
+            WritablePaths: writablePaths, MaxIterationsOverride: maxIterations, Capture: capture);
         var outcome = await RunCoreAsync(request, ct).ConfigureAwait(false);
         return new FixPassResult(outcome.Result, outcome.Editor!,
             outcome.UsageInputTokens, outcome.UsageOutputTokens);
