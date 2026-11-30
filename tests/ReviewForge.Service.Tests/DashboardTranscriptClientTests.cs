@@ -19,10 +19,10 @@ public sealed class DashboardTranscriptClientTests
         var result = await client.GetTranscriptAsync(id, 7, 50, TestContext.Current.CancellationToken);
         Assert.Equal(BrowserOutcome.Ok, result.Outcome); Assert.Equal("disabled", result.Value!.State);
         Assert.Equal($"/reviews/{id:D}/transcript?after=7&count=50", Assert.Single(http.Invocations["send"]).Arguments[2]);
-        await Assert.ThrowsAsync<ArgumentException>(() => client.GetTranscriptAsync(Guid.Empty));
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.GetTranscriptAsync(id, -1));
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.GetTranscriptAsync(id, count: 0));
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.GetTranscriptAsync(id, count: 101));
+        await Assert.ThrowsAsync<ArgumentException>(() => client.GetTranscriptAsync(Guid.Empty, ct: TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.GetTranscriptAsync(id, -1, ct: TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.GetTranscriptAsync(id, count: 0, ct: TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.GetTranscriptAsync(id, count: 101, ct: TestContext.Current.CancellationToken));
         Assert.Single(http.Invocations["send"]);
         foreach (var (status, outcome) in new[] { (401, BrowserOutcome.Unauthenticated), (403, BrowserOutcome.Forbidden), (404, BrowserOutcome.NotFound), (503, BrowserOutcome.Unavailable) })
         {
