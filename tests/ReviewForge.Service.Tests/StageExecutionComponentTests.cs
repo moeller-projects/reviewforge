@@ -52,7 +52,9 @@ public sealed class StageExecutionComponentTests
         await using var c = Context();
         var s = Status();
         var page = c.Render<RunExecutionView>(p => p.Add(x => x.Status, s).Add(x => x.Diagnostics, Diagnostics(s)));
-        Assert.Contains("Queue wait: 2000 ms", page.Markup);
+        Assert.Contains("Queue wait: 2 s", page.Markup);
+        Assert.Contains("2000 ms", page.Markup);
+        Assert.DoesNotContain("All times are milliseconds", page.Markup);
         Assert.Contains("Current live stage: Analyze changes", page.Markup);
         Assert.Equal(3, page.FindAll(".stage-diagnostic").Count);
         Assert.Equal(2, page.FindAll(".execution-bar").Count);
@@ -60,6 +62,7 @@ public sealed class StageExecutionComponentTests
         Assert.Equal("false", page.Find("[data-stage-index='1']").GetAttribute("aria-pressed"));
         page.Find("[data-stage-index='1']").Click();
         Assert.Contains("stage-failed", page.Find("[aria-label='Stage inspector']").TextContent);
+        Assert.Contains("2000 ms", page.Find("[aria-label='Stage inspector']").TextContent);
         page.Render(p => p.Add(x => x.Status, s).Add(x => x.Diagnostics, Diagnostics(s)));
         Assert.Equal("true", page.Find("[data-stage-index='1']").GetAttribute("aria-pressed"));
         page.Find("button[aria-label='Show duration table']").Click();

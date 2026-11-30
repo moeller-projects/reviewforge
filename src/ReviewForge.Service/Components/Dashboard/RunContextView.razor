@@ -8,7 +8,7 @@
             <dt>Review depth</dt><dd>@(context.ReviewDepth ?? "unavailable")</dd>
             <dt>Model provenance</dt><dd>@context.ModelProvenance</dd>
             <dt>Source / target</dt><dd><code>@(context.SourceRevision ?? "unavailable")</code> / <code>@(context.TargetRevision ?? "unavailable")</code></dd>
-            <dt>Changed / reviewable files</dt><dd>@(context.ChangedFileCount?.ToString() ?? "unavailable") / @(context.ReviewableFileCount?.ToString() ?? "unavailable")</dd>
+            <dt>Changed / reviewable files</dt><dd>@ReadableUnits.Count(context.ChangedFileCount) / @ReadableUnits.Count(context.ReviewableFileCount)</dd>
         </dl>
         @if (context.ReviewSummary is { } summary) { <h3>Review summary</h3><p>@summary</p> }
         @if (context.VerificationSummary is { } verification) { <h3>Verification summary</h3><p>@verification</p> }

@@ -1,7 +1,7 @@
 @using ReviewForge.Core.Domain
 @using static DashboardPresentation
 
-<div class="run-worklist" aria-label="Review runs grouped by pull request and revision">
+<div class="run-worklist card" aria-label="Review runs grouped by pull request and revision">
     @if (_Groups.Count == 0)
     {
         <p class="worklist-empty" role="status">@(AttentionOnly ? "No runs need attention in this loaded window." : "No recent runs in this loaded window.") Unknown decision and publication status may still need inspection.</p>
@@ -9,23 +9,23 @@
     @foreach (var group in _Groups)
     {
         <section class="worklist-pr" @key="group.Pr">
-            <button type="button" data-worklist-row class="worklist-pr-toggle" aria-expanded="@Expanded(group.Pr).ToString().ToLowerInvariant()" @onclick="() => Toggle(group.Pr)">
+            <button type="button" data-worklist-row class="worklist-pr-toggle hstack gap-2 w-100" aria-expanded="@Expanded(group.Pr).ToString().ToLowerInvariant()" @onclick="() => Toggle(group.Pr)">
                 <span aria-hidden="true">@(Expanded(group.Pr) ? "▾" : "▸")</span>
                 <span class="worklist-pr-scope">@group.Pr.Org / @group.Pr.Project / @(group.RepositoryName ?? group.Pr.RepositoryId) · #@group.Pr.PrId</span>
                 <strong>@(group.Title ?? $"PR #{group.Pr.PrId}")</strong>
-                @if (group.NeedsAttention) { <span class="state">Needs attention</span> }
+                @if (group.NeedsAttention) { <span class="badge state">Needs attention</span> }
             </button>
             @if (Expanded(group.Pr))
             {
                 @foreach (var revision in group.Revisions)
                 {
                     <div class="worklist-revision" @key="revision.HeadSha ?? string.Empty">
-                        <button type="button" data-worklist-row class="worklist-revision-toggle" aria-expanded="@Expanded(group.Pr, revision.HeadSha).ToString().ToLowerInvariant()" @onclick="() => Toggle(group.Pr, revision.HeadSha)">
+                        <button type="button" data-worklist-row class="worklist-revision-toggle hstack gap-2 w-100" aria-expanded="@Expanded(group.Pr, revision.HeadSha).ToString().ToLowerInvariant()" @onclick="() => Toggle(group.Pr, revision.HeadSha)">
                             <span aria-hidden="true">@(Expanded(group.Pr, revision.HeadSha) ? "▾" : "▸")</span>
-                            <code title="@revision.HeadSha">@(revision.HeadSha is { } head ? head[..Math.Min(8, head.Length)] : "Unknown revision")</code>
-                            @if (revision.IsCurrentHead) { <span class="state">Current head</span> }
+                            <code>@(revision.HeadSha ?? "Unknown revision")</code>
+                            @if (revision.IsCurrentHead) { <span class="badge state">Current head</span> }
                             <span>@revision.Runs.Count @(revision.Runs.Count == 1 ? "run" : "runs")</span>
-                            <span class="worklist-muted" title="@Time(revision.LastObservedAt)">@Relative(revision.LastObservedAt, Now)</span>
+                            <span class="worklist-muted">@Relative(revision.LastObservedAt, Now) · @Time(revision.LastObservedAt)</span>
                         </button>
                         @if (Expanded(group.Pr, revision.HeadSha))
                         {
@@ -33,8 +33,8 @@
                                 @foreach (var item in revision.Runs)
                                 {
                                     <li class="worklist-run" @key="item.Run.RunId">
-                                        <a data-worklist-row class="worklist-run-link" href="@(Reviewable(item) ? $"/dashboard/runs/{item.Run.RunId}" : $"/dashboard/runs/{item.Run.RunId}?section=execution")">
-                                            <span class="state state-@item.Run.State">@Outcome(item.Run)</span>
+                                        <a data-worklist-row class="worklist-run-link hstack" href="@(Reviewable(item) ? $"/dashboard/runs/{item.Run.RunId}" : $"/dashboard/runs/{item.Run.RunId}?section=execution")">
+                                            <span class="badge state state-@item.Run.State">@Outcome(item.Run)</span>
                                             <span>@KindLabel(item.Run.Kind)</span>
                                             @if (item.Run.State is RunState.Queued or RunState.Running)
                                             {
@@ -42,12 +42,12 @@
                                             }
                                             @if (item.Findings is { } counts)
                                             {
-                                                <span>@counts.Accepted accepted · @counts.NewlyPosted posted</span>
+                                                <span>@ReadableUnits.Count(counts.Accepted) accepted · @ReadableUnits.Count(counts.NewlyPosted) posted</span>
                                             }
                                             else { <span class="worklist-muted">Findings unavailable</span> }
                                             @if (item.PendingDecisions is > 0) { <span>@item.PendingDecisions pending decisions</span> }
                                             @if (item.ApprovedUnpublished is > 0) { <span>@item.ApprovedUnpublished approved unpublished</span> }
-                                            <span class="worklist-muted" title="@Time(item.ObservedAt)">@Relative(item.ObservedAt, Now)</span>
+                                            <span class="worklist-muted">@Relative(item.ObservedAt, Now) · @Time(item.ObservedAt)</span>
                                             @if (item.Run.State == RunState.Failed) { <span>Execution failed</span> }
                                             @if (item.Run.IsIncomplete) { <span>Execution incomplete</span> }
                                             @if (item.Run.IsClaimed || item.Run.IsPending) { <span>Active or awaiting worker</span> }

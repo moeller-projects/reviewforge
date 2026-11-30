@@ -1,4 +1,3 @@
-using System.Globalization;
 using ReviewForge.Core.Domain;
 
 namespace ReviewForge.Service.Components.Dashboard;
@@ -33,8 +32,7 @@ public static class StageExecutionPresentation
         enqueued is { } from && started is { } to && from != default && to != default && to >= from
             ? (to - from).TotalMilliseconds : null;
 
-    public static string Milliseconds(double? value) => value is { } ms
-        ? ms.ToString("0.##", CultureInfo.InvariantCulture) + " ms" : "unavailable";
+    public static string Milliseconds(double? value) => ReadableUnits.Duration(value);
 
     public static string SafeFailureCode(string? value) => value is
         "cancelled" or "head-changed" or "stage-failed" or "journal-write-cancelled" or "journal-write-failed"
