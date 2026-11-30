@@ -137,6 +137,43 @@ it must not journal a new failure over completed history. Diagnostic history is 
 See [transcript reference](../../../docs/session-transcripts.md) for capture/access/retention and
 [legacy profiling reference](../../../docs/model-profiling.md) for historical metadata.
 
+## Oat dependency and UI ownership
+
+Both the shell and login use the matched, unmodified `@knadh/oat@1.1.0` assets under
+`wwwroot/vendor/oat/1.1.0/`, including the MIT license and package/file provenance.
+`dashboard-theme.js` remains the only pre-paint preference controller. CSS order is Oat,
+`dashboard-oat-theme.css` (brand, semantic tokens and compact density), then `dashboard.css`
+(product geometry, states and accessibility). Oat's layered rules do not override unlayered
+custom declarations just because a stylesheet is loaded later: delete redundant primitives.
+Load the full JS bundle only once per document, not on every enhanced navigation.
+
+Oat's global tooltip handler mutates attributes and inserts siblings. Do not add `title` or
+`data-tooltip` to ordinary Blazor-rendered nodes; keep exact identifiers, timestamps and
+blocked-action reasons visible/accessibly described. Any future tooltip island needs an
+explicit JS-owned subtree, update/disposal contract and browser proof. Dialog interop scopes
+an exact-target touch boundary to owned dialogs because Oat otherwise closes them on padding
+or backdrop touch without consulting cancellation gates. Never wire an unguarded native
+close to a dirty rejection or publication/approval confirmation. Read-only keyboard-help dialogs
+use native/Oat `commandfor` closure; their close observer synchronizes Blazor once and restores
+the same modal if the circuit cannot acknowledge dismissal, allowing explicit retry after
+reconnect without reopening retired components.
+
+Keep route keyboard/IME guards, queue resizing/continuity, board domain moves, execution
+navigation, HTTP/authentication/CSRF and immutable publication decisions product-owned.
+Upstream tabs, dropdowns, upload and tag-input widgets are not substitutes for those contracts;
+do not introduce features solely to consume the dependency. Remaining product styles own
+queue/board/inspector geometry, evidence/code overflow, execution/transcript density, semantic
+review states, responsive switching and accessibility helpers.
+
+For an update: choose an explicit release, download its exact npm tarball without executing
+scripts, verify registry integrity and both asset hashes, retain the full license, and update
+provenance. Audit changed semantic selectors, global handlers and custom-element lifecycle
+before replacing the matched pair. Run .NET coverage and dashboard Bun tests, verify publish
+assets, and separately validate real HTTPS rendering, keyboard, touch, focus and navigation.
+The source-derived compatibility proposal is Chromium/Edge 123+, Firefox 129+, Safari/iOS 18+;
+this is not rendered certification or a substitute for currently security-supported browsers.
+Real-browser review remains a release gate until explicitly performed.
+
 ## Deployment requirements
 
 - **HTTPS is required as observed by ASP.NET Core.** The secure cookie policy is not
@@ -159,8 +196,8 @@ See [transcript reference](../../../docs/session-transcripts.md) for capture/acc
   echoes, query-key login, insecure-cookie fallbacks, browser storage, or a direct DI
   shortcut around the HTTP API boundary.
 
-The shell uses native controls and purpose-built Blazor components, with no UI framework
-package or remote font dependency. Theme defaults to the OS and follows OS changes;
+The shell uses native controls and purpose-built Blazor components on self-hosted Oat
+1.1.0 CSS and JavaScript, without an npm runtime package or remote font dependency. Theme defaults to the OS and follows OS changes;
 choosing Light or Dark applies immediately and stores only `reviewforge.theme` in local
 storage. Choosing System removes that override. If storage is denied or invalid, the
 page uses the system preference. Login shares these controls and visual tokens without
