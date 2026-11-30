@@ -41,25 +41,24 @@ public sealed class ResponsesRequestMappingTests
     }
 
     [Fact]
-    public async Task Conversation_id_is_mapped_as_conversation_or_previous_response_id()
+    public async Task Factory_uses_local_history_and_rejects_server_history_conflicts()
     {
-        var conversationTransport = new QueueingResponsesHandler(CompletedResponse("conversation"));
-        await SendAsync(
-            conversationTransport,
-            [new ChatMessage(ChatRole.User, "continue")],
-            new ChatOptions {ConversationId = "conv_session"});
-
-        using var conversationRequest = JsonDocument.Parse(Assert.Single(conversationTransport.RequestBodies));
-        Assert.Equal("conv_session", conversationRequest.RootElement.GetProperty("conversation").GetProperty("id").GetString());
-
-        var responseTransport = new QueueingResponsesHandler(CompletedResponse("response"));
-        await SendAsync(
-            responseTransport,
-            [new ChatMessage(ChatRole.User, "continue")],
-            new ChatOptions {ConversationId = "resp_previous"});
-
-        using var responseRequest = JsonDocument.Parse(Assert.Single(responseTransport.RequestBodies));
-        Assert.Equal("resp_previous", responseRequest.RootElement.GetProperty("previous_response_id").GetString());
+        var transport = new QueueingResponsesHandler(CompletedResponse("local"));
+        var response = await SendAsync(transport, [new(ChatRole.User, "fixture")], new ChatOptions());
+        using var request = JsonDocument.Parse(Assert.Single(transport.RequestBodies));
+        Assert.False(request.RootElement.GetProperty("store").GetBoolean());
+        Assert.Null(response.ConversationId);
+        foreach (var id in new[] { "conv_session", "resp_previous" })
+            await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(transport,
+                [new(ChatRole.User, "continue")], new ChatOptions { ConversationId = id }));
+        foreach (var raw in new OpenAI.Responses.CreateResponseOptions[]
+        {
+            new() { PreviousResponseId = "resp_previous" },
+            new() { ConversationOptions = new("conv_session") },
+        })
+            await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(transport,
+                [new(ChatRole.User, "continue")], new ChatOptions { RawRepresentationFactory = _ => raw }));
+        Assert.Single(transport.RequestBodies);
     }
 
     [Fact]

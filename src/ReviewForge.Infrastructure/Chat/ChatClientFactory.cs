@@ -140,12 +140,7 @@ public sealed class ChatClientFactory : IChatClientFactory, IDisposable
             }).GetResponsesClient());
 
         var configured = new ChatClientBuilder(client)
-            .ConfigureOptions(options =>
-                options.RawRepresentationFactory = _ => new CreateResponseOptions
-                {
-                    StoredOutputEnabled = false,
-                    StreamingEnabled = true,
-                })
+            .ConfigureOptions(options => ConfigureLocalHistory(options, streaming: true))
             .Build();
 
         return new CodexStreamingChatClient(new ReviewForge.Core.Profiling.ProfiledChatClient(
@@ -161,7 +156,25 @@ public sealed class ChatClientFactory : IChatClientFactory, IDisposable
             ? new OpenAIClientOptions()
             : new OpenAIClientOptions {Transport = new HttpClientPipelineTransport(new HttpClient(_HttpHandler, disposeHandler: false))};
 
-        return new ResponsesChatClientAdapter(
-            new OpenAIClient(new ApiKeyCredential(apiKey), clientOptions).GetResponsesClient());
+        return new ChatClientBuilder(new ResponsesChatClientAdapter(
+            new OpenAIClient(new ApiKeyCredential(apiKey), clientOptions).GetResponsesClient()))
+            .ConfigureOptions(options => ConfigureLocalHistory(options, streaming: false))
+            .Build();
+    }
+
+    private static void ConfigureLocalHistory(ChatOptions options, bool streaming)
+    {
+        if (options.ConversationId is not null)
+            throw new InvalidOperationException("ReviewForge requires local Responses history.");
+        var original = options.RawRepresentationFactory;
+        options.RawRepresentationFactory = client =>
+        {
+            var raw = original?.Invoke(client) as CreateResponseOptions ?? new CreateResponseOptions();
+            if (raw.PreviousResponseId is not null || raw.ConversationOptions is not null)
+                throw new InvalidOperationException("ReviewForge requires local Responses history.");
+            raw.StoredOutputEnabled = false;
+            if (streaming) raw.StreamingEnabled = true;
+            return raw;
+        };
     }
 }

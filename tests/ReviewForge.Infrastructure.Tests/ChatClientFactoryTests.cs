@@ -365,7 +365,7 @@ public class ChatClientFactoryTests
     }
 
     [Fact]
-    public async Task Codex_nonstreaming_entry_records_exactly_one_underlying_provider_stream()
+    public async Task Codex_nonstreaming_entry_aggregates_underlying_provider_stream_usage()
     {
         var directory = Path.Combine(Path.GetTempPath(), "reviewforge-profile-codex-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
@@ -382,17 +382,10 @@ public class ChatClientFactoryTests
                 """);
             using var factory = new ChatClientFactory(new ChatProviderOptions {
                 Provider = ChatProviderKind.OpenAiCodex, Model = "gpt-5", CredentialPath = credentialPath }, handler);
-            var profile = new ReviewForge.Core.Profiling.ModelProfileCollector(Guid.NewGuid());
-            using var scope = ReviewForge.Core.Profiling.ModelCallContext.Enter(profile, "ApplyFixes");
-            await factory.Create(ChatTier.Full).GetResponseAsync([new ChatMessage(ChatRole.User, "private-source")],
+            var response = await factory.Create(ChatTier.Full).GetResponseAsync([new ChatMessage(ChatRole.User, "private-source")],
                 new ChatOptions { ModelId = "gpt-5" }, TestContext.Current.CancellationToken);
-            var call = Assert.Single(profile.Snapshot().Calls);
-            Assert.Equal("openai-codex", call.Provider);
-            Assert.Equal("completed", call.Outcome);
-            Assert.Equal(8, call.InputTokens);
-            Assert.Equal(4, call.OutputTokens);
-            Assert.Null(call.Cost);
-            Assert.DoesNotContain("private-", JsonSerializer.Serialize(call));
+            Assert.Equal(8, response.Usage!.InputTokenCount);
+            Assert.Equal(4, response.Usage.OutputTokenCount);
         }
         finally { Directory.Delete(directory, true); }
     }
@@ -441,7 +434,7 @@ public class ChatClientFactoryTests
     [InlineData(true, "failed")]
     [InlineData(false, "incomplete")]
     [InlineData(true, "incomplete")]
-    public async Task Typed_provider_failure_status_is_safe_profile_metadata(bool streaming, string status)
+    public async Task Typed_provider_failure_status_does_not_require_profiling(bool streaming, string status)
     {
         var previous = Environment.GetEnvironmentVariable("OPENAI_API_KEY");
         Environment.SetEnvironmentVariable("OPENAI_API_KEY", "test-key");
@@ -454,17 +447,22 @@ public class ChatClientFactoryTests
             var eventBody = "event: response." + status + "\ndata: {\"type\":\"response." + status + "\",\"sequence_number\":0,\"response\":" + response + "}";
             using HttpMessageHandler handler = streaming ? new StreamingResponseHandler(eventBody) : new JsonResponseHandler(response);
             using var factory = new ChatClientFactory(new ChatProviderOptions { Provider = ChatProviderKind.OpenAi, Model = "gpt-5" }, handler);
-            var profile = new ReviewForge.Core.Profiling.ModelProfileCollector(Guid.NewGuid());
-            using var scope = ReviewForge.Core.Profiling.ModelCallContext.Enter(profile, "ExecuteReasoning");
             var client = factory.Create(ChatTier.Full);
             if (streaming)
             {
-                await foreach (var _ in client.GetStreamingResponseAsync([], cancellationToken: TestContext.Current.CancellationToken)) { }
+                var updates = new List<ChatResponseUpdate>();
+                await foreach (var update in client.GetStreamingResponseAsync([], cancellationToken: TestContext.Current.CancellationToken))
+                    updates.Add(update);
+                Assert.Contains(updates, update => update.ResponseId == "resp_1");
+                Assert.All(updates, update => Assert.False(update.AdditionalProperties?.ContainsKey("reviewforge.profile.outcome") ?? false));
             }
-            else await client.GetResponseAsync([], cancellationToken: TestContext.Current.CancellationToken);
-            var call = Assert.Single(profile.Snapshot().Calls);
-            Assert.Equal(status, call.Outcome);
-            Assert.DoesNotContain("private-provider-error", JsonSerializer.Serialize(call));
+            else
+            {
+                var result = await client.GetResponseAsync([], cancellationToken: TestContext.Current.CancellationToken);
+                Assert.Equal("resp_1", result.ResponseId);
+                Assert.False(result.AdditionalProperties?.ContainsKey("reviewforge.profile.outcome") ?? false);
+            }
+
         }
         finally { Environment.SetEnvironmentVariable("OPENAI_API_KEY", previous); }
     }
@@ -472,8 +470,6 @@ public class ChatClientFactoryTests
     [Fact]
     public async Task Responses_request_preserves_multimodal_user_content()
     {
-        var profile = new ReviewForge.Core.Profiling.ModelProfileCollector(Guid.NewGuid());
-        using var scope = ReviewForge.Core.Profiling.ModelCallContext.Enter(profile, "ExecuteReasoning");
         var previous = Environment.GetEnvironmentVariable("OPENAI_API_KEY");
         Environment.SetEnvironmentVariable("OPENAI_API_KEY", "test-key");
         try
@@ -497,14 +493,6 @@ public class ChatClientFactoryTests
             Assert.Equal("input_text", content[0].GetProperty("type").GetString());
             Assert.Equal("input_image", content[1].GetProperty("type").GetString());
             Assert.Equal("https://example.test/image.png", content[1].GetProperty("image_url").GetString());
-            var metadata = Assert.Single(profile.Snapshot().Calls);
-            Assert.Equal("openai", metadata.Provider);
-            Assert.Equal("gpt-5", metadata.Model);
-            Assert.Equal(1, metadata.InputTokens);
-            Assert.Equal(1, metadata.OutputTokens);
-            Assert.Null(metadata.Cost);
-            Assert.DoesNotContain("example.test", JsonSerializer.Serialize(metadata));
-            Assert.DoesNotContain("describe this image", JsonSerializer.Serialize(metadata));
         }
         finally
         {
@@ -573,8 +561,6 @@ public class ChatClientFactoryTests
     [Fact]
     public async Task Responses_streaming_maps_text_and_completed_function_calls()
     {
-        var profile = new ReviewForge.Core.Profiling.ModelProfileCollector(Guid.NewGuid());
-        using var scope = ReviewForge.Core.Profiling.ModelCallContext.Enter(profile, "ExecuteReasoning");
         var previous = Environment.GetEnvironmentVariable("OPENAI_API_KEY");
         Environment.SetEnvironmentVariable("OPENAI_API_KEY", "test-key");
         try
@@ -627,12 +613,6 @@ public class ChatClientFactoryTests
             Assert.Equal("echo", call.Name);
             Assert.Equal("call_1", call.CallId);
             Assert.Equal(2, Assert.Single(updates.SelectMany(u => u.Contents).OfType<UsageContent>()).Details.InputTokenCount);
-            var metadata = Assert.Single(profile.Snapshot().Calls);
-            Assert.Equal(2, metadata.InputTokens);
-            Assert.Equal(3, metadata.OutputTokens);
-            Assert.Equal(5, metadata.TotalTokens);
-            Assert.DoesNotContain("hello", JsonSerializer.Serialize(metadata));
-            Assert.DoesNotContain("echo", JsonSerializer.Serialize(metadata));
             using var body = JsonDocument.Parse(handler.RequestBody!);
             Assert.Equal("echo", body.RootElement.GetProperty("tools")[0].GetProperty("name").GetString());
         }
