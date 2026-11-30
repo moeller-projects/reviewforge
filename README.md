@@ -4,6 +4,11 @@ Automated PR review as a service: fetches pull-request context from Azure DevOps
 the change with an agent (Microsoft Agent Framework), verifies linked work-item acceptance
 criteria, triages existing threads, posts findings, and sets the reviewer vote.
 
+Opt-in [session transcripts](docs/session-transcripts.md) show messages, tool calls/results and
+available provider-exposed reasoning after a run ends. Enable with
+`SessionTranscripts__Enabled=true` only where retaining repository/PR content is authorized;
+capture is off by default and has seven-day default retention. Private model thoughts are not exposed.
+
 ## Architecture
 
 ```
@@ -15,12 +20,14 @@ src/
     Reasoning/                NativeReviewAgent, RepoReadTools, prompt building, RuleBook,
                               embedded prompts (pr-review-agent.md, author-commanded-fix-agent.md,
                               resolve-comment-triage-agent.md)
+    Transcripts/              bounded typed session-history projection, separate from legacy profile metadata
     AutoFix/                  fixer registry + deterministic fixers, fix-pass prompt, applied-fix rows
     Workspaces/               RepoCheckoutPool facade with MirrorManager, CheckoutLeaseStore,
                               CheckoutSizeCache, CheckoutEvictionPolicy, and eviction executor
     Pipeline/                 ReviewPipeline + stages, CommentFormatter, telemetry
     Ports/                    IPullRequestSource, IFindingStore, IGitOps, IChatClientFactory,
-                              IContextEnricher, IReviewQueue, IWorkspaceFs
+                              IContextEnricher, IReviewQueue, IWorkspaceFs, ISessionTranscriptStore,
+                              IRunExecutionStore
   ReviewForge.Infrastructure/ adapters: Ado/ (ADO SDK + retry policy), Git/ (LibGit2Sharp + operation
                               scheduler), Codex/ (OAuth file, streaming client), Chat/ (OpenAI/Codex
                               clients + LLM governor), Persistence/ (SQLite via EF Core), Filesystem/

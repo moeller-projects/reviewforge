@@ -29,8 +29,8 @@ or queue services. It provides:
 
 - `GetDashboardAsync` for PR selection and `GetRunWorklistAsync` for bounded global history.
 - `GetDraftCapabilityAsync` and `SubmitDraftAsync` for the default read-only workflow.
-- `GetRunStatusAsync` / `GetRunDetailsAsync` for run inspection and `GetModelCallsAsync` for
-  explicit terminal-only mixed profiling pages.
+- `GetRunStatusAsync` / `GetRunDetailsAsync` for run inspection and `GetTranscriptAsync` for
+  explicit terminal-only session-content pages. JSON download uses a native authenticated anchor.
 - `SetFindingDecisionAsync` / `SetBatchFindingDecisionsAsync` for versioned individual/batch
   human decisions and `GetFindingDecisionHistoryAsync`
   for one finding's bounded history on demand.
@@ -91,16 +91,16 @@ then confirmed. Unknown publication needs explicit read-and-audit reconciliation
 Shift+Up/Down, Escape, `/` and Ctrl/Cmd+K; J/K, A/R/D and ? are opt-in. Worklist controls use
 Up/Down, Home/End and Left/Right expansion with native activation. Typing, composition, unrelated
 native controls and open dialogs keep their keys. Command availability is shared with buttons;
-listeners and late callbacks are retired on disposal/hidden-section transitions. The profiler and
-stage inspector have their own record/stage focus scopes, not global finding shortcuts.
+listeners and late callbacks are retired on disposal/hidden-section transitions. The transcript uses
+native controls; the stage inspector has its own focus scope, not global finding shortcuts.
 
 Advance after a confirmed individual save and successful refresh defaults on; stay is optional.
 The deterministic filtered pending order is not silently broadened on completion. Bulk actions
 never advance. Theme, queue width and shortcut/advance choices are the only persistent browser
-preferences. Finding payloads, drafts, reasons, selections and profile data stay out of storage.
+preferences. Finding payloads, drafts, reasons, selections and transcript content stay out of storage.
 Run sections retain mounted findings/execution state in circuit memory; leaving the run retires it.
 Worklist search/expansion/window/scroll survive return within the circuit, not a new circuit.
-Dashboard search covers loaded history; profiler filters/search cover only its current mixed page.
+Dashboard search covers loaded history; transcript stage filtering covers only its current page.
 
 ## Execution inspection
 
@@ -115,32 +115,27 @@ Select a stage button with Up/Down or Home/End, or use the previous/next failed-
 Explicit Copy run ID / Copy trace ID buttons announce success or offer manual copy if browser
 clipboard access fails. This surface never includes raw run errors or configuration.
 
-### Post-run profiling
+### Post-run session transcripts
 
-`ModelCallTable` explicitly loads metadata after termination for Review, ReviewDraft and Resolve,
-including verifier/fix/triage/edit paths where applicable. `ProfileExplorer` renders at most 50 mixed
-provider/logical/attempt/tool records per page; paging replaces rows, with a pinned inspector snapshot.
-Stage selection, timeline/table, page filters, loaded-only correlation navigation and explicit safe ID
-copy share that read-only surface. Retained whole-run/stage summaries do not depend on the loaded
-page. Active runs expose stage progress only. Legacy/expired/truncated/incomplete/empty states stay
-explicit, and provider-incomplete is an observed outcome rather than lost capture.
+The run-detail transcript panel loads content only after termination. Separate sessions group main
+review, author fix, Resolve triage and bounded edit passes. It shows typed conversation text, tool
+requests/results and optional provider-exposed reasoning, not private chain of thought or physical
+request profiling. Paging replaces rows and stage selection only filters loaded content. Direct
+verifier calls and chat-option system instructions are excluded. Partial, truncated, disabled,
+expired, empty and legacy states remain explicit. Stored text is untrusted and never rendered as HTML.
 
-Core collection is vendor-free; `IModelProfileStore` separates SQLite details from retained summaries.
-The metadata whitelist excludes prompts, responses, source/paths, tool content, raw errors and
-credentials. Tokens belong to physical provider calls with reporting coverage; overlapping durations
-are not additive wall-clock time. Hidden SDK retries and missing model/usage fields are unavailable.
-Current adapters expose no reported monetary cost; no price inference is permitted. Page-local
-observed retries or currency-separated reported costs are not whole-run totals.
+`ISessionTranscriptStore` separates source-bearing content from legacy metadata. Capture is opt-in
+(`SessionTranscripts:Enabled`, default false), with seven-day default retention and shared byte/row
+limits. Known credentials are redacted; raw SDK bags, protected reasoning and arbitrary exceptions
+are excluded. Redaction does not guarantee arbitrary source text is secret-free. Deployment controls
+must protect the SQLite volume and backups. Do not put transcripts in browser storage or logs.
 
-`ModelProfilingOptions` validates retention (default 30 days from completion), shared detail limit
-(default/hard maximum 10,000), cleanup batch size (10) and interval (60 minutes). Cleanup removes
-only details; run/stage aggregates and existing diagnostics/decision/publication audits survive.
-`ReviewWorker` acknowledges reclaimed finalized profiles with terminal durable runs without
-re-execution. Failed reclaim preflight preserves durable history and the queue row, releases the
-claim and propagates; it must not run failure persistence over old completed history. A non-cancellation
-preflight error fails the hosted worker visibly. Unfinalized markers are incomplete capture, not stage
-checkpoints. See [profiling reference](../../../docs/model-profiling.md) for options/ranges, schemas,
-provider omissions and instrumentation coverage.
+`ReviewWorker` acknowledges reclaimed executions using an independent completion marker and a
+terminal durable run, even when content capture is disabled or expired. Legacy finalized profile
+markers remain recognized. Failed preflight preserves records and leaves the queue row reclaimable;
+it must not journal a new failure over completed history. Diagnostic history is not a checkpoint.
+See [transcript reference](../../../docs/session-transcripts.md) for capture/access/retention and
+[legacy profiling reference](../../../docs/model-profiling.md) for historical metadata.
 
 ## Deployment requirements
 

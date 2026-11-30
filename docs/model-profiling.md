@@ -1,10 +1,14 @@
-# Model-call profiling
+# Model-call profiling (legacy)
 
-Reference for operators and maintainers inspecting a terminal run in **Execution → Load model calls**.
+New runs use opt-in [session transcripts](session-transcripts.md) instead of detailed call profiling.
+The model-calls API and additive metadata tables remain for historical reads and legacy recovery;
+transcript-era runs report profiling unavailable rather than fabricated zero-call summaries.
+Operational telemetry and stage diagnostics remain separate. The description below records the
+legacy capture/storage contract and does not enable new profiling capture.
 
 ## Capture and privacy
 
-New Review, ReviewDraft and Resolve executions collect bounded metadata in a per-run Core collector. Execution-context-local immutable scopes carry the collector, stable stage name and agent profile. Shared transports hold no current-run fields. The physical-call wrapper sits inside the process-wide governor and below application retries, task-done guards and function invocation. Synthetic task-done responses do not count.
+Before transcript replacement, Review, ReviewDraft and Resolve executions collected bounded metadata in a per-run Core collector. Execution-context-local immutable scopes carry the collector, stable stage name and agent profile. Shared transports hold no current-run fields. The physical-call wrapper sits inside the process-wide governor and below application retries, task-done guards and function invocation. Synthetic task-done responses do not count.
 
 | Entry path | Capture boundary | Profile |
 | --- | --- | --- |
@@ -34,24 +38,40 @@ A reclaim-preflight read failure or shutdown cancellation is not a new execution
 
 Successful profile-write failures fail the run. Failure finalization logs persistence failures without replacing the original failure, following the existing worker failure-journal behavior. Writes and cleanup are awaited; no detached writes or fallback store are used. A cleanup failure propagates to the host as a failed hosted service.
 
+### Current legacy cleanup configuration
+
 | Setting | Default | Allowed range |
 | --- | --- | --- |
-| `ModelProfiling:RetentionDays` | 30 | 1–3650 |
-| `ModelProfiling:DetailLimit` | 10000 | 1–10000 |
 | `ModelProfiling:CleanupBatchSize` | 10 profiles | 1–100 |
 | `ModelProfiling:CleanupIntervalMinutes` | 60 | 1–1440 |
 
-Options validate at startup. Retention starts at terminal completion. The collector has an independent hard maximum of 10,000 details. Cleanup runs at startup and periodically, expires a bounded batch idempotently, deletes only detail rows, and preserves profile aggregates and existing stage/decision/publication audit. Reads enforce expiration even before cleanup has deleted the rows. Duplicate terminal finalization for the same profile does not rewrite its completion, expiry or call IDs.
+Only cleanup options remain and validate at startup. `ModelProfiling:RetentionDays` and
+`ModelProfiling:DetailLimit` were removed with new-run profiling. Existing rows retain their
+original expiration timestamps. Cleanup runs at startup and periodically, deletes a bounded batch
+of expired detail rows, and preserves historical summaries and unrelated audits. Reads enforce
+expiry before physical cleanup. New transcript retention is configured under `SessionTranscripts`.
 
 ## Terminal reads
 
-`GET /reviews/{runId}/model-calls?after=0&count=50` uses the existing API-key or dashboard-session authentication and status rate limit. `after` is a nonnegative sequence cursor; `count` is 1–100. Follow `nextSequence` for another page. The same-origin browser adapter accepts only this exact route/query shape. Reads do not mutate decisions or publish findings, and do not grant edit capabilities to ordinary/resolve runs.
+`GET /reviews/{runId}/model-calls?after=0&count=50` remains available for historical metadata using
+existing API-key or dashboard-session authentication and the status rate limit. `after` is a
+nonnegative sequence cursor; `count` is 1–100. Follow `nextSequence` for another page. Reads do not
+mutate decisions or publish findings. The dashboard browser adapter no longer loads these pages;
+its post-run view uses the separate transcript endpoint.
 
-States distinguish active/not-yet-available, skipped-not-recorded, legacy-unavailable, expired, truncated, incomplete and observed-empty profiles. Active reads never query detail storage. Failed terminal runs can expose captured completed, failed, cancelled, interrupted and provider-incomplete calls. The basic retained stage-summary table remains available after detail expiry, including reporting coverage on usage sums and separate logical/attempt/tool counts. The same endpoint and browser adapter now return correlated activity rows; their authentication, terminal-only gate and retention are unchanged. The post-run explorer exposes generated IDs, tool names, safe outcomes, governor wait and backoff, never tool content. Details are loaded explicitly after termination, not streamed live.
+Transcript-era executions return **`profiling-unavailable`**, even when transcript capture was
+disabled, empty, expired, or truncated. This is not an observed zero-call result. Historical states
+remain active/not-yet-available, skipped-not-recorded, legacy-unavailable, expired, truncated,
+incomplete and observed-empty. Active reads never query detail storage. Historical metadata retains
+its original content-free schema, nullable usage/coverage and terminal-only access; no transcript
+text is placed into old profile DTOs or tables.
 
-### Post-run explorer
+### Historical post-run explorer (removed)
 
-In **Execution**, load model calls to inspect either a chronological timeline or a semantic table ordered chronologically or by observed duration. Type, outcome, model, tool, stage and duration filters, plus safe-metadata text search, apply **only to the current loaded page**. The browser requests at most 50 mixed provider/logical/attempt/tool records using the existing shared sequence cursor. Next/previous navigation replaces that page; it does not accumulate all details. The backend's shared 10,000-record cap and 1–100 endpoint page limit are unchanged. No filter claims server-wide or unloaded-page coverage.
+The following describes the retired UI, not an available dashboard action. Use the legacy API for
+historical metadata and the new session viewer for transcript-era runs.
+
+In the former **Execution** explorer, loading model calls opened a chronological timeline or a semantic table ordered chronologically or by observed duration. Type, outcome, model, tool, stage and duration filters, plus safe-metadata text search, apply **only to the current loaded page**. The browser requests at most 50 mixed provider/logical/attempt/tool records using the existing shared sequence cursor. Next/previous navigation replaces that page; it does not accumulate all details. The backend's shared 10,000-record cap and 1–100 endpoint page limit are unchanged. No filter claims server-wide or unloaded-page coverage.
 
 Retained whole-run/stage summaries are independent of the page and survive detail expiry. Provider usage sums include only reporting physical calls, not logical/attempt parents or tools. Nullable usage and coverage remain visible; cached input is not subtracted to invent billed usage. Interval bars use observed offsets/durations within the loaded page, not summed wall-clock time. Explicit attempt numbers greater than one count as **loaded-page observed application retries**; retained summaries cannot provide a whole-run retry total, and SDK-internal retries remain unavailable. Costs shown from loaded provider rows require provider-reported provenance and are grouped separately by currency. Whole-run monetary totals remain unavailable because the retained schema has no monetary summary. Nothing is estimated from pricing or subscriptions.
 

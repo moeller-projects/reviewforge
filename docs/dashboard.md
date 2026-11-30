@@ -381,48 +381,41 @@ provenance and bounded summaries, uncertainties, and acceptance-criteria evidenc
 missing model provenance stays unavailable. Raw prompts, tool transcripts, configuration objects,
 and exception messages are not diagnostic payloads.
 
-Execution offers **Load model calls** only after termination for new Review, ReviewDraft and
-Resolve runs, including verifier, author-commanded fix, resolve triage and bounded edit passes
-where those paths run. Running runs keep stage progress, not live call tables. The post-run
-inspector links logical calls, observable application attempts, physical provider calls and tool
-invocations using generated IDs, safe stage/profile/model/tool labels, timestamps, durations,
-outcomes, supported token counts, governor wait and backoff. Copying correlation IDs is explicit.
-Prompts, responses, tool arguments/results, source, paths, unrestricted errors and credentials
-are excluded; this is metadata inspection, not a transcript viewer.
+Execution provides a post-run **session transcript** for new Review, ReviewDraft and Resolve
+runs when `SessionTranscripts:Enabled=true`. Capture is off by default because messages and tool
+results can contain repository code and PR discussion. Separate sessions identify the main review,
+author-commanded fix passes, Resolve triage batches and bounded edits. Direct lightweight-verifier
+calls and system instructions supplied through chat options are excluded. Active runs keep stage
+progress only; transcript reads and JSON download require the existing authentication.
 
-Timeline/table filters and safe-metadata search apply **only to the current page**, at most 50
-mixed records. Paging replaces the page. Parent/child navigation never fetches unseen pages;
-missing links stay unavailable. A pinned inspector can remain outside current filters/page until
-another selection; expiry clears details. Read failures retain the last page with stale feedback.
-Retained whole-run/stage summaries are separate from page filters. Observed durations can overlap
-and must not be summed as wall-clock run time. Usage sums state reporting coverage and belong to
-physical provider calls, not their logical/attempt parents or tools.
+The viewer pages framework-observed user/assistant text, tool requests/results and readable
+provider-exposed reasoning when available. Reasoning is not private chain of thought. Tool requests
+do not prove successful execution or side effects. Failed calls and compaction can omit content;
+partial, truncated, disabled, expired, empty and legacy-unavailable states remain explicit. No
+physical-call timings, retry history, monetary totals or token denominators are reconstructed from
+conversation messages. Paging replaces the loaded page; stage selection applies to loaded content.
 
-SDK-internal retries are unavailable. Missing usage/model data stays unavailable, never zero.
-Current OpenAI/Codex adapters report no monetary cost field; costs remain unavailable. Only explicit
-provider-reported costs may be displayed, separated by currency, never estimated from prices or
-subscriptions. Loaded-page retries/costs do not establish whole-run retry or monetary totals.
-
-Details expire 30 days after terminal completion by default. Startup-validated `ModelProfiling`
-options are `RetentionDays` (30; 1–3650), `DetailLimit` (10000; 1–10000), `CleanupBatchSize`
-(10 profiles; 1–100) and `CleanupIntervalMinutes` (60; 1–1440). Environment overrides use e.g.
-`ModelProfiling__RetentionDays=30`. The hard 10,000-detail ceiling is shared across provider,
-logical, attempt and tool rows. Truncation and incomplete capture are explicit; observed summaries
-continue beyond the detail cap and survive expiry/cleanup with the run's stage diagnostics.
-Legacy runs are not backfilled; legacy activity/stage aggregates may be unavailable. Expired,
-observed-empty, interrupted and provider-incomplete states are not interchangeable. See
-[model-call profiling](model-profiling.md) for the capture matrix, storage and provider limitations.
+Content has a seven-day default retention and shared per-run limits of 10,000 content rows and
+10 MiB, with at most 512 KiB per content block. Typed projection excludes raw SDK/property bags,
+opaque protected reasoning and exception text, and redacts known credential patterns. This is not
+a guarantee that arbitrary source text contains no secrets. Protect the SQLite volume and backups;
+application-level database encryption is not provided. Transcripts never become executable agent
+context and are not copied into ordinary logs, telemetry, status responses or browser storage.
+See [session transcripts](session-transcripts.md) for options, access, coverage and retention.
+Historical metadata remains readable through the legacy model-calls API; new runs no longer create
+those profiles. [Model-call profiling](model-profiling.md) documents the legacy format.
 
 A crash before the first durable shell can leave no journal. Legacy stage history is unavailable
 rather than reconstructed. Skipped attempts remain tracker-only: skipped ReviewRun rows are never
 persisted and can disappear after tracker eviction/restart without changing successful coverage.
 
 Memory-queue requests are lost on restart. With `Persistence:QueueMode=Sqlite`, durable
-requests can be reclaimed after claim expiry. A finalized profile plus a terminal durable run
-is acknowledged without re-execution, restoring its Completed/Failed status even if details
-expired. Otherwise execution starts from the beginning, not the last stage; an unfinalized
-profile marker denotes incomplete capture, not a checkpoint. Reclaim-preflight read errors
-preserve run/profile history, leave the request unacknowledged and release the PR claim.
+requests can be reclaimed after claim expiry. An independent finalized-execution marker plus a
+terminal durable run is acknowledged without re-execution, restoring its Completed/Failed status
+even if transcript capture was disabled or content expired. Already-finalized legacy profile markers
+remain recognized. Otherwise execution starts from the beginning, not the last stage; diagnostic
+history is not a checkpoint. Reclaim-preflight read errors preserve durable history, leave the
+request unacknowledged and release the PR claim.
 A consumer fault cancels sibling consumers, awaits their shutdown, and propagates the original
 error through the hosted worker (fail-fast), rather than silently reducing worker capacity,
 retrying or overwriting completed history. Service/lease recovery is required before reclamation.
