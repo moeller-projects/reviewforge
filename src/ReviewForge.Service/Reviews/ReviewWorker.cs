@@ -21,7 +21,7 @@ public sealed class ReviewWorker(
     IFindingStore store,
     ILogger<ReviewWorker> logger,
     TimeProvider? clock = null,
-    IOptions<ModelProfilingOptions>? profilingOptions = null) : BackgroundService
+    IOptions<SessionTranscriptOptions>? transcriptOptions = null) : BackgroundService
 {
     private readonly TimeProvider _Clock = clock ?? TimeProvider.System;
 
@@ -69,16 +69,16 @@ public sealed class ReviewWorker(
             ReviewContext? ctx = null;
             try
             {
-                // A crash after terminal profile commit but before queue ack must not run the
-                // same execution again. Finalized is independent of detail expiry, emptiness,
-                // truncation and capture completeness. Check before execution claim validation:
+                // A crash after execution finalization but before queue ack must not run the
+                // same execution again. Finalized is independent of diagnostic capture,
+                // expiry, emptiness and completeness. Check before execution claim validation:
                 // a newer run may already hold the PR claim. Marker-only interruptions still resume.
-                if (store is IModelProfileStore profiles &&
-                    (await profiles.ReadModelProfileAsync(request.RunId, 0, 1, _Clock.GetUtcNow(), stoppingToken)).Finalized)
+                if (store is IRunExecutionStore executions &&
+                    await executions.IsExecutionFinalizedAsync(request.RunId, stoppingToken))
                 {
                     var terminal = await store.GetRunAsync(request.RunId, stoppingToken);
                     if (terminal?.CompletedAt is null)
-                        throw new InvalidOperationException("Finalized profile has no terminal run.");
+                        throw new InvalidOperationException("Finalized execution has no terminal run.");
                     tracker.Set(request.RunId, request.Pr, terminal.Success ? RunState.Completed : RunState.Failed,
                         kind: request.Kind);
                     logger.LogInformation("run {RunId} already finalized; acknowledging reclaimed request", request.RunId);
@@ -102,9 +102,10 @@ public sealed class ReviewWorker(
                     continue; // finally cannot release the competing run's claim
                 }
 
-                ctx = new ReviewContext(request.Pr, _Clock.GetUtcNow(), request.RunId,
-                    profilingOptions?.Value.DetailLimit ?? 10_000, _Clock)
+                ctx = new ReviewContext(request.Pr, _Clock.GetUtcNow(), request.RunId)
                 {
+                    Transcript = new ReviewForge.Core.Transcripts.RunTranscriptCollector(request.RunId,
+                        (transcriptOptions?.Value ?? new SessionTranscriptOptions()).CaptureLimits()),
                     RunKind = request.Kind,
                     PublishGuard = () => claims.IsHeldBy(request.Pr, request.RunId),
                     EnqueueContext = request.EnqueueContext,
@@ -145,7 +146,7 @@ public sealed class ReviewWorker(
                 }
 
                 if (!ctx.Terminated)
-                    await FinalizeProfileAsync(ctx, false, TimeSpan.FromSeconds(5));
+                    await FinalizeExecutionAsync(ctx, TimeSpan.FromSeconds(5));
                 var state = ctx.Terminated == true ? RunState.Skipped : RunState.Completed;
                 tracker.Set(request.RunId, request.Pr, state, ctx.TerminationReason, request.Kind);
                 logger.LogInformation("run {RunId} {State}: {Reason}",
@@ -209,15 +210,23 @@ public sealed class ReviewWorker(
         }
     }
 
-    private async Task FinalizeProfileAsync(ReviewContext ctx, bool incomplete, TimeSpan timeout)
+    private async Task FinalizeExecutionAsync(ReviewContext ctx, TimeSpan timeout)
     {
-        if (store is not IModelProfileStore profiles)
-            throw new InvalidOperationException("The finding store must support model profiling.");
         using var token = new CancellationTokenSource(timeout);
         var completed = _Clock.GetUtcNow();
-        ctx.ModelProfile.Resume(await profiles.BeginModelProfileAsync(ctx.ModelProfile.Snapshot(), token.Token));
-        await profiles.FinalizeModelProfileAsync(ctx.ModelProfile.Snapshot(), completed,
-            completed.AddDays(profilingOptions?.Value.RetentionDays ?? 30), incomplete, token.Token);
+        // Diagnostic persistence must succeed before the independent execution marker.
+        if (ctx.Transcript is { } transcript)
+        {
+            if (store is not ISessionTranscriptStore transcripts)
+                throw new InvalidOperationException("The finding store must support session transcripts.");
+            await transcripts.FinalizeTranscriptAsync(transcript.Snapshot(completed,
+                completed.AddDays(transcriptOptions?.Value.RetentionDays ?? 7)), token.Token);
+            if (transcript.CaptureFailed)
+                throw new InvalidOperationException("Session transcript capture failed; retained history is partial.");
+        }
+        if (store is not IRunExecutionStore executions)
+            throw new InvalidOperationException("The finding store must support execution completion.");
+        await executions.FinalizeExecutionAsync(ctx.RunId, completed, token.Token);
     }
 
     /// <summary>
@@ -243,7 +252,7 @@ public sealed class ReviewWorker(
                 Pipeline: request.Kind.ToString(),
                 FindingObservations: ctx?.SnapshotFindingObservations(),
                 Diagnostics: ctx?.SnapshotDiagnostics()), timeoutCts.Token);
-            if (ctx is not null) await FinalizeProfileAsync(ctx, false, timeout);
+            if (ctx is not null) await FinalizeExecutionAsync(ctx, timeout);
         }
         catch (Exception storeEx)
         {

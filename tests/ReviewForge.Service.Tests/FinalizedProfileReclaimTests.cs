@@ -174,7 +174,6 @@ public class FinalizedProfileReclaimTests
         public ReviewPipeline Build(RunKind kind, ReviewRequest request, ReviewContext context, IRunProgress? progress = null)
         {
             BuildCalls++;
-            context.ModelProfile.Begin("ApplyFixes", ModelCallProfile.Fix, "openai", "gpt-5").Complete("completed", null);
             return new([], NullLogger<ReviewPipeline>.Instance);
         }
     }

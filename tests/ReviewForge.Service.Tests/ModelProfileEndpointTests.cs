@@ -12,6 +12,28 @@ namespace ReviewForge.Service.Tests;
 public class ModelProfileEndpointTests
 {
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Transcript_era_run_reports_profiling_unavailable_without_reading_legacy_details(bool enabled, bool expired)
+    {
+        await using var factory = new ReviewForgeFactory();
+        using var client = factory.CreateClient();
+        var id = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        factory.Services.GetRequiredService<RunTracker>().Set(id, new("o", "p", "r", 1), RunState.Completed);
+        await factory.Services.GetRequiredService<ISessionTranscriptStore>().FinalizeTranscriptAsync(
+            new ReviewForge.Core.Transcripts.RunTranscriptCollector(id, enabled ? new() : null).Snapshot(now, now.AddDays(expired ? -1 : 7)),
+            TestContext.Current.CancellationToken);
+        factory.Store.ThrowOnModelProfileRead = true;
+        var page = await client.GetFromJsonAsync<ModelProfilePage>($"/reviews/{id}/model-calls", TestContext.Current.CancellationToken);
+        Assert.Equal("profiling-unavailable", page!.State);
+        Assert.Null(page.ProfileId);
+        Assert.Null(page.Aggregate);
+        Assert.Empty(page.Calls);
+    }
+
+    [Theory]
     [InlineData(RunKind.Review)]
     [InlineData(RunKind.ReviewDraft)]
     [InlineData(RunKind.Resolve)]
