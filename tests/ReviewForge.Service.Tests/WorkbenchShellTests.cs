@@ -41,6 +41,9 @@ public class WorkbenchShellTests
         var dialog = context.Render<WorkbenchDialog>(p => p.Add(x => x.Label, "Confirm publication")
             .AddChildContent("<button data-dialog-cancel autofocus>Cancel</button>"));
         Assert.Equal("Confirm publication", dialog.Find("dialog").GetAttribute("aria-label"));
+        // Native modal visibility remains JS-owned; SSR must not expose an open modal.
+        Assert.False(dialog.Find("dialog").HasAttribute("open"));
+        Assert.Empty(dialog.FindAll("[title], [data-tooltip]"));
         Assert.Single(module.Invocations["open"]);
         dialog.Render(p => p.Add(x => x.Label, "Updated confirmation"));
         Assert.Single(module.Invocations["open"]);

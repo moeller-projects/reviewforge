@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using ReviewForge.Core.Domain;
 using ReviewForge.Service.Components.Pages;
+using ReviewForge.Service.Components.Dashboard;
 using Xunit;
 
 namespace ReviewForge.Service.Tests;
@@ -302,7 +303,8 @@ public sealed class RunDetailPageTests
         page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".finding-row").Count));
         if (stay)
         {
-            page.Find(".command-help").Click(); page.Find("[aria-label='Advance after saving']").Change(false); page.Find("[data-dialog-cancel]").Click();
+            page.Find(".command-help").Click(); page.Find("[aria-label='Advance after saving']").Change(false);
+            await page.InvokeAsync(page.FindComponent<WorkbenchDialog>().Instance.OnNativeClose);
         }
         reads.SetResult(failedRefresh ? new(500, null) : new(200, JsonSerializer.SerializeToElement(Details(Finding("a"), Finding("b")))));
         page.Find("[data-command='approve']").Click();

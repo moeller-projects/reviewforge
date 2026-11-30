@@ -1,13 +1,18 @@
 @using Microsoft.JSInterop
 @inject IJSRuntime JS
 @implements IAsyncDisposable
-<dialog @ref="_Dialog" class="workbench-dialog" aria-label="@Label" tabindex="-1">
+<dialog @ref="_Dialog" id="@Id" class="workbench-dialog" aria-label="@Label" tabindex="-1">
     @ChildContent
 </dialog>
 @code {
     [Parameter, EditorRequired] public string Label { get; set; } = "Confirmation";
     [Parameter] public RenderFragment? ChildContent { get; set; }
     [Parameter] public string? ReturnFocusId { get; set; }
+    [Parameter] public string? Id { get; set; }
+    // Only read-only help opts into native/Oat dismissal. Guarded dialogs keep their cancel gate.
+    [Parameter] public EventCallback OnDismiss { get; set; }
+    private DotNetObjectReference<WorkbenchDialog>? _Callback;
+    private bool _NativeClosed;
     private ElementReference _Dialog;
     private IJSObjectReference? _Module;
     private bool _Disposed;
@@ -23,9 +28,17 @@
                 _Module = null;
                 return;
             }
-            await _Module.InvokeVoidAsync("open", _Dialog, ReturnFocusId);
+            if (OnDismiss.HasDelegate) _Callback = DotNetObjectReference.Create(this);
+            await _Module.InvokeVoidAsync("open", _Dialog, ReturnFocusId, _Callback);
         }
         catch (JSDisconnectedException) { /* Circuit ended before focus could enter. */ }
+    }
+    [JSInvokable]
+    public Task OnNativeClose()
+    {
+        if (_Disposed || _NativeClosed || !OnDismiss.HasDelegate) return Task.CompletedTask;
+        _NativeClosed = true;
+        return InvokeAsync(OnDismiss.InvokeAsync);
     }
     public async ValueTask DisposeAsync()
     {
@@ -33,5 +46,6 @@
         if (_Module is null) return;
         try { await _Module.InvokeVoidAsync("close", _Dialog); await _Module.DisposeAsync(); }
         catch (JSDisconnectedException) { /* Circuit ended; the document owns cleanup. */ }
+        finally { _Callback?.Dispose(); }
     }
 }

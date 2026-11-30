@@ -68,7 +68,8 @@ public sealed class FindingCommandTests
         await view.InvokeAsync(() => view.Instance.ExecuteCommand("commands"));
         view.WaitForAssertion(() => Assert.Single(dialogs.Invocations["open"]));
         Assert.Null(Assert.Single(dialogs.Invocations["open"]).Arguments[1]);
-        view.Find("[data-dialog-cancel]").Click();
+        Assert.Equal("close", view.Find("button[commandfor='finding-commands-help']").GetAttribute("command"));
+        await view.InvokeAsync(view.FindComponent<WorkbenchDialog>().Instance.OnNativeClose);
         view.WaitForAssertion(() => Assert.Single(dialogs.Invocations["close"]));
         Assert.Single(view.FindAll("[data-finding-id='a'][tabindex='0']"));
     }
@@ -84,7 +85,7 @@ public sealed class FindingCommandTests
         Assert.False(view.Find("[aria-label='Single-letter shortcuts']").HasAttribute("checked"));
         view.Find("[aria-label='Single-letter shortcuts']").Change(true);
         view.Find("[aria-label='Advance after saving']").Change(false); Assert.False(state.Advance);
-        view.Find("[data-dialog-cancel]").Click(); Assert.Empty(view.FindAll("dialog"));
+        await view.InvokeAsync(view.FindComponent<WorkbenchDialog>().Instance.OnNativeClose); Assert.Empty(view.FindAll("dialog"));
         state.Drafts["a"] = new(0, FindingDecisionState.Pending, "unsaved") { Dirty = true };
         await view.InvokeAsync(() => view.Instance.ExecuteCommand("approve", false)); Assert.Contains("unsaved", view.Markup);
         await view.InvokeAsync(() => view.Instance.ExecuteCommand("search", false));

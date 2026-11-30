@@ -102,7 +102,8 @@ public class DashboardComponentTests
         page.WaitForAssertion(() => Assert.Empty(page.FindAll("dialog")));
         Assert.Contains(c.JSInterop.Invocations, i => i.Identifier == "focusSearch");
         await page.InvokeAsync(() => page.Instance.ExecuteCommand("commands"));
-        page.Find("[data-dialog-cancel]").Click();
+        Assert.Equal("close", page.Find("button[commandfor='worklist-commands-help']").GetAttribute("command"));
+        await page.InvokeAsync(page.FindComponent<WorkbenchDialog>().Instance.OnNativeClose);
         Assert.Empty(page.FindAll("dialog"));
         page.Dispose();
         var returned = c.Render<Dashboard>();

@@ -4,11 +4,11 @@
 @inject IJSRuntime JS
 
 <div class="queue-workbench" data-disabled-commands="@DisabledCommands" @ref="_Root">
-<div class="finding-toolbar" aria-label="Finding view">
+<div class="finding-toolbar hstack" aria-label="Finding view">
     <button type="button" data-view="queue" aria-pressed="@(!_Board ? "true" : "false")" @onclick="() => SwitchView(false)">Queue</button>
     <button type="button" data-view="board" aria-pressed="@(_Board ? "true" : "false")" @onclick="() => SwitchView(true)">Board</button>
 </div>
-<div class="finding-toolbar command-toolbar">
+<div class="finding-toolbar command-toolbar hstack">
     <span id="workbench-command-entry" tabindex="-1"><button type="button" class="command-help" @onclick='() => ExecuteCommand("commands")'>Commands &amp; keyboard help <kbd>Ctrl/⌘ K</kbd></button></span>
     <span>↑/↓ navigate · Enter inspect · Space select · Shift+↑/↓ range · / search · Escape return</span>
 </div>
@@ -16,27 +16,27 @@
 @if (State.Complete) { <p class="notice" role="status">Review complete: no pending findings remain in this filtered order. Filters are unchanged.</p> }
 @if (_CommandsOpen)
 {
-    <WorkbenchDialog Label="Finding commands and keyboard help">
+    <WorkbenchDialog Id="finding-commands-help" Label="Finding commands and keyboard help" OnDismiss="() => _CommandsOpen = false">
         <h2>Finding commands</h2>
         <p>Commands apply only to this workbench. Approval never publishes. Unsaved reason drafts are retained.</p>
         <div class="command-list">
         @foreach (var command in Commands)
         {
-            <button type="button" disabled="@(Unavailable(command.Id) is not null)" title="@Unavailable(command.Id)" @onclick="() => PaletteCommand(command.Id)">@command.Label <kbd>@command.Shortcut</kbd></button>
+            <button type="button" disabled="@(Unavailable(command.Id) is not null)" aria-description="@Unavailable(command.Id)" @onclick="() => PaletteCommand(command.Id)">@command.Label <kbd>@command.Shortcut</kbd></button>
             @if (Unavailable(command.Id) is { } reason) { <small>@reason</small> }
         }
         </div>
         <label><input type="checkbox" aria-label="Single-letter shortcuts" checked="@_SingleLetter" @onchange="LettersChanged" /> Enable single-letter shortcuts (J/K, A approve, R reject, D defer, ? help)</label>
         <label><input type="checkbox" aria-label="Advance after saving" checked="@State.Advance" @onchange="AdvanceChanged" /> Advance to next pending after a confirmed individual save</label>
         <p>Typing, native controls and IME keep their own keys. Escape returns from evidence before clearing selection; it never discards reason drafts.</p>
-        <button type="button" data-dialog-cancel autofocus @onclick="() => _CommandsOpen = false">Close commands</button>
+        <button type="button" commandfor="finding-commands-help" command="close" autofocus>Close commands</button>
     </WorkbenchDialog>
 }
 @if (State.Rejection is { } rejection)
 {
     <RejectionComposer Composer="rejection" Findings="Findings" HeadSha="@HeadSha" Disabled="Disabled" Submitting="Submitting" OnChanged="OnChanged" OnSave="OnBatch" OnDismiss="DismissRejection" />
 }
-<div class="queue-filters">
+<div class="queue-filters hstack">
     <label>Search loaded findings <input type="search" data-queue-search aria-label="Search loaded findings" @bind="State.Search" @bind:event="oninput" @bind:after="FiltersChanged" /></label>
     <label>Pipeline <select aria-label="Pipeline filter" @bind="State.Pipeline" @bind:after="FiltersChanged"><option value="all">All pipeline states</option><option>Pipeline-accepted</option><option>Pipeline-rejected</option><option>Unavailable</option></select></label>
     <label>Decision <select aria-label="Decision filter" @bind="State.Decision" @bind:after="FiltersChanged"><option value="all">All decisions</option>@foreach (var state in Enum.GetValues<FindingDecisionState>()) { <option>@state</option> }</select></label>
@@ -44,21 +44,22 @@
     <label>Severity <select aria-label="Severity filter" @bind="State.Severity" @bind:after="FiltersChanged"><option value="all">All severities</option>@foreach (var severity in new[] { "critical", "high", "medium", "low", "info" }) { <option>@severity</option> }</select></label>
     <label>Order <select aria-label="Finding order" @bind="State.Sort" @bind:after="FiltersChanged"><option value="severity">Severity, then file</option><option value="file">File, then location</option></select></label>
 </div>
-<div class="queue-selection">
+<div class="queue-selection hstack">
     <button type="button" disabled="@Disabled" @onclick="SelectMatching">Select all matching (@Matching.Count)</button>
     <button type="button" disabled="@Disabled" @onclick="ClearAsync">Clear selection</button>
     <span role="status">@State.Selected.Count selected · @State.Selected.Count(id => !Matching.Any(f => f.FindingId == id)) hidden</span>
     <span>Shift-click to select a range. Selection does not approve or publish.</span>
 </div>
-<div class="finding-toolbar" aria-label="Batch decisions">
+<div class="finding-toolbar hstack" aria-label="Batch decisions">
     @foreach (var command in Commands.Where(c => c.Id.StartsWith("batch-", StringComparison.Ordinal)))
     {
-        <button type="button" data-command="@command.Id" disabled="@(Unavailable(command.Id) is not null)" title="@Unavailable(command.Id)" @onclick="() => ExecuteCommand(command.Id)">@command.Label</button>
+        <button type="button" data-command="@command.Id" disabled="@(Unavailable(command.Id) is not null)" aria-description="@Unavailable(command.Id)" @onclick="() => ExecuteCommand(command.Id)">@command.Label</button>
+        @if (Unavailable(command.Id) is { } reason) { <small>@command.Label: @reason</small> }
     }
     <span>Save up to 500 selected findings, including hidden items. Approval does not publish.</span>
     @if (BatchBlockReason is { } batchReason) { <small>@batchReason</small> }
 </div>
-<label class="pane-size">Queue width <input type="range" min="25" max="65" step="1" value="40" aria-label="Queue pane width" data-pane-size /></label>
+<label class="pane-size hstack">Queue width <input type="range" min="25" max="65" step="1" value="40" aria-label="Queue pane width" data-pane-size /></label>
 <div class="finding-workspace @(_Board ? "board-workspace" : "") @(_Inspecting ? "inspecting" : "")">
     <section class="finding-queue" aria-label="Findings queue">
         <div data-finding-view="queue" hidden="@_Board">
@@ -91,10 +92,11 @@
     <section class="finding-inspector" aria-label="Focused finding evidence">
         <h2 tabindex="-1" data-inspector-focus>Finding evidence</h2>
         <button type="button" class="return-to-queue" @onclick='() => ExecuteCommand("return")'>Return to findings</button>
-        <div class="decision-commands">
+        <div class="decision-commands hstack gap-2">
         @foreach (var command in Commands.Where(c => c.Id is "approve" or "reject" or "defer"))
         {
-            <button type="button" data-command="@command.Id" disabled="@(Unavailable(command.Id) is not null)" title="@Unavailable(command.Id)" @onclick="() => ExecuteCommand(command.Id)">@command.Label @if (_SingleLetter) { <kbd>@command.Shortcut</kbd> }</button>
+            <button type="button" data-command="@command.Id" disabled="@(Unavailable(command.Id) is not null)" aria-description="@Unavailable(command.Id)" @onclick="() => ExecuteCommand(command.Id)">@command.Label @if (_SingleLetter) { <kbd>@command.Shortcut</kbd> }</button>
+            @if (Unavailable(command.Id) is { } reason) { <small>@command.Label: @reason</small> }
         }
         </div>
         @if (Findings.FirstOrDefault(f => f.FindingId == State.FocusedId) is { } focused)

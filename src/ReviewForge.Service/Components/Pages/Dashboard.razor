@@ -11,10 +11,10 @@
 <PageTitle>ReviewForge dashboard</PageTitle>
 <main class="dashboard technician-dashboard" tabindex="-1" @ref="_Root" aria-busy="@_Loading.ToString().ToLowerInvariant()">
     <span class="sr-only" role="status" aria-live="polite">@_Announcement</span>
-    <header class="dashboard-header">
+    <header class="dashboard-header hstack">
         <div><h1>Runs needing attention</h1></div>
-        <div class="dashboard-actions">
-            <a class="dashboard-start" href="/dashboard/start">Start draft review</a>
+        <div class="dashboard-actions hstack">
+            <a class="button dashboard-start" href="/dashboard/start">Start draft review</a>
             <button type="button" @onclick="RequestRefreshAsync" disabled="@(_Loading || _AuthExpired)" aria-label="Refresh dashboard">Refresh</button>
             <form method="post" action="/dashboard/logout"><AntiforgeryToken /><button type="submit">Log out</button></form>
         </div>
@@ -22,16 +22,16 @@
     <span id="dashboard-command-entry" tabindex="-1"><button type="button" @onclick="() => _CommandsOpen = true">Commands &amp; keyboard help <kbd>Ctrl/⌘ K</kbd></button></span>
     @if (_CommandsOpen)
     {
-        <WorkbenchDialog Label="Worklist commands and keyboard help" ReturnFocusId="dashboard-command-entry">
+        <WorkbenchDialog Id="worklist-commands-help" Label="Worklist commands and keyboard help" ReturnFocusId="dashboard-command-entry" OnDismiss="() => _CommandsOpen = false">
             <h2>Worklist commands</h2>
             <p>Up/Down moves between visible rows. Home/End moves to the first/last row. Left/Right collapses or expands groups. Enter opens a run; Enter or Space toggles a group. Tab reaches every action.</p>
             <p>Search covers loaded history only. Navigation never starts a review or posts comments.</p>
             <button type="button" @onclick='() => ExecuteCommand("search")'>Search loaded history /</button>
             <a href="/dashboard/start">Start read-only draft review</a>
-            <button type="button" data-dialog-cancel autofocus @onclick="() => _CommandsOpen = false">Close commands</button>
+            <button type="button" commandfor="worklist-commands-help" command="close" autofocus>Close commands</button>
         </WorkbenchDialog>
     }
-    <section class="worklist-toolbar" aria-label="Filter runs">
+    <section class="worklist-toolbar hstack" aria-label="Filter runs">
         <label>Search<input data-queue-search type="search" value="@_Search" @oninput="SearchChanged" placeholder="Title, PR ID, repository or project" aria-label="Search runs" /></label>
         <div class="worklist-view" aria-label="Run view">
             <button type="button" aria-pressed="@_AttentionOnly.ToString().ToLowerInvariant()" aria-label="Show runs needing attention" @onclick="() => SetViewAsync(true)">Needs attention</button>
@@ -47,7 +47,7 @@
     }
     @if (_Data is { } data)
     {
-        <div class="worklist-status">
+        <div class="worklist-status hstack">
             <span>@_Items.Count loaded runs · @_Items.Count(i => i.NeedsAttention) known attention items</span>
             <span>Updated @Time(_LastSuccess)</span>
             @if (data.InventoryStale) { <span class="worklist-muted">Stale source metadata</span> }
@@ -62,7 +62,7 @@
         {
             <p role="status">No matching runs in loaded history. Try another search or load more.</p>
         }
-        <div class="worklist-paging">
+        <div class="worklist-paging hstack">
             @if (_HasMore && _PageCount < MaxPages && _Items.Count < MaxItems)
             {
                 <button type="button" aria-label="Load more runs" @onclick="LoadMoreAsync" disabled="@(_Loading || _AuthExpired)">Load more runs</button>

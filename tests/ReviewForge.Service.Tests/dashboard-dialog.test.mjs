@@ -15,6 +15,19 @@ test('native modal owns containment, Escape cancels and disposal returns focus a
     assert.equal(prevented, 1); assert.equal(cancelled, 1);
     close(element); close(element); assert.equal(element.open, false); assert.equal(returned, 1); assert.equal(listeners.size, 0);
 });
+test('exact-dialog touch guard is installed before showModal, preserves control touches and is removed', () => {
+    const listeners = new Map(); let stopped = 0;
+    const element = { open: false, ownerDocument: {},
+        addEventListener: (name, fn) => listeners.set(name, fn), removeEventListener: name => listeners.delete(name),
+        showModal() { assert.ok(listeners.has('touchstart')); this.open = true; }, close() { this.open = false; },
+        querySelector() { return null; }, focus() {} };
+    open(element); open(element);
+    const touch = listeners.get('touchstart');
+    touch({ target: element, stopPropagation() { stopped++; }, preventDefault() { assert.fail('must not prevent native touch'); } });
+    touch({ target: {}, stopPropagation() { assert.fail('control touch must bubble'); } });
+    assert.equal(stopped, 1);
+    close(element); assert.equal(listeners.size, 0);
+});
 test('explicit rerun return target survives disabling the initiating button', () => {
     let returned = 0;
     const target = { isConnected: true, focus() { returned++; } };
