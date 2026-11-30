@@ -839,7 +839,7 @@ public class FakeChatClientFactory(IChatClient client, string model = "test-mode
     {
         lock (RequestedTiers) RequestedTiers.Add(tier);
         if (ThrowOnCreate is { } failure) throw failure;
-        return new ReviewForge.Core.Profiling.ProfiledChatClient(client, null, ModelName(tier));
+        return client;
     }
 
     public bool IsTransientFailure(Exception exception)

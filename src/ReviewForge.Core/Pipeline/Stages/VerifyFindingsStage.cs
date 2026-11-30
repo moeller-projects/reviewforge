@@ -128,9 +128,7 @@ public sealed class VerifyFindingsStage(
         var stopwatch = Stopwatch.StartNew();
         try
         {
-            var client = new ReviewForge.Core.Profiling.ModelProfileChatClient(
-                new RetryingChatClient(chatClientFactory.Create(ChatTier.Fast), chatClientFactory.IsTransientFailure, logger),
-                ReviewForge.Core.Profiling.ModelCallProfile.Verifier);
+            var client = new RetryingChatClient(chatClientFactory.Create(ChatTier.Fast), chatClientFactory.IsTransientFailure, logger);
             var chatOptions = chatClientFactory.CreateChatOptions(ChatTier.Fast);
             var response = await client.GetResponseAsync(
                 FindingsVerifierPrompt.Messages(prompt),

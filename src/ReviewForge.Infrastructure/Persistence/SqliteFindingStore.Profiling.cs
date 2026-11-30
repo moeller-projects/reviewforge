@@ -6,6 +6,8 @@ using ReviewForge.Core.Profiling;
 
 namespace ReviewForge.Infrastructure.Persistence;
 
+// Historical metadata only. Keep the additive schema, readers, expiry, and legacy
+// fixture/import writers; the production worker never begins or finalizes profiles.
 public sealed partial class SqliteFindingStore : IModelProfileStore
 {
     private const string ModelProfileSchema = """

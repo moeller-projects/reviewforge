@@ -93,7 +93,6 @@ public sealed class NativeReviewAgent(
         var tools = new List<AITool>();
         // The agent SDK can dispatch streaming tools outside the client iterator's execution context.
         // An immutable pass identity joins those dispatches without any shared current-run state.
-        var invocationId = Guid.NewGuid();
         var instructions = request.Profile switch
         {
             ToolProfile.Review => SystemPromptComposer.Compose(_Options.PromptOverridePath, request.RuleBook),
@@ -142,11 +141,10 @@ public sealed class NativeReviewAgent(
             }
         }
 
-        var tracked = CreatePipeline(request.Collector, usage, effectiveTier, maxIterations, request.Profile, invocationId);
+        var tracked = CreatePipeline(request.Collector, usage, effectiveTier, maxIterations);
         var chatOptions = chatClientFactory.CreateChatOptions(effectiveTier, _Options.Effort);
         chatOptions.Instructions = instructions;
-        chatOptions.Tools = tools.Select(t => t is AIFunction function
-            ? (AITool)new ReviewForge.Core.Profiling.ProfiledAIFunction(function, invocationId) : t).ToList();
+        chatOptions.Tools = tools;
         return tracked.AsAIAgent(new ChatClientAgentOptions
         {
             Name = request.Profile switch
@@ -164,7 +162,7 @@ public sealed class NativeReviewAgent(
         });
     }
 
-    private IChatClient CreatePipeline(ReviewCollector collector, TokenUsage usage, ChatTier tier, int maxIterations, ToolProfile profile, Guid? invocationId = null)
+    private IChatClient CreatePipeline(ReviewCollector collector, TokenUsage usage, ChatTier tier, int maxIterations)
     {
         IChatClient guarded = new TaskDoneGuardChatClient(collector, chatClientFactory.Create(tier));
         IChatClient retrying = new RetryingChatClient(guarded, chatClientFactory.IsTransientFailure, _Logger);
@@ -176,11 +174,7 @@ public sealed class NativeReviewAgent(
             .UseAIContextProviders(new CompactionProvider(new SlidingWindowCompactionStrategy(
                 CompactionTriggers.TokensExceed(_Options.MaxContextTokens))))
             .Build();
-        var profiled = new ReviewForge.Core.Profiling.ModelProfileChatClient(invoking, profile switch {
-            ToolProfile.Review => ReviewForge.Core.Profiling.ModelCallProfile.Review,
-            ToolProfile.Triage => ReviewForge.Core.Profiling.ModelCallProfile.Triage,
-            _ => ReviewForge.Core.Profiling.ModelCallProfile.Fix }, invocationId);
-        return new UsageTrackingChatClient(profiled, usage, _Logger, _Options.DebugLogging);
+        return new UsageTrackingChatClient(invoking, usage, _Logger, _Options.DebugLogging);
     }
 
     public async Task<ReviewResult> RunAsync(AgentRunRequest request, CancellationToken ct)

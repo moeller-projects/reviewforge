@@ -37,9 +37,23 @@ public sealed class GovernedChatClient(
         // The slot is held for the whole enumeration — a streamed response is one
         // in-flight provider request until the terminal update.
         using var slot = await AcquireAsync(cancellationToken).ConfigureAwait(false);
-        await foreach (var update in base.GetStreamingResponseAsync(messages, options, cancellationToken).ConfigureAwait(false))
+        var stream = base.GetStreamingResponseAsync(messages, options, cancellationToken).GetAsyncEnumerator(cancellationToken);
+        Exception? failure = null;
+        try
         {
-            yield return update;
+            while (true)
+            {
+                bool next;
+                try { next = await stream.MoveNextAsync().ConfigureAwait(false); }
+                catch (Exception ex) { failure = ex; throw; }
+                if (!next) yield break;
+                yield return stream.Current;
+            }
+        }
+        finally
+        {
+            try { await stream.DisposeAsync().ConfigureAwait(false); }
+            catch when (failure is not null) { /* Keep the primary transport failure. */ }
         }
     }
 
@@ -67,7 +81,6 @@ public sealed class GovernedChatClient(
             // never negative, so no zero-spam guard is needed.)
             var elapsed = sw.Elapsed.TotalMilliseconds;
             LlmTelemetry.LlmGovernorWait.Record(elapsed);
-            ReviewForge.Core.Profiling.ModelCallContext.Current?.Attempt?.Wait(elapsed);
         }
     }
 }

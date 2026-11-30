@@ -85,6 +85,22 @@ public sealed class ArchitectureTests
     }
 
     [Fact]
+    public void Session_transcript_storage_uses_ports_and_retires_provider_recording_decorators()
+    {
+        Assert.DoesNotContain(Core.GetTypes(), type => type.Name is
+            "ProfiledChatClient" or "ModelProfileChatClient" or "ProfiledAIFunction" or "ModelProfileCollector" or "ModelCallContext");
+        Assert.Equal(typeof(FakeFindingStore).Assembly,
+            typeof(ReviewForge.Core.Profiling.ModelProfileCollector).Assembly);
+        Assert.True(typeof(ReviewForge.Core.Ports.ISessionTranscriptStore).IsAssignableFrom(typeof(SqliteFindingStore)));
+        Assert.True(typeof(ReviewForge.Core.Ports.ISessionTranscriptStore).IsAssignableFrom(typeof(FakeFindingStore)));
+        Assert.True(typeof(ReviewForge.Core.Ports.IRunExecutionStore).IsAssignableFrom(typeof(SqliteFindingStore)));
+        Assert.True(typeof(ReviewForge.Core.Ports.IRunExecutionStore).IsAssignableFrom(typeof(FakeFindingStore)));
+        AssertRule(Types.InAssembly(Core).That().ResideInNamespaceStartingWith("ReviewForge.Core.Transcripts")
+            .ShouldNot().HaveDependencyOnAny("ReviewForge.Infrastructure", "Microsoft.EntityFrameworkCore",
+                "Microsoft.Data.Sqlite", "OpenAI", "System.Net.Http").GetResult());
+    }
+
+    [Fact]
     public void Core_has_no_direct_system_net_http_reference()
         => Assert.DoesNotContain(Core.GetReferencedAssemblies(), reference => reference.Name == "System.Net.Http");
 

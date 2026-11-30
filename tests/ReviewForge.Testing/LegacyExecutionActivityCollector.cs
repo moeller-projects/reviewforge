@@ -2,18 +2,7 @@ using Microsoft.Extensions.AI;
 
 namespace ReviewForge.Core.Profiling;
 
-/// <summary>Closed metadata union. Logical calls and application attempts are not physical provider calls.</summary>
-public sealed record ExecutionActivityRecord(Guid RunId, Guid ProfileId, Guid Id, long Sequence,
-    string Kind, string Stage, ModelCallProfile Profile, Guid? ParentId, Guid? LogicalCallId,
-    Guid? AttemptId, int? AttemptNumber, string? ToolName, DateTimeOffset StartedAt,
-    DateTimeOffset? CompletedAt = null, double? DurationMilliseconds = null, string Outcome = "interrupted",
-    double? GovernorWaitMilliseconds = null, double? BackoffMilliseconds = null,
-    string ParentCoverage = "observed", int SchemaVersion = 2);
-
-public sealed record ExecutionActivitySummary(long Observed, long Completed, long Failed, long Cancelled,
-    long Interrupted, long MissingParent, double DurationMilliseconds, double? GovernorWaitMilliseconds,
-    double? BackoffMilliseconds);
-
+// Legacy fixture construction only; no production instrumentation remains.
 public sealed partial class ModelProfileCollector
 {
     private long _Sequence;
@@ -118,27 +107,6 @@ public sealed partial class ModelProfileCollector
                 _Owner._Activities[_Index] = backoff ? record with { BackoffMilliseconds = (record.BackoffMilliseconds ?? 0) + milliseconds }
                     : record with { GovernorWaitMilliseconds = (record.GovernorWaitMilliseconds ?? 0) + milliseconds };
             }
-        }
-    }
-}
-
-/// <summary>Delegates the original function, schema, arguments, cancellation and result unchanged.</summary>
-public sealed class ProfiledAIFunction(AIFunction inner, Guid? invocationId = null) : DelegatingAIFunction(inner)
-{
-    protected override async ValueTask<object?> InvokeCoreAsync(AIFunctionArguments arguments, CancellationToken cancellationToken)
-    {
-        var context = ModelCallContext.Current;
-        var activity = context?.Collector.BeginActivity("tool", Name, FunctionInvokingChatClient.CurrentContext?.CallContent.CallId, invocationId: invocationId);
-        try
-        {
-            var result = await base.InvokeCoreAsync(arguments, cancellationToken).ConfigureAwait(false);
-            activity?.Complete("completed");
-            return result;
-        }
-        catch (Exception ex)
-        {
-            activity?.Complete(ex is OperationCanceledException ? "cancelled" : "failed");
-            throw;
         }
     }
 }
