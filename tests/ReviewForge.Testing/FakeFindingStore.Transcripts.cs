@@ -12,6 +12,8 @@ public partial class FakeFindingStore : ISessionTranscriptStore
     public bool ThrowOnTranscriptWrite { get; set; }
     public bool ThrowOnTranscriptCleanup { get; set; }
     public TaskCompletionSource<int> TranscriptCleanupObserved { get; set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int _TranscriptCleanupCalls;
+    public int TranscriptCleanupCalls => Volatile.Read(ref _TranscriptCleanupCalls);
     public IReadOnlyDictionary<Guid, TranscriptSnapshot> Transcripts => _Transcripts;
     public Task FinalizeTranscriptAsync(TranscriptSnapshot transcript, CancellationToken ct)
     {
@@ -44,6 +46,7 @@ public partial class FakeFindingStore : ISessionTranscriptStore
         ct.ThrowIfCancellationRequested();
         if (batchSize is < 1 or > 1000) throw new ArgumentOutOfRangeException(nameof(batchSize));
         if (ThrowOnTranscriptCleanup) throw new InvalidOperationException("transcript cleanup failure");
+        Interlocked.Increment(ref _TranscriptCleanupCalls);
         var expired = _Transcripts.Values.Where(t => t.ExpiresAt <= now && t.State is not ("expired" or "disabled")).Take(batchSize).ToArray();
         foreach (var item in expired) _Transcripts[item.RunId] = item with { State = "expired", Sessions = [], Messages = [] };
         TranscriptCleanupObserved.TrySetResult(expired.Length);

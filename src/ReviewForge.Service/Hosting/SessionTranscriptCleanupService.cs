@@ -13,11 +13,16 @@ public sealed class SessionTranscriptCleanupService(ISessionTranscriptStore stor
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var batchSize = options.Value.CleanupBatchSize;
         using var timer = new PeriodicTimer(TimeSpan.FromMinutes(options.Value.CleanupIntervalMinutes), clock);
         do
         {
-            await store.ExpireTranscriptsAsync(clock.GetUtcNow(), options.Value.CleanupBatchSize, stoppingToken)
-                .ConfigureAwait(false);
+            int expired;
+            do
+            {
+                expired = await store.ExpireTranscriptsAsync(clock.GetUtcNow(), batchSize, stoppingToken)
+                    .ConfigureAwait(false);
+            } while (expired == batchSize && !stoppingToken.IsCancellationRequested);
         } while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
     }
 }
