@@ -68,6 +68,7 @@ public static partial class ServiceCollectionExtensions
         services.AddHostedService<TelemetryGaugeRegistration>();
         services.AddHostedService<ShellReaperService>();
         services.AddHostedService<ModelProfileCleanupService>();
+        services.AddHostedService<SessionTranscriptCleanupService>();
         return services;
     }
 }
