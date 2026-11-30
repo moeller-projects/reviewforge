@@ -300,6 +300,22 @@ public sealed class DashboardQueryServiceTests
     }
 
     [Fact]
+    public async Task Durable_terminal_run_wins_over_stale_active_tracker_snapshot()
+    {
+        var completed = Run();
+        _Store.Runs.Add(completed);
+        var request = new ReviewRequest(completed.Id, _Pr, completed.StartedAt, HeadSha: completed.HeadSha);
+        _Tracker.Register(request);
+        _Tracker.Set(request.RunId, _Pr, RunState.Running);
+
+        var row = await Row();
+
+        Assert.True(row.CurrentHeadReviewed);
+        Assert.Equal(RunState.Completed, row.LatestAttempt!.State);
+        Assert.Null(row.ActiveBlocker);
+    }
+
+    [Fact]
     public async Task Current_head_active_attempt_wins_without_using_updated_at_and_terminal_queue_is_not_resurrected()
     {
         var completed = Run(minutes: -1);

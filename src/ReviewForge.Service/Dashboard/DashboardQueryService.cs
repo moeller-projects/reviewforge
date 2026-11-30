@@ -66,6 +66,9 @@ public sealed class DashboardQueryService(DashboardInventoryCache inventory, Run
         foreach (var s in live.Where(s => selected.Contains(s.RunId) || runs.ContainsKey(s.RunId)))
         {
             var prior = runs.GetValueOrDefault(s.RunId).Run;
+            if (prior?.State is RunState.Completed or RunState.Failed or RunState.Skipped
+                && s.State is RunState.Queued or RunState.Running)
+                continue;
             runs[s.RunId] = (s.Pr, new(s.RunId, s.HeadSha ?? prior?.HeadSha, s.Kind, s.State,
                 s.EnqueuedAt ?? prior?.EnqueuedAt, s.StartedAt ?? prior?.StartedAt, s.CompletedAt,
                 s.Trigger ?? prior?.Trigger, s.CurrentStage, s.ProgressPercent, prior?.ReviewFindings,
