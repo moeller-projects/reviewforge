@@ -18,7 +18,11 @@ public sealed class ScriptedChatClient : IChatClient
     }
 
     public int Calls { get; private set; }
+    public int ResponseAttempts { get; private set; }
+    public int StreamingCalls { get; private set; }
     public Exception? ThrowOnResponse { get; set; }
+    public int ThrowOnResponseAfterCalls { get; set; }
+    public CancellationTokenSource? CancelOnResponseFailure { get; set; }
     public Exception? ThrowOnStream { get; set; }
     public Exception? ThrowOnStreamDispose { get; set; }
     public IReadOnlyList<ChatResponseUpdate>? StreamingUpdates { get; set; }
@@ -32,9 +36,14 @@ public sealed class ScriptedChatClient : IChatClient
     public Task<ChatResponse> GetResponseAsync(
         IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
     {
-        if (ThrowOnResponse is { } failure) throw failure;
         lock (_Gate)
         {
+            ResponseAttempts++;
+            if (ThrowOnResponse is { } failure && Calls >= ThrowOnResponseAfterCalls)
+            {
+                CancelOnResponseFailure?.Cancel();
+                throw failure;
+            }
             Calls++;
             Received.Add([.. messages]);
             ReceivedOptions.Add(options);
@@ -46,8 +55,11 @@ public sealed class ScriptedChatClient : IChatClient
 
     public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
         IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
-        => StreamingUpdates is null ? throw new NotSupportedException("streaming not scripted")
+    {
+        lock (_Gate) StreamingCalls++;
+        return StreamingUpdates is null ? throw new NotSupportedException("streaming not scripted")
             : ThrowOnStreamDispose is { } error ? new DisposalFailureStream(Stream(cancellationToken), error) : Stream(cancellationToken);
+    }
 
     private async IAsyncEnumerable<ChatResponseUpdate> Stream(
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)

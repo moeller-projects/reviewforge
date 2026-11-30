@@ -45,8 +45,11 @@ public sealed class AutoFixStageTests : IDisposable
         };
 
     private ReviewContext Ctx(PullRequest? pr = null)
-        => new(Key, DateTimeOffset.UtcNow)
+    {
+        var id = Guid.NewGuid();
+        return new(Key, DateTimeOffset.UtcNow, id)
         {
+            Transcript = new(id, new()),
             Fetch = new()
             {
                 PullRequest = pr ?? new PullRequest(
@@ -55,6 +58,7 @@ public sealed class AutoFixStageTests : IDisposable
             },
             Repository = new() {RepoDir = _Root, Diff = DiffIndex.Parse(string.Empty)},
         };
+    }
 
     private static AutoFixFindingsStage Stage(
         AutoFixOptions options,
@@ -426,7 +430,6 @@ public sealed class AutoFixStageTests : IDisposable
     public async Task Command_happy_path_captures_fix_and_reverts()
     {
         var ctx = CommandCtx("echo $name");
-        using var profileScope = ReviewForge.Core.Profiling.ModelCallContext.Enter(ctx.ModelProfile, "AutoFixFindings");
         var abs = Path.Combine(_Root, "script.sh");
         var before = File.ReadAllBytes(abs);
 
@@ -442,12 +445,31 @@ public sealed class AutoFixStageTests : IDisposable
         Assert.Equal("quoted the variable.", fix.Proposal.Rationale);
         Assert.Empty(ctx.AutoFix.FixCommandReplies);
         Assert.Equal(before, File.ReadAllBytes(abs)); // reverted
-        var profile = ctx.ModelProfile.Snapshot();
-        Assert.Equal(2, profile.ObservedCalls);
-        Assert.All(profile.Calls, call => Assert.Equal(ReviewForge.Core.Profiling.ModelCallProfile.Fix, call.Profile));
-        var tools = profile.Activities!.Where(a => a.Kind == "tool").ToArray();
-        Assert.Equal(new[] { "EditFile", "TaskDone" }, tools.Select(t => t.ToolName));
-        Assert.All(tools, tool => Assert.Contains(profile.Calls, call => call.CallId == tool.ParentId && call.AttemptId == tool.AttemptId));
+        var transcript = ctx.Transcript!.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
+        var session = Assert.Single(transcript.Sessions);
+        Assert.Equal("auto-fix-findings", session.Stage);
+        Assert.Equal("Fix", session.Profile);
+        Assert.Equal("author-fix-1", session.Pass);
+        Assert.Contains(transcript.Messages, m => m.Kind == "tool-call" && m.ToolName == "EditFile");
+    }
+
+    [Fact]
+    public async Task Failed_author_pass_retains_partial_session_and_reverts_without_masking_failure()
+    {
+        var ctx = CommandCtx("echo $name");
+        var abs = Path.Combine(_Root, "script.sh");
+        var before = File.ReadAllBytes(abs);
+        var failure = new InvalidOperationException("author pass failed");
+        var chat = EditScriptThenDone(1, "echo \"$name\"");
+        chat.ThrowOnResponse = failure;
+        chat.ThrowOnResponseAfterCalls = 1;
+        var observed = await Record.ExceptionAsync(() => Stage(Options(commands: true), chat: chat).ExecuteAsync(ctx, CancellationToken.None));
+        Assert.Same(failure, observed);
+        Assert.Equal(before, File.ReadAllBytes(abs));
+        var transcript = ctx.Transcript!.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
+        Assert.Equal("partial", transcript.State);
+        Assert.Equal("author-fix-1", Assert.Single(transcript.Sessions).Pass);
+        Assert.Contains(transcript.Messages, m => m.Kind == "tool-call" && m.ToolName == "EditFile");
     }
 
     [Fact]

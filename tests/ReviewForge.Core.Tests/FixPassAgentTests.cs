@@ -295,14 +295,15 @@ public class NativeReviewAgentCoverageTests : IDisposable
     public async Task Streaming_usage_is_recorded_and_updates_are_forwarded()
     {
         const string model = "streaming-usage-model";
-        var agent = new NativeReviewAgent(new FakeChatClientFactory(new StreamingChatClient(), model));
-        var collector = new ReviewCollector();
         var tokenUsageType = typeof(NativeReviewAgent).GetNestedType(
             "TokenUsage", BindingFlags.NonPublic)!;
         var usage = Activator.CreateInstance(tokenUsageType, nonPublic: true)!;
-        var createPipeline = typeof(NativeReviewAgent).GetMethod(
-            "CreatePipeline", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var pipeline = (IChatClient) createPipeline.Invoke(agent, [collector, usage, ChatTier.Full, 30, ToolProfile.Review, null])!;
+        // Test the usage boundary directly: the full tool/history pipeline requires an
+        // active AgentSession and its private construction signature is not this contract.
+        var trackingType = typeof(NativeReviewAgent).GetNestedType(
+            "UsageTrackingChatClient", BindingFlags.NonPublic)!;
+        using var pipeline = (IChatClient)trackingType.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+            .Single().Invoke([new StreamingChatClient(), usage, null, false]);
         var updates = new List<ChatResponseUpdate>();
 
         long cached = 0;

@@ -1,3 +1,4 @@
+using Microsoft.Extensions.AI;
 using ReviewForge.Core.Resolve;
 using ReviewForge.Core.Resolve.Domain;
 using ReviewForge.Core.Resolve.Stages;
@@ -23,8 +24,10 @@ public sealed class ResolveStageBoundaryTests : IDisposable
 
     private ReviewContext Context(Guid? runId = null)
     {
+        runId ??= Guid.NewGuid();
         var ctx = new ReviewContext(Key, DateTimeOffset.UtcNow, runId)
         {
+            Transcript = new(runId.Value, new()),
             Repository = new RepoPreparation {RepoDir = _Root},
             Fetch = new FetchOutcome
             {
@@ -39,6 +42,32 @@ public sealed class ResolveStageBoundaryTests : IDisposable
         => new(id, anchor ?? new ThreadAnchor("src/A.cs", 1, 1), "human", "Human", [], "please fix", allowed);
 
     [Fact]
+    public async Task Transcript_separates_triage_batches_and_each_fix_writable_set()
+    {
+        // Framework persistence annotates responses with local conversation state. Each
+        // scripted provider turn needs a fresh response, as a real transport would return.
+        static ChatResponse Done(string parameter) => ScriptedChatClient.FunctionCalls(
+            ("TaskDone", new Dictionary<string, object?> { [parameter] = "done" }));
+        var agent = new NativeReviewAgent(new FakeChatClientFactory(new ScriptedChatClient(
+            Done("summary"), Done("summary"), Done("reviewSummary"), Done("reviewSummary"))));
+        var ctx = Context();
+        ctx.Resolve!.ResolvableComments = [Comment(1), Comment(2)];
+        await new TriageCommentsStage(agent, batchSize: 1).ExecuteAsync(ctx, CancellationToken.None);
+        ctx.Resolve.ResolvePlan = new ResolvePlan([
+            new PlannedFix(1, new ThreadAnchor("A.cs", 1, 1), "fix", "A.cs:1", ["A.cs"]),
+            new PlannedFix(2, new ThreadAnchor("B.cs", 1, 1), "fix", "B.cs:1", ["B.cs"])], new HashSet<string> { "A.cs", "B.cs" }, []);
+        await new ApplyFixesStage(agent, 2).ExecuteAsync(ctx, CancellationToken.None);
+        var snapshot = ctx.Transcript!.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
+        Assert.Equal(4, snapshot.Sessions.Count);
+        Assert.Equal(4, snapshot.Sessions.Select(s => s.SessionId).Distinct().Count());
+        Assert.Equal(new[] { "batch-1", "batch-2", "fix-1", "fix-2" }, snapshot.Sessions.Select(s => s.Pass));
+        Assert.Equal(new[] { "Triage", "Triage", "Fix", "Fix" }, snapshot.Sessions.Select(s => s.Profile));
+        Assert.All(snapshot.Sessions, s => Assert.DoesNotContain(".cs", s.Pass));
+        Assert.Contains(snapshot.Messages, m => m.SessionId == snapshot.Sessions[0].SessionId);
+        Assert.Contains(snapshot.Messages, m => m.SessionId == snapshot.Sessions[3].SessionId);
+    }
+
+    [Fact]
     public async Task Triage_normalizes_duplicate_missing_unknown_and_evidence_less_pushback()
     {
         var chat = new ScriptedChatClient(ScriptedChatClient.FunctionCalls(
@@ -49,14 +78,9 @@ public sealed class ResolveStageBoundaryTests : IDisposable
         var ctx = Context();
         ctx.Resolve!.ResolvableComments = [Comment(1), Comment(2)];
         ctx.RunKind = RunKind.Resolve;
-        using var scope = ReviewForge.Core.Profiling.ModelCallContext.Enter(ctx.ModelProfile, "TriageComments");
 
         await new TriageCommentsStage(new NativeReviewAgent(new FakeChatClientFactory(chat))).ExecuteAsync(ctx, CancellationToken.None);
 
-        var profile = ctx.ModelProfile.Snapshot();
-        Assert.Equal(ReviewForge.Core.Profiling.ModelCallProfile.Triage, Assert.Single(profile.Calls).Profile);
-        Assert.Equal(4, profile.Activities!.Count(a => a.Kind == "tool"));
-        Assert.All(profile.Activities!.Where(a => a.Kind == "tool"), a => Assert.Equal(profile.Calls[0].CallId, a.ParentId));
         Assert.Equal(2, ctx.Resolve!.ThreadVerdicts.Count);
         Assert.Equal(TriageVerdict.OutOfScope, ctx.Resolve!.ThreadVerdicts[0].Verdict);
         Assert.Equal("duplicate verdict", ctx.Resolve!.ThreadVerdicts[0].Evidence);
@@ -92,14 +116,8 @@ public sealed class ResolveStageBoundaryTests : IDisposable
         var ctx = Context();
         ctx.Resolve!.ResolvePlan = new ResolvePlan([new PlannedFix(1, new ThreadAnchor("A.cs", 1, 1), "fix", "A.cs:1", ["A.cs"])], new HashSet<string> {"A.cs"}, []);
         ctx.RunKind = RunKind.Resolve;
-        using var scope = ReviewForge.Core.Profiling.ModelCallContext.Enter(ctx.ModelProfile, "ApplyFixes");
 
         await new ApplyFixesStage(new NativeReviewAgent(new FakeChatClientFactory(chat)), 2).ExecuteAsync(ctx, CancellationToken.None);
-        var profile = ctx.ModelProfile.Snapshot();
-        Assert.All(profile.Calls, call => Assert.Equal(ReviewForge.Core.Profiling.ModelCallProfile.Fix, call.Profile));
-        var tool = Assert.Single(profile.Activities!, a => a.Kind == "tool");
-        Assert.Equal("EditFile", tool.ToolName);
-        Assert.Contains(profile.Calls, call => call.CallId == tool.ParentId && call.AttemptId == tool.AttemptId);
 
         Assert.Equal("old\n", File.ReadAllText(path));
         Assert.Equal(ResolutionOutcome.AgentDeclined, ctx.Resolve!.ResolutionOutcomes[1]);

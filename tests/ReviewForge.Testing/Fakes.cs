@@ -830,6 +830,7 @@ public class FakeChatClientFactory(IChatClient client, string model = "test-mode
 {
     /// <summary>Tier sequence passed to <see cref="Create(ChatTier)"/>, in call order.</summary>
     public List<ChatTier> RequestedTiers { get; } = [];
+    public Exception? ThrowOnCreate { get; set; }
 
     public string ModelName(ChatTier tier)
         => tier == ChatTier.Fast && fastModel is not null ? fastModel : model;
@@ -837,6 +838,7 @@ public class FakeChatClientFactory(IChatClient client, string model = "test-mode
     public IChatClient Create(ChatTier tier)
     {
         lock (RequestedTiers) RequestedTiers.Add(tier);
+        if (ThrowOnCreate is { } failure) throw failure;
         return new ReviewForge.Core.Profiling.ProfiledChatClient(client, null, ModelName(tier));
     }
 

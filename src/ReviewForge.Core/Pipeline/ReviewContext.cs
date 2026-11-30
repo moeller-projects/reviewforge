@@ -15,6 +15,7 @@ public sealed class ReviewContext(PrKey pr, DateTimeOffset startedAt, Guid? runI
     public PrKey Pr { get; } = pr;
     public Guid RunId { get; } = runId ?? Guid.NewGuid();
     public DateTimeOffset StartedAt { get; } = startedAt;
+    public ReviewForge.Core.Transcripts.RunTranscriptCollector? Transcript { get; init; }
     private Profiling.ModelProfileCollector? _ModelProfile;
     public Profiling.ModelProfileCollector ModelProfile => LazyInitializer.EnsureInitialized(ref _ModelProfile,
         () => new Profiling.ModelProfileCollector(RunId, modelCallLimit, modelCallClock));
