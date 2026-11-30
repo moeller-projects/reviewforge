@@ -7,7 +7,7 @@ namespace ReviewForge.Service;
 public sealed class SessionTranscriptOptions
 {
     public const string SectionName = "SessionTranscripts";
-    public bool Enabled { get; set; } = true;
+    public bool Enabled { get; set; }
     [Range(1, 1000)] public int CleanupBatchSize { get; set; } = 10;
     [Range(1, 1440)] public int CleanupIntervalMinutes { get; set; } = 60;
     [Range(1, 365)] public int RetentionDays { get; set; } = 7;
