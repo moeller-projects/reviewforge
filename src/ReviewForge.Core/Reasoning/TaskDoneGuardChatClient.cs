@@ -14,16 +14,19 @@ public sealed class TaskDoneGuardChatClient(ReviewCollector collector, IChatClie
     : DelegatingChatClient(innerClient)
 {
     private const string DoneText = "Review already marked as done.";
+    internal const string TranscriptOriginKey = "reviewforge.task-done-guard";
+    private static ChatResponse DoneResponse() => new(new ChatMessage(ChatRole.Assistant,
+        [new TextContent(DoneText) { AdditionalProperties = new() { [TranscriptOriginKey] = true } }]));
 
     public override Task<ChatResponse> GetResponseAsync(
         IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
         => collector.Done
-            ? Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, DoneText)))
+            ? Task.FromResult(DoneResponse())
             : base.GetResponseAsync(messages, options, cancellationToken);
 
     public override IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
         IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
         => collector.Done
-            ? new ChatResponse(new ChatMessage(ChatRole.Assistant, DoneText)).ToChatResponseUpdates().ToAsyncEnumerable()
+            ? DoneResponse().ToChatResponseUpdates().ToAsyncEnumerable()
             : base.GetStreamingResponseAsync(messages, options, cancellationToken);
 }
