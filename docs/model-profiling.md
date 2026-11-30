@@ -1,6 +1,7 @@
 # Model-call profiling (legacy)
 
-New runs use opt-in [session transcripts](session-transcripts.md) instead of detailed call profiling.
+New runs use [session transcripts](session-transcripts.md), with content capture enabled by default,
+instead of detailed call profiling.
 The model-calls API and additive metadata tables remain for historical reads and legacy recovery;
 transcript-era runs report profiling unavailable rather than fabricated zero-call summaries.
 Operational telemetry and stage diagnostics remain separate. The description below records the

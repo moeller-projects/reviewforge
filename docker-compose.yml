@@ -18,6 +18,9 @@ services:
       # Secrets come from the host environment only — never commit values here.
       REVIEWFORGE_ADO_PAT: ${REVIEWFORGE_ADO_PAT:?set REVIEWFORGE_ADO_PAT (Azure DevOps PAT)}
       REVIEWFORGE_API_KEYS: ${REVIEWFORGE_API_KEYS:?set REVIEWFORGE_API_KEYS (comma-separated API keys for the /reviews endpoints)}
+      # Source-bearing session capture is on by default.
+      # Set SESSION_TRANSCRIPTS_ENABLED=false to disable.
+      SessionTranscripts__Enabled: ${SESSION_TRANSCRIPTS_ENABLED:-true}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-} # only needed with Reasoning__Provider=openai
       Kestrel__Certificates__Default__Password: ${REVIEWFORGE_TLS_CERT_PASSWORD:?set REVIEWFORGE_TLS_CERT_PASSWORD for the mounted PFX}
 

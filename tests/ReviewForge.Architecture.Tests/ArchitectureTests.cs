@@ -243,6 +243,7 @@ public sealed class ArchitectureTests
         Assert.DoesNotContain("8080", dockerfile);
         var compose = File.ReadAllText(Path.Combine(RepoRoot, "docker-compose.yml"));
         Assert.Contains("9090:9090", compose);
+        Assert.Contains("SessionTranscripts__Enabled: ${SESSION_TRANSCRIPTS_ENABLED:-true}", compose);
         Assert.Contains("Kestrel__Certificates__Default__Password: ${REVIEWFORGE_TLS_CERT_PASSWORD:?", compose);
         Assert.Contains("source: ${REVIEWFORGE_TLS_CERT_PATH:?", compose);
         Assert.Contains("source: ${REVIEWFORGE_TLS_CA_PATH:?", compose);

@@ -112,13 +112,14 @@ triage prompts are intentionally not overridable.
    filtering, rejects drafts, and shares the PR claim. Resolve outcomes are persisted before replies so a retry can reconcile them.
    Bot replies never close human threads by default. Never resolve another person's thread.
    Never leave a pooled checkout dirty.
-9. **Session transcripts.** Source-bearing capture is opt-in (`SessionTranscripts:Enabled`,
-   default false), terminal-only, and isolated from ordinary status, logs and telemetry.
-   Use framework history with a separate session per pass; never restore a diagnostic
-   transcript as agent context. Project only approved typed text/tool content and readable
-   provider-exposed reasoning; omit protected reasoning, raw SDK bags and arbitrary exceptions.
-   Redaction does not guarantee source text is secret-free. Keep content behind
-   `ISessionTranscriptStore` with retention/size limits and existing authentication.
+9. **Session transcripts.** Source-bearing capture is enabled by default
+   (`SessionTranscripts:Enabled=true`); disable it where retaining repository/PR content is not
+   authorized. Capture is terminal-only and isolated from ordinary status, logs and telemetry.
+   Use framework history with a separate session per pass; never restore a diagnostic transcript
+   as agent context. Project only approved typed text/tool content and readable provider-exposed
+   reasoning; omit protected reasoning, raw SDK bags and arbitrary exceptions. Redaction does not
+   guarantee source text is secret-free. Keep content behind `ISessionTranscriptStore` with
+   retention/size limits and existing authentication.
    `IRunExecutionStore` completion markers must remain independent of capture/expiry;
    transcript persistence precedes execution finalization. See `docs/session-transcripts.md`.
 

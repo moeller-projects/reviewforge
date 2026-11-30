@@ -4,10 +4,10 @@ Automated PR review as a service: fetches pull-request context from Azure DevOps
 the change with an agent (Microsoft Agent Framework), verifies linked work-item acceptance
 criteria, triages existing threads, posts findings, and sets the reviewer vote.
 
-Opt-in [session transcripts](docs/session-transcripts.md) show messages, tool calls/results and
-available provider-exposed reasoning after a run ends. Enable with
-`SessionTranscripts__Enabled=true` only where retaining repository/PR content is authorized;
-capture is off by default and has seven-day default retention. Private model thoughts are not exposed.
+[Session transcripts](docs/session-transcripts.md) show messages, tool calls/results and
+available provider-exposed reasoning after a run ends. Content capture is on by default, with
+seven-day retention. Set `SessionTranscripts__Enabled=false` where retaining repository/PR
+content is not authorized. Private model thoughts are not exposed.
 
 ## Architecture
 

@@ -382,9 +382,10 @@ missing model provenance stays unavailable. Raw prompts, tool transcripts, confi
 and exception messages are not diagnostic payloads.
 
 Execution provides a post-run **session transcript** for new Review, ReviewDraft and Resolve
-runs when `SessionTranscripts:Enabled=true`. Capture is off by default because messages and tool
-results can contain repository code and PR discussion. Separate sessions identify the main review,
-author-commanded fix passes, Resolve triage batches and bounded edits. Direct lightweight-verifier
+runs. Content capture is on by default because messages and tool results can contain repository
+code and PR discussion. Set `SessionTranscripts:Enabled=false` where retaining it is not authorized.
+Separate sessions identify the main review, author-commanded fix passes, Resolve triage batches and
+bounded edits. Direct lightweight-verifier
 calls and system instructions supplied through chat options are excluded. Active runs keep stage
 progress only; transcript reads and JSON download require the existing authentication.
 

@@ -2,15 +2,18 @@
 
 Session transcripts show framework-observed conversations after a run ends: user and assistant messages, tool requests/results, and readable provider-exposed reasoning when supplied. They replace detailed call profiling for new runs; they are not a physical request audit or a resumable checkpoint.
 
-## Enable capture
+## Capture policy
 
-Content capture is **on by default**. Enable it only on a deployment authorized to retain repository code, PR discussion, and source-bearing tool results:
+Content capture is **on by default**. It retains repository code, PR discussion, and source-bearing
+tool results. Disable it on deployments that are not authorized to retain that content:
 
 ```text
-SessionTranscripts__Enabled=true
+SessionTranscripts__Enabled=false
 ```
 
-Restart the host after changing configuration. Capture applies to new runs, not historical runs. Disabled capture is reported as disabled, not as an empty conversation.
+For Docker Compose, set `SESSION_TRANSCRIPTS_ENABLED=false`. Restart the host after changing
+configuration. Capture applies to new runs, not historical runs. Disabled capture is reported as
+disabled, not as an empty conversation.
 
 The SQLite volume and backups require deployment-managed protection. SQLite is not encrypted by this feature. Existing API-key and dashboard-session authentication controls reads; they do not introduce individual-user or repository-scoped permissions.
 
@@ -18,7 +21,7 @@ The SQLite volume and backups require deployment-managed protection. SQLite is n
 
 | Setting | Default | Range |
 | --- | --- | --- |
-| `SessionTranscripts:Enabled` | `false` | Boolean |
+| `SessionTranscripts:Enabled` | `true` | Boolean |
 | `SessionTranscripts:RetentionDays` | 7 | 1–365 |
 | `SessionTranscripts:MaxSessions` | 100 | 1–100 |
 | `SessionTranscripts:MaxMessages` | 10,000 | 1–10,000 |

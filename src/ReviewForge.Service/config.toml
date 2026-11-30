@@ -120,6 +120,8 @@ WarmupMaxPerSweep = 5
 FailureBackoffBase = "00:30:00"
 FailureBackoffMax = "08:00:00"
 
+[SessionTranscripts]
+Enabled = true
 
 [Logging.LogLevel]
 Default = "Information"

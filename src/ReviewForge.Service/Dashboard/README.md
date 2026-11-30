@@ -124,11 +124,12 @@ request profiling. Paging replaces rows and stage selection only filters loaded 
 verifier calls and chat-option system instructions are excluded. Partial, truncated, disabled,
 expired, empty and legacy states remain explicit. Stored text is untrusted and never rendered as HTML.
 
-`ISessionTranscriptStore` separates source-bearing content from legacy metadata. Capture is opt-in
-(`SessionTranscripts:Enabled`, default false), with seven-day default retention and shared byte/row
-limits. Known credentials are redacted; raw SDK bags, protected reasoning and arbitrary exceptions
-are excluded. Redaction does not guarantee arbitrary source text is secret-free. Deployment controls
-must protect the SQLite volume and backups. Do not put transcripts in browser storage or logs.
+`ISessionTranscriptStore` separates source-bearing content from legacy metadata. Capture is on by
+default (`SessionTranscripts:Enabled=true`), with seven-day default retention and shared byte/row
+limits. Set it to false where retaining source-bearing content is not authorized. Known credentials
+are redacted; raw SDK bags, protected reasoning and arbitrary exceptions are excluded. Redaction does
+not guarantee arbitrary source text is secret-free. Deployment controls must protect the SQLite
+volume and backups. Do not put transcripts in browser storage or logs.
 
 `ReviewWorker` acknowledges reclaimed executions using an independent completion marker and a
 terminal durable run, even when content capture is disabled or expired. Legacy finalized profile

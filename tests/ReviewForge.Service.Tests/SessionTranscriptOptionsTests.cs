@@ -6,13 +6,14 @@ namespace ReviewForge.Service.Tests;
 public class SessionTranscriptOptionsTests
 {
     [Fact]
-    public void Defaults_are_opt_in_and_bounded_and_invalid_values_are_rejected()
+    public void Capture_is_enabled_by_default_and_bounded_and_invalid_values_are_rejected()
     {
         var options = new SessionTranscriptOptions();
-        Assert.Null(options.CaptureLimits());
-        Assert.Equal(7, options.RetentionDays);
-        options.Enabled = true;
+        Assert.True(options.Enabled);
         Assert.Equal(new ReviewForge.Core.Transcripts.TranscriptLimits(), options.CaptureLimits());
+        Assert.Equal(7, options.RetentionDays);
+        options.Enabled = false;
+        Assert.Null(options.CaptureLimits());
         var results = new List<ValidationResult>();
         Assert.True(Validator.TryValidateObject(options, new(options), results, true));
         options.RetentionDays = 0;

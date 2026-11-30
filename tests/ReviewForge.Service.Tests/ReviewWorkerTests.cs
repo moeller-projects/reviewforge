@@ -194,10 +194,12 @@ public class ReviewWorkerTests
     }
 
     [Fact]
-    public async Task New_execution_does_not_write_legacy_profiles_and_finalizes_without_content_capture()
+    public async Task New_execution_does_not_write_legacy_profiles_and_uses_default_transcript_capture()
     {
         using var h = new Harness(store: new FakeFindingStore
-            { ThrowOnModelProfileWrite = true, ThrowOnModelProfileFinalize = true });
+            { ThrowOnModelProfileWrite = true, ThrowOnModelProfileFinalize = true },
+            source: new FakePullRequestSource { ChangedFiles = [new("A.cs", ChangedFileType.Edit)] },
+            git: new FakeGitOps { Diff = "diff --git a/A.cs b/A.cs\n--- a/A.cs\n+++ b/A.cs\n@@ -1 +1 @@\n-class A {}\n+class A { int Value; }\n" });
         var id = Guid.NewGuid();
         h.Queue.TryEnqueue(new ReviewRequest(id, Key, h.Clock.GetUtcNow()));
         await h.Worker.StartAsync(TestContext.Current.CancellationToken);
@@ -208,8 +210,9 @@ public class ReviewWorkerTests
         Assert.True(await h.Store.IsExecutionFinalizedAsync(id, TestContext.Current.CancellationToken));
         Assert.Equal("legacy-unavailable", (await h.Store.ReadModelProfileAsync(id, 0, 10,
             h.Clock.GetUtcNow(), TestContext.Current.CancellationToken)).State);
-        Assert.Equal("disabled", h.Store.Transcripts[id].State);
-        Assert.Empty(h.Store.Transcripts[id].Messages);
+        Assert.Equal("available", h.Store.Transcripts[id].State);
+        Assert.Equal("main", Assert.Single(h.Store.Transcripts[id].Sessions).Pass);
+        Assert.Contains(h.Store.Transcripts[id].Messages, m => m.Kind == "tool-call");
     }
 
     [Fact]
@@ -572,7 +575,8 @@ public class ReviewWorkerTests
     [Fact]
     public async Task Worker_returns_cleanly_when_host_cancels_mid_run()
     {
-        using var h = new Harness(source: new StallingSource());
+        using var h = new Harness(source: new StallingSource(),
+            transcriptOptions: new SessionTranscriptOptions { Enabled = false });
         var runId = Guid.NewGuid();
         Assert.True(h.Claims.TryClaim(Key, runId, out _));
         Assert.True(h.Queue.TryEnqueue(new ReviewRequest(runId, Key, h.Clock.GetUtcNow())).Accepted);
