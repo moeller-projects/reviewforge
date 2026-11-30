@@ -15,7 +15,7 @@
         @foreach (var row in Rows.Where(r => Matches(r, _Search, null, null, null)))
         {
             <li @key="row.PullRequest.Candidate.Key">
-                <button type="button" class="draft-pr-choice" disabled="@(!VerificationEnabled || _Selecting || row.ActiveBlocker is not null)" @onclick="() => SelectAsync(row)">
+                <button type="button" class="draft-pr-choice vstack gap-1 w-100" disabled="@(!VerificationEnabled || _Selecting || row.ActiveBlocker is not null)" @onclick="() => SelectAsync(row)">
                     <span class="worklist-pr-scope">@row.PullRequest.Candidate.Key.Project / @row.PullRequest.RepositoryName · #@row.PullRequest.Candidate.Key.PrId</span>
                     <strong>@row.PullRequest.Candidate.Pr.Title</strong>
                     <span class="worklist-muted">@row.PullRequest.Candidate.CreatorName @(row.PullRequest.Candidate.Pr.IsDraft ? "· Draft PR" : "")</span>

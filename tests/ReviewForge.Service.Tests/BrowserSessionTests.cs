@@ -60,11 +60,35 @@ public class BrowserSessionTests
         using var factory = new ReviewForgeFactory().WithoutWorkers();
         using var host = factory.WithWebHostBuilder(builder => builder.UseEnvironment(environment));
         using var client = Browser(host);
-        foreach (var asset in new[] { "/dashboard.css", "/_framework/blazor.web.js", "/dashboard-theme.js", "/dashboard-dialog.js" })
+        foreach (var asset in new[] { "/dashboard.css", "/dashboard-oat-theme.css", "/vendor/oat/1.1.0/oat.min.css", "/vendor/oat/1.1.0/oat.min.js", "/vendor/oat/1.1.0/LICENSE", "/vendor/oat/1.1.0/PROVENANCE.md", "/_framework/blazor.web.js", "/dashboard-theme.js", "/dashboard-dialog.js" })
         {
             using var response = await client.GetAsync(asset, Ct);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.NotEmpty(await response.Content.ReadAsByteArrayAsync(Ct));
+        }
+    }
+
+    [Fact]
+    public async Task Login_and_authenticated_shell_share_ordered_local_oat_assets_once()
+    {
+        using var factory = new ReviewForgeFactory().WithoutWorkers();
+        using var client = Browser(factory);
+        var loginHtml = await client.GetStringAsync("/dashboard/login", Ct);
+        using var login = await Login(client, await Token(client));
+        Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
+        var shellHtml = await client.GetStringAsync("/dashboard", Ct);
+        foreach (var html in new[] { loginHtml, shellHtml })
+        {
+            var previous = -1;
+            foreach (var asset in new[] { "dashboard-theme.js", "vendor/oat/1.1.0/oat.min.css", "dashboard-oat-theme.css", "dashboard.css", "vendor/oat/1.1.0/oat.min.js" })
+            {
+                Assert.Single(Regex.Matches(html, Regex.Escape(asset)));
+                var index = html.IndexOf(asset, StringComparison.Ordinal);
+                Assert.True(index > previous);
+                previous = index;
+            }
+            Assert.DoesNotMatch("(?:src|href)=\"https?://", html);
+            Assert.DoesNotContain("data-tooltip=", html);
         }
     }
 

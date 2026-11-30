@@ -1,0 +1,56 @@
+/* Unlayered RF token/density boundary outranks Oat's named layers.
+   Oat owns semantic primitives; dashboard.css owns product layout. */
+:root {
+    color-scheme: light;
+    --rf-ground: #f5f6f8; --rf-surface: #ffffff; --rf-raised: #eef0f4;
+    --rf-ink: #20232b; --rf-muted: #596170; --rf-line: #ccd1db;
+    --rf-accent: #3357bf; --rf-on-accent: #ffffff; --rf-focus: #3357bf;
+    --rf-selected: #e4ebff; --rf-error: #a32732; --rf-error-bg: #fcecee;
+    --rf-warning: #735207; --rf-warning-bg: #fff5d9;
+    --rf-success: #226343; --rf-success-bg: #e8f4ed;
+    --background: var(--rf-ground); --foreground: var(--rf-ink);
+    --card: var(--rf-surface); --card-foreground: var(--rf-ink);
+    --primary: var(--rf-accent); --primary-foreground: var(--rf-on-accent);
+    --secondary: var(--rf-raised); --secondary-foreground: var(--rf-ink);
+    --muted: var(--rf-raised); --muted-foreground: var(--rf-muted);
+    --faint: var(--rf-surface); --faint-foreground: var(--rf-muted);
+    --accent: var(--rf-selected); --border: var(--rf-line); --input: var(--rf-line); --ring: var(--rf-focus);
+    --danger: var(--rf-error); --danger-foreground: var(--rf-surface);
+    --warning: var(--rf-warning); --warning-foreground: var(--rf-surface);
+    --success: var(--rf-success); --success-foreground: var(--rf-surface);
+    --font-sans: system-ui, sans-serif; --font-mono: ui-monospace, Consolas, monospace;
+    --text-regular: .875rem; --text-1: 1.5rem; --text-2: 1.125rem; --text-3: .9375rem;
+    --text-4: .9375rem; --text-5: .875rem; --text-6: .875rem; --text-7: .8125rem; --text-8: .75rem;
+    --radius-small: 4px; --radius-medium: 5px; --radius-large: 12px;
+    --shadow-small: none; --shadow-large: none;
+}
+:root[data-theme="dark"] {
+    color-scheme: dark;
+    --rf-ground: #17191e; --rf-surface: #20232a; --rf-raised: #2a2e38;
+    --rf-ink: #e9ebf2; --rf-muted: #afb7c8; --rf-line: #454d5c;
+    --rf-accent: #a6baff; --rf-on-accent: #17244b; --rf-focus: #a6baff;
+    --rf-selected: #303f66; --rf-error: #ffb5bc; --rf-error-bg: #432b33;
+    --rf-warning: #f4d182; --rf-warning-bg: #3e3524;
+    --rf-success: #98dbb7; --rf-success-bg: #253c32;
+}
+/* Compact workbench, not Oat's spacious document defaults. No spacing-token shrink. */
+main { padding-block-start: 0; }
+h1 { letter-spacing: -.025em; margin: 0 0 12px; }
+h2 { margin: 24px 0 8px; }
+h3 { margin: 20px 0 8px; }
+p { margin: 8px 0; }
+:is(button, select, input:not([type="checkbox"]):not([type="hidden"]):not([type="range"]), textarea) { min-height: 40px; }
+/* Existing neutral actions remain neutral; explicit primary actions retain RF blue. */
+button:not(.primary-action) { --primary: var(--rf-surface); --primary-foreground: var(--rf-ink); }
+button { white-space: normal; }
+input, textarea { caret-color: var(--rf-accent); }
+input[type="checkbox"] { width: 20px; height: 20px; vertical-align: middle; }
+::selection { background: var(--rf-selected); color: var(--rf-ink); }
+/* Product layouts/utilities must never expose hidden panes or closed native modals. */
+[hidden] { display: none; }
+dialog:not([open]) { display: none; }
+/* RF supplies one outer modal inset; avoid Oat direct-child double padding. */
+.workbench-dialog > :is(p, div, section) { padding: 0; }
+/* Live text is not an alert card or a loading spinner. Blazor owns pending state. */
+.sr-only[role="alert"] { display: block; }
+:is(main.dashboard, .board-card, .transcript-section)[aria-busy="true"]::before { content: none; }

@@ -80,12 +80,14 @@ public static class DashboardHosting
             var token = HtmlEncoder.Default.Encode(csrf.GetAndStoreTokens(context).RequestToken!);
             return Results.Content($"""
                 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ReviewForge login</title>
-                <script src="/dashboard-theme.js"></script><link rel="stylesheet" href="/dashboard.css"></head>
+                <script src="/dashboard-theme.js"></script>
+                <link rel="stylesheet" href="/vendor/oat/1.1.0/oat.min.css"><link rel="stylesheet" href="/dashboard-oat-theme.css"><link rel="stylesheet" href="/dashboard.css">
+                <script src="/vendor/oat/1.1.0/oat.min.js" defer data-enhance-nav="false"></script></head>
                 <body><main class="login-surface"><h1>ReviewForge login</h1><p>Use your shared API key to open the review workbench.</p><form method="post" action="/dashboard/login">
                 <input type="hidden" name="__RequestVerificationToken" value="{token}">
                 <label>API key <input type="password" name="apiKey" autocomplete="off" required></label>
                 <button type="submit" class="primary-action">Log in</button></form>
-                <label class="theme-picker">Theme <select data-theme-picker aria-label="Color theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+                <label class="theme-picker hstack gap-2">Theme <select data-theme-picker aria-label="Color theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
                 </main></body></html>
                 """, "text/html");
         });

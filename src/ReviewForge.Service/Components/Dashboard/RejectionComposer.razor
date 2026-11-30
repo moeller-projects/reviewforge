@@ -37,12 +37,12 @@
         @if (_DiscardWarning)
         {
             <p role="alert">Discard unsaved rejection reasons? Saved decisions will not be undone.</p>
-            <div class="finding-toolbar">
+            <div class="finding-toolbar hstack">
                 <button type="button" data-rejection-keep disabled="@Submitting" @onclick="() => _DiscardWarning = false">Keep editing</button>
                 <button type="button" data-rejection-discard disabled="@Submitting" @onclick="Dismiss">Discard unsaved reasons</button>
             </div>
         }
-        <div class="finding-toolbar">
+        <div class="finding-toolbar hstack">
             <button type="button" data-dialog-cancel data-rejection-dismiss autofocus disabled="@Submitting" @onclick="RequestDismiss">@(Composer.Entries.Count == 0 ? "Close" : "Cancel")</button>
             <button type="button" data-rejection-save disabled="@(BlockReason is not null || Composer.Entries.Count == 0)" @onclick="Confirm">Confirm rejection (@Composer.Entries.Count)</button>
         </div>

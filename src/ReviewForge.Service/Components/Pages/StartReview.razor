@@ -8,7 +8,7 @@
 
 <PageTitle>Start a draft review · ReviewForge</PageTitle>
 <main class="dashboard" aria-busy="@(_Loading || _Submitting).ToString().ToLowerInvariant()">
-    <header class="dashboard-header">
+    <header class="dashboard-header hstack">
         <div><a href="/dashboard">← Runs</a><h1>Start a draft review</h1></div>
         <button type="button" class="compact-action" disabled="@(_Loading || _Submitting || _AuthenticationExpired)" @onclick="RefreshAsync">Refresh PRs</button>
     </header>
@@ -21,7 +21,7 @@
     {
         @if (!inventory.IsComplete || inventory.InventoryStale || inventory.SourceWarnings.Count > 0)
         {
-            <details class="snapshot-meta"><summary>Inventory may be incomplete or stale</summary>
+            <details class="snapshot-meta hstack"><summary>Inventory may be incomplete or stale</summary>
                 @foreach (var warning in inventory.SourceWarnings) { <p>@warning</p> }
                 <p>Selection is advisory. Submission checks the PR claim again.</p>
             </details>

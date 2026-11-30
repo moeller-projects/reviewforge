@@ -9,7 +9,7 @@
     <WorkbenchDialog Label="Rerun review?" ReturnFocusId="@Confirmation.ReturnFocusId">
         <h2>Rerun review?</h2>
         <p>@prompt</p>
-        <footer class="details-actions">
+        <footer class="details-actions hstack">
             <button type="button" data-dialog-cancel autofocus @onclick="() => Confirmation.Complete(false)">Cancel</button>
             <button type="button" class="primary-action" @onclick="() => Confirmation.Complete(true)">Rerun review</button>
         </footer>

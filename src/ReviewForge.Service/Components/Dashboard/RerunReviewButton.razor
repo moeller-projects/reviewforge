@@ -2,8 +2,9 @@
 @inject DashboardConfirmation Confirmation
 @inject NavigationManager Navigation
 @implements IAsyncDisposable
-<span id="@_ContextId" tabindex="0" title="@State.Context(Row)" aria-label="@State.Context(Row)">
-    <button type="button" disabled="@(!State.CanBegin(Row))" @onclick="RerunAsync" aria-label="Rerun review">Rerun review</button>
+<span id="@_ContextId" tabindex="0" aria-label="@State.Context(Row)">
+    <button type="button" disabled="@(!State.CanBegin(Row))" @onclick="RerunAsync" aria-label="Rerun review" aria-description="@State.Context(Row)">Rerun review</button>
+    <small>@State.Context(Row)</small>
 </span>
 @if (State.AcceptedRun(Row.PullRequest.Candidate.Key) is { } id)
 {

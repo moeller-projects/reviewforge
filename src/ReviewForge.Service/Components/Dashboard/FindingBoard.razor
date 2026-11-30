@@ -12,7 +12,7 @@
     @foreach (var column in Columns)
     {
         var rows = Findings.Where(f => (f.Decision?.State ?? FindingDecisionState.Pending).ToString() == column).ToArray();
-        <section class="board-column @(_Column == column ? "phone-active" : "")" data-board-column="@column" aria-label="@($"{column} findings")">
+        <section class="board-column card @(_Column == column ? "phone-active" : "")" data-board-column="@column" aria-label="@($"{column} findings")">
             <h3>@column <small>@rows.Length</small></h3>
             <ul>
             @foreach (var finding in rows)
@@ -20,7 +20,7 @@
                 var payload = FindingWorkspaceState.Payload(finding);
                 var blocked = BlockReason(finding);
                 <li @key="finding.FindingId" data-board-card="@finding.FindingId" data-board-blocked="@((blocked is not null).ToString().ToLowerInvariant())" draggable="@(blocked is null ? "true" : "false")"
-                    class="board-card @(State.FocusedId == finding.FindingId ? "focused" : "") @(State.Selected.Contains(finding.FindingId) ? "selected" : "")" aria-busy="@(MovingId == finding.FindingId ? "true" : "false")">
+                    class="board-card card @(State.FocusedId == finding.FindingId ? "focused" : "") @(State.Selected.Contains(finding.FindingId) ? "selected" : "")" aria-busy="@(MovingId == finding.FindingId ? "true" : "false")">
                     <label><input type="checkbox" aria-label="@($"Select {payload?.Title ?? finding.FindingId}")" checked="@State.Selected.Contains(finding.FindingId)" disabled="@Disabled"
                         @onclick="e => _Shift = e.ShiftKey" @onchange="() => OnSelect.InvokeAsync((finding, _Shift))" /> Select</label>
                     <button type="button" data-finding-id="@finding.FindingId" tabindex="@(Active && RovingId == finding.FindingId ? 0 : -1)" aria-current="@(State.FocusedId == finding.FindingId ? "true" : null)"
@@ -33,7 +33,7 @@
                     @if (finding.Evidence?.Validation == FindingValidationStatus.Rejected) { <small>Validation blocked: @finding.Evidence.ValidationReason</small> }
                     @if (finding.Evidence?.Verification == FindingVerificationStatus.Rejected) { <small>Verification blocked: @finding.Evidence.VerificationReason</small> }
                     <label>Move to
-                        <select @key="(finding.DecisionVersion, State.Rejection, _MoveAttempt)" aria-label="@($"Move {payload?.Title ?? finding.FindingId} to")" value="" disabled="@(blocked is not null)" title="@blocked" @onchange="e => Move(finding.FindingId, e.Value?.ToString() ?? string.Empty)">
+                        <select @key="(finding.DecisionVersion, State.Rejection, _MoveAttempt)" aria-label="@($"Move {payload?.Title ?? finding.FindingId} to")" value="" disabled="@(blocked is not null)" aria-description="@blocked" @onchange="e => Move(finding.FindingId, e.Value?.ToString() ?? string.Empty)">
                             <option value="">Choose decision</option>
                             @foreach (var target in Columns) { <option value="@target">@target</option> }
                         </select>

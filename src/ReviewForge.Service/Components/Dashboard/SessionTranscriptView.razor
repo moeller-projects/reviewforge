@@ -16,7 +16,7 @@
     else
     {
         <p class="worklist-muted">Framework-observed conversation, not a replay. Tool requests and results are not proof of executed side effects. Provider-exposed reasoning may be absent; private reasoning is not captured.</p>
-        <div class="execution-toolbar">
+        <div class="execution-toolbar hstack">
             <button type="button" data-transcript-load disabled="@_Loading" @onclick="() => LoadAsync(0)">@(_Loading ? "Loading transcript…" : _Page is null ? "Load transcript" : "Reload first page")</button>
             @if (_Page is not null)
             {
@@ -30,7 +30,7 @@
             @if (page.Incomplete) { <p class="notice">Partial capture: failure, cancellation or missing history may omit content. Missing messages cannot be reconstructed.</p> }
             @if (page.Truncated) { <p class="notice">Truncated capture: retention limits omitted content or sessions.</p> }
             <p class="worklist-muted">Coverage: @(page.Coverage)</p>
-            <div class="execution-toolbar">
+            <div class="execution-toolbar hstack">
                 <label>Stage
                     <select aria-label="Transcript stage" value="@_SelectedStage" @onchange="SelectStageAsync">
                         <option value="">All stages</option>
@@ -90,7 +90,7 @@
                     }
                 </section>
             }
-            <nav class="execution-toolbar" aria-label="Transcript pages">
+            <nav class="execution-toolbar hstack" aria-label="Transcript pages">
                 <button type="button" data-transcript-previous disabled="@(_Loading || _Cursors.Count == 0)" @onclick="PreviousAsync">Previous transcript page</button>
                 <button type="button" data-transcript-next disabled="@(_Loading || page.NextSequence is null)" @onclick="NextAsync">Next transcript page</button>
             </nav>
