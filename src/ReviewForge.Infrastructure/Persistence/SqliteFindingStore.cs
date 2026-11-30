@@ -201,6 +201,10 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
             cmd.ExecuteNonQuery();
             cmd.CommandText = ModelProfileSchema;
             cmd.ExecuteNonQuery();
+            cmd.CommandText = TranscriptSchema;
+            cmd.ExecuteNonQuery();
+            cmd.CommandText = ExecutionSchema;
+            cmd.ExecuteNonQuery();
             transaction.Commit();
         }
         finally
