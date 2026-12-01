@@ -1,0 +1,8 @@
+Triage each supplied comment using repository evidence. Return exactly one verdict per thread.
+
+<pr-supplied-data name="threads">{{ nl -}}
+{{ threads }}{{ nl -}}
+</pr-supplied-data>{{ nl -}}
+<pr-supplied-data name="linked-work-items">{{ nl -}}
+{{ work_items }}{{ nl -}}
+</pr-supplied-data>{{ nl -}}

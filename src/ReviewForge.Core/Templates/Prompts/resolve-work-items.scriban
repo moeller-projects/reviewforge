@@ -1,0 +1,8 @@
+{{ for item in work_items -}}
+#{{ item.id }} [{{ item.type }}] {{ item.title }} ({{ item.state }}){{ nl -}}
+{{ if item.description != "" }}Description:{{ nl }}{{ item.description }}{{ nl }}{{ end -}}
+{{ if item.acceptance_criteria != "" }}Acceptance criteria:{{ nl }}{{ item.acceptance_criteria }}{{ nl }}{{ end -}}
+{{ if item.repro_steps != "" }}Repro steps:{{ nl }}{{ item.repro_steps }}{{ nl }}{{ end -}}
+{{ if item.system_info != "" }}System info:{{ nl }}{{ item.system_info }}{{ nl }}{{ end -}}
+{{ if item.comments.size > 0 }}Comments:{{ nl }}{{ for comment in item.comments }}{{ comment }}{{ nl }}{{ end }}{{ end -}}
+{{ end -}}

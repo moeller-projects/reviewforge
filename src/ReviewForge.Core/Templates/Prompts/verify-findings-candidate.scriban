@@ -1,0 +1,8 @@
+### {{ key }}{{ nl -}}
+<pr-supplied-data>{{ nl -}}
+key: {{ key }}{{ nl -}}
+rule: {{ rule }} · severity: {{ severity }} · {{ path }}:{{ start_line }}-{{ end_line }}{{ nl -}}
+claim: {{ claim }}{{ nl -}}
+{{ if has_suggestion }}suggestion: {{ suggestion }}{{ nl }}{{ end -}}
+{{ file_slice }}{{ nl -}}
+</pr-supplied-data>{{ nl -}}

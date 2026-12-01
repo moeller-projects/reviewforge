@@ -71,7 +71,8 @@
         "type": "Project",
         "dependencies": {
           "Microsoft.Agents.AI": "[1.28.0, )",
-          "Microsoft.Extensions.AI": "[11.0.1, )"
+          "Microsoft.Extensions.AI": "[11.0.1, )",
+          "Scriban": "[7.6.1, )"
         }
       },
       "Microsoft.Agents.AI": {
@@ -99,6 +100,12 @@
           "Microsoft.Extensions.AI.Abstractions": "11.0.1",
           "System.Numerics.Tensors": "11.0.0"
         }
+      },
+      "Scriban": {
+        "type": "CentralTransitive",
+        "requested": "[7.6.1, )",
+        "resolved": "7.6.1",
+        "contentHash": "EHEiHXenLu4qbPE+pplWzPKX937juMGW5BPVCHF8pyllWvQP0H57BAtWxiyMTk4G+aKH8iHLKgcoYSHemP6DJg=="
       }
     }
   }
