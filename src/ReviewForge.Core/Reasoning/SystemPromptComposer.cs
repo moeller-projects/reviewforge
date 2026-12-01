@@ -7,9 +7,9 @@ using ReviewForge.Core.Reasoning.Rules;
 namespace ReviewForge.Core.Reasoning;
 
 /// <summary>
-/// Loads embedded or configured review and fix-pass prompts and appends the active rule
-/// index. Compositions are memoized so the expensive shared prefix (system prompt +
-/// rulebook appendix) is byte-identical across runs, letting provider-side prompt caching
+/// Loads embedded or configured review and fix-pass prompts and appends the active pack
+/// manifest. Compositions are memoized so the shared prefix (system prompt +
+/// pack manifest) is byte-identical across runs, letting provider-side prompt caching
 /// hit on every request. The cache key includes the override file's last-write timestamp,
 /// so editing an override takes effect without a restart; the embedded path never stats
 /// the disk.
@@ -89,13 +89,10 @@ public static class SystemPromptComposer
             : ReadEmbedded();
         if (ruleBook is null) return prompt;
         var sb = new StringBuilder(prompt.TrimEnd());
-        sb.AppendLine().AppendLine().AppendLine("# Active rulebook");
+        sb.AppendLine().AppendLine().AppendLine("# Active rule packs");
+        sb.AppendLine("Use get_rulebook(pack) for full rules; retrieve the relevant pack before recording its findings.");
         foreach (var pack in ruleBook.Packs)
-        {
-            sb.AppendLine($"## {pack.Id}: {pack.Title}");
-            foreach (var rule in pack.Rules.Where(r => r.Enabled).OrderBy(r => r.Id, StringComparer.Ordinal))
-                sb.AppendLine($"- {rule.Id} — {rule.Title}");
-        }
+            sb.AppendLine($"- {pack.Id} (v{pack.Version})");
 
         return sb.ToString();
     }

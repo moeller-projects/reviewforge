@@ -197,11 +197,41 @@ public sealed class RuleBookTests
     }
 
     [Fact]
-    public void Prompt_contains_index_without_rule_descriptions()
+    public void Prompt_lists_pack_versions_but_not_individual_rules()
     {
         var book = new RuleBookComposer().Compose(["a.cs"], []);
         var prompt = SystemPromptComposer.Compose(ruleBook: book);
-        Assert.Contains("csharp.null-deref", prompt);
-        Assert.DoesNotContain("Dereference of a value that can be null", prompt);
+        Assert.Contains("# Active rule packs", prompt);
+        var manifest = prompt[prompt.IndexOf("# Active rule packs", StringComparison.Ordinal)..];
+        Assert.Contains("get_rulebook", manifest);
+        foreach (var pack in book.Packs)
+        {
+            Assert.Contains($"- {pack.Id} (v{pack.Version})", manifest);
+            foreach (var rule in pack.Rules)
+            {
+                Assert.DoesNotContain(rule.Id, manifest);
+                Assert.DoesNotContain(rule.Title, manifest);
+                Assert.DoesNotContain(rule.Description, manifest);
+            }
+        }
+    }
+
+    [Fact]
+    public void Override_prompt_keeps_the_pack_manifest_and_requires_lookup()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".md");
+        File.WriteAllText(path, "custom policy");
+        try
+        {
+            var book = new RuleBookComposer().Compose(["a.cs"], []);
+            var prompt = SystemPromptComposer.Compose(path, book);
+            Assert.StartsWith("custom policy", prompt);
+            Assert.Contains("# Active rule packs", prompt);
+            Assert.Contains("get_rulebook", prompt);
+            Assert.DoesNotContain("csharp.null-deref", prompt);
+            var tools = new ReviewTools(new ReviewCollector(), new ContextStore(), book);
+            Assert.Contains("finding rejected", tools.RecordFinding("csharp.null-deref", "t", "high", "bug", "d"));
+        }
+        finally { File.Delete(path); }
     }
 }

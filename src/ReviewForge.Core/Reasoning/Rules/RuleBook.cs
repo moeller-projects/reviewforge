@@ -36,10 +36,10 @@ public sealed class RuleBook
     public bool TryGetRule(string id, out Rule rule) => Rules.TryGetValue(id, out rule!);
 
     /// <summary>
-    /// Digest of everything the composer emits: pack id/title/version and each rule's
-    /// id/title/enabled flag. (Description/category/severity shape the agent's rulebook
-    /// appendix from the same packs; the composer output must change whenever any of it
-    /// does, or the prompt cache would serve a stale appendix.)
+    /// Rulebook identity used for provenance and prompt memoization: pack id/title/version
+    /// and each rule's id/title/enabled flag. Bump pack versions when changing descriptions,
+    /// categories or severities; full definitions are retrieved through GetRulebook, not
+    /// appended to the system prompt.
     /// </summary>
     private static string ComputeVersionHash(IEnumerable<RulePack> packs)
     {
