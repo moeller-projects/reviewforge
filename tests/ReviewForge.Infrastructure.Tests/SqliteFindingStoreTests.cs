@@ -107,12 +107,15 @@ public class SqliteFindingStoreTests : IDisposable
     }
 
     [Theory]
-    [InlineData(FindingVerificationStatus.Confirmed)]
-    [InlineData(FindingVerificationStatus.Rejected)]
-    [InlineData(FindingVerificationStatus.Unverified)]
-    [InlineData(FindingVerificationStatus.Deterministic)]
-    [InlineData(FindingVerificationStatus.Failed)]
-    public async Task Observation_verification_and_complete_payload_roundtrip(FindingVerificationStatus status)
+    [InlineData(FindingVerificationStatus.Confirmed, "short reason")]
+    [InlineData(FindingVerificationStatus.Rejected, "short reason")]
+    [InlineData(FindingVerificationStatus.Unverified, "short reason")]
+    [InlineData(FindingVerificationStatus.Unverified, "insufficient-context")]
+    [InlineData(FindingVerificationStatus.Unverified, "context-unavailable")]
+    [InlineData(FindingVerificationStatus.Unverified, "prompt-budget")]
+    [InlineData(FindingVerificationStatus.Deterministic, "short reason")]
+    [InlineData(FindingVerificationStatus.Failed, "short reason")]
+    public async Task Observation_verification_and_complete_payload_roundtrip(FindingVerificationStatus status, string reason)
     {
         var ct = TestContext.Current.CancellationToken;
         var observation = FindingObservation.Create(new RichFinding
@@ -122,7 +125,7 @@ public class SqliteFindingStoreTests : IDisposable
         }) with
         {
             Validation = FindingValidationStatus.Accepted, ValidationReason = "anchor-in-diff",
-            Verification = status, VerificationReason = "short reason", VerificationProvenance = "test-verifier",
+            Verification = status, VerificationReason = reason, VerificationProvenance = "test-verifier",
             NewlyPosted = true,
         };
         var run = Run("head", DateTimeOffset.UtcNow) with { FindingObservations = [observation] };
