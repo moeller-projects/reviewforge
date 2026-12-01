@@ -672,6 +672,7 @@ public class PromptBuilderTests
             </pr-supplied-data>
 
             For every acceptance criterion, return a verdict (met / unmet / unclear, with evidence) in task_done.
+            Distinguish planned companion work and unavailable integration evidence from missing in-scope behavior. Use unclear with a scope explanation when completion cannot be established here; do not claim overall delivery or excuse an in-scope requirement merely because the author says it is deferred.
 
             ## Open threads awaiting your answer
             <pr-supplied-data>

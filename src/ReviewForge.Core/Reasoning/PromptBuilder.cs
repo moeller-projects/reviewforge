@@ -101,6 +101,7 @@ public static class PromptBuilder
 
             sb.AppendLine();
             sb.AppendLine("For every acceptance criterion, return a verdict (met / unmet / unclear, with evidence) in task_done.");
+            sb.AppendLine("Distinguish planned companion work and unavailable integration evidence from missing in-scope behavior. Use unclear with a scope explanation when completion cannot be established here; do not claim overall delivery or excuse an in-scope requirement merely because the author says it is deferred.");
             sb.AppendLine();
         }
 

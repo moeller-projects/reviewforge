@@ -61,11 +61,11 @@ public sealed class ReviewTools(
         string? severity,
         [Description("Category: bug, security, performance, style or docs")]
         string? category,
-        [Description("What is wrong and why it matters")]
+        [Description("Factual observed behavior, concrete consequence and supporting evidence; put remediation only in suggestion")]
         string? description,
-        [Description("Exact offending code line(s)")]
+        [Description("Exact secret-free offending code lines; null if no safe snippet exists, with an accurate changed-line anchor")]
         string? snippet = null,
-        [Description("Concrete fix suggestion")]
+        [Description("Smallest safe correction supported by the demonstrated problem; omit unsupported architectural prescriptions")]
         string? suggestion = null,
         [Description("File path relative to repo root; required for pull-request findings")]
         string? filePath = null,
