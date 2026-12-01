@@ -312,6 +312,10 @@ deployed configuration to the `Review`, `Workspace`, `Persistence`, `Git`, and `
 - `Review:CleanRunVote` — reviewer vote on clean runs (no findings, all AC met, no
   unanswered threads): `NoResponse` (default) | `Approved` | `ApprovedWithSuggestions` |
   `None` (leave the vote untouched).
+- `Review:IncludeSuggestedFix` — default true. Set false (environment:
+  `Review__IncludeSuggestedFix=false`) to omit the prose **Suggested fix** section from
+  published inline/general findings, including draft publication. Stored findings and API
+  responses retain suggestions; actual auto-fix suggestion blocks and commit replies are unchanged.
 - `Host:StaleShellMinutes` — 10 by default. At startup, in-flight run shells
   (persisted by begin-run, never finalized — a crash between stages 9 and 13) older than
   this are reaped and finalized as failures so a crashed head can be re-reviewed after a
@@ -400,9 +404,13 @@ and AI-drafted fixes are marked as such.
 
 `VerifyFindings` (env overrides use `VerifyFindings__…`) adds an adversarial stage between
 validation and auto-fix: one bounded, tool-free Fast-tier request tries to *disprove* each
-accepted finding from a deterministic ±15-line file slice around its anchor. It can only
-subtract findings — never add or rewrite — and fails open: any verifier failure keeps the
-findings. Cost is one request of ≤24k prompt chars per run (~1–3% of a typical review).
+accepted finding and its suggested fix from a deterministic ±15-line file slice around its
+anchor. It assesses the issue and remedy independently: it can remove a finding or omit an
+unjustified suggestion while keeping the valid issue, but never writes replacement text.
+Original candidate observations are preserved; accepted persistence and publication use the
+filtered payload. Missing or unknown suggestion verdicts retain the suggestion for compatibility.
+Ordinary reviews still fail open on verifier failure; drafts require complete issue verdicts.
+Cost is one request of ≤24k prompt chars per run (~1–3% of a typical review).
 
 ```json
 "VerifyFindings": {
@@ -427,6 +435,28 @@ packs. Repeated override files for the same pack are processed in filename order
 later rules replacing earlier rules by ID; extension packs must use unique rule IDs.
 Findings must use an active rule id. Use `general.other` for a verified issue that has no
 more specific active rule.
+
+The default review prompt requires the smallest safe fix, reuse of existing mechanisms,
+and evidence for new infrastructure or business limits. Optional hardening must not be
+presented as required work; security and required data-integrity guarantees still apply.
+Performance findings need supported workload evidence, documented limits, measurements, or
+a concrete resource-exhaustion scenario, not merely a sufficiently large hypothetical input.
+Custom `Review:PromptOverridePath` files replace the default prompt and must carry their own policy.
+
+Policy evaluation examples:
+
+- Complete catalog snapshot with unknown supported scale: record a scale uncertainty, not
+  a mandatory export budget or chunked protocol.
+- Committed write followed by a fallible enqueue, with unspecified delivery guarantees:
+  retain a verified failure-boundary issue without mandating an outbox and relay.
+- Explicit no-loss delivery requirement with a demonstrated loss path: durable notification
+  persistence can be necessary; prefer existing framework support.
+- Lookup already limited to 20 results: moving `Take(20)` before database materialization
+  is a proportional local correction.
+
+Tests cover prompt content and scripted verifier decisions, including independent suggestion
+omission. These examples still need live-model evaluation to assess actual review quality.
+See [the prompt-policy audit](docs/review-prompt-audit.md) for rule-pack risks and recommended follow-ups.
 
 ## Org-wide discovery
 
