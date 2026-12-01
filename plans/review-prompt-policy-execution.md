@@ -88,6 +88,22 @@ findings. T-13 was approved at source-review level. T-14's corpus/documentation 
 prior inventory gaps, but is not a measured live-model or full release-verification result.
 All authorized local build/focused checks passed. Do not mark the external release gates complete.
 
+## Approved rulebook-exposure follow-up
+
+User approved the recommended selective-lookup setup after the original remediation.
+This supersedes T-01's retained ID/title index: only active pack names and versions are
+appended automatically. Full rule definitions remain behind `GetRulebook`.
+A small per-pass retrieved-pack set now rejects unread-pack findings before collector or
+redetection/regression mutation; unknown-rule errors expose pack navigation, not a rule index.
+No universal first-tool requirement, general tool-call tracking framework, extra stage,
+separate model pass or configuration was added. Lookups use the existing agent-turn budget.
+Reading the repository first and clean reviews without full-pack retrieval remain supported.
+Override prompts keep the manifest/guard.
+Focused RED/GREEN established the new manifest, retrieval and agent-recovery behavior.
+Solution build passed without warnings/errors; focused Core and Service regressions passed,
+including pack isolation, disabled/custom rules, memoization, dedupe, publication and auto-fix.
+Live-model quality remains unmeasured; the original external release gates remain open.
+
 ## Verification gaps
 
 Full-suite coverage and live-model evaluation are not run; they require separate authorization.

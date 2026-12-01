@@ -446,6 +446,14 @@ later rules replacing earlier rules by ID; extension packs must use unique rule 
 Findings must use an active rule id. Use `general.other` for a verified issue that has no
 more specific active rule.
 
+The system prompt lists active pack names and versions, not individual rule IDs/titles.
+Use `get_rulebook` with a listed pack name to retrieve its full rules, descriptions and
+exclusions; omit the pack to retrieve all active packs. The PR reviewer rejects findings
+from packs not yet retrieved in that review pass, including the catch-all rule's pack.
+Unknown-rule errors direct the reviewer to pack lookup rather than exposing a rule index.
+Repository reads may come first, and a clean review need not load every pack. This guard
+establishes retrieval, not that the model interpreted or applied the rules correctly.
+
 The default review prompt requires reading the selected rule's full description/exclusions,
 code-backed consequences and effective-control checks, and impact-based severity. Descriptions
 stay factual; remediation belongs only in the suggestion field. Secret suppression takes
@@ -455,6 +463,7 @@ presented as required work; security and required data-integrity guarantees stil
 Performance findings need supported workload evidence, documented limits, measurements, or
 a concrete resource-exhaustion scenario, not merely a sufficiently large hypothetical input.
 Custom `Review:PromptOverridePath` files replace the default prompt and must carry their own policy.
+The pack manifest and retrieval guard still apply to custom prompts and rule-pack overrides.
 
 Policy evaluation examples:
 

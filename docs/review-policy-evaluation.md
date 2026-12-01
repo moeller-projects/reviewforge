@@ -9,12 +9,17 @@ for a better reviewer. It separates deterministic regression evidence from model
   scope, secret-suppression and proportionality policy.
 - Selected rule packs expose the audited exclusions through `GetRulebook`; edited packs have
   incremented versions and unchanged IDs/activation.
+- The system prompt exposes pack names/versions only. A successful relevant-pack lookup is
+  required before recording its findings; failed lookups, other packs and prior passes do
+  not satisfy the guard. Rejection does not redetect or reopen known findings. Scripted
+  tests cover reading first, lookup recovery and existing publication/follow-up behavior.
 - The verifier uses explicit supported/disproved/insufficient-context outcomes and a trusted
   submission manifest. Missing/budget-dropped context never becomes a claim-only request.
 - Original observations, accepted payloads, strict-draft failure gates, public status/reasons,
   SQLite roundtrips and the suggested-fix publication toggle have regression coverage.
 
 These tests do not establish that a live model will choose the correct judgment for new code.
+The lookup guard proves retrieval, not comprehension or correct application of exclusions.
 Full-suite coverage and cross-platform execution are separate checks, not implied by focused tests.
 
 ## Synthetic scenario cards

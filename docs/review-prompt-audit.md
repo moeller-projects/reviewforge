@@ -14,6 +14,7 @@ source files. `Review:IncludeSuggestedFix` remains a separate publication-only t
 | Original concern | Implementation and regression evidence |
 | --- | --- |
 | Common evidence standard, selected-rule lookup, factual fields | Review prompt, `ReviewTools` descriptions and `PromptPolicyRegressionTests` |
+| Rule definitions available through lookup, not a title-only index | Pack/version manifest; per-pass retrieved-pack guard before finding/dedupe mutation; `RuleBookTests` and scripted agent recovery |
 | Safe snippets, companion scope and bounded fix authority | Review/fix prompts, prompt builders, null-snippet/diff-guard and scope regressions |
 | Pattern-only and factually overbroad rules | Revised/version-bumped packs; `RulePolicyRegressionTests` checks exclusions through `GetRulebook` |
 | Missing verifier context and severity-only rejection | Three-state verdicts, trusted submission/skip manifest, complete sections only and strict-draft tests |
