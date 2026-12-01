@@ -1,7 +1,7 @@
 {
   "id": "performance",
   "title": "Cross-language performance rules",
-  "version": 1,
+  "version": 2,
   "activation": {
     "always": true,
     "extensions": [],
@@ -36,7 +36,7 @@
     {
       "id": "perf.unbounded-growth",
       "title": "Unbounded growth",
-      "description": "Cache, list, or buffer that grows without eviction or limit — a slow memory leak under sustained load.",
+      "description": "A cache, list, or buffer grows without eviction or limit, or a request materializes data beyond an existing result limit. Establish impact through supported workloads, documented limits, measurements, or a concrete resource-exhaustion scenario. An intentionally complete snapshot is not by itself a defect; do not claim failure solely for a sufficiently large hypothetical catalog. Prefer existing query limits and local corrections; do not invent business limits or a chunked protocol without evidence they are required. If supported scale is unknown, record an uncertainty instead.",
       "category": "performance",
       "defaultSeverity": "medium",
       "enabled": true

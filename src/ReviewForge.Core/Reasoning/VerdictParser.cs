@@ -6,8 +6,9 @@ namespace ReviewForge.Core.Reasoning;
 /// Parses the findings verifier's JSON reply. Extracts from the first '[' to the last ']'
 /// and deserializes a small DTO; unknown keys are ignored (per-finding fail-open) and any
 /// verdict must explicitly be "confirmed" or "rejected" (case-insensitive). Unknown or
-/// missing verdicts are omitted, not treated as confirmation. The verifier can only
-/// subtract — it never edits titles, severities, or anchors.
+/// missing verdicts are omitted, not treated as confirmation. Only an explicit suggestion
+/// rejection permits removing that suggestion; missing or unknown suggestion verdicts keep it.
+/// The verifier never edits titles, severities, or anchors.
 /// </summary>
 public static class VerdictParser
 {
@@ -55,11 +56,12 @@ public static class VerdictParser
             var rejected = string.Equals(entry.Verdict, "rejected", StringComparison.OrdinalIgnoreCase);
             if (!rejected && !string.Equals(entry.Verdict, "confirmed", StringComparison.OrdinalIgnoreCase))
                 continue;
-            verdicts[key] = new FindingsVerifierPrompt.Verdict(rejected, entry.Reason ?? string.Empty);
+            verdicts[key] = new FindingsVerifierPrompt.Verdict(rejected, entry.Reason ?? string.Empty,
+                string.Equals(entry.SuggestionVerdict, "rejected", StringComparison.OrdinalIgnoreCase));
         }
 
         return verdicts;
     }
 
-    private sealed record Entry(string? Key, string? Verdict, string? Reason);
+    private sealed record Entry(string? Key, string? Verdict, string? Reason, string? SuggestionVerdict);
 }

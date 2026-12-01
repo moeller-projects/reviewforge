@@ -209,6 +209,106 @@ public sealed class VerifyFindingsStageTests : IDisposable
         Assert.Equal(["k1"], ctx.Validation.AcceptedFindings.Select(f => f.DedupeKey));
     }
 
+    [Theory]
+    [InlineData(RunKind.Review)]
+    [InlineData(RunKind.ReviewDraft)]
+    public async Task Scripted_proportionality_verdicts_keep_valid_issues_without_oversized_remedies(RunKind kind)
+    {
+        var export = Finding("export", severity: "medium", rule: "perf.unbounded-growth") with
+        {
+            Title = "Bound catalog export", Category = "performance",
+            Description = "A complete snapshot might exhaust memory for a sufficiently large catalog; no supported size or measured failure is known.",
+            Suggestion = "Enforce a tenant export budget and introduce a chunked synchronization protocol.",
+        };
+        var enqueue = Finding("enqueue", severity: "medium", rule: "general.regression.behavior-change") with
+        {
+            Title = "Enqueue can fail after commit", Category = "bug",
+            Description = "The write is committed before enqueue can fail; the notification delivery guarantee is unspecified.",
+            Suggestion = "Persist a durable notification intent atomically and add a retryable relay.",
+        };
+        var durable = Finding("durable", rule: "general.logic.new-code-defect") with
+        {
+            Title = "Required notification can be lost", Category = "bug",
+            Description = "The required no-loss delivery contract is broken when enqueue fails after the write; no existing recovery mechanism covers it.",
+            Suggestion = "Use the existing outbox to persist the notification atomically with the mutation.",
+        };
+        var limit = Finding("limit", severity: "medium", rule: "perf.unbounded-growth") with
+        {
+            Title = "Apply the lookup limit in MongoDB", Category = "performance",
+            Description = "The lookup promises 20 results but materializes all matching products before applying Take(20).",
+            Suggestion = "Apply the existing filter, order and Take(20) in MongoDB before materializing.",
+        };
+        var chat = new ScriptedChatClient(ScriptedChatClient.Text(
+            """[{"key":"export","verdict":"rejected","suggestionVerdict":"rejected","reason":"No workload evidence justifies a new export limit."},{"key":"enqueue","verdict":"confirmed","suggestionVerdict":"rejected","reason":"Failure boundary is real; durable delivery is not established."},{"key":"durable","verdict":"confirmed","suggestionVerdict":"confirmed","reason":"Required no-loss delivery needs the existing outbox."},{"key":"limit","verdict":"confirmed","suggestionVerdict":"confirmed","reason":"Local correction honors the existing query limit."}]"""));
+        using var ctx = Ctx(export, enqueue, durable, limit);
+        ctx.RunKind = kind;
+        ctx.Fetch = ctx.Fetch with { PullRequest = new FakePullRequestSource().Pr };
+
+        await Stage(chat).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+
+        Assert.Equal([enqueue with { Suggestion = null }, durable, limit], ctx.Validation.AcceptedFindings);
+        Assert.Equal(1, chat.Calls);
+        Assert.Contains(enqueue.Suggestion, chat.Received[0][0].Text);
+        Assert.Contains("**Suggested fix**", CommentFormatter.FormatFinding(ctx.Validation.AcceptedFindings[1]));
+        Assert.DoesNotContain("**Suggested fix**", CommentFormatter.FormatFinding(ctx.Validation.AcceptedFindings[0]));
+
+        var store = new FakeFindingStore();
+        if (kind == RunKind.ReviewDraft)
+            await new PersistDraftRunStage(store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        else
+        {
+            await new BeginRunStage(store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+            await new PersistRunStage(store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        }
+        var run = Assert.Single(store.Runs);
+        Assert.Equal(kind.ToString(), run.Pipeline);
+        var saved = Assert.Single(run.Findings, f => f.DedupeKey == "enqueue");
+        Assert.Null(System.Text.Json.JsonSerializer.Deserialize<RichFinding>(saved.FindingJson!,
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!.Suggestion);
+        var observation = Assert.Single(run.FindingObservations!, o => o.DedupeKey == "enqueue");
+        Assert.Equal(FindingVerificationStatus.Confirmed, observation.Verification);
+        Assert.Equal(enqueue.Suggestion, System.Text.Json.JsonSerializer.Deserialize<RichFinding>(observation.FindingJson,
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!.Suggestion);
+        Assert.Equal("Persist a durable notification intent atomically and add a retryable relay.", enqueue.Suggestion);
+    }
+
+    [Theory]
+    [InlineData("""[{"key":"k1","verdict":"confirmed"}]""")]
+    [InlineData("""[{"key":"k1","verdict":"confirmed","suggestionVerdict":"unknown"}]""")]
+    [InlineData("""[{"key":"k1","suggestionVerdict":"rejected"}]""")]
+    public async Task Missing_or_unknown_suggestion_decisions_do_not_remove_the_suggestion(string response)
+    {
+        var finding = Finding("k1") with { Suggestion = "Use a parameterized query." };
+        using var ctx = Ctx(finding);
+
+        await Stage(new ScriptedChatClient(ScriptedChatClient.Text(response)))
+            .ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+
+        Assert.Equal(finding, Assert.Single(ctx.Validation.AcceptedFindings));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Verifier_cannot_omit_suggestions_for_deterministic_or_unsubmitted_findings(bool promptOmitted)
+    {
+        var first = Finding("first") with { Suggestion = "Use a parameterized query." };
+        var omitted = Finding("omitted") with { Suggestion = new string('x', 1_000) };
+        var deterministic = Finding("deterministic", rule: "homoglyph/test") with { Suggestion = "Use Latin characters." };
+        using var ctx = Ctx(first, omitted, deterministic);
+        var chat = new ScriptedChatClient(ScriptedChatClient.Text(
+            """[{"key":"first","verdict":"confirmed","suggestionVerdict":"confirmed"},{"key":"omitted","verdict":"confirmed","suggestionVerdict":"rejected"},{"key":"deterministic","verdict":"confirmed","suggestionVerdict":"rejected"}]"""));
+
+        await Stage(chat, new VerifyFindingsOptions
+        {
+            Enabled = true, MaxFindings = promptOmitted ? 20 : 1, MaxPromptChars = promptOmitted ? 600 : 24_000,
+        }).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+
+        Assert.Equal([first, omitted, deterministic], ctx.Validation.AcceptedFindings);
+        Assert.DoesNotContain("### omitted", chat.Received[0][0].Text);
+        Assert.DoesNotContain("### deterministic", chat.Received[0][0].Text);
+    }
+
     [Fact]
     public async Task Rejected_verdict_removes_finding()
     {

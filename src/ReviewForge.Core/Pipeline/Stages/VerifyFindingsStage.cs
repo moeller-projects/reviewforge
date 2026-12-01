@@ -14,7 +14,7 @@ namespace ReviewForge.Core.Pipeline.Stages;
 /// Stage 7.1: adversarial verification of accepted findings on the Fast tier. ONE bounded
 /// non-agent request per run (a second only to retry malformed output) — no tools, no
 /// function invocation, no compaction. Fail-open by design: any verifier failure keeps the
-/// findings; the verifier may only subtract, never add or rewrite.
+/// findings; the verifier may only remove findings or their suggestions, never add or rewrite text.
 /// </summary>
 /// <remarks>
 /// Direct System.IO by design — same exception as RepoReadTools/ValidateFindingsStage
@@ -181,7 +181,14 @@ public sealed class VerifyFindingsStage(
             logger?.LogInformation("finding {Key} rejected by verifier", finding.DedupeKey);
         }
 
-        ctx.Validation = ctx.Validation with {AcceptedFindings = ctx.Validation.AcceptedFindings.Except(rejected).ToList()};
+        var rejectedSuggestions = candidates
+            .Where(f => f.DedupeKey is { } k && verdicts.TryGetValue(k, out var v) && v.SuggestionRejected)
+            .ToHashSet();
+        ctx.Validation = ctx.Validation with
+        {
+            AcceptedFindings = ctx.Validation.AcceptedFindings.Except(rejected)
+                .Select(f => rejectedSuggestions.Contains(f) ? f with { Suggestion = null } : f).ToList(),
+        };
         logger?.LogDebug("finding verification completed for {Pr}: rejected={RejectedCount}, remaining={RemainingCount}",
             ctx.Pr, rejected.Count, ctx.Validation.AcceptedFindings.Count);
     }

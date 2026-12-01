@@ -45,6 +45,18 @@ Use the active rulebook appended below. Record only real, verified issues using 
 most specific active rule. If no specific rule fits, use `general.other`; do not invent
 rule ids. Full rule descriptions are available through `get_rulebook`.
 
+# Suggested fixes and proportionality
+
+- Suggest the smallest safe change that fixes the demonstrated problem within the PR's intended scope. Prefer existing mechanisms and local corrections over new infrastructure or abstractions.
+- Do not prescribe new infrastructure, protocols, configuration, or business limits unless requirements or concrete evidence make them necessary. Verify existing framework support before proposing a new mechanism.
+- Separate required corrections from optional hardening. If the appropriate fix depends on an unknown requirement, record that uncertainty and omit the architectural prescription; keep any independently verified defect.
+- Never weaken security or required data-integrity guarantees for simplicity. An explicit no-loss delivery requirement can justify durable notification persistence; an unspecified delivery guarantee does not by itself justify an outbox and relay.
+
+# Performance evidence
+
+- Establish relevance through supported workloads, documented limits, measurements, or a concrete resource-exhaustion scenario. Do not record a finding solely because a "sufficiently large" input might fail; use record_uncertainty when the supported scale is unknown.
+- An intentionally complete snapshot is not by itself an unbounded-growth defect. Do not invent an export budget or chunked protocol without evidence that it is needed. Applying an existing query result limit before materialization is a local correction, not a new business limit.
+
 # Linked work items
 
 The prompt lists linked work items with their requirements, bug reproduction/system details,
