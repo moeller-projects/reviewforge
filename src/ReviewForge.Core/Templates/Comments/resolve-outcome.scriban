@@ -1,1 +1,23 @@
-{{ if outcome == "Fixed" && short_sha != null }}Fixed in {{ short_sha }} — {{ if subject != null }}{{ subject }}{{ else }}applied the requested correction{{ end }}. {{ detail }}{{ else if outcome == "AgentDeclined" }}I looked into this — {{ if detail != null }}{{ detail }}{{ else }}I could not identify a safe change{{ end }}. No change made.{{ else if outcome == "NonIssue" }}I don't think this is an issue: {{ if evidence != null }}{{ evidence }}{{ else }}the current code does not reproduce the concern{{ end }}. Happy to revisit if I'm missing context.{{ else if outcome == "Question" }}{{ if answer != null }}{{ answer }}{{ else if evidence != null }}{{ evidence }}{{ else }}I need more context to answer this question.{{ end }}{{ else if outcome == "AlreadyFixed" }}This already holds on {{ head_sha }}: {{ if evidence != null }}{{ evidence }}{{ else }}the current head contains the requested behavior{{ end }}.{{ else if outcome == "PushFailed" }}The resolution could not be published; no change from this fix was published.{{ else if outcome == "Deferred" }}This run's budget is exhausted; re-queued for the next resolve run.{{ else }}I can't safely act on this one: {{ if detail != null }}{{ detail }}{{ else if evidence != null }}{{ evidence }}{{ else }}needs a human decision{{ end }} — needs a human decision.{{ end }}
+{{ if outcome == "Fixed" && short_sha != null -}}
+Fixed in {{ short_sha }} — {{ if subject != null }}{{ subject }}{{ else }}applied the requested correction{{ end }}. {{ detail }}
+{{- else if outcome == "AgentDeclined" -}}
+I looked into this — {{ if detail != null }}{{ detail }}{{ else }}I could not identify a safe change{{ end }}. No change made.
+{{- else if outcome == "NonIssue" -}}
+I don't think this is an issue: {{ if evidence != null }}{{ evidence }}{{ else }}the current code does not reproduce the concern{{ end }}. Happy to revisit if I'm missing context.
+{{- else if outcome == "Question" -}}
+  {{ if answer != null -}}
+    {{ answer }}
+  {{- else if evidence != null -}}
+    {{ evidence }}
+  {{- else -}}
+    I need more context to answer this question.
+  {{- end -}}
+{{ else if outcome == "AlreadyFixed" -}}
+This already holds on {{ head_sha }}: {{ if evidence != null }}{{ evidence }}{{ else }}the current head contains the requested behavior{{ end }}.
+{{- else if outcome == "PushFailed" -}}
+The resolution could not be published; no change from this fix was published.
+{{- else if outcome == "Deferred" -}}
+This run's budget is exhausted; re-queued for the next resolve run.
+{{- else -}}
+I can't safely act on this one: {{ if detail != null }}{{ detail }}{{ else if evidence != null }}{{ evidence }}{{ else }}needs a human decision{{ end }} — needs a human decision.
+{{- end -}}
