@@ -1,0 +1,61 @@
+{{ if is_full }}# Task: full code review of this pull request{{ else }}# Task: follow-up review — the PR changed since the last review; focus on the delta and open threads{{ end }}{{ nl -}}
+{{ nl -}}
+## Pull request{{ nl -}}
+<pr-supplied-data>{{ nl -}}
+- Title: {{ title }}{{ nl -}}
+{{ if has_description }}- Description: {{ description }}{{ nl }}{{ end -}}
+</pr-supplied-data>{{ nl -}}
+- Source commit: {{ source_commit }}{{ nl -}}
+- Target commit: {{ target_commit }}{{ nl -}}
+{{ nl -}}
+{{ if work_items.size > 0 -}}
+## Linked work items — verify every requirement and acceptance criterion{{ nl -}}
+<pr-supplied-data>{{ nl -}}
+{{ for item in work_items -}}
+### #{{ item.id }} [{{ item.type }}] {{ item.title }} ({{ item.state }}){{ nl -}}
+{{ if item.has_description }}{{ item.description }}{{ nl }}{{ end -}}
+{{ if item.has_acceptance_criteria }}Acceptance criteria:{{ nl }}{{ item.acceptance_criteria }}{{ nl }}{{ end -}}
+{{ if item.has_repro_steps }}Repro steps:{{ nl }}{{ item.repro_steps }}{{ nl }}{{ end -}}
+{{ if item.has_system_info }}System info:{{ nl }}{{ item.system_info }}{{ nl }}{{ end -}}
+{{ if item.comments.size > 0 }}Comments:{{ nl }}{{ for comment in item.comments }}{{ comment }}{{ nl }}{{ end }}{{ end -}}
+{{ end -}}
+</pr-supplied-data>{{ nl -}}
+{{ nl -}}
+For every acceptance criterion, return a verdict (met / unmet / unclear, with evidence) in task_done.{{ nl -}}
+Distinguish planned companion work and unavailable integration evidence from missing in-scope behavior. Use unclear with a scope explanation when completion cannot be established here; do not claim overall delivery or excuse an in-scope requirement merely because the author says it is deferred.{{ nl -}}
+{{ nl -}}
+{{ end -}}
+{{ if pending_replies.size > 0 -}}
+## Open threads awaiting your answer{{ nl -}}
+<pr-supplied-data>{{ nl -}}
+{{ for reply in pending_replies -}}
+- Thread {{ reply.thread_id }} (finding {{ reply.dedupe_key }}), {{ reply.author }}: {{ reply.text }}{{ nl -}}
+{{ end -}}
+</pr-supplied-data>{{ nl -}}
+{{ nl -}}
+Decide per thread in task_done: answer with a comment, resolve it, or reopen it with a follow-up comment.{{ nl -}}
+{{ nl -}}
+{{ end -}}
+## Changed files{{ nl -}}
+<pr-supplied-data>{{ nl -}}
+{{ for file in changed_files }}- {{ file }}{{ nl }}{{ end -}}
+</pr-supplied-data>{{ nl -}}
+You may read unchanged files for dependency context, but every file-specific finding MUST target a changed file and changed line in this pull request. Do not report pre-existing issues from unchanged files or use a general finding to bypass this scope.{{ nl -}}
+{{ nl -}}
+{{ nl -}}
+{{ if context_names.size > 0 -}}
+## Staged context (read via read_context){{ nl -}}
+{{ for name in context_names }}- {{ name }}{{ nl }}{{ end -}}
+{{ nl -}}
+{{ end -}}
+{{ if has_enrichment -}}
+## Structural enrichment (code-review graph){{ nl -}}
+{{ enrichment }}{{ nl -}}
+{{ nl -}}
+{{ end -}}
+## Unified diff (base → head){{ nl -}}
+<pr-supplied-data>{{ nl -}}
+```diff{{ nl -}}
+{{ diff }}{{ nl -}}
+```{{ nl -}}
+</pr-supplied-data>{{ nl -}}

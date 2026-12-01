@@ -1,0 +1,4 @@
+{{ prompt }}{{ nl }}{{ nl -}}
+# Active rule packs{{ nl -}}
+Use get_rulebook(pack) for full rules; retrieve the relevant pack before recording its findings.{{ nl -}}
+{{ for pack in packs }}- {{ pack.id }} (v{{ pack.version }}){{ nl }}{{ end -}}

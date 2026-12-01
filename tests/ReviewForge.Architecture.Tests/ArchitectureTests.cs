@@ -105,12 +105,13 @@ public sealed class ArchitectureTests
         => Assert.DoesNotContain(Core.GetReferencedAssemblies(), reference => reference.Name == "System.Net.Http");
 
     [Fact]
-    public void Core_reference_allow_list_is_bcl_and_declared_microsoft_packages()
+    public void Core_reference_allow_list_is_bcl_declared_microsoft_packages_and_scriban()
     {
         var unexpected = Core.GetReferencedAssemblies()
             .Select(reference => reference.Name ?? string.Empty)
             .Where(name => !name.StartsWith("System", StringComparison.Ordinal)
                            && !name.Equals("netstandard", StringComparison.Ordinal)
+                           && !name.Equals("Scriban", StringComparison.Ordinal)
                            && !name.StartsWith("Microsoft.Agents.AI", StringComparison.Ordinal)
                            && !name.StartsWith("Microsoft.Extensions", StringComparison.Ordinal))
             .OrderBy(name => name, StringComparer.Ordinal)

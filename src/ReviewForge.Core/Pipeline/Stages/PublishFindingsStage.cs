@@ -5,6 +5,7 @@ using ReviewForge.Core.AutoFix;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Telemetry;
+using ReviewForge.Core.Templates;
 
 namespace ReviewForge.Core.Pipeline.Stages;
 
@@ -308,7 +309,12 @@ public sealed class PublishFindingsStage(
             // This guard deliberately sits after the awaited suggestion write and directly
             // before the link reply, so a lost claim cannot add a second command-thread write.
             PublishGuardChecks.ThrowIfClaimLost(ctx, $"before fix command link on thread {commandThreadId}");
-            var link = $"Fix posted above ⤴ (suggestion for {fix.Proposal.FilePath}:{fix.Proposal.StartLine}–{fix.Proposal.EndLine}).";
+            var link = ScribanTextTemplateRenderer.Default.Render("Comments/fix-suggestion-link", new
+            {
+                Path = fix.Proposal.FilePath,
+                fix.Proposal.StartLine,
+                fix.Proposal.EndLine,
+            });
             await source.ReplyToThreadAsync(ctx.Pr, commandThreadId, CommentFormatter.WithBotPreamble(link), ct)
                 .ConfigureAwait(false);
             ReviewTelemetry.ThreadsReplied.Add(1);

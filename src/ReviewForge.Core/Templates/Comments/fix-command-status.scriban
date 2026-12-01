@@ -1,0 +1,13 @@
+{{ if status == "already-handled" -}}
+This fix command was already handled; not re-running.
+{{- else if status == "budget-exhausted" -}}
+The fix budget for this run is exhausted ({{ max_fixes }} fixes). Reply /fixit again to re-queue for the next run.
+{{- else if status == "overlapping" -}}
+A fix covering {{ path }}:{{ start_line }}–{{ end_line }} is already being fixed in this run.
+{{- else if status == "outside-diff" -}}
+this thread's file isn't part of the current diff — nothing to fix
+{{- else if status == "declined" -}}
+I couldn't derive a safe fix for this — please clarify or adjust manually.
+{{- else if status == "incomplete" -}}
+The fix pass did not complete, so no change was published. Reply /fixit to retry.
+{{- end -}}

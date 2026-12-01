@@ -1,0 +1,8 @@
+Apply only the approved minimal changes for the following triaged requests. Files outside the writable set are forbidden.
+Writable files: {{ writable_files }}{{ nl -}}
+<pr-supplied-data name="approved-requests">{{ nl -}}
+{{ requests }}{{ nl -}}
+</pr-supplied-data>{{ nl -}}
+<pr-supplied-data name="linked-work-items">{{ nl -}}
+{{ work_items }}{{ nl -}}
+</pr-supplied-data>{{ nl -}}

@@ -1,0 +1,5 @@
+thread={{ thread_id }} anchor={{ path }}:{{ start_line }}-{{ end_line }}
+requester={{ requester_name }} ({{ requester_id }})
+request={{ request }}
+history:
+{{ history -}}

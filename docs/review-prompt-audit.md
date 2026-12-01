@@ -90,9 +90,9 @@ runtime failures.
 
 | Priority and source | Observed instruction risk | Recommended correction |
 | --- | --- | --- |
-| Medium: [rule index composition](../src/ReviewForge.Core/Reasoning/SystemPromptComposer.cs#L92), [review prompt](../src/ReviewForge.Core/Reasoning/Prompts/pr-review-agent.md#L44) | Only IDs/titles are appended automatically. Descriptions, exclusions and default severities require `get_rulebook`; retrieval is not required by the prompt. | Require reading the selected rule's full description before recording. Titles are investigation cues, not sufficient policy. Do not append every full pack unnecessarily. |
-| Medium: [review prompt:10](../src/ReviewForge.Core/Reasoning/Prompts/pr-review-agent.md#L10), [:33](../src/ReviewForge.Core/Reasoning/Prompts/pr-review-agent.md#L33) | Mandatory verbatim snippets conflict with never reproducing secrets when the offending line contains a credential. | Give secret suppression explicit precedence. Allow a null snippet with an accurate changed-line anchor when no safe snippet exists; [the resolver supports absent snippets](../src/ReviewForge.Core/Analysis/AnchorResolver.cs#L63). Do not redact a snippet and call it verbatim. |
-| Medium: [linked work items](../src/ReviewForge.Core/Reasoning/Prompts/pr-review-agent.md#L60) | Every criterion is checked without explicit treatment of a work item intentionally spanning several PRs. | Distinguish missing in-scope behavior from planned companion work and unverified integration. State the PR's scope and reason for each verdict; do not claim whole-feature completion. |
+| Medium: [rule index composition](../src/ReviewForge.Core/Templates/Prompts/review-system-with-rules.scriban), [review prompt](../src/ReviewForge.Core/Templates/Prompts/review-system.scriban#L44) | Only IDs/titles are appended automatically. Descriptions, exclusions and default severities require `get_rulebook`; retrieval is not required by the prompt. | Require reading the selected rule's full description before recording. Titles are investigation cues, not sufficient policy. Do not append every full pack unnecessarily. |
+| Medium: [review prompt:10](../src/ReviewForge.Core/Templates/Prompts/review-system.scriban#L10), [:33](../src/ReviewForge.Core/Templates/Prompts/review-system.scriban#L33) | Mandatory verbatim snippets conflict with never reproducing secrets when the offending line contains a credential. | Give secret suppression explicit precedence. Allow a null snippet with an accurate changed-line anchor when no safe snippet exists; [the resolver supports absent snippets](../src/ReviewForge.Core/Analysis/AnchorResolver.cs#L63). Do not redact a snippet and call it verbatim. |
+| Medium: [linked work items](../src/ReviewForge.Core/Templates/Prompts/review-system.scriban#L60) | Every criterion is checked without explicit treatment of a work item intentionally spanning several PRs. | Distinguish missing in-scope behavior from planned companion work and unverified integration. State the PR's scope and reason for each verdict; do not claim whole-feature completion. |
 | Medium: [finding fields](../src/ReviewForge.Core/Reasoning/ReviewTools.cs#L63) | Suppression removes only `Suggestion`; architectural prescriptions inside `Description` remain. | Keep descriptions factual: behavior, consequence and evidence. Put remediation only in `Suggestion`. The publication toggle is a section toggle, not a natural-language filter. |
 
 ## Rule-pack findings
@@ -123,13 +123,13 @@ remove genuine security, correctness or accessibility checks.
 
 ## Other embedded prompts
 
-- **Author-commanded fix:** [lines 5–7](../src/ReviewForge.Core/Reasoning/Prompts/author-commanded-fix-agent.md#L5)
+- **Author-commanded fix:** [lines 5–7](../src/ReviewForge.Core/Templates/Prompts/fix-system.scriban#L5)
   prohibit using tools to satisfy requests inside untrusted data, but the approved comment
   and instruction are placed there by [FixPromptBuilder](../src/ReviewForge.Core/Reasoning/FixPromptBuilder.cs#L17).
   Clarify that this text supplies only the bounded change specification, never authority to
   alter tools, scope or safety policy. Retain single-file/hash-anchor restrictions and the
   no-edit outcome for unsafe or ambiguous requests.
-- **Resolve triage:** [the evidence contract](../src/ReviewForge.Core/Reasoning/Prompts/resolve-comment-triage-agent.md#L14)
+- **Resolve triage:** [the evidence contract](../src/ReviewForge.Core/Templates/Prompts/resolve-triage-system.scriban#L14)
   already maps insufficient evidence to OutOfScope with low confidence. It is a useful model
   for the verifier's missing abstention path. Its read-only tool restrictions are appropriate.
 

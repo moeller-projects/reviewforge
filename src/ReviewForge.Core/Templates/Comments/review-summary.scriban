@@ -1,0 +1,42 @@
+{{ preamble }}
+
+## Review · {{ if is_full }}full review{{ else }}follow-up review{{ end }}
+
+> **Findings:** **{{ finding_count }}** · **Review depth:** {{ review_depth }}
+{{ if applied_fix_count > 0 }}> **Auto-fixes:** {{ applied_fix_count }} suggestion(s) posted — review and apply individually.
+{{ end -}}
+{{ if pr_summary != "" }}
+### Change summary
+
+{{ pr_summary }}
+{{ end -}}
+{{ if review_summary != "" }}
+### Review summary
+
+{{ review_summary }}
+{{ end -}}
+{{ if finding_count > 0 }}
+### Findings
+{{ for group in severity_counts }}- {{ group.icon }} **{{ group.count }} {{ group.severity }}**
+{{ end }}{{ end -}}
+{{ if verification_summary != "" }}
+### Verification
+
+{{ verification_summary }}
+{{ end -}}
+{{ if acceptance_criteria.size > 0 }}
+### Acceptance criteria
+{{ for verdict in acceptance_criteria }}- {{ verdict.icon }} **#{{ verdict.work_item_id }}** — {{ verdict.criterion }}
+{{ if verdict.evidence != "" }}  - {{ verdict.evidence }}
+{{ end }}{{ end }}{{ end -}}
+{{ if has_good_practices }}
+### Good practices
+{{ for item in good_practices }}- {{ item }}
+{{ end }}{{ end -}}
+{{ if uncertainties.size > 0 }}
+### Open questions
+{{ for item in uncertainties }}- **{{ item.topic }}**: {{ item.question }}
+{{ end }}{{ end -}}
+{{ if unanswered_count > 0 }}
+> ⚠️ **{{ unanswered_count }} thread(s) need a manual answer:** {{ unanswered_threads }}
+{{ end -}}

@@ -6,6 +6,7 @@ using ReviewForge.Core.Reasoning;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Resolve;
 using ReviewForge.Core.Resolve.Domain;
+using ReviewForge.Core.Templates;
 
 namespace ReviewForge.Core.Resolve.Stages;
 
@@ -44,14 +45,14 @@ public sealed class PlanFixesStage(int maxThreads, int maxWritableFiles, ILogger
 
             var anchorPath = comment.Anchor is null ? null : RepoPath.Normalize(comment.Anchor.FilePath);
             var rejection =
-                !comment.CommenterAllowed ? "commenter is not authorized to request edits"
-                : anchorPath is null ? "comment has no safe file anchor"
-                : !changed.Contains(anchorPath) ? "anchored file is not in the pull-request changed-file manifest"
-                : guard.IsDenied(anchorPath) ? "anchored file is denied by the checkout path policy"
+                !comment.CommenterAllowed ? "unauthorized"
+                : anchorPath is null ? "missing-anchor"
+                : !changed.Contains(anchorPath) ? "outside-diff"
+                : guard.IsDenied(anchorPath) ? "denied-path"
                 : null;
             if (rejection is not null)
             {
-                details[verdict.ThreadId] = rejection;
+                details[verdict.ThreadId] = ScribanTextTemplateRenderer.Default.Render("Comments/resolve-detail", new { Status = rejection });
                 outcomes[verdict.ThreadId] = ResolutionOutcome.OutOfScope;
                 verdicts.Add(verdict with {Verdict = TriageVerdict.OutOfScope});
                 continue;

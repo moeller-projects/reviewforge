@@ -1,8 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
-using System.Reflection;
-using System.Text;
 using ReviewForge.Core.Reasoning.Rules;
+using ReviewForge.Core.Templates;
 
 namespace ReviewForge.Core.Reasoning;
 
@@ -16,9 +15,7 @@ namespace ReviewForge.Core.Reasoning;
 /// </summary>
 public static class SystemPromptComposer
 {
-    private const string ResourceName = "ReviewForge.Core.Reasoning.Prompts.pr-review-agent.md";
-    private const string FixPassResourceName = "ReviewForge.Core.Reasoning.Prompts.author-commanded-fix-agent.md";
-    private const string TriageResourceName = "ReviewForge.Core.Reasoning.Prompts.resolve-comment-triage-agent.md";
+    private static readonly ITextTemplateRenderer Templates = ScribanTextTemplateRenderer.Default;
 
     // Keyed by composition kind + source + rulebook version hash + override mtime. The
     // kind prefix separates review and fix-pass compositions of the same file.
@@ -34,7 +31,7 @@ public static class SystemPromptComposer
 
     /// <summary>Composes the embedded read-only resolve-comment triage prompt.</summary>
     public static string ComposeTriage()
-        => Memoized("triage", overridePath: null, versionHash: null, () => ReadEmbedded(TriageResourceName));
+        => Memoized("triage", overridePath: null, versionHash: null, () => Templates.Render("Prompts/resolve-triage-system"));
 
     public static string ComposeFixPass(string? overridePath = null)
         => Memoized("fixpass", overridePath, versionHash: null, () => ComposeFixPassCore(overridePath));
@@ -86,31 +83,18 @@ public static class SystemPromptComposer
     {
         var prompt = !string.IsNullOrWhiteSpace(overridePath)
             ? File.ReadAllText(overridePath)
-            : ReadEmbedded();
+            : Templates.Render("Prompts/review-system");
         if (ruleBook is null) return prompt;
-        var sb = new StringBuilder(prompt.TrimEnd());
-        sb.AppendLine().AppendLine().AppendLine("# Active rule packs");
-        sb.AppendLine("Use get_rulebook(pack) for full rules; retrieve the relevant pack before recording its findings.");
-        foreach (var pack in ruleBook.Packs)
-            sb.AppendLine($"- {pack.Id} (v{pack.Version})");
-
-        return sb.ToString();
+        return Templates.Render("Prompts/review-system-with-rules", new
+        {
+            Prompt = prompt.TrimEnd(),
+            Nl = Environment.NewLine,
+            Packs = ruleBook.Packs.Select(pack => new { pack.Id, pack.Version }).ToArray(),
+        });
     }
 
     private static string ComposeFixPassCore(string? overridePath)
         => !string.IsNullOrWhiteSpace(overridePath)
             ? File.ReadAllText(overridePath)
-            : ReadEmbedded(FixPassResourceName);
-
-    private static string ReadEmbedded()
-        => ReadEmbedded(ResourceName);
-
-    private static string ReadEmbedded(string resourceName)
-    {
-        var assembly = Assembly.GetExecutingAssembly();
-        using var stream = assembly.GetManifestResourceStream(resourceName)
-                           ?? throw new InvalidOperationException($"embedded prompt resource '{resourceName}' missing");
-        using var reader = new StreamReader(stream);
-        return reader.ReadToEnd();
-    }
+            : Templates.Render("Prompts/fix-system");
 }

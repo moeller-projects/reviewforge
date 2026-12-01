@@ -1,0 +1,21 @@
+{{ if status == "verification-timeout" -}}
+Verification timed out after {{ seconds }} seconds. {{ output }}
+{{- else if status == "verification-failed" -}}
+Verification exited with code {{ exit_code }}. {{ output }}
+{{- else if status == "missing-branch" -}}
+The fix could not be committed because this pull request has no source branch reference.
+{{- else if status == "publish-failed" -}}
+the resolution was not published because local commit creation or branch push failed
+{{- else if status == "no-rationale" -}}
+apply the requested correction
+{{- else if status == "incomplete" -}}
+the fix pass did not complete task_done
+{{- else if status == "unauthorized" -}}
+commenter is not authorized to request edits
+{{- else if status == "missing-anchor" -}}
+comment has no safe file anchor
+{{- else if status == "outside-diff" -}}
+anchored file is not in the pull-request changed-file manifest
+{{- else if status == "denied-path" -}}
+anchored file is denied by the checkout path policy
+{{- end -}}

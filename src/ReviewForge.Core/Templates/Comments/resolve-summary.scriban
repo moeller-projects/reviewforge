@@ -1,0 +1,5 @@
+{{ preamble }}{{ nl }}{{ nl -}}
+## Review · resolve summary{{ nl -}}
+{{ for commit in commits }}- Commit: {{ commit.short_sha }}{{ if commit.subject != "" }} — {{ commit.subject }}{{ end }}{{ nl }}{{ end -}}
+{{ if deferred != "" }}- Deferred: {{ deferred }}{{ nl }}{{ end -}}
+- Verification: {{ verification }}{{ nl -}}

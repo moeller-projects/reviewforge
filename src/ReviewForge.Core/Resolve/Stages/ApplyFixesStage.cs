@@ -6,6 +6,7 @@ using ReviewForge.Core.Reasoning;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Resolve;
 using ReviewForge.Core.Resolve.Domain;
+using ReviewForge.Core.Templates;
 
 namespace ReviewForge.Core.Resolve.Stages;
 
@@ -41,12 +42,13 @@ public sealed class ApplyFixesStage(NativeReviewAgent agent, int maxIterations, 
             logger?.LogDebug("fix agent result: threadCount={ThreadCount}, completed={Completed}, changedFileCount={ChangedFileCount}",
                 fix.ThreadIds.Count, collector.Done, files.Length);
             var rationale = pass.Result.Narrative.ReviewSummary?.Trim() ?? string.Empty;
-            var detail = rationale.Length == 0 ? "apply the requested correction" : rationale;
+            var detail = rationale.Length == 0
+                ? ScribanTextTemplateRenderer.Default.Render("Comments/resolve-detail", new { Status = "no-rationale" }) : rationale;
             if (!collector.Done && files.Length > 0)
             {
                 foreach (var file in files) pass.Editor.RevertFile(file);
                 files = [];
-                detail = "the fix pass did not complete task_done";
+                detail = ScribanTextTemplateRenderer.Default.Render("Comments/resolve-detail", new { Status = "incomplete" });
             }
 
             if (files.Length == 0)
