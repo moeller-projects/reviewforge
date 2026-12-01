@@ -7,6 +7,7 @@ using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Reasoning;
 using ReviewForge.Core.Telemetry;
+using ReviewForge.Core.Templates;
 
 namespace ReviewForge.Core.Pipeline.Stages;
 
@@ -400,7 +401,7 @@ public sealed class AutoFixFindingsStage : IReviewStage
             if (handledThreadIds.Contains(command.ThreadId))
             {
                 watermarkSkipped++;
-                replies.Add((command.ThreadId, "This fix command was already handled; not re-running."));
+                replies.Add((command.ThreadId, ScribanTextTemplateRenderer.Default.Render("Comments/fix-command-status", new { Status = "already-handled" })));
                 continue;
             }
 
@@ -410,7 +411,7 @@ public sealed class AutoFixFindingsStage : IReviewStage
             if (getBudget() <= 0)
             {
                 replies.Add((command.ThreadId,
-                    $"The fix budget for this run is exhausted ({_Options.MaxFixesPerRun} fixes). Reply /fixit again to re-queue for the next run."));
+                    ScribanTextTemplateRenderer.Default.Render("Comments/fix-command-status", new { Status = "budget-exhausted", MaxFixes = _Options.MaxFixesPerRun })));
                 continue;
             }
 
@@ -422,7 +423,7 @@ public sealed class AutoFixFindingsStage : IReviewStage
             if (alreadyCovered)
             {
                 replies.Add((command.ThreadId,
-                    $"A fix covering {path}:{anchor.StartLine}–{anchor.EndLine} is already being fixed in this run."));
+                    ScribanTextTemplateRenderer.Default.Render("Comments/fix-command-status", new { Status = "overlapping", Path = path, anchor.StartLine, anchor.EndLine })));
                 continue;
             }
 
@@ -433,7 +434,7 @@ public sealed class AutoFixFindingsStage : IReviewStage
                 || !File.Exists(abs))
             {
                 replies.Add((command.ThreadId,
-                    "this thread's file isn't part of the current diff — nothing to fix"));
+                    ScribanTextTemplateRenderer.Default.Render("Comments/fix-command-status", new { Status = "outside-diff" })));
                 continue;
             }
 
@@ -467,7 +468,7 @@ public sealed class AutoFixFindingsStage : IReviewStage
                     // Agent declined: nothing was edited (hash-anchored drift would have
                     // failed the edit); reply politely and move on.
                     replies.Add((command.ThreadId,
-                        "I couldn't derive a safe fix for this — please clarify or adjust manually."));
+                        ScribanTextTemplateRenderer.Default.Render("Comments/fix-command-status", new { Status = "declined" })));
                     continue;
                 }
 
@@ -480,7 +481,7 @@ public sealed class AutoFixFindingsStage : IReviewStage
                         "fix pass for thread {ThreadId}: discarding edits — task_done missing (iteration cap reached)",
                         command.ThreadId);
                     replies.Add((command.ThreadId,
-                        "The fix pass did not complete, so no change was published. Reply /fixit to retry."));
+                        ScribanTextTemplateRenderer.Default.Render("Comments/fix-command-status", new { Status = "incomplete" })));
                     continue;
                 }
 

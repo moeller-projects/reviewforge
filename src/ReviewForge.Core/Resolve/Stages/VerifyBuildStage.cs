@@ -5,6 +5,7 @@ using ReviewForge.Core.Ports;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Resolve;
 using ReviewForge.Core.Resolve.Domain;
+using ReviewForge.Core.Templates;
 
 namespace ReviewForge.Core.Resolve.Stages;
 
@@ -49,9 +50,13 @@ public sealed class VerifyBuildStage(
 
             var output = (result.StandardOutput + "\n" + result.StandardError).Trim();
             if (output.Length > 4000) output = output[^4000..];
-            var detail = result.TimedOut
-                ? $"Verification timed out after {timeout.TotalSeconds:0} seconds. {output}"
-                : $"Verification exited with code {result.ExitCode}. {output}";
+            var detail = ScribanTextTemplateRenderer.Default.Render("Comments/resolve-detail", new
+            {
+                Status = result.TimedOut ? "verification-timeout" : "verification-failed",
+                Seconds = timeout.TotalSeconds.ToString("0"),
+                Output = output,
+                result.ExitCode,
+            });
             foreach (var item in items)
             {
                 foreach (var file in item.Files)

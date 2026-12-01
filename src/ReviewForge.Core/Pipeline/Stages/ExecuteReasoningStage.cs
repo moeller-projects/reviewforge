@@ -4,6 +4,7 @@ using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Reasoning;
 using ReviewForge.Core.Telemetry;
+using ReviewForge.Core.Templates;
 
 namespace ReviewForge.Core.Pipeline.Stages;
 
@@ -101,7 +102,10 @@ public sealed class ExecuteReasoningStage(
             {
                 Result = new ReviewResult
                 {
-                    Narrative = new ReviewNarrative {ReviewSummary = "No reviewable changes in this iteration."},
+                    Narrative = new ReviewNarrative
+                    {
+                        ReviewSummary = ScribanTextTemplateRenderer.Default.Render("Comments/no-reviewable-changes"),
+                    },
                     Findings = ctx.Reasoning.Collector.Findings,
                     Uncertainties = ctx.Reasoning.Collector.Uncertainties,
                     ReviewDepth = "trivial diff — no agent run",

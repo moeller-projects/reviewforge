@@ -1,0 +1,18 @@
+{{ preamble }}
+
+### {{ icon }}{{ if is_regression }} ⚠️ regressed:{{ end }} {{ title }}
+
+**Severity:** `{{ severity }}` · **Rule:** `{{ rule_id }}` · **Category:** `{{ category }}`
+
+{{ description }}
+{{ if suggestion != "" }}
+**Suggested fix**
+
+{{ suggestion }}
+{{ end -}}
+{{ if anchor_downgraded }}
+> **Location could not be verified**
+>
+> `{{ path }}:{{ start_line }}` was not found in the latest PR iteration.
+> This finding was posted as a general comment.
+{{ end -}}

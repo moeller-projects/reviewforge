@@ -7,6 +7,7 @@ using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Workspaces;
 using ReviewForge.Core.Telemetry;
+using ReviewForge.Core.Templates;
 
 namespace ReviewForge.Service;
 
@@ -339,7 +340,8 @@ public sealed class DiscoveryService(
                 try
                 {
                     await source.ReplyToThreadAsync(candidate.Key, command.ThreadId,
-                        CommentFormatter.WithBotPreamble($"👀 Resolve run {ackRunId:D} queued."), token).ConfigureAwait(false);
+                        CommentFormatter.WithBotPreamble(ScribanTextTemplateRenderer.Default.Render(
+                            "Comments/resolve-queued", new { RunId = ackRunId.ToString("D") })), token).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {

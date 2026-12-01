@@ -1,0 +1,15 @@
+{{ preamble }}
+
+### 🔧 {{ title }}
+
+**Severity:** `{{ severity }}` · **Rule:** `{{ rule_id }}` · **Category:** `{{ category }}`
+
+{{ description }}
+
+{{ if committed_line != null }}**{{ committed_line }}** — {{ rationale }}
+{{ else }}**Fix available** — {{ rationale }}
+
+{{ fence }}suggestion
+{{ replacement }}
+{{ fence }}
+{{ end -}}

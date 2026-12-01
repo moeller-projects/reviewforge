@@ -1,11 +1,11 @@
 using System.Diagnostics;
-using System.Text;
 using Microsoft.Extensions.Logging;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Resolve;
 using ReviewForge.Core.Resolve.Domain;
+using ReviewForge.Core.Templates;
 
 namespace ReviewForge.Core.Resolve.Stages;
 
@@ -13,8 +13,10 @@ public sealed class ReplyCommentsStage(
     IPullRequestSource source,
     IFindingStore store,
     bool setFixedStatus,
-    ILogger<ReplyCommentsStage>? logger = null) : IReviewStage
+    ILogger<ReplyCommentsStage>? logger = null,
+    ITextTemplateRenderer? renderer = null) : IReviewStage
 {
+    private readonly ITextTemplateRenderer _Templates = renderer ?? ScribanTextTemplateRenderer.Default;
     public string Name => "reply-comments";
 
     public async Task ExecuteAsync(ReviewContext ctx, CancellationToken ct)
@@ -68,22 +70,27 @@ public sealed class ReplyCommentsStage(
             if (summaryThreadId is null)
             {
                 PublishGuardChecks.ThrowIfClaimLost(ctx, "before resolve summary");
-                var summary = new StringBuilder(CommentFormatter.BotPreamble).AppendLine().AppendLine()
-                    .AppendLine("## Review · resolve summary");
-                foreach (var group in current.Where(a => a.CommitSha is not null)
-                             .GroupBy(a => a.CommitSha!, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
+                var commits = current.Where(a => a.CommitSha is not null)
+                    .GroupBy(a => a.CommitSha!, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal)
+                    .Select(group =>
+                    {
+                        var subject = resolve.AppliedResolutions.FirstOrDefault(item => item.CommitSha == group.Key)?.CommitSubject;
+                        return new
+                        {
+                            ShortSha = group.Key[..Math.Min(7, group.Key.Length)],
+                            Subject = string.IsNullOrWhiteSpace(subject) ? string.Empty : subject,
+                        };
+                    }).ToArray();
+                var summary = _Templates.Render("Comments/resolve-summary", new
                 {
-                    var subject = resolve.AppliedResolutions.FirstOrDefault(item => item.CommitSha == group.Key)?.CommitSubject;
-                    summary.Append("- Commit: ").Append(group.Key[..Math.Min(7, group.Key.Length)]);
-                    if (!string.IsNullOrWhiteSpace(subject)) summary.Append(" — ").Append(subject);
-                    summary.AppendLine();
-                }
-
-                var deferred = current.Where(a => a.Outcome == ResolutionOutcome.Deferred).Select(a => $"#{a.ThreadId}").ToArray();
-                if (deferred.Length > 0) summary.Append("- Deferred: ").AppendLine(string.Join(", ", deferred));
-                summary.Append("- Verification: ").AppendLine(resolve.ResolveVerificationStatus);
+                    Preamble = CommentFormatter.BotPreamble,
+                    Nl = Environment.NewLine,
+                    Commits = commits,
+                    Deferred = string.Join(", ", current.Where(a => a.Outcome == ResolutionOutcome.Deferred).Select(a => $"#{a.ThreadId}")),
+                    Verification = resolve.ResolveVerificationStatus,
+                });
                 summaryThreadId = await source.PostGeneralCommentAsync(
-                    ctx.Pr, summary.ToString().TrimEnd(), summaryKey, ct).ConfigureAwait(false);
+                    ctx.Pr, summary.TrimEnd(), summaryKey, ct).ConfigureAwait(false);
                 logger?.LogDebug("resolve summary posted: currentActions={CurrentActionCount}", current.Length);
             }
 
@@ -107,21 +114,21 @@ public sealed class ReplyCommentsStage(
            && threads.TryGetValue(action.ThreadId, out var thread)
            && thread.DedupeKey is not null;
 
-    private static string FormatOutcome(ReviewContext ctx, ResolveAction action, IReadOnlyDictionary<int, AppliedResolution> applied)
+    private string FormatOutcome(ReviewContext ctx, ResolveAction action, IReadOnlyDictionary<int, AppliedResolution> applied)
     {
         var resolve = ctx.RequireResolveState();
         var evidence = resolve.ThreadVerdicts.FirstOrDefault(v => v.ThreadId == action.ThreadId)?.Evidence;
         var detail = resolve.ResolutionDetails.GetValueOrDefault(action.ThreadId);
-        return action.Outcome switch
+        var head = action.Outcome == ResolutionOutcome.AlreadyFixed ? ctx.RequirePullRequest().SourceCommitSha : string.Empty;
+        return _Templates.Render("Comments/resolve-outcome", new
         {
-            ResolutionOutcome.Fixed when action.CommitSha is { } sha => $"Fixed in {sha[..Math.Min(7, sha.Length)]} — {applied.GetValueOrDefault(action.ThreadId)?.CommitSubject ?? "applied the requested correction"}. {detail}",
-            ResolutionOutcome.AgentDeclined => $"I looked into this — {detail ?? "I could not identify a safe change"}. No change made.",
-            ResolutionOutcome.NonIssue => $"I don't think this is an issue: {evidence ?? "the current code does not reproduce the concern"}. Happy to revisit if I'm missing context.",
-            ResolutionOutcome.Question => resolve.ThreadVerdicts.FirstOrDefault(v => v.ThreadId == action.ThreadId)?.Answer ?? evidence ?? "I need more context to answer this question.",
-            ResolutionOutcome.AlreadyFixed => $"This already holds on {ctx.RequirePullRequest().SourceCommitSha[..Math.Min(7, ctx.RequirePullRequest().SourceCommitSha.Length)]}: {evidence ?? "the current head contains the requested behavior"}.",
-            ResolutionOutcome.PushFailed => "The resolution could not be published; no change from this fix was published.",
-            ResolutionOutcome.Deferred => $"This run's budget is exhausted; re-queued for the next resolve run.",
-            _ => $"I can't safely act on this one: {detail ?? evidence ?? "needs a human decision"} — needs a human decision."
-        };
+            Outcome = action.Outcome.ToString(),
+            ShortSha = action.CommitSha is { } sha ? sha[..Math.Min(7, sha.Length)] : null,
+            Subject = applied.GetValueOrDefault(action.ThreadId)?.CommitSubject,
+            Detail = detail,
+            Evidence = evidence,
+            Answer = resolve.ThreadVerdicts.FirstOrDefault(v => v.ThreadId == action.ThreadId)?.Answer,
+            HeadSha = head[..Math.Min(7, head.Length)],
+        });
     }
 }

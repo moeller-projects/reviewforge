@@ -6,6 +6,7 @@ using ReviewForge.Core.Commits;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Resolve;
 using ReviewForge.Core.Resolve.Domain;
+using ReviewForge.Core.Templates;
 using ReviewForge.Core.Ports;
 
 namespace ReviewForge.Core.Resolve.Stages;
@@ -39,7 +40,7 @@ public sealed class ResolveCommitPushStage(
                     item => item.Value == ResolutionOutcome.Fixed ? ResolutionOutcome.OutOfScope : item.Value);
                 var details = resolve.ResolutionDetails.ToDictionary(pair => pair.Key, pair => pair.Value);
                 foreach (var item in applied)
-                    details[item.ThreadId] = "The fix could not be committed because this pull request has no source branch reference.";
+                    details[item.ThreadId] = ScribanTextTemplateRenderer.Default.Render("Comments/resolve-detail", new { Status = "missing-branch" });
                 resolve.ResolutionDetails = details;
                 resolve.AppliedResolutions = [];
                 logger?.LogDebug("resolve publish skipped: invalid source branch reference");
@@ -121,7 +122,7 @@ public sealed class ResolveCommitPushStage(
         foreach (var item in applied)
         {
             outcomes[item.ThreadId] = ResolutionOutcome.PushFailed;
-            details[item.ThreadId] = "the resolution was not published because local commit creation or branch push failed";
+            details[item.ThreadId] = ScribanTextTemplateRenderer.Default.Render("Comments/resolve-detail", new { Status = "publish-failed" });
         }
 
         resolve.ResolutionOutcomes = outcomes;
