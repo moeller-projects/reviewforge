@@ -25,6 +25,9 @@ public sealed class ReviewOptions
     /// <summary>Reviewer vote on clean runs: NoResponse | Approved | ApprovedWithSuggestions | None.</summary>
     public string CleanRunVote { get; init; } = "NoResponse";
 
+    /// <summary>Include suggested-fix prose in published findings. Stored suggestions and auto-fix blocks are unchanged.</summary>
+    public bool IncludeSuggestedFix { get; init; } = true;
+
     internal static bool IsValidCleanRunVote(string? value)
         => value is not null
            && (value.Equals("None", StringComparison.OrdinalIgnoreCase)

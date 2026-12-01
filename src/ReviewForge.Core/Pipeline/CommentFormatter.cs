@@ -19,7 +19,7 @@ public static class CommentFormatter
     /// lines always terminate with "\n", never <see cref="Environment.NewLine"/>.</summary>
     private static void Line(StringBuilder sb, string text) => sb.Append(text).Append('\n');
 
-    public static string FormatFinding(RichFinding finding)
+    public static string FormatFinding(RichFinding finding, bool includeSuggestedFix = true)
     {
         if (finding.AppliedFix is { } fix)
         {
@@ -35,7 +35,7 @@ public static class CommentFormatter
         sb.Append('\n');
         Line(sb, finding.Description.Trim());
 
-        if (!string.IsNullOrWhiteSpace(finding.Suggestion))
+        if (includeSuggestedFix && !string.IsNullOrWhiteSpace(finding.Suggestion))
         {
             sb.Append('\n');
             Line(sb, "**Suggested fix**");

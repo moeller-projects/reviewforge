@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
 using ReviewForge.Testing;
@@ -21,7 +22,7 @@ public sealed class DraftReviewServiceTests
     {
         var runs = new RunSubmissionService(_Queue, _Tracker, _Claims, _Store,
             TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
-        _Service = new DraftReviewService(_Store, _Source, _Claims, runs, _Store);
+        _Service = new DraftReviewService(_Store, _Source, _Claims, runs, _Store, Options.Create(new ReviewOptions()));
     }
 
     [Fact]

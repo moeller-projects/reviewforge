@@ -19,7 +19,8 @@ public sealed class PublishFindingsStage(
     IFindingStore store,
     ILogger<PublishFindingsStage> logger,
     ReviewerVote? cleanVote = ReviewerVote.NoResponse,
-    AutoFixOptions? autoFix = null) : IReviewStage
+    AutoFixOptions? autoFix = null,
+    bool includeSuggestedFix = true) : IReviewStage
 {
     /// <summary>Bounded concurrency for ADO writes; each finding is one HTTP round-trip.</summary>
     public const int MaxConcurrentPosts = 4;
@@ -172,6 +173,8 @@ public sealed class PublishFindingsStage(
                                 fix.Proposal.FilePath, fix.Proposal.StartLine, fix.Proposal.EndLine)
                         }
                         : finding;
+                    if (!includeSuggestedFix)
+                        toPublish = toPublish with { Suggestion = null };
                     var threadId = await source.PostFindingThreadAsync(ctx.Pr, toPublish, ct).ConfigureAwait(false);
                     newlyPosted[finding.DedupeKey!] = threadId;
                     posted[finding.DedupeKey!] = threadId;
@@ -206,7 +209,7 @@ public sealed class PublishFindingsStage(
                 try
                 {
                     PublishGuardChecks.ThrowIfClaimLost(ctx, "during publish");
-                    var body = CommentFormatter.FormatFinding(finding);
+                    var body = CommentFormatter.FormatFinding(finding, includeSuggestedFix);
                     var committedRowId = finding.AppliedFix?.CommitSha is not null
                                          && finding.DedupeKey is { } key
                                          && pushedFixRowIds.TryGetValue(key, out var rowId)

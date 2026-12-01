@@ -407,11 +407,13 @@ public class AutoFixPublishTests
         Assert.DoesNotContain("Auto-fixes", summary);
     }
 
-    [Fact]
-    public void FormatFixedFinding_renders_suggestion_block_with_verbatim_replacement()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FormatFixedFinding_renders_suggestion_block_with_verbatim_replacement(bool includeProse)
     {
         var finding = Fixable();
-        var text = CommentFormatter.FormatFinding(finding);
+        var text = CommentFormatter.FormatFinding(finding, includeSuggestedFix: includeProse);
 
         Assert.StartsWith(CommentFormatter.BotPreamble, text);
         Assert.Contains("### 🔧 Quote the variable", text);

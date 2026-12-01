@@ -83,6 +83,24 @@ public class OptionsValidationTests
     }
 
     [Fact]
+    public void Suggested_fix_prose_is_included_by_default()
+    {
+        using var provider = Build([.. ValidConfig()]);
+
+        Assert.True(provider.GetRequiredService<IOptions<ReviewOptions>>().Value.IncludeSuggestedFix);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Review_options_bind_suggested_fix_visibility(bool include)
+    {
+        using var provider = Build([.. With(ValidConfig(), ("Review:IncludeSuggestedFix", include.ToString()))]);
+
+        Assert.Equal(include, provider.GetRequiredService<IOptions<ReviewOptions>>().Value.IncludeSuggestedFix);
+    }
+
+    [Fact]
     public void Legacy_review_configuration_warns_and_does_not_override_new_defaults()
     {
         var messages = new List<string>();

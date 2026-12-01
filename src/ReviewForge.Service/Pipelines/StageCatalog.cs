@@ -156,7 +156,8 @@ public sealed class StageCatalog
                 _Store,
                 _LoggerFactory.CreateLogger<PublishFindingsStage>(),
                 features.CleanRunVote,
-                _AutoFixOptions),
+                _AutoFixOptions,
+                includeSuggestedFix: _ReviewOptions.IncludeSuggestedFix),
             StageId.CollectComments => new CollectCommentsStage(
                 _Source,
                 _Store,

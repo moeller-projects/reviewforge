@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.Options;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
@@ -47,7 +48,8 @@ public sealed class DraftReviewService(
     IPullRequestSource source,
     InFlightClaims claims,
     RunSubmissionService runs,
-    IFindingDecisionStore decisions)
+    IFindingDecisionStore decisions,
+    IOptions<ReviewOptions> reviewOptions)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -309,6 +311,8 @@ public sealed class DraftReviewService(
                 if (!claims.Renew(run.Pr, claimId)) return await ResultAsync("busy").ConfigureAwait(false);
                 var finding = JsonSerializer.Deserialize<RichFinding>(row.FindingJson!, JsonOptions)
                     ?? throw new InvalidOperationException("invalid stored finding");
+                if (!reviewOptions.Value.IncludeSuggestedFix)
+                    finding = finding with { Suggestion = null };
                 intentKey = row.DedupeKey;
                 await SetPublicationIntentAsync(run.Id, intentKey, attempted: true).ConfigureAwait(false);
                 if (!claims.Renew(run.Pr, claimId)) return await ResultAsync("busy").ConfigureAwait(false);

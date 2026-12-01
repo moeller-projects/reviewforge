@@ -2144,6 +2144,26 @@ public class CommentFormatterTests
         Assert.Contains("f.cs:3", text);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Finding_suggestion_visibility_does_not_change_the_finding(bool include)
+    {
+        var finding = new RichFinding
+        {
+            RuleId = "r", Title = "t", Severity = "high", Category = "bug", Description = "verified defect",
+            Suggestion = "proposed correction", Anchor = new("f.cs", 3, 3), AnchorDowngraded = true,
+        };
+
+        var text = CommentFormatter.FormatFinding(finding, includeSuggestedFix: include);
+
+        Assert.Equal(include, text.Contains("**Suggested fix**", StringComparison.Ordinal));
+        Assert.Equal(include, text.Contains("proposed correction", StringComparison.Ordinal));
+        Assert.Contains("verified defect", text);
+        Assert.Contains("Location could not be verified", text);
+        Assert.Equal("proposed correction", finding.Suggestion);
+    }
+
     [Fact]
     public void FormatFinding_marks_regressions_with_prefix()
     {

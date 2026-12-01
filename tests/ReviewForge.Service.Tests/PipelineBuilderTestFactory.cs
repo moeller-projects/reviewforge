@@ -64,7 +64,7 @@ internal static class PipelineBuilderTestFactory
             store);
     }
 
-    private sealed class UnusedProcessRunner : IProcessRunner
+    internal sealed class UnusedProcessRunner : IProcessRunner
     {
         public Task<ProcessRunResult> RunAsync(
             IReadOnlyList<string> argv,

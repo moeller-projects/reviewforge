@@ -39,6 +39,7 @@ MinRunsPerPr = 5
 MaxContextTokens = 150000
 MaxIterations = 30
 CleanRunVote = "NoResponse"
+IncludeSuggestedFix = true
 MaxDiffChars = 200000
 MaxDiffCharsPerFile = 40000
 MaxDiffBytes = 4194304
