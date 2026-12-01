@@ -193,7 +193,7 @@ public sealed class VerifyFindingsStageTests : IDisposable
         {
             var messages = snapshot.Messages.Where(m => m.SessionId == session.SessionId).ToArray();
             Assert.Equal(script.Received[index].Select(m => m.Text), messages.Where(m => m.Role == "user").Select(m => m.Text));
-            Assert.Single(messages.Where(m => m.Role == "assistant"));
+            Assert.Single(messages, m => m.Role == "assistant");
         }
     }
 
