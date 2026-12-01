@@ -1,3 +1,4 @@
+using ReviewForge.Core.Analysis;
 using ReviewForge.Core.Reasoning;
 using ReviewForge.Core.Reasoning.Rules;
 using Xunit;
@@ -64,11 +65,112 @@ public sealed class RuleBookTests
         var collector = new ReviewCollector();
         var tools = new ReviewTools(collector, new ContextStore(), book);
         var rejected = tools.RecordFinding("not.active", "t", "low", "bug", "d");
-        Assert.Contains("general.other", rejected);
+        Assert.Contains("get_rulebook", rejected);
         Assert.Contains("unknown rule", rejected);
-        Assert.StartsWith("recorded finding", tools.RecordFinding("general.other", "t", "low", "bug", "d"));
+        Assert.DoesNotContain("general.other", rejected);
         Assert.Contains("general.other", tools.GetRulebook());
+        Assert.StartsWith("recorded finding", tools.RecordFinding("general.other", "t", "low", "bug", "d"));
         Assert.Contains("general.other", tools.GetRulebook("general"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("missing")]
+    [InlineData("python")]
+    [InlineData("csharp")]
+    public void RecordFinding_requires_successful_retrieval_of_its_own_pack(string? lookup)
+    {
+        var collector = new ReviewCollector();
+        var tools = new ReviewTools(collector, new ContextStore(), new RuleBookComposer().Compose(["a.cs"], []));
+        if (lookup is not null) tools.GetRulebook(lookup);
+
+        var result = tools.RecordFinding("general.other", "t", "low", "bug", "d");
+
+        Assert.Contains("finding rejected", result);
+        Assert.Contains("get_rulebook", result);
+        Assert.Contains("general", result);
+        Assert.Empty(collector.Findings);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GetRulebook_enables_recording_only_the_returned_packs(bool all)
+    {
+        var book = new RuleBookComposer().Compose(["a.cs"], []);
+        var collector = new ReviewCollector();
+        var tools = new ReviewTools(collector, new ContextStore(), book);
+        var text = tools.GetRulebook(all ? null : "GENERAL");
+
+        foreach (var pack in book.Packs)
+        {
+            var rule = pack.Rules.First(r => r.Enabled);
+            var result = tools.RecordFinding(rule.Id, "t", "low", "bug", "d");
+            if (all || pack.Id == "general")
+            {
+                Assert.Contains(rule.Description, text);
+                Assert.StartsWith("recorded finding", result);
+            }
+            else
+            {
+                Assert.DoesNotContain(rule.Description, text);
+                Assert.Contains("finding rejected", result);
+            }
+        }
+        Assert.Equal(all ? book.Packs.Count : 1, collector.Findings.Count);
+    }
+
+    [Fact]
+    public void Retrieved_packs_are_not_shared_between_review_tool_instances()
+    {
+        var book = new RuleBookComposer().Compose([], []);
+        new ReviewTools(new ReviewCollector(), new ContextStore(), book).GetRulebook();
+        var collector = new ReviewCollector();
+        var fresh = new ReviewTools(collector, new ContextStore(), book);
+
+        Assert.Contains("finding rejected", fresh.RecordFinding("general.other", "t", "low", "bug", "d"));
+        Assert.Empty(collector.Findings);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Missing_lookup_does_not_redetect_or_regress_a_known_finding(bool resolved)
+    {
+        var key = DedupeKey.Compute("general.other", "-", null);
+        var collector = new ReviewCollector([key]);
+        var tools = new ReviewTools(collector, new ContextStore(), new RuleBookComposer().Compose([], []),
+            resolvedKeys: resolved ? new HashSet<string>([key], StringComparer.Ordinal) : null);
+
+        Assert.Contains("finding rejected", tools.RecordFinding("general.other", "t", "low", "bug", "d"));
+        Assert.Empty(collector.Findings);
+        Assert.Empty(collector.RedetectedKeys);
+        Assert.Empty(collector.RegressedKeys);
+
+        tools.GetRulebook("general");
+        var accepted = tools.RecordFinding("general.other", "t", "low", "bug", "d");
+        Assert.StartsWith(resolved ? "recorded finding" : "already recorded", accepted);
+        Assert.Contains(key, resolved ? collector.RegressedKeys : collector.RedetectedKeys);
+    }
+
+    [Fact]
+    public void Lookup_uses_pack_membership_not_rule_id_prefix_and_keeps_disabled_rules_rejected()
+    {
+        var book = new RuleBook([new RulePack("custom", "Custom", 7, new RuleActivation(true, [], [], []),
+        [
+            new Rule("domain.rule", "Enabled", "Full exclusions", "bug", "low", true),
+            new Rule("domain.disabled", "Disabled", "Hidden exclusions", "bug", "low", false),
+        ])]);
+        var collector = new ReviewCollector();
+        var tools = new ReviewTools(collector, new ContextStore(), book);
+
+        Assert.Contains("custom", tools.RecordFinding("DOMAIN.RULE", "t", "low", "bug", "d"));
+        var text = tools.GetRulebook("CUSTOM");
+        Assert.Contains("Full exclusions", text);
+        Assert.DoesNotContain("Hidden exclusions", text);
+        Assert.StartsWith("recorded finding", tools.RecordFinding("DOMAIN.RULE", "t", "low", "bug", "d"));
+        Assert.Contains("unknown rule", tools.RecordFinding("domain.disabled", "t", "low", "bug", "d"));
+        Assert.Single(collector.Findings);
     }
 
     [Fact]

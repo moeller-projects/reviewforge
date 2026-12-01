@@ -2,6 +2,7 @@ using System.Diagnostics.Metrics;
 using Microsoft.Extensions.AI;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Reasoning;
+using ReviewForge.Core.Reasoning.Rules;
 using ReviewForge.Testing;
 using Xunit;
 
@@ -76,16 +77,21 @@ public class AgentLoopTests : IDisposable
     public void Dispose() => Directory.Delete(_RepoDir, recursive: true);
 
     [Fact]
-    public async Task Full_loop_records_finding_and_completes()
+    public async Task Full_loop_allows_reads_then_rejects_unread_rules_and_accepts_after_lookup()
     {
+        static Dictionary<string, object?> FindingArgs() => new()
+        {
+            ["ruleId"] = "csharp.null-deref", ["title"] = "x may be null", ["severity"] = "high",
+            ["category"] = "bug", ["description"] = "deref", ["snippet"] = "class A {}",
+            ["filePath"] = "A.cs", ["startLine"] = 1,
+        };
         var script = new ScriptedChatClient(
             ScriptedChatClient.FunctionCalls(
-                ("RecordFinding", new Dictionary<string, object?>
-                {
-                    ["ruleId"] = "null-deref", ["title"] = "x may be null", ["severity"] = "high",
-                    ["category"] = "bug", ["description"] = "deref", ["snippet"] = "class A {}",
-                    ["filePath"] = "A.cs", ["startLine"] = 1,
-                }),
+                ("ReadFile", new Dictionary<string, object?> { ["path"] = "A.cs" }),
+                ("RecordFinding", FindingArgs())),
+            ScriptedChatClient.FunctionCalls(("GetRulebook", new Dictionary<string, object?> { ["pack"] = "csharp" })),
+            ScriptedChatClient.FunctionCalls(
+                ("RecordFinding", FindingArgs()),
                 ("RecordUncertainty", new Dictionary<string, object?> {["topic"] = "t", ["question"] = "q"})),
             ScriptedChatClient.FunctionCalls(
                 ("TaskDone", new Dictionary<string, object?>
@@ -100,13 +106,37 @@ public class AgentLoopTests : IDisposable
         var agent = new NativeReviewAgent(new FakeChatClientFactory(script));
         var collector = new ReviewCollector();
         var result = await agent.RunAsync(new AgentRunRequest(
-            "review this", collector, new ContextStore(), _RepoDir, ToolProfile.Review), CancellationToken.None);
+            "review this", collector, new ContextStore(), _RepoDir, ToolProfile.Review,
+            RuleBook: new RuleBookComposer().Compose(["A.cs"], [])), CancellationToken.None);
 
         Assert.True(collector.Done);
         Assert.Equal("agentic tool loop", result.ReviewDepth);
         Assert.Single(result.Findings);
         Assert.Single(result.Uncertainties);
         Assert.Equal("looks mostly fine", result.Narrative.ReviewSummary);
+        var firstResults = script.Received[1].SelectMany(m => m.Contents).OfType<FunctionResultContent>().ToArray();
+        Assert.Contains(firstResults, r => r.CallId.EndsWith("ReadFile", StringComparison.Ordinal)
+            && r.Result!.ToString()!.Contains("class A {}", StringComparison.Ordinal));
+        var rejected = Assert.Single(firstResults, r => r.CallId.EndsWith("RecordFinding", StringComparison.Ordinal));
+        Assert.Contains("finding rejected", rejected.Result!.ToString());
+        Assert.Contains("get_rulebook", rejected.Result!.ToString());
+    }
+
+    [Fact]
+    public async Task Clean_review_can_complete_without_rule_lookup()
+    {
+        var script = new ScriptedChatClient(ScriptedChatClient.FunctionCalls(
+            ("TaskDone", new Dictionary<string, object?> { ["reviewSummary"] = "No verified issues" })));
+        var collector = new ReviewCollector();
+        var agent = new NativeReviewAgent(new FakeChatClientFactory(script));
+
+        var result = await agent.RunAsync(new AgentRunRequest("review this", collector, new ContextStore(),
+            _RepoDir, ToolProfile.Review, RuleBook: new RuleBookComposer().Compose(["A.cs"], [])),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(collector.Done);
+        Assert.Empty(result.Findings);
+        Assert.Equal(1, script.Calls);
     }
 
     [Fact]

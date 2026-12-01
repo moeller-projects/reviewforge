@@ -20,21 +20,25 @@ public sealed class ReviewTools(
     private readonly IReadOnlySet<string>? _ChangedFiles = changedFiles;
     private readonly DiffIndex? _Diff = diff;
     private readonly RuleBook? _RuleBook = ruleBook;
+    private readonly HashSet<string> _RetrievedPacks = new(StringComparer.OrdinalIgnoreCase);
     private readonly IReadOnlySet<string> _ResolvedKeys = resolvedKeys ?? new HashSet<string>(StringComparer.Ordinal);
 
-    [Description("Read the active rulebook or one active pack. Full descriptions are returned here.")]
+    [Description("Read one active pack by name, or all active packs when omitted. Returns full rule descriptions and exclusions; retrieve the relevant pack before recording findings under its rules.")]
     public string GetRulebook(string? pack = null)
     {
         if (_RuleBook is null) return "rulebook unavailable";
+        var packs = _RuleBook.Packs;
         if (pack is not null)
         {
-            var selected = _RuleBook.Packs.FirstOrDefault(p => p.Id.Equals(pack, StringComparison.OrdinalIgnoreCase));
-            return selected is null
-                ? $"unknown rule pack '{pack}'. Active packs: {string.Join(", ", _RuleBook.Packs.Select(p => p.Id))}"
-                : FormatPack(selected);
+            var selected = packs.FirstOrDefault(p => p.Id.Equals(pack, StringComparison.OrdinalIgnoreCase));
+            if (selected is null)
+                return $"unknown rule pack '{pack}'. Active packs: {string.Join(", ", packs.Select(p => p.Id))}";
+            packs = [selected];
         }
 
-        return string.Join(Environment.NewLine, _RuleBook.Packs.Select(FormatPack));
+        var text = string.Join(Environment.NewLine, packs.Select(FormatPack));
+        lock (_RetrievedPacks) _RetrievedPacks.UnionWith(packs.Select(p => p.Id));
+        return text;
     }
 
     private static string FormatPack(RulePack pack)
@@ -52,7 +56,7 @@ public sealed class ReviewTools(
               PromptBuilder.UntrustedEnd;
     }
 
-    [Description("Record a single review finding. Call once per distinct issue. Duplicate findings are rejected.")]
+    [Description("Record a single review finding after retrieving its pack with GetRulebook. Call once per distinct issue. Unread packs and duplicate findings are rejected.")]
     public string RecordFinding(
         [Description("Stable rule id")] string? ruleId,
         [Description("One-line title of the issue")]
@@ -99,10 +103,15 @@ public sealed class ReviewTools(
                 return $"finding rejected: line {anchor.StartLine} in '{anchor.FilePath}' is outside the current pull-request diff";
         }
 
-        if (_RuleBook is not null && !_RuleBook.TryGetRule(finding.RuleId, out _))
+        if (_RuleBook is not null)
         {
-            var index = string.Join(", ", _RuleBook.Rules.Values.OrderBy(r => r.Id, StringComparer.Ordinal).Select(r => $"{r.Id} — {r.Title}"));
-            return $"unknown rule '{finding.RuleId}'. Active rules: {index}. Use 'general.other' if none fits.";
+            if (!_RuleBook.TryGetRule(finding.RuleId, out var rule))
+                return $"unknown rule '{finding.RuleId}'. Use get_rulebook to read an active pack: {string.Join(", ", _RuleBook.Packs.Select(p => p.Id))}.";
+
+            var pack = _RuleBook.Packs.First(p => p.Rules.Contains(rule));
+            lock (_RetrievedPacks)
+                if (!_RetrievedPacks.Contains(pack.Id))
+                    return $"finding rejected: retrieve pack '{pack.Id}' with get_rulebook and check its full rule description and exclusions before recording this finding";
         }
 
         var key = DedupeKey.Compute(finding.RuleId, finding.Anchor?.FilePath ?? "-", finding.Snippet);

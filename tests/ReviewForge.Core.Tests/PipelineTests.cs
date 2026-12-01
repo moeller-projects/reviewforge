@@ -779,6 +779,7 @@ public class StageTests : IDisposable
         try
         {
             var script = new ScriptedChatClient(
+                ScriptedChatClient.FunctionCalls(("GetRulebook", new Dictionary<string, object?> { ["pack"] = "csharp" })),
                 ScriptedChatClient.FunctionCalls(
                     ("RecordFinding", new Dictionary<string, object?>
                     {

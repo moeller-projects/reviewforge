@@ -460,6 +460,7 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
 
             // Run 1: record finding K then finish.
             _Factory.Chat.Reset(
+                ScriptedChatClient.FunctionCalls(("GetRulebook", new Dictionary<string, object?> { ["pack"] = "general" })),
                 ScriptedChatClient.FunctionCalls(("RecordFinding", FindingArgs())),
                 ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> {["reviewSummary"] = "done"})));
 
@@ -492,6 +493,7 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
 
             // Run 2: re-record K (dedupe-rejected) and finish.
             _Factory.Chat.Reset(
+                ScriptedChatClient.FunctionCalls(("GetRulebook", new Dictionary<string, object?> { ["pack"] = "general" })),
                 ScriptedChatClient.FunctionCalls(("RecordFinding", FindingArgs())),
                 ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> {["reviewSummary"] = "done"})));
 
@@ -532,6 +534,7 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
 
             // Run 1: record finding K then finish.
             _Factory.Chat.Reset(
+                ScriptedChatClient.FunctionCalls(("GetRulebook", new Dictionary<string, object?> { ["pack"] = "general" })),
                 ScriptedChatClient.FunctionCalls(("RecordFinding", FindingArgs())),
                 ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> {["reviewSummary"] = "done"})));
 
@@ -566,6 +569,7 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
 
             // Run 2: agent re-detects K verbatim → accepted as regression → reopened.
             _Factory.Chat.Reset(
+                ScriptedChatClient.FunctionCalls(("GetRulebook", new Dictionary<string, object?> { ["pack"] = "general" })),
                 ScriptedChatClient.FunctionCalls(("RecordFinding", FindingArgs())),
                 ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> {["reviewSummary"] = "done"})));
 
@@ -606,6 +610,7 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
             // Run 1: two findings; the second post throws mid-publish (partial failure).
             _Factory.Source.ThrowOnNthPost = 2;
             _Factory.Chat.Reset(
+                ScriptedChatClient.FunctionCalls(("GetRulebook", new Dictionary<string, object?> { ["pack"] = "general" })),
                 ScriptedChatClient.FunctionCalls(
                     ("RecordFinding", Finding("bad code here", 2)),
                     ("RecordFinding", Finding("worse code here", 3))),
@@ -633,6 +638,7 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
             // Run 2: same two findings; the already-posted one is suppressed, only the other posts.
             _Factory.Source.ThrowOnNthPost = null;
             _Factory.Chat.Reset(
+                ScriptedChatClient.FunctionCalls(("GetRulebook", new Dictionary<string, object?> { ["pack"] = "general" })),
                 ScriptedChatClient.FunctionCalls(
                     ("RecordFinding", Finding("bad code here", 2)),
                     ("RecordFinding", Finding("worse code here", 3))),
@@ -670,6 +676,7 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
             var originalScript = File.ReadAllBytes(scriptPath);
 
             _Factory.Chat.Reset(
+                ScriptedChatClient.FunctionCalls(("GetRulebook", new Dictionary<string, object?> { ["pack"] = "bash" })),
                 ScriptedChatClient.FunctionCalls(("RecordFinding", new Dictionary<string, object?>
                 {
                     ["ruleId"] = "bash.unquoted-vars",
@@ -710,6 +717,7 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
             File.WriteAllLines(scriptPath, ["#!/bin/sh", "echo $name"]);
 
             factory.Chat.Reset(
+                ScriptedChatClient.FunctionCalls(("GetRulebook", new Dictionary<string, object?> { ["pack"] = "bash" })),
                 ScriptedChatClient.FunctionCalls(("RecordFinding", new Dictionary<string, object?>
                 {
                     ["ruleId"] = "bash.unquoted-vars",

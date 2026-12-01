@@ -57,6 +57,7 @@ public sealed class PromptPolicyRegressionTests
             var collector = new ReviewCollector();
             var tools = new ReviewTools(collector, new ContextStore(), new RuleBookComposer().Compose(["config.cs"], []),
                 new HashSet<string>(StringComparer.Ordinal) { "config.cs" }, diff);
+            tools.GetRulebook("security");
             string RecordAt(int line) => tools.RecordFinding("sec.hardcoded-secret", "Credential committed", "critical", "security",
                 "A credential is committed in the changed configuration.", snippet: null, filePath: "config.cs", startLine: line);
 
