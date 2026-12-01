@@ -42,9 +42,12 @@ tests/
                                FakeEnricher, FakeChatClientFactory) + ScriptedChatClient
   ReviewForge.{Core,Infrastructure,Service}.Tests/
   ReviewForge.Architecture.Tests/  assembly-boundary tests; no coverlet gate by design
-Prompts are embedded resources under src/ReviewForge.Core/Reasoning/Prompts/. Only the PR review
-agent prompt is overridable via Review:PromptOverridePath; author-commanded fix and resolve-comment
-triage prompts are intentionally not overridable.
+Prompts and PR comment layouts are embedded Scriban resources under src/ReviewForge.Core/Templates/
+(Prompts/ and Comments/), rendered through ITextTemplateRenderer. Keep sanitization, budgets and
+publication guards in C#, not templates. Only the PR review agent prompt is overridable via
+Review:PromptOverridePath (literal Markdown, never evaluated as Scriban); author-commanded fix and
+resolve-comment triage prompts are intentionally not overridable. Tool schemas and rule packs stay
+with their existing implementations.
 ```
 
 ## Hard rules (do not violate)
@@ -214,6 +217,6 @@ for certificate setup, client trust and deployment verification gaps.
 - New PR host (GitHub/GitLab): `IPullRequestSource` — pipeline untouched.
 - New reasoning provider: `IChatClientFactory` (see `ChatClientFactory`).
 - Prompt tuning: `Review:PromptOverridePath` → markdown file; default is the embedded
-  resource `ReviewForge.Core.Reasoning.Prompts.pr-review-agent.md`.
+  resource `ReviewForge.Core.Templates.Prompts.review-system.scriban`.
 - Finding identity: `DedupeKey` = ruleId + file + normalized snippet (no line numbers —
   shift-proof across force-pushes). Bot threads carry the key in ADO thread properties.
