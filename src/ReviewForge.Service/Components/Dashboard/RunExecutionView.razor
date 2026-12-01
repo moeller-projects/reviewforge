@@ -47,13 +47,13 @@
                     {
                         <table class="execution-table">
                             <caption>Recorded stage executions · offset from run start and observed duration in automatically scaled units</caption>
-                            <thead><tr><th scope="col">Stage</th><th scope="col">Outcome</th><th scope="col">Start offset</th><th scope="col">Duration</th></tr></thead>
+                            <thead><tr><th scope="col">Stage</th><th scope="col">Outcome</th><th scope="col">Start offset</th><th scope="col">Duration</th><th scope="col">Total tokens</th></tr></thead>
                             <tbody>
                                 @foreach (var row in Sort(_Rows, _Order))
                                 {
                                     <tr class="stage-diagnostic" @key="row.Index">
                                         <th scope="row"><button type="button" data-stage-index="@row.Index" tabindex="@(row.Index == _Selected ? 0 : -1)" aria-pressed="@((row.Index == _Selected).ToString().ToLowerInvariant())" @onclick="() => Select(row.Index)">@StageLabels.Label(row.Stage.Stage)</button></th>
-                                        <td>@row.Outcome</td><td>@Milliseconds(row.OffsetMilliseconds)</td><td>@Milliseconds(row.DurationMilliseconds)</td>
+                                        <td>@row.Outcome</td><td>@Milliseconds(row.OffsetMilliseconds)</td><td>@Milliseconds(row.DurationMilliseconds)</td><td>@ReadableUnits.Tokens(row.Stage.Usage?.TotalTokens)</td>
                                     </tr>
                                 }
                             </tbody>
@@ -67,7 +67,7 @@
                                 <li class="stage-diagnostic" @key="row.Index">
                                     <button type="button" data-stage-index="@row.Index" tabindex="@(row.Index == _Selected ? 0 : -1)" aria-pressed="@((row.Index == _Selected).ToString().ToLowerInvariant())" @onclick="() => Select(row.Index)">
                                         <strong>@StageLabels.Label(row.Stage.Stage)</strong><span>@row.Outcome</span>
-                                        <span>Start offset: @Milliseconds(row.OffsetMilliseconds) · Duration: @Milliseconds(row.DurationMilliseconds)</span>
+                                        <span>Start offset: @Milliseconds(row.OffsetMilliseconds) · Duration: @Milliseconds(row.DurationMilliseconds) · Tokens: @ReadableUnits.Tokens(row.Stage.Usage?.TotalTokens)</span>
                                         @if (row.HasBar)
                                         {
                                             <span class="execution-track" aria-hidden="true"><span class="execution-bar" style="@BarStyle(row)"></span></span>
@@ -87,6 +87,9 @@
                             <dt>Outcome</dt><dd>@selected.Outcome</dd>
                             <dt>Start offset from run start</dt><dd>@Milliseconds(selected.OffsetMilliseconds)</dd>
                             <dt>Observed duration</dt><dd>@Milliseconds(selected.DurationMilliseconds)</dd>
+                            <dt>Input tokens</dt><dd title="@ReadableUnits.Count(selected.Stage.Usage?.InputTokens)">@ReadableUnits.Tokens(selected.Stage.Usage?.InputTokens)</dd>
+                            <dt>Output tokens</dt><dd title="@ReadableUnits.Count(selected.Stage.Usage?.OutputTokens)">@ReadableUnits.Tokens(selected.Stage.Usage?.OutputTokens)</dd>
+                            <dt>Total tokens</dt><dd title="@ReadableUnits.Count(selected.Stage.Usage?.TotalTokens)">@ReadableUnits.Tokens(selected.Stage.Usage?.TotalTokens)</dd>
                             <dt>Exact start offset</dt><dd>@ReadableUnits.ExactMilliseconds(selected.OffsetMilliseconds)</dd>
                             <dt>Exact observed duration</dt><dd>@ReadableUnits.ExactMilliseconds(selected.DurationMilliseconds)</dd>
                             <dt>Started (UTC)</dt><dd>@StageTime(selected.Stage.StartedAt)</dd>
@@ -108,7 +111,7 @@
         <p>Durable execution history unavailable for this run. No stage execution is inferred from live status or the plan.</p>
         <details><summary>Planned stages (not execution evidence)</summary><ol>@foreach (var stage in Status.LoadedStages) { <li>@StageLabels.Label(stage)</li> }</ol></details>
     }
-    <p class="worklist-muted">Durations are observed stage times, not progress estimates. Stage counts are not time progress. Model-call metadata can be loaded below after execution ends. Select a recorded stage to filter the loaded profiler page; unloaded pages are not searched. Use run/trace correlation when inspecting service logs.</p>
+    <p class="worklist-muted">Tokens are provider-reported usage across the stage's calls, not transcript text size. Missing usage is unavailable, not zero; failed stages may have partial usage. Durations are observed stage times, not progress estimates. Stage counts are not time progress. Session transcripts can be loaded below after execution ends. Select a recorded stage to filter the loaded transcript page; unloaded pages are not searched. Use run/trace correlation when inspecting service logs.</p>
 </section>
 
 @code {

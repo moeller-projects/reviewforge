@@ -130,13 +130,12 @@ public sealed class VerifyFindingsStage(
         {
             var client = new RetryingChatClient(chatClientFactory.Create(ChatTier.Fast), chatClientFactory.IsTransientFailure, logger);
             var chatOptions = chatClientFactory.CreateChatOptions(ChatTier.Fast);
-            var response = await client.GetResponseAsync(
-                FindingsVerifierPrompt.Messages(prompt),
-                chatOptions,
-                timeout.Token).ConfigureAwait(false);
-            verdicts = VerdictParser.Parse(response.Text) ?? await Retry(client, chatOptions, prompt, timeout.Token).ConfigureAwait(false);
+            var response = await RequestAsync(client, chatOptions, FindingsVerifierPrompt.Messages(prompt),
+                ctx, "main", timeout.Token).ConfigureAwait(false);
+            verdicts = VerdictParser.Parse(response.Text) ?? await Retry(client, chatOptions, prompt, ctx, timeout.Token).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (Exception ex) when (ctx.Transcript?.CaptureFailed != true &&
+            (ex is not OperationCanceledException || !ct.IsCancellationRequested))
         {
             FindingsTelemetry.FindingsVerifierFailures.Add(
                 1, new TagList {{ReviewForgeTelemetry.TagReason, ex.GetType().Name}});
@@ -189,18 +188,51 @@ public sealed class VerifyFindingsStage(
 
     /// <summary>One retry with a JSON-only nudge; a second malformed reply fails open (all kept).</summary>
     private async Task<IReadOnlyDictionary<string, FindingsVerifierPrompt.Verdict>> Retry(
-        IChatClient client, ChatOptions chatOptions, string prompt, CancellationToken ct)
+        IChatClient client, ChatOptions chatOptions, string prompt, ReviewContext ctx, CancellationToken ct)
     {
-        var retry = await client.GetResponseAsync(
-            FindingsVerifierPrompt.RetryMessages(prompt),
-            chatOptions,
-            ct).ConfigureAwait(false);
+        var retry = await RequestAsync(client, chatOptions, FindingsVerifierPrompt.RetryMessages(prompt),
+            ctx, "json-retry", ct).ConfigureAwait(false);
         if (VerdictParser.Parse(retry.Text) is { } verdicts)
         {
             return verdicts;
         }
 
         throw new FormatException("verifier returned malformed output twice");
+    }
+
+    private static async Task<ChatResponse> RequestAsync(IChatClient client, ChatOptions chatOptions,
+        ChatMessage[] messages, ReviewContext ctx, string pass, CancellationToken ct)
+    {
+        var startedAt = DateTimeOffset.UtcNow;
+        ChatResponse? response = null;
+        Exception? requestFailure = null;
+        try
+        {
+            response = await client.GetResponseAsync(messages, chatOptions, ct).ConfigureAwait(false);
+            ctx.RecordUsage("VerifyFindings", TokenUsageDiagnostic.From(response.Usage));
+            return response;
+        }
+        catch (Exception ex)
+        {
+            requestFailure = ex;
+            throw;
+        }
+        finally
+        {
+            if (ctx.Transcript is { Enabled: true } capture)
+            {
+                try
+                {
+                    capture.Retain("VerifyFindings", "Verifier", pass, startedAt, DateTimeOffset.UtcNow,
+                        response is null, messages.Concat(response?.Messages ?? []),
+                        response is null ? null : TokenUsageDiagnostic.From(response.Usage), directChat: true);
+                }
+                catch when (requestFailure is not null)
+                {
+                    // Retain marks capture failed; preserve the original request error for finalization.
+                }
+            }
+        }
     }
 
     /// <summary>Numbered file slice of ±<paramref name="contextLines"/> around the anchor,

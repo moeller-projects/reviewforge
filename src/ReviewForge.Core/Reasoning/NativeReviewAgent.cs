@@ -63,7 +63,8 @@ public sealed record AgentRunRequest(
     IReadOnlySet<string>? WritablePaths = null,
     int? MaxIterationsOverride = null,
     ChatTier Tier = ChatTier.Full,
-    AgentTranscriptCapture? Capture = null);
+    AgentTranscriptCapture? Capture = null,
+    Action<TokenUsageDiagnostic>? UsageRecorded = null);
 
 /// <summary>Explicit per-pass ownership; never ambient or attached to a cached provider client.</summary>
 public sealed record AgentTranscriptCapture(ReviewForge.Core.Transcripts.RunTranscriptCollector Collector,
@@ -84,7 +85,7 @@ public sealed class NativeReviewAgent(
     public AIAgent CreateAgent(AgentRunRequest request)
     {
         Validate(request);
-        return BuildAgent(request, new TokenUsage(), out _);
+        return BuildAgent(request, new TokenUsage(request.UsageRecorded), out _);
     }
 
     private ChatClientAgent BuildAgent(AgentRunRequest request, TokenUsage usage, out HashLineEditor? editor)
@@ -164,7 +165,8 @@ public sealed class NativeReviewAgent(
 
     private IChatClient CreatePipeline(ReviewCollector collector, TokenUsage usage, ChatTier tier, int maxIterations)
     {
-        IChatClient guarded = new TaskDoneGuardChatClient(collector, chatClientFactory.Create(tier));
+        IChatClient observed = new UsageObservationChatClient(chatClientFactory.Create(tier), usage);
+        IChatClient guarded = new TaskDoneGuardChatClient(collector, observed);
         IChatClient retrying = new RetryingChatClient(guarded, chatClientFactory.IsTransientFailure, _Logger);
         IChatClient invoking = new ChatClientBuilder(retrying)
             .UseFunctionInvocation(configure: c => c.MaximumIterationsPerRequest = maxIterations)
@@ -185,7 +187,7 @@ public sealed class NativeReviewAgent(
     private async Task<AgentRunOutcome> RunCoreAsync(AgentRunRequest request, CancellationToken ct)
     {
         Validate(request);
-        var usage = new TokenUsage();
+        var usage = new TokenUsage(request.UsageRecorded);
         var startedAt = DateTimeOffset.UtcNow;
         ChatClientAgent? agent = null;
         HashLineEditor? editor = null;
@@ -213,7 +215,7 @@ public sealed class NativeReviewAgent(
                 {
                     capture.Collector.Retain(capture.Stage, request.Profile.ToString(), capture.Pass,
                         startedAt, DateTimeOffset.UtcNow, incomplete,
-                        session is null ? [] : ((InMemoryChatHistoryProvider)agent!.ChatHistoryProvider!).GetMessages(session));
+                        session is null ? [] : ((InMemoryChatHistoryProvider)agent!.ChatHistoryProvider!).GetMessages(session), usage.Diagnostic);
                 }
                 catch
                 {
@@ -259,19 +261,21 @@ public sealed class NativeReviewAgent(
     public async Task<IReadOnlyList<ThreadVerdict>> RunTriageAsync(
         string userPrompt, ReviewCollector collector, ContextStore contextStore, string repoDir,
         IReadOnlySet<string>? changedFiles, DiffIndex? diff, string? diffText,
-        IReadOnlySet<long>? allowedThreadIds, CancellationToken ct, AgentTranscriptCapture? capture = null)
+        IReadOnlySet<long>? allowedThreadIds, CancellationToken ct, AgentTranscriptCapture? capture = null,
+        Action<TokenUsageDiagnostic>? usageRecorded = null)
     {
         var request = new AgentRunRequest(userPrompt, collector, contextStore, repoDir, ToolProfile.Triage,
-            ChangedFiles: changedFiles, Diff: diff, DiffText: diffText, AllowedThreadIds: allowedThreadIds, Capture: capture);
+            ChangedFiles: changedFiles, Diff: diff, DiffText: diffText, AllowedThreadIds: allowedThreadIds, Capture: capture, UsageRecorded: usageRecorded);
         return (await RunCoreAsync(request, ct).ConfigureAwait(false)).Verdicts;
     }
 
     public async Task<FixPassResult> RunWithEditToolsAsync(
         string userPrompt, ReviewCollector collector, ContextStore contextStore, string repoDir,
-        IReadOnlySet<string> writablePaths, int maxIterations, CancellationToken ct, AgentTranscriptCapture? capture = null)
+        IReadOnlySet<string> writablePaths, int maxIterations, CancellationToken ct, AgentTranscriptCapture? capture = null,
+        Action<TokenUsageDiagnostic>? usageRecorded = null)
     {
         var request = new AgentRunRequest(userPrompt, collector, contextStore, repoDir, ToolProfile.Fix,
-            WritablePaths: writablePaths, MaxIterationsOverride: maxIterations, Capture: capture);
+            WritablePaths: writablePaths, MaxIterationsOverride: maxIterations, Capture: capture, UsageRecorded: usageRecorded);
         var outcome = await RunCoreAsync(request, ct).ConfigureAwait(false);
         return new FixPassResult(outcome.Result, outcome.Editor!,
             outcome.UsageInputTokens, outcome.UsageOutputTokens);
@@ -305,12 +309,20 @@ public sealed class NativeReviewAgent(
         long UsageInputTokens,
         long UsageOutputTokens);
 
-    private sealed class TokenUsage
+    private sealed class TokenUsage(Action<TokenUsageDiagnostic>? recorded = null)
     {
         public long InputTokens { get; private set; }
         public long OutputTokens { get; private set; }
         public long TotalTokens { get; private set; }
         public int Turns { get; private set; }
+        public TokenUsageDiagnostic? Diagnostic { get; private set; }
+
+        public void Observe(UsageDetails? details)
+        {
+            var observation = TokenUsageDiagnostic.From(details);
+            Diagnostic = Diagnostic is null ? observation : Diagnostic.Add(observation);
+            recorded?.Invoke(observation);
+        }
 
         public void Add(UsageDetails? details)
         {
@@ -319,6 +331,34 @@ public sealed class NativeReviewAgent(
             InputTokens += details.InputTokenCount ?? 0;
             OutputTokens += details.OutputTokenCount ?? 0;
             TotalTokens += details.TotalTokenCount ?? 0;
+        }
+    }
+
+    // Observe real provider responses before tool-loop aggregation or synthetic task-done replies.
+    private sealed class UsageObservationChatClient(IChatClient inner, TokenUsage usage) : DelegatingChatClient(inner)
+    {
+        public override async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            var response = await base.GetResponseAsync(messages, options, cancellationToken).ConfigureAwait(false);
+            usage.Observe(response.Usage);
+            return response;
+        }
+
+        public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            var reported = false;
+            await foreach (var update in base.GetStreamingResponseAsync(messages, options, cancellationToken).ConfigureAwait(false))
+            {
+                foreach (var content in update.Contents.OfType<UsageContent>())
+                {
+                    reported = true;
+                    usage.Observe(content.Details);
+                }
+                yield return update;
+            }
+            if (!reported) usage.Observe(null);
         }
     }
 

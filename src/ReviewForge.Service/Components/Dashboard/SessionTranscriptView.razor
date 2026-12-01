@@ -15,7 +15,7 @@
     }
     else
     {
-        <p class="worklist-muted">Framework-observed conversation, not a replay. Tool requests and results are not proof of executed side effects. Provider-exposed reasoning may be absent; private reasoning is not captured.</p>
+        <p class="worklist-muted">Recorded agent conversations and direct verifier exchanges, not a replay. Tool requests and results are not proof of executed side effects. Provider-exposed reasoning may be absent; private reasoning is not captured.</p>
         <div class="execution-toolbar hstack">
             <button type="button" data-transcript-load disabled="@_Loading" @onclick="() => LoadAsync(0)">@(_Loading ? "Loading transcript…" : _Page is null ? "Load transcript" : "Reload first page")</button>
             @if (_Page is not null)
@@ -41,7 +41,7 @@
                     </select>
                 </label>
             </div>
-            <p class="worklist-muted">Page starts after sequence @_After. Stage filtering applies only to this page. Pages replace loaded messages; previous navigation retains at most 100 cursors. Use the download for the retained run.</p>
+            <p class="worklist-muted">Token counts cover each whole session, not just this page or the retained text. Missing usage is unavailable, not zero; partial sessions may have partial usage. Page starts after sequence @_After. Stage filtering applies only to this page. Pages replace loaded messages; previous navigation retains at most 100 cursors. Use the download for the retained run.</p>
             @if (page.Sessions.Count == 0)
             { <p>No session content is available in this capture state.</p> }
             else if (!VisibleSessions.Any())
@@ -56,6 +56,11 @@
                         <section data-transcript-session class="transcript-session" @key="session.SessionId" aria-label="@($"{session.Profile} · {session.Pass}")">
                             <h5>@session.Profile · @session.Pass</h5>
                             <p class="worklist-muted">Session <code>@session.SessionId</code> · @session.StartedAt.ToString("u") – @session.EndedAt.ToString("u")</p>
+                            <p class="worklist-muted" data-transcript-usage>
+                                Input: <span title="@ReadableUnits.Count(session.Usage?.InputTokens)">@ReadableUnits.Tokens(session.Usage?.InputTokens)</span> ·
+                                Output: <span title="@ReadableUnits.Count(session.Usage?.OutputTokens)">@ReadableUnits.Tokens(session.Usage?.OutputTokens)</span> ·
+                                Total: <span title="@ReadableUnits.Count(session.Usage?.TotalTokens)">@ReadableUnits.Tokens(session.Usage?.TotalTokens)</span>
+                            </p>
                             @if (session.Incomplete) { <p>Partial session: invocation did not complete normally.</p> }
                             @if (messages.Length == 0) { <p>No messages from this session on this page.</p> }
                             @if (!messages.Any(m => m.Kind == "provider-exposed-reasoning"))
@@ -67,6 +72,8 @@
                                         <p><strong>@message.Role</strong> · Sequence @message.Sequence</p>
                                         @if (message.Origin == "application-task-done-guard")
                                         { <p>Application task-done guard (synthetic, not provider-authored)</p> }
+                                        else if (message.Origin == "direct-chat-exchange")
+                                        { <p>Direct chat exchange (not framework-agent history)</p> }
                                         else if (message.Origin != "framework-history") { <p>Origin: @message.Origin</p> }
                                         @if (message.Kind is "tool-call" or "tool-result" or "provider-exposed-reasoning")
                                         {
@@ -179,7 +186,7 @@
     {
         "disabled" => "Capture was disabled for this run.",
         "not-yet-available" => "Transcript is not yet available. Reload after execution ends.",
-        "no-agent-session" => "No agent session was invoked in this run.",
+        "no-agent-session" => "No agent session or verifier exchange was captured in this run.",
         "skipped-not-recorded" => "Skipped runs do not retain session transcripts.",
         "partial" => "Partial transcript: only observed history is available.",
         "truncated" => "Truncated transcript: capture limits were reached.",

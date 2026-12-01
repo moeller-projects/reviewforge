@@ -39,7 +39,8 @@ public sealed class TriageCommentsStage(NativeReviewAgent agent, int batchSize =
                 ctx.Reasoning.Collector, ctx.Reasoning.ContextStore,
                 ctx.RequireRepoDir(), ctx.Fetch.ChangedFiles.ToHashSet(RepoPath.PathComparer),
                 ctx.Repository.Diff, ctx.Repository.DiffText, batchIds, ct,
-                ctx.Transcript is { } transcript ? new(transcript, Name, $"batch-{++batchNumber}") : null).ConfigureAwait(false);
+                ctx.Transcript is { } transcript ? new(transcript, Name, $"batch-{++batchNumber}") : null,
+                usage => ctx.RecordUsage("TriageComments", usage)).ConfigureAwait(false);
             if (logger?.IsEnabled(LogLevel.Debug) == true)
                 logger.LogDebug("triage batch result: returned={ReturnedCount}, acceptedInBatch={AcceptedCount}",
                     verdicts.Count, verdicts.Count(v => batchIds.Contains(v.ThreadId)));

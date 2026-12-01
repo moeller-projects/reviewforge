@@ -5,7 +5,7 @@ public sealed record RunDiagnostics(Guid RunId, string? TraceId, IReadOnlyList<s
     IReadOnlyList<StageExecutionDiagnostic> Stages, RunContextDiagnostic Context);
 
 public sealed record StageExecutionDiagnostic(string Stage, DateTimeOffset StartedAt, DateTimeOffset? CompletedAt,
-    double? DurationMilliseconds, string Outcome, string? FailureCode);
+    double? DurationMilliseconds, string Outcome, string? FailureCode, TokenUsageDiagnostic? Usage = null);
 
 /// <summary>Explicit provenance whitelist, never configuration objects, prompts or tool transcripts.</summary>
 public sealed record RunContextDiagnostic(string? RuleBookVersion, string? ReviewDepth, string ModelProvenance,

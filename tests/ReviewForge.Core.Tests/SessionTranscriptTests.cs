@@ -276,7 +276,8 @@ public class SessionTranscriptTests
         Assert.Contains("failures may omit", coverage);
         Assert.Contains("resolve triage and fix", coverage);
         Assert.Contains("author-commanded fix", coverage);
-        Assert.Contains("instructions and direct verifier calls excluded", coverage);
+        Assert.Contains("direct finding-verifier exchanges", coverage);
+        Assert.Contains("chat-option instructions excluded", coverage);
         Assert.DoesNotContain("main-review session only", coverage);
         var limited = new RunTranscriptCollector(Guid.NewGuid(), new TranscriptLimits(MaxMessages: 1));
         limited.Retain("s", "p", "1", now, now, false, []);

@@ -24,7 +24,7 @@ public class SessionTranscriptStoreTests
             await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => store.ExpireTranscriptsAsync(now, 0, ct));
             var collector = new RunTranscriptCollector(id, new TranscriptLimits());
             collector.Retain("ExecuteReasoning", "Review", "main", now, now, false,
-                Enumerable.Range(0, 10).Select(_ => new Microsoft.Extensions.AI.ChatMessage(Microsoft.Extensions.AI.ChatRole.User, new string('\0', 512 * 1024))));
+                Enumerable.Range(0, 10).Select(_ => new Microsoft.Extensions.AI.ChatMessage(Microsoft.Extensions.AI.ChatRole.User, new string('\0', 512 * 1024))), new(100, 20, 120));
             var snapshot = collector.Snapshot(now, now.AddDays(7));
             Assert.True(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(snapshot).Length <= 10 * 1024 * 1024);
             await store.FinalizeTranscriptAsync(snapshot, ct);
@@ -34,6 +34,7 @@ public class SessionTranscriptStoreTests
             {
                 var page = await store.ReadTranscriptAsync(id, after, 100, now, ct);
                 Assert.True(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(page).Length <= TranscriptPages.MaxPageBytes);
+                Assert.Equal(new ReviewForge.Core.Domain.TokenUsageDiagnostic(100, 20, 120), Assert.Single(page.Sessions).Usage);
                 observed.AddRange(page.Messages.Select(m => m.Sequence));
                 if (page.NextSequence is not { } next) break;
                 Assert.True(next > after);

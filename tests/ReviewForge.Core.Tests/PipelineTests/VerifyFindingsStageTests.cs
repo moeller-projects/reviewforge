@@ -4,6 +4,7 @@ using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Pipeline.Stages;
 using ReviewForge.Core.Ports;
+using ReviewForge.Core.Transcripts;
 using ReviewForge.Testing;
 using Xunit;
 
@@ -37,10 +38,13 @@ public sealed class VerifyFindingsStageTests : IDisposable
             DedupeKey = key,
         };
 
-    private ReviewContext Ctx(params RichFinding[] findings)
+    private ReviewContext Ctx(params RichFinding[] findings) => Ctx(null, findings);
+
+    private ReviewContext Ctx(RunTranscriptCollector? transcript, params RichFinding[] findings)
     {
         return new ReviewContext(Key, DateTimeOffset.UtcNow)
         {
+            Transcript = transcript,
             Repository = new() {RepoDir = _RepoDir},
             Validation = new() {AcceptedFindings = findings},
             Reasoning = new()
@@ -68,13 +72,129 @@ public sealed class VerifyFindingsStageTests : IDisposable
     [InlineData(RunKind.ReviewDraft)]
     public async Task Separate_verifier_client_retries_malformed_response_without_an_agent_session(RunKind kind)
     {
-        var chat = new ScriptedChatClient(ScriptedChatClient.Text("malformed private-response"),
-            ScriptedChatClient.Text("""[{"key":"k1","verdict":"confirmed","reason":"private-source"}]"""));
+        var first = ScriptedChatClient.Text("malformed private-response");
+        first.Usage = new() { InputTokenCount = 100, OutputTokenCount = 20, TotalTokenCount = 120 };
+        var retry = ScriptedChatClient.Text("""[{"key":"k1","verdict":"confirmed","reason":"private-source"}]""");
+        retry.Usage = new() { InputTokenCount = 200, OutputTokenCount = 30, TotalTokenCount = 230 };
+        var chat = new ScriptedChatClient(first, retry);
         using var ctx = Ctx(Finding("k1"));
         ctx.RunKind = kind;
         await Stage(chat).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
         Assert.Equal(2, chat.Calls);
         Assert.Equal("k1", Assert.Single(ctx.Validation.AcceptedFindings).DedupeKey);
+        ctx.StageExecutions.Add(new("VerifyFindings", DateTimeOffset.UtcNow, null, null, "completed", null));
+        Assert.Equal(new TokenUsageDiagnostic(300, 50, 350), Assert.Single(ctx.SnapshotDiagnostics().Stages).Usage);
+    }
+
+    [Fact]
+    public async Task Verifier_captures_direct_request_response_reasoning_and_usage_with_redaction()
+    {
+        var capture = new RunTranscriptCollector(Guid.NewGuid(), new());
+        var reply = new ChatResponse(new ChatMessage(ChatRole.Assistant,
+            [new TextContent("""[{"key":"k1","verdict":"confirmed","reason":"token=fixture-secret"}]"""),
+             new TextReasoningContent("check source") { ProtectedData = "protected-fixture" }]));
+        reply.Usage = new() { InputTokenCount = 100, OutputTokenCount = 20, TotalTokenCount = 120 };
+        var finding = Finding("k1") with { Description = "password=fixture-password" };
+        using var ctx = Ctx(capture, finding);
+        await Stage(new ScriptedChatClient(reply)).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        var snapshot = capture.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
+        var session = Assert.Single(snapshot.Sessions);
+        Assert.Equal("VerifyFindings", session.Stage);
+        Assert.Equal("Verifier", session.Profile);
+        Assert.Equal("main", session.Pass);
+        Assert.False(session.Incomplete);
+        Assert.Equal(new TokenUsageDiagnostic(100, 20, 120), session.Usage);
+        Assert.Contains(snapshot.Messages, m => m.Role == "user" && m.Text!.Contains("var query = raw;"));
+        Assert.Contains(snapshot.Messages, m => m.Role == "assistant" && m.Kind == "text" && m.Text!.Contains("confirmed"));
+        Assert.Contains(snapshot.Messages, m => m.Kind == "provider-exposed-reasoning" && m.Text == "check source");
+        Assert.All(snapshot.Messages, m => Assert.Equal("direct-chat-exchange", m.Origin));
+        var json = System.Text.Json.JsonSerializer.Serialize(snapshot);
+        Assert.DoesNotContain("fixture-secret", json);
+        Assert.DoesNotContain("fixture-password", json);
+        Assert.DoesNotContain("protected-fixture", json);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Verifier_capture_obeys_disabled_and_truncation_limits(bool enabled)
+    {
+        var capture = new RunTranscriptCollector(Guid.NewGuid(), enabled ? new(MaxMessages: 1) : null);
+        using var ctx = Ctx(capture, Finding("k1"));
+        await Stage(new ScriptedChatClient(ScriptedChatClient.Text("[]"))).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        var snapshot = capture.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
+        Assert.Equal(enabled ? "truncated" : "disabled", snapshot.State);
+        Assert.Equal(enabled ? 1 : 0, snapshot.Sessions.Count);
+        Assert.Equal(enabled ? 1 : 0, snapshot.Messages.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Failed_or_cancelled_verifier_attempt_retains_only_incomplete_request(bool cancelled)
+    {
+        using var shutdown = new CancellationTokenSource();
+        var capture = new RunTranscriptCollector(Guid.NewGuid(), new());
+        Exception failure = cancelled ? new OperationCanceledException("private-error") : new InvalidOperationException("private-error");
+        var script = new ScriptedChatClient { ThrowOnResponse = failure, CancelOnResponseFailure = cancelled ? shutdown : null };
+        using var ctx = Ctx(capture, Finding("k1"));
+        var error = await Record.ExceptionAsync(() => Stage(script).ExecuteAsync(ctx, shutdown.Token));
+        if (cancelled) Assert.Same(failure, error);
+        else Assert.Null(error); // Ordinary verifier failures still keep findings.
+        Assert.Single(ctx.Validation.AcceptedFindings);
+        var snapshot = capture.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
+        Assert.Equal("partial", snapshot.State);
+        var session = Assert.Single(snapshot.Sessions);
+        Assert.True(session.Incomplete);
+        Assert.Null(session.Usage);
+        Assert.All(snapshot.Messages, m => Assert.Equal("user", m.Role));
+        Assert.DoesNotContain("private-error", System.Text.Json.JsonSerializer.Serialize(snapshot));
+    }
+
+    [Fact]
+    public async Task Transcript_capture_failure_is_not_swallowed_by_verifier_fail_open()
+    {
+        var capture = new RunTranscriptCollector(Guid.NewGuid(), new());
+        var response = ScriptedChatClient.Text("[]");
+        response.Messages.Add(null!); // Invalid provider history makes typed projection fail.
+        using var ctx = Ctx(capture, Finding("k1"));
+        await Assert.ThrowsAsync<NullReferenceException>(() =>
+            Stage(new ScriptedChatClient(response)).ExecuteAsync(ctx, TestContext.Current.CancellationToken));
+        Assert.True(capture.CaptureFailed);
+        Assert.True(capture.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow).Incomplete);
+    }
+
+    [Fact]
+    public async Task Skipped_verifier_does_not_invent_a_session()
+    {
+        var capture = new RunTranscriptCollector(Guid.NewGuid(), new());
+        using var ctx = Ctx(capture, Finding("k1"));
+        var script = new ScriptedChatClient();
+        await Stage(script, new() { Enabled = false }).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        Assert.Equal(0, script.Calls);
+        Assert.Empty(capture.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow).Sessions);
+    }
+
+    [Fact]
+    public async Task Malformed_response_retry_has_its_own_session_and_exact_submitted_messages()
+    {
+        var capture = new RunTranscriptCollector(Guid.NewGuid(), new());
+        var first = ScriptedChatClient.Text("malformed");
+        first.Usage = new() { InputTokenCount = 100, OutputTokenCount = 20, TotalTokenCount = 120 };
+        var second = ScriptedChatClient.Text("[]");
+        second.Usage = new() { InputTokenCount = 200, OutputTokenCount = 30, TotalTokenCount = 230 };
+        var script = new ScriptedChatClient(first, second);
+        using var ctx = Ctx(capture, Finding("k1"));
+        await Stage(script).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        var snapshot = capture.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
+        Assert.Equal(["main", "json-retry"], snapshot.Sessions.Select(s => s.Pass));
+        Assert.Equal([120L, 230L], snapshot.Sessions.Select(s => s.Usage!.TotalTokens!.Value));
+        foreach (var (session, index) in snapshot.Sessions.Select((s, i) => (s, i)))
+        {
+            var messages = snapshot.Messages.Where(m => m.SessionId == session.SessionId).ToArray();
+            Assert.Equal(script.Received[index].Select(m => m.Text), messages.Where(m => m.Role == "user").Select(m => m.Text));
+            Assert.Single(messages, m => m.Role == "assistant");
+        }
     }
 
     [Fact]

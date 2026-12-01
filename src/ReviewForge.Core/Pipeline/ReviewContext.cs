@@ -32,11 +32,17 @@ public sealed class ReviewContext(PrKey pr, DateTimeOffset startedAt, Guid? runI
     /// <summary>Host journal may flush only after an existing persistence stage succeeds.</summary>
     public bool DiagnosticsShellExists { get; set; }
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, TokenUsageDiagnostic> _StageUsage = new();
+
+    public void RecordUsage(string stage, TokenUsageDiagnostic usage)
+        => _StageUsage.AddOrUpdate(stage, usage, (_, previous) => previous.Add(usage));
+
     public RunDiagnostics SnapshotDiagnostics()
     {
         var result = Reasoning.Result;
         var narrative = result?.Narrative ?? Reasoning.Collector.Narrative;
-        return new(RunId, DiagnosticTraceId, PlannedStages.ToArray(), StageExecutions.ToArray(), new(
+        return new(RunId, DiagnosticTraceId, PlannedStages.ToArray(), StageExecutions.Select(stage => stage with
+            { Usage = _StageUsage.GetValueOrDefault(stage.Stage) }).ToArray(), new(
             SafeDiagnosticText(result?.RuleBookVersion ?? DiagnosticRuleBookVersion), SafeDiagnosticText(result?.ReviewDepth), "unavailable",
             SafeDiagnosticText(Fetch.PullRequest?.SourceCommitSha), SafeDiagnosticText(Fetch.PullRequest?.TargetCommitSha),
             Fetch.PullRequest is null ? null : Fetch.ChangedFiles.Count, SafeDiagnosticText(narrative?.ReviewSummary),
