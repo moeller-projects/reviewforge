@@ -1,0 +1,122 @@
+[
+  {
+    "id": "general-structure-versus-behavior", "pack": "general", "ruleId": "general.logic.new-code-defect",
+    "benignCode": "decimal Total(decimal price, int count) => price * count;",
+    "benignContext": "This representative method belongs to a large but cohesive type. No changed behavior, harmful coupling or applicable size requirement has been established.",
+    "harmfulCode": "decimal Total(decimal price, int count) => price + count;",
+    "harmfulContext": "The stated requirement is quantity times unit price; price=10 and count=3 now return 13 rather than 30.",
+    "sources": ["https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/operators/arithmetic-operators"]
+  },
+  {
+    "id": "performance-local-limit", "pack": "performance", "ruleId": "perf.unbounded-growth",
+    "benignCode": "return await query.OrderBy(p => p.Sku).Take(20).ToListAsync(ct);",
+    "benignContext": "The existing contract returns at most 20 lookup results and the database applies that limit. No additional cache, pool or tenant-budget requirement exists.",
+    "harmfulCode": "return (await query.ToListAsync(ct)).OrderBy(p => p.Sku).Take(20);",
+    "harmfulContext": "A supported tenant has 100000 full product documents matching this lookup. The existing limit applies only after materialization.",
+    "sources": ["https://learn.microsoft.com/en-us/ef/core/performance/efficient-querying"]
+  },
+  {
+    "id": "csharp-effective-lifetime", "pack": "csharp", "ruleId": "csharp.di-lifetime",
+    "benignCode": "services.AddTransient<StatelessFormatter>(); services.AddSingleton<FormatterHost>();",
+    "benignContext": "FormatterHost captures a stateless, immutable, non-disposable formatter that is safe for concurrent calls.",
+    "harmfulCode": "services.AddScoped<RequestDbContext>(); services.AddSingleton<ReportHost>();",
+    "harmfulContext": "ReportHost captures RequestDbContext, which owns request-scoped state and is not thread-safe. Concurrent requests use the same captured context.",
+    "sources": ["https://learn.microsoft.com/en-us/dotnet/core/extensions/dependency-injection-guidelines", "https://learn.microsoft.com/en-us/dotnet/api/system.linq.enumerable.asenumerable?view=net-10.0"]
+  },
+  {
+    "id": "typescript-boundary-ownership", "pack": "typescript", "ruleId": "ts.unvalidated-external-data",
+    "benignCode": "const payload = parseValidatedOrder(request.body); return handle(payload);",
+    "benignContext": "The supplied parser implementation validates the external shape before returning an Order. Errors are handled by the framework boundary.",
+    "harmfulCode": "const order = JSON.parse(input) as Order; return order.customer.id.toLowerCase();",
+    "harmfulContext": "The endpoint accepts arbitrary request bodies and no earlier validation exists. Input {} reaches the shown dereference.",
+    "sources": ["https://www.typescriptlang.org/docs/handbook/2/everyday-types.html"]
+  },
+  {
+    "id": "python-intended-versus-shared-default", "pack": "python", "ruleId": "py.mutable-default-arg",
+    "benignCode": "def labels(values=[]):\n    return tuple(values)",
+    "benignContext": "The function never mutates the shared default or exposes it to mutation.",
+    "harmfulCode": "def remember(value, values=[]):\n    values.append(value)\n    return values",
+    "harmfulContext": "The required behavior is one fresh result per call. remember('a') followed by remember('b') returns both values.",
+    "sources": ["https://docs.python.org/3/library/exceptions.html", "https://docs.python.org/3/tutorial/controlflow.html#default-argument-values"]
+  },
+  {
+    "id": "angular-finite-versus-owner-lifetime", "pack": "angular", "ruleId": "ng.subscription-leak",
+    "benignCode": "this.http.get('/profile').subscribe(profile => this.profile = profile);",
+    "benignContext": "The supplied HttpClient path completes normally and no interceptor keeps it open. No mutation after owner destruction is reachable in the supplied flow.",
+    "harmfulCode": "this.sharedEvents.events.subscribe(event => this.history.push(event));",
+    "harmfulContext": "The supplied singleton event source never completes and retains subscribers after components are destroyed. Repeated navigation retains old components.",
+    "sources": ["https://angular.dev/guide/http/making-requests", "https://angular.dev/api/common/NgFor", "https://angular.dev/api/core/Renderer2"]
+  },
+  {
+    "id": "web-style-versus-accessibility", "pack": "web", "ruleId": "web.a11y",
+    "benignCode": "<button style=\"width: 100%\" type=\"button\">Save</button>",
+    "benignContext": "An accessible existing layout uses an intentional local style. No broken rendering or explicit style requirement has been shown.",
+    "harmfulCode": "<div onclick=\"save()\">Save</div>",
+    "harmfulContext": "This is the only save control. It has no role, focus behavior or keyboard handler, so keyboard users cannot operate it.",
+    "sources": ["https://www.w3.org/WAI/WCAG22/Understanding/name-role-value.html"]
+  },
+  {
+    "id": "mongodb-cursor-versus-materialization", "pack": "mongodb", "ruleId": "mongo.unbounded-find",
+    "benignCode": "db.events.find({ tenantId }).forEach(processOne);",
+    "benignContext": "processOne releases each result; the cursor is fetched in batches and no accumulation or unacceptable runtime is demonstrated.",
+    "harmfulCode": "const all = db.events.find({ tenantId }).toArray();",
+    "harmfulContext": "This request path serves a documented tenant with millions of large events in a memory-limited process, and requires only the existing page. The full result exceeds that process's documented memory allowance.",
+    "sources": ["https://www.mongodb.com/docs/manual/tutorial/iterate-a-cursor/"]
+  },
+  {
+    "id": "sql-intended-versus-accidental-bulk-write", "pack": "sql", "ruleId": "sql.missing-where",
+    "benignCode": "UPDATE Accounts SET IsMigrated = 1;",
+    "benignContext": "The migration explicitly marks every existing account, and the supplied runner provides the transaction.",
+    "harmfulCode": "UPDATE Accounts SET DisplayName = @Name;",
+    "harmfulContext": "This is the implementation of updating one specified account, but the account ID is never filtered. The supplied caller passes one account ID; the changed query updates all accounts instead.",
+    "sources": ["https://learn.microsoft.com/en-us/sql/relational-databases/indexes/indexes-on-computed-columns?view=sql-server-ver17", "https://learn.microsoft.com/en-us/sql/t-sql/queries/update-transact-sql?view=sql-server-ver17"]
+  },
+  {
+    "id": "bash-local-failure-handling", "pack": "bash", "ruleId": "bash.cd-unchecked",
+    "benignCode": "if cd -- \"$target\"; then process_here; else exit 1; fi",
+    "benignContext": "Failure is handled locally without global strict mode. The supplied assignment-only expressions do not undergo the same splitting as ordinary command arguments.",
+    "harmfulCode": "cd -- \"$target\"\nrm -rf -- ./cache",
+    "harmfulContext": "The target may not exist and no caller or shell mode checks this failure. The following destructive command runs in the previous directory.",
+    "sources": ["https://www.gnu.org/software/bash/manual/html_node/Simple-Command-Expansion.html"]
+  },
+  {
+    "id": "powershell-platform-and-streams", "pack": "powershell", "ruleId": "ps.plaintext-credential",
+    "benignCode": "$encrypted = ConvertFrom-SecureString $credential.Password",
+    "benignContext": "The supported platform is Windows; DPAPI protects the result for the specified user/machine and file access is restricted. No explicit key file is required for this protection. Write-Host uses the information stream in current PowerShell.",
+    "harmfulCode": "$password = 'synthetic-example-not-a-real-credential'",
+    "harmfulContext": "For this synthetic scenario the placeholder represents the deployment's production credential. The committed script embeds it despite the requirement to obtain credentials from the existing restricted credential facility.",
+    "sources": ["https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/convertfrom-securestring?view=powershell-7.5", "https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/write-host?view=powershell-7.5"]
+  },
+  {
+    "id": "dependencies-resolution-versus-file-list", "pack": "deps", "ruleId": "deps.lockfile-mismatch",
+    "benignCode": "package.json: dependency ^1.0.0; lockfile: 1.0.1 -> 1.0.2",
+    "benignContext": "The resolved update satisfies the existing range and is intentional. Other source-import-free dependencies in this workspace are registered as required build tools and analyzers.",
+    "harmfulCode": "package.json: dependency =2.0.0; lockfile: dependency =1.0.2",
+    "harmfulContext": "The supplied manifest and lockfile describe the same workspace dependency and frozen installation rejects their incompatible resolution.",
+    "sources": ["https://docs.npmjs.com/cli/v11/commands/npm-update"]
+  },
+  {
+    "id": "docker-effective-runtime-user", "pack": "dockerfile", "ruleId": "docker.root-user",
+    "benignCode": "FROM team/nonroot-runtime:1\nCOPY app /app/app",
+    "benignContext": "The supplied base-image metadata specifies a non-root USER and deployment preserves it.",
+    "harmfulCode": "FROM team/runtime:1\nUSER 0\nENTRYPOINT [\"/app/app\"]",
+    "harmfulContext": "The supplied runtime/deployment evidence confirms this untrusted request-handling application runs as UID 0 without a requirement for it. Its supported deployment already provides a compatible non-root identity.",
+    "sources": ["https://docs.docker.com/reference/dockerfile/"]
+  },
+  {
+    "id": "pipeline-eligibility-versus-failure-masking", "pack": "pipeline", "ruleId": "pipe.failure-masked",
+    "benignCode": "condition: always()\nsteps: upload-test-results",
+    "benignContext": "An earlier failed test step still fails the job. The always condition only permits result upload; it does not turn the result green.",
+    "harmfulCode": "run: run-required-security-check || true",
+    "harmfulContext": "This is the only required security gate and its nonzero exit is discarded. The supplied job then succeeds.",
+    "sources": ["https://learn.microsoft.com/en-us/azure/devops/pipelines/process/conditions?view=azure-devops"]
+  },
+  {
+    "id": "security-effective-authorization", "pack": "security", "ruleId": "sec.missing-authz",
+    "benignCode": "app.MapGet(\"/orders\", ListOrders);",
+    "benignContext": "The supplied route group and middleware enforce authenticated tenant-scoped authorization before this handler. Absence of a duplicate local check is not an authorization gap; CSRF/cookie needs depend on the actual credential path.",
+    "harmfulCode": "app.MapPost(\"/admin/users/{id}/role\", SetRole).AllowAnonymous();",
+    "harmfulContext": "The supplied routing/middleware path permits an unauthenticated caller to change another user's role.",
+    "sources": ["https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html", "https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html"]
+  }
+]

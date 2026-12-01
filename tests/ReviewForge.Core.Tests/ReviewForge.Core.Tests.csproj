@@ -18,6 +18,11 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <EmbeddedResource Include="ReasoningTests/Fixtures/review-policy-cases.json" LogicalName="ReviewForge.Core.Tests.ReviewPolicyCases.json"/>
+        <EmbeddedResource Include="ReasoningTests/Fixtures/review-policy-counterexamples.json" LogicalName="ReviewForge.Core.Tests.ReviewPolicyCounterexamples.json"/>
+    </ItemGroup>
+
+    <ItemGroup>
         <ProjectReference Include="../../src/ReviewForge.Core/ReviewForge.Core.csproj"/>
         <ProjectReference Include="../ReviewForge.Testing/ReviewForge.Testing.csproj"/>
     </ItemGroup>
