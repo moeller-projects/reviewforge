@@ -4,8 +4,24 @@ For maintainers deciding the next prompt-policy changes. This is a source-based 
 all rule packs, all three embedded agent prompts, and the lightweight verifier. It identifies
 instruction and context risks, not measured false-positive or false-negative rates.
 
-**Status:** recommendations below are not implemented by this audit. The separate
-`Review:IncludeSuggestedFix` publication toggle is implemented; it does not change reasoning.
+**Status:** the remediation implementation passed source review and focused local tests.
+Remaining release-verification gates are tracked in the [execution ledger](../plans/review-prompt-policy-execution.md).
+The findings below describe baseline commit `474a0d9`, not the current behavior of the linked
+source files. `Review:IncludeSuggestedFix` remains a separate publication-only toggle.
+
+## Remediation mapping
+
+| Original concern | Implementation and regression evidence |
+| --- | --- |
+| Common evidence standard, selected-rule lookup, factual fields | Review prompt, `ReviewTools` descriptions and `PromptPolicyRegressionTests` |
+| Safe snippets, companion scope and bounded fix authority | Review/fix prompts, prompt builders, null-snippet/diff-guard and scope regressions |
+| Pattern-only and factually overbroad rules | Revised/version-bumped packs; `RulePolicyRegressionTests` checks exclusions through `GetRulebook` |
+| Missing verifier context and severity-only rejection | Three-state verdicts, trusted submission/skip manifest, complete sections only and strict-draft tests |
+| Durable/visible incomplete verification | Worker/API/component regressions and SQLite Unverified reason roundtrips; persisted enum/schema unchanged |
+| Model-quality and override caveats | [Synthetic evaluation guide](review-policy-evaluation.md), source-referenced scenario pairs and explicit deployment gates |
+
+These are implementation/control-flow checks, not a measured live-model accuracy result.
+The original findings are retained as the rationale and checklist for the remediation.
 
 ## Recommendation
 

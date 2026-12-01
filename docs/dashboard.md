@@ -279,7 +279,10 @@ A human approval cannot override failed anchor validation or a rejected verifier
 Deep repository investigation, objection-driven reinvestigation, and confidence assessment are
 phase-two work. The current lightweight verifier is not a confidence score; an unverified finding
 must not be displayed as confirmed. Ordinary reviews can retain findings when lightweight
-verification fails; strict drafts fail instead when required verdicts are missing.
+verification fails or context is insufficient; strict drafts fail instead when usable context
+or definitive issue verdicts are missing. `Unverified` reasons distinguish `context-unavailable`,
+`prompt-budget`, and model `insufficient-context`. A failed draft remains read-only and cannot
+be made publishable by a human approval.
 
 Publication can partially succeed. Inspect each finding's posted, already-posted, failed,
 unknown, or not-attempted result. Unknown means reconciliation is needed, not that no external

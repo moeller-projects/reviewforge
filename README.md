@@ -69,7 +69,7 @@ failed stage fails the run.
 `ReviewContext` stores stage outputs in typed groups: `Fetch`, `Repository`, `Classification`, `Reasoning`, `Validation`, `AutoFix`, `Triage`, and `Published`. Resolve runs additionally initialize `Resolve`; review runs leave it null. Repository preparation owns its overlapping thread-refresh and enrichment work, canceling and observing those tasks when the context is disposed.
 
 `enqueue_review_draft` runs the review stages through validation and required finding verification, then persists only findings from that draft. It omits autofix, commit, triage, and publication. Draft findings remain separate from ordinary review
-dedupe history. Verification must be enabled with `VerifyFindings:Enabled=true`; draft runs fail if the configured finding cap, prompt budget, verifier failure, or missing verdict prevents complete verification. Ordinary review retains the verifier's
+dedupe history. Verification must be enabled with `VerifyFindings:Enabled=true`; draft runs fail if the configured finding cap, prompt budget, unavailable evidence, verifier failure, abstention, or missing verdict prevents complete verification. Ordinary review retains the verifier's
 fail-open behavior. Use `get_review_findings(runId)` to inspect results and `publish_review_findings(runId, findingIds?)` to explicitly post all or selected findings. Publication is rejected if the PR head differs from the reviewed head; retries
 reconcile findings already posted.
 
@@ -403,14 +403,24 @@ and AI-drafted fixes are marked as such.
 ## Findings verification (challenge stage, off by default)
 
 `VerifyFindings` (env overrides use `VerifyFindings__…`) adds an adversarial stage between
-validation and auto-fix: one bounded, tool-free Fast-tier request tries to *disprove* each
-accepted finding and its suggested fix from a deterministic ±15-line file slice around its
-anchor. It assesses the issue and remedy independently: it can remove a finding or omit an
-unjustified suggestion while keeping the valid issue, but never writes replacement text.
-Original candidate observations are preserved; accepted persistence and publication use the
-filtered payload. Missing or unknown suggestion verdicts retain the suggestion for compatibility.
-Ordinary reviews still fail open on verifier failure; drafts require complete issue verdicts.
-Cost is one request of ≤24k prompt chars per run (~1–3% of a typical review).
+validation and auto-fix: one bounded, tool-free Fast-tier request assesses each accepted
+finding and suggested fix from a deterministic ±15-line file slice around its anchor.
+Issue outcomes are `confirmed`, `rejected`, or `insufficient-context`; uncertainty is neither
+confirmation nor disproof. Severity disagreement alone does not remove a valid defect.
+
+Only complete claim/suggestion/code sections are submitted. Missing or unusable slices record
+`Unverified` / `context-unavailable`; sections exceeding the context budget record `Unverified`
+/ `prompt-budget`. Model abstention records `Unverified` / `insufficient-context`. Original
+candidate observations remain intact. Ordinary reviews retain skipped/abstained findings;
+strict drafts record the evidence and fail instead of completing an unverifiable draft.
+A preflight failure or an entirely skipped ordinary batch makes no verifier request.
+
+For confirmed issues, an explicit rejected suggestion removes only that field from accepted
+persistence/publication. Missing or unknown suggestion verdicts, and issue abstention, retain
+the original suggestion. The verifier never invents replacement text or changes severity.
+Ordinary provider failures retain existing fail-open behavior; strict drafts fail visibly.
+There is at most one primary Fast-tier request plus one JSON-format repair, with no tool loop.
+The configured character budget bounds finding context; fixed verifier instructions are additional.
 
 ```json
 "VerifyFindings": {
@@ -418,13 +428,13 @@ Cost is one request of ≤24k prompt chars per run (~1–3% of a typical review)
   "MaxFindings": 20,      // highest-severity first; the rest pass unverified
   "ContextLines": 15,     // file context quoted around each anchor
   "TimeoutSeconds": 60,   // shared by the request and its single retry
-  "MaxPromptChars": 24000 // hard prompt cap
+  "MaxPromptChars": 24000 // finding-context cap; complete sections only
 }
 ```
 
-The per-rule rejection counter (`reviewforge.findings.verifier_rejected_total`) is the
-false-positive-rate metric. Deterministic `homoglyph/*` findings and trivial-diff runs skip
-the verifier entirely.
+The per-rule rejection counter (`reviewforge.findings.verifier_rejected_total`) records model
+rejection decisions, not a measured false-positive rate. Deterministic `homoglyph/*` findings
+and trivial-diff runs skip the verifier entirely.
 
 ## Rulebook
 
@@ -436,8 +446,11 @@ later rules replacing earlier rules by ID; extension packs must use unique rule 
 Findings must use an active rule id. Use `general.other` for a verified issue that has no
 more specific active rule.
 
-The default review prompt requires the smallest safe fix, reuse of existing mechanisms,
-and evidence for new infrastructure or business limits. Optional hardening must not be
+The default review prompt requires reading the selected rule's full description/exclusions,
+code-backed consequences and effective-control checks, and impact-based severity. Descriptions
+stay factual; remediation belongs only in the suggestion field. Secret suppression takes
+precedence over verbatim snippets, and companion work is distinguished from missing in-scope behavior.
+It requires the smallest safe fix, reuse of existing mechanisms, and evidence for new infrastructure or business limits. Optional hardening must not be
 presented as required work; security and required data-integrity guarantees still apply.
 Performance findings need supported workload evidence, documented limits, measurements, or
 a concrete resource-exhaustion scenario, not merely a sufficiently large hypothetical input.
@@ -456,7 +469,9 @@ Policy evaluation examples:
 
 Tests cover prompt content and scripted verifier decisions, including independent suggestion
 omission. These examples still need live-model evaluation to assess actual review quality.
-See [the prompt-policy audit](docs/review-prompt-audit.md) for rule-pack risks and recommended follow-ups.
+See [the prompt-policy audit](docs/review-prompt-audit.md) for the original risks and remediation
+mapping, and [the evaluation guide](docs/review-policy-evaluation.md) for synthetic counterexamples,
+primary-source references and the remaining live-model quality checks.
 
 ## Org-wide discovery
 

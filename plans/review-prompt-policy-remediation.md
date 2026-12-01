@@ -5,6 +5,9 @@
 Implement every recommendation in [the prompt-policy audit](../docs/review-prompt-audit.md).
 Audience: the engineer implementing the changes and the reviewer checking completeness.
 This is a plan, not an implementation or authorization to execute commands.
+Execution progress, commits, reviews and unrun gates are recorded in the
+[execution ledger](review-prompt-policy-execution.md); it is the authoritative task status.
+The task checklists below retain the original acceptance criteria.
 
 The governing principle is **strict evidence, proportional remedies**. A rule match is a
 hypothesis, not a defect. An MVP still needs required security, authorization and data integrity.

@@ -62,6 +62,7 @@ Included sessions cover the main Review/ReviewDraft pass, author-commanded fixes
 - Protected/encrypted reasoning state, raw SDK objects, arbitrary additional properties, credentials/headers, and exception text are excluded by the typed projection. Unsupported content is identified rather than serialized generically.
 - The application's task-done guard can produce a final synthetic message; its origin is identified rather than attributed to the provider.
 - Verifier messages have origin `direct-chat-exchange`, not `framework-history`. They record the direct request/response boundary, not SDK-internal transport retries. Verifier instructions embedded in submitted messages are included; instructions supplied through chat options remain excluded.
+- Candidates skipped for unavailable code context or prompt budget are not claim-only verifier requests. A preflight-aborted strict draft or an all-skipped ordinary review has no direct verifier session. A returned `insufficient-context` verdict is still a captured response, with the finding visibly unverified; capture does not turn abstention into confirmation.
 - Stage inspectors and transcript sessions show provider-reported input, output, and total tokens. Session usage covers the whole attempt, not just the current page or retained text. Missing usage is unavailable, not zero; failed attempts may have partial or unavailable usage.
 - Compaction and history-provider behavior can affect what is retained. A successful run does not establish lossless capture of every request, retry, delta, or message.
 
