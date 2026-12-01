@@ -8,8 +8,25 @@ using Xunit;
 
 namespace ReviewForge.Core.Tests;
 
-public sealed class FindingObservationTests
+public sealed class FindingObservationTests : IDisposable
 {
+    private readonly string _RepoDir = Path.Combine(Path.GetTempPath(), "reviewforge-observation-" + Guid.NewGuid().ToString("N"));
+
+    public FindingObservationTests()
+    {
+        Directory.CreateDirectory(_RepoDir);
+        File.WriteAllText(Path.Combine(_RepoDir, "code.cs"), "var value = ReadValue();");
+    }
+
+    public void Dispose() => Directory.Delete(_RepoDir, recursive: true);
+
+    private ReviewContext VerifierContext(params RichFinding[] findings)
+    {
+        var ctx = Context(findings.Select(f => f with { Anchor = new("code.cs", 1, 1) }).ToArray());
+        ctx.Repository = ctx.Repository with { RepoDir = _RepoDir };
+        return ctx;
+    }
+
     private static RichFinding Finding(string key, string rule = "security/test") => new()
     {
         DedupeKey = key, RuleId = rule, Severity = "high", Category = "security",
@@ -67,7 +84,7 @@ public sealed class FindingObservationTests
     [InlineData("rejected", FindingVerificationStatus.Rejected)]
     public async Task Lightweight_verdict_retains_reason_and_provenance(string verdict, FindingVerificationStatus expected)
     {
-        using var ctx = Context(Finding("candidate"));
+        using var ctx = VerifierContext(Finding("candidate"));
         var chat = new ScriptedChatClient(ScriptedChatClient.Text($"[{{\"key\":\"candidate\",\"verdict\":\"{verdict}\",\"reason\":\"evidence\"}}]"));
         await new VerifyFindingsStage(new FakeChatClientFactory(chat), new() { Enabled = true }).ExecuteAsync(ctx, CancellationToken.None);
         var observation = Assert.Single(ctx.SnapshotFindingObservations()!);
@@ -81,7 +98,7 @@ public sealed class FindingObservationTests
     [InlineData(true)]
     public async Task Missing_verdict_is_not_confirmation_and_is_retained_on_strict_failure(bool strict)
     {
-        using var ctx = Context(Finding("candidate"));
+        using var ctx = VerifierContext(Finding("candidate"));
         ctx.RunKind = strict ? RunKind.ReviewDraft : RunKind.Review;
         var stage = new VerifyFindingsStage(new FakeChatClientFactory(new ScriptedChatClient(ScriptedChatClient.Text("[]"))), new() { Enabled = true });
         if (strict) await Assert.ThrowsAsync<InvalidOperationException>(() => stage.ExecuteAsync(ctx, CancellationToken.None));
@@ -99,7 +116,7 @@ public sealed class FindingObservationTests
     [InlineData(true, """[{"key":"candidate","verdict":"unknown"}]""")]
     public async Task Invalid_verdict_is_unverified_and_fails_strict_drafts(bool strict, string response)
     {
-        using var ctx = Context(Finding("candidate"));
+        using var ctx = VerifierContext(Finding("candidate"));
         ctx.RunKind = strict ? RunKind.ReviewDraft : RunKind.Review;
         var stage = new VerifyFindingsStage(
             new FakeChatClientFactory(new ScriptedChatClient(ScriptedChatClient.Text(response))), new() { Enabled = true });
@@ -118,7 +135,7 @@ public sealed class FindingObservationTests
     [InlineData(true)]
     public async Task Malformed_verification_records_failure_before_strict_throw_or_fail_open(bool strict)
     {
-        using var ctx = Context(Finding("candidate"));
+        using var ctx = VerifierContext(Finding("candidate"));
         ctx.RunKind = strict ? RunKind.ReviewDraft : RunKind.Review;
         var chat = new ScriptedChatClient(ScriptedChatClient.Text("bad"), ScriptedChatClient.Text("bad"));
         var stage = new VerifyFindingsStage(new FakeChatClientFactory(chat), new() { Enabled = true });
@@ -151,7 +168,7 @@ public sealed class FindingObservationTests
     [Fact]
     public async Task Cap_and_trivial_skips_are_explicit_and_strict_cap_leaves_observations()
     {
-        using var ctx = Context(Finding("first"), Finding("second"));
+        using var ctx = VerifierContext(Finding("first"), Finding("second"));
         var stage = new VerifyFindingsStage(new FakeChatClientFactory(new ScriptedChatClient(ScriptedChatClient.Text("[]"))), new() { Enabled = true, MaxFindings = 1 });
         await stage.ExecuteAsync(ctx, CancellationToken.None);
         Assert.Equal("finding-cap", ctx.SnapshotFindingObservations()![1].VerificationReason);
@@ -166,7 +183,7 @@ public sealed class FindingObservationTests
     [Fact]
     public async Task Prompt_budget_omissions_are_unverified_and_strict_failure_keeps_the_snapshot()
     {
-        using var ctx = Context(Finding("candidate"));
+        using var ctx = VerifierContext(Finding("candidate"));
         var stage = new VerifyFindingsStage(new FakeChatClientFactory(new ScriptedChatClient()), new() { Enabled = true, MaxPromptChars = 80 });
         await stage.ExecuteAsync(ctx, CancellationToken.None);
         Assert.Equal("prompt-budget", Assert.Single(ctx.SnapshotFindingObservations()).VerificationReason);
@@ -178,7 +195,7 @@ public sealed class FindingObservationTests
     [Fact]
     public async Task Verifier_cannot_reject_deterministic_or_cap_omitted_findings()
     {
-        using var ctx = Context(Finding("first"), Finding("second"), Finding("deterministic", "homoglyph/test"));
+        using var ctx = VerifierContext(Finding("first"), Finding("second"), Finding("deterministic", "homoglyph/test"));
         var chat = new ScriptedChatClient(ScriptedChatClient.Text("""[{"key":"first","verdict":"confirmed"},{"key":"second","verdict":"rejected"},{"key":"deterministic","verdict":"rejected"}]"""));
         await new VerifyFindingsStage(new FakeChatClientFactory(chat), new() { Enabled = true, MaxFindings = 1 }).ExecuteAsync(ctx, CancellationToken.None);
         Assert.Equal(3, ctx.Validation.AcceptedFindings.Count);

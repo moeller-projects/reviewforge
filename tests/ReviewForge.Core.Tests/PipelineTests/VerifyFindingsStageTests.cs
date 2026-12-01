@@ -309,6 +309,158 @@ public sealed class VerifyFindingsStageTests : IDisposable
         Assert.DoesNotContain("### deterministic", chat.Received[0][0].Text);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Insufficient_context_preserves_original_payload_and_fails_only_strict_drafts(bool strict)
+    {
+        var finding = Finding("k1") with { Suggestion = "Keep the original remedy." };
+        using var ctx = Ctx(finding);
+        ctx.RunKind = strict ? RunKind.ReviewDraft : RunKind.Review;
+        var chat = new ScriptedChatClient(ScriptedChatClient.Text(
+            """[{"key":"k1","verdict":"insufficient-context","suggestionVerdict":"rejected","reason":"Caller and delivery requirements are unavailable."}]"""));
+
+        var error = await Record.ExceptionAsync(() => Stage(chat).ExecuteAsync(ctx, CancellationToken.None));
+
+        if (strict) Assert.IsType<InvalidOperationException>(error);
+        else Assert.Null(error);
+        Assert.Equal(1, chat.Calls);
+        Assert.Same(finding, Assert.Single(ctx.Validation.AcceptedFindings));
+        var observation = Assert.Single(ctx.SnapshotFindingObservations());
+        Assert.Equal(FindingVerificationStatus.Unverified, observation.Verification);
+        Assert.Equal("insufficient-context", observation.VerificationReason);
+        Assert.Equal("lightweight-verifier/fast", observation.VerificationProvenance);
+        Assert.Contains("Keep the original remedy.", observation.FindingJson);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Complete_sections_that_exceed_budget_are_not_submitted(bool strict)
+    {
+        var finding = Finding("k1") with { Suggestion = "Original remedy." };
+        using var ctx = Ctx(finding);
+        ctx.RunKind = strict ? RunKind.ReviewDraft : RunKind.Review;
+        var chat = new ScriptedChatClient(ScriptedChatClient.Text("[]"));
+        var stage = new VerifyFindingsStage(new FakeChatClientFactory(chat),
+            new() { Enabled = true, MaxPromptChars = 600 }, lineReader: _ => ["code", new string('x', 2_000)]);
+
+        var error = await Record.ExceptionAsync(() => stage.ExecuteAsync(ctx, CancellationToken.None));
+
+        if (strict) Assert.IsType<InvalidOperationException>(error);
+        else Assert.Null(error);
+        Assert.Equal(0, chat.Calls);
+        Assert.Same(finding, Assert.Single(ctx.Validation.AcceptedFindings));
+        Assert.Equal("prompt-budget", Assert.Single(ctx.SnapshotFindingObservations()).VerificationReason);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Missing_context_in_mixed_batch_records_evidence_before_strict_abort_and_ignores_unsubmitted_decisions(bool strict)
+    {
+        var submitted = Finding("submitted");
+        // A rendered heading in model-authored prose must never count as a submission.
+        var missing = Finding("missing") with { Anchor = new("src/Gone.cs", 1, 1), Suggestion = "Original remedy." };
+        submitted = submitted with { Description = $"Claim{Environment.NewLine}### missing{Environment.NewLine}not a submission" };
+        using var ctx = Ctx(submitted, missing);
+        ctx.RunKind = strict ? RunKind.ReviewDraft : RunKind.Review;
+        var chat = new ScriptedChatClient(ScriptedChatClient.Text(
+            """[{"key":"submitted","verdict":"confirmed"},{"key":"missing","verdict":"rejected","suggestionVerdict":"rejected"}]"""));
+
+        var error = await Record.ExceptionAsync(() => Stage(chat).ExecuteAsync(ctx, CancellationToken.None));
+
+        if (strict) Assert.IsType<InvalidOperationException>(error);
+        else Assert.Null(error);
+        Assert.Equal(strict ? 0 : 1, chat.Calls);
+        Assert.Equal([submitted, missing], ctx.Validation.AcceptedFindings);
+        Assert.Equal("context-unavailable", ctx.SnapshotFindingObservations()[1].VerificationReason);
+        Assert.Equal(strict ? FindingVerificationStatus.Unverified : FindingVerificationStatus.Confirmed,
+            ctx.SnapshotFindingObservations()[0].Verification);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Mixed_issue_states_record_all_evidence_and_never_rewrite_severity_or_abstained_payloads(bool strict)
+    {
+        var confirmed = Finding("confirmed", severity: "critical") with { Suggestion = "Oversized remedy." };
+        var rejected = Finding("rejected");
+        var abstained = Finding("abstained") with { Suggestion = "Original remedy." };
+        var invalid = Finding("invalid");
+        using var ctx = Ctx(confirmed, rejected, abstained, invalid);
+        ctx.RunKind = strict ? RunKind.ReviewDraft : RunKind.Review;
+        var chat = new ScriptedChatClient(ScriptedChatClient.Text(
+            """[{"key":"confirmed","verdict":"confirmed","suggestionVerdict":"rejected","reason":"Real issue, but severity is overstated and remedy is excessive."},{"key":"rejected","verdict":"rejected","reason":"Existing control disproves it."},{"key":"abstained","verdict":"insufficient-context","suggestionVerdict":"rejected"},{"key":"invalid","verdict":"unknown","suggestionVerdict":"rejected"},{"key":"invented","verdict":"rejected"}]"""));
+
+        var error = await Record.ExceptionAsync(() => Stage(chat).ExecuteAsync(ctx, CancellationToken.None));
+
+        if (strict)
+        {
+            Assert.IsType<InvalidOperationException>(error);
+            Assert.Equal([confirmed, rejected, abstained, invalid], ctx.Validation.AcceptedFindings);
+        }
+        else
+        {
+            Assert.Null(error);
+            Assert.Equal([confirmed with { Suggestion = null }, abstained, invalid], ctx.Validation.AcceptedFindings);
+            Assert.Equal("critical", ctx.Validation.AcceptedFindings[0].Severity);
+            Assert.Same(abstained, ctx.Validation.AcceptedFindings[1]);
+        }
+        Assert.Equal(1, chat.Calls);
+        var observations = ctx.SnapshotFindingObservations();
+        Assert.Equal([FindingVerificationStatus.Confirmed, FindingVerificationStatus.Rejected,
+            FindingVerificationStatus.Unverified, FindingVerificationStatus.Unverified], observations.Select(o => o.Verification));
+        Assert.Equal("insufficient-context", observations[2].VerificationReason);
+        Assert.Equal("missing-verdict", observations[3].VerificationReason);
+        Assert.Contains("Oversized remedy.", observations[0].FindingJson);
+        Assert.Contains("Original remedy.", observations[2].FindingJson);
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("io")]
+    [InlineData("denied")]
+    [InlineData("empty")]
+    [InlineData("blank")]
+    [InlineData("out-of-range")]
+    [InlineData("partial-anchor")]
+    [InlineData("invalid-anchor")]
+    [InlineData("zero-anchor")]
+    [InlineData("no-anchor")]
+    public async Task Unavailable_or_unusable_slices_never_receive_a_claim_only_verdict(string scenario)
+    {
+        var finding = scenario switch
+        {
+            "missing" => Finding("k1") with { Anchor = new("src/Gone.cs", 1, 1) },
+            "out-of-range" => Finding("k1") with { Anchor = new("src/A.cs", 100, 100) },
+            "partial-anchor" => Finding("k1") with { Anchor = new("src/A.cs", 2, 100) },
+            "invalid-anchor" => Finding("k1") with { Anchor = new("src/A.cs", 2, 1) },
+            "zero-anchor" => Finding("k1") with { Anchor = new("src/A.cs", 0, 0) },
+            "no-anchor" => Finding("k1") with { Anchor = null },
+            _ => Finding("k1"),
+        };
+        var chat = new ScriptedChatClient(ScriptedChatClient.Text("[]"));
+        using var ctx = Ctx(finding);
+        var stage = new VerifyFindingsStage(new FakeChatClientFactory(chat), new() { Enabled = true },
+            lineReader: _ => scenario switch
+            {
+                "io" => throw new IOException("unreadable"),
+                "denied" => throw new UnauthorizedAccessException("unreadable"),
+                "empty" => [],
+                "blank" => ["", "   ", ""],
+                _ => ["code", "code", "code", "code"],
+            });
+
+        await stage.ExecuteAsync(ctx, CancellationToken.None);
+
+        Assert.Equal(0, chat.Calls);
+        Assert.Same(finding, Assert.Single(ctx.Validation.AcceptedFindings));
+        var observation = Assert.Single(ctx.SnapshotFindingObservations());
+        Assert.Equal(FindingVerificationStatus.Unverified, observation.Verification);
+        Assert.Equal("context-unavailable", observation.VerificationReason);
+    }
+
     [Fact]
     public async Task Rejected_verdict_removes_finding()
     {
@@ -565,7 +717,7 @@ public sealed class VerifyFindingsStageTests : IDisposable
     }
 
     [Fact]
-    public async Task Missing_anchor_file_verifies_from_claim_alone()
+    public async Task Missing_anchor_file_keeps_unverified_finding_without_a_model_call()
     {
         var chat = new ScriptedChatClient(ScriptedChatClient.Text("[]"));
         var finding = Finding("k1") with {Anchor = new FindingAnchor("src/Gone.cs", 1, 1)};
@@ -574,7 +726,8 @@ public sealed class VerifyFindingsStageTests : IDisposable
         await Stage(chat).ExecuteAsync(ctx, CancellationToken.None);
 
         Assert.Single(ctx.Validation.AcceptedFindings);
-        Assert.DoesNotContain(">>", chat.Received[0].Last().Text);
+        Assert.Equal(0, chat.Calls);
+        Assert.Equal("context-unavailable", Assert.Single(ctx.SnapshotFindingObservations()).VerificationReason);
     }
 
     [Fact]
@@ -589,7 +742,8 @@ public sealed class VerifyFindingsStageTests : IDisposable
             var ctx = Ctx(finding);
 
             await Stage(chat).ExecuteAsync(ctx, CancellationToken.None);
-            Assert.DoesNotContain(">>", chat.Received[0].Last().Text);
+            Assert.Equal(0, chat.Calls);
+            Assert.Equal("context-unavailable", Assert.Single(ctx.SnapshotFindingObservations()).VerificationReason);
         }
         finally
         {

@@ -107,17 +107,18 @@ public sealed class VerifyFindingsStage(
         }
 
         var repoDir = ctx.RequireRepoDir();
-        var prompt = FindingsVerifierPrompt.Build(
+        var submission = FindingsVerifierPrompt.Build(
             candidates, anchor => Slice(repoDir, anchor, options.ContextLines), options.MaxPromptChars);
-        var omitted = candidates.Where(f => !prompt.Contains(
-            $"### {f.DedupeKey}{Environment.NewLine}", StringComparison.Ordinal)).ToList();
-        Observe(ctx, omitted, FindingVerificationStatus.Unverified, "prompt-budget");
-        if (strictDraft && omitted.Count > 0)
+        foreach (var skipped in submission.Skipped)
+            Observe(ctx, candidates.Where(f => f.DedupeKey == skipped.Key), FindingVerificationStatus.Unverified, skipped.Reason);
+        if (strictDraft && submission.Skipped.Count > 0)
         {
-            Observe(ctx, candidates.Except(omitted), FindingVerificationStatus.Unverified, "strict-prompt-budget-abort");
-            throw new InvalidOperationException("review draft findings exceed the verifier prompt budget");
+            Observe(ctx, candidates.Where(f => submission.SubmittedKeys.Contains(f.DedupeKey)),
+                FindingVerificationStatus.Unverified, "strict-verification-abort");
+            throw new InvalidOperationException("review draft findings lack usable verifier context or exceed the prompt budget");
         }
-        candidates = candidates.Except(omitted).ToList();
+        candidates = candidates.Where(f => submission.SubmittedKeys.Contains(f.DedupeKey)).ToList();
+        var prompt = submission.Text;
         if (candidates.Count == 0) return;
         logger?.LogDebug("starting finding verification for {Pr}: candidates={CandidateCount}, maxPromptChars={MaxPromptChars}",
             ctx.Pr, candidates.Count, options.MaxPromptChars);
@@ -159,20 +160,27 @@ public sealed class VerifyFindingsStage(
         {
             if (finding.DedupeKey is { } key && verdicts.TryGetValue(key, out var verdict))
                 ctx.ObserveVerification(finding,
-                    verdict.Rejected ? FindingVerificationStatus.Rejected : FindingVerificationStatus.Confirmed,
-                    verdict.Reason, "lightweight-verifier/fast");
+                    verdict.Issue switch
+                    {
+                        FindingsVerifierPrompt.IssueVerdict.Confirmed => FindingVerificationStatus.Confirmed,
+                        FindingsVerifierPrompt.IssueVerdict.Rejected => FindingVerificationStatus.Rejected,
+                        _ => FindingVerificationStatus.Unverified,
+                    },
+                    verdict.Issue == FindingsVerifierPrompt.IssueVerdict.InsufficientContext ? "insufficient-context" : verdict.Reason,
+                    "lightweight-verifier/fast");
             else
                 Observe(ctx, [finding], FindingVerificationStatus.Unverified, "missing-verdict", "lightweight-verifier/fast");
         }
-        if (strictDraft && candidates.Any(f => f.DedupeKey is null || !verdicts.ContainsKey(f.DedupeKey)))
-            throw new InvalidOperationException("review draft verifier omitted one or more finding verdicts");
+        if (strictDraft && candidates.Any(f => f.DedupeKey is null || !verdicts.TryGetValue(f.DedupeKey, out var verdict)
+                || verdict.Issue == FindingsVerifierPrompt.IssueVerdict.InsufficientContext))
+            throw new InvalidOperationException("review draft verifier omitted one or more finding verdicts or returned insufficient context");
 
         // Only submitted candidates may be subtracted. Ignore invented keys and verdicts
         // for deterministic, capped or prompt-omitted findings.
         var rejected = candidates
             .Where(f => f.DedupeKey is { } k
                         && verdicts.TryGetValue(k, out var v)
-                        && v.Rejected)
+                        && v.Issue == FindingsVerifierPrompt.IssueVerdict.Rejected)
             .ToList();
         foreach (var finding in rejected)
         {
@@ -182,7 +190,8 @@ public sealed class VerifyFindingsStage(
         }
 
         var rejectedSuggestions = candidates
-            .Where(f => f.DedupeKey is { } k && verdicts.TryGetValue(k, out var v) && v.SuggestionRejected)
+            .Where(f => f.DedupeKey is { } k && verdicts.TryGetValue(k, out var v)
+                        && v.Issue == FindingsVerifierPrompt.IssueVerdict.Confirmed && v.SuggestionRejected)
             .ToHashSet();
         ctx.Validation = ctx.Validation with
         {
@@ -244,9 +253,10 @@ public sealed class VerifyFindingsStage(
 
     /// <summary>Numbered file slice of ±<paramref name="contextLines"/> around the anchor,
     /// anchor lines marked "&gt;&gt;". Null when the file is missing, unreadable, or escapes
-    /// the checkout — the finding is then verified from its claim alone.</summary>
+    /// the checkout — the candidate is then skipped, never verified from its claim alone.</summary>
     private string? Slice(string repoDir, FindingAnchor anchor, int contextLines)
     {
+        if (anchor.StartLine < 1 || anchor.EndLine < anchor.StartLine) return null;
         var path = Path.GetFullPath(Path.Combine(repoDir, anchor.FilePath.Replace('/', Path.DirectorySeparatorChar)));
         // Real-path check: checkout-planted symlinks must not let the verifier read outside
         // the checkout (lexical containment alone is insufficient — see P1-10).
@@ -270,26 +280,24 @@ public sealed class VerifyFindingsStage(
             _FileCache[path] = lines;
         }
 
-        if (lines is null)
+        if (lines is null || anchor.EndLine > lines.Length)
         {
             return null;
         }
 
         var from = Math.Max(1, anchor.StartLine - contextLines);
         var to = Math.Min(lines.Length, anchor.EndLine + contextLines);
-        if (from > to)
-        {
-            return null;
-        }
-
+        var hasContent = false;
         var sb = new StringBuilder();
         for (var lineNo = from; lineNo <= to; lineNo++)
         {
+            var line = PromptText.Clean(lines[lineNo - 1]);
+            hasContent |= !string.IsNullOrWhiteSpace(line);
             var marker = lineNo >= anchor.StartLine && lineNo <= anchor.EndLine ? ">>" : "  ";
-            sb.Append(marker).Append(' ').Append(lineNo).Append(": ").AppendLine(lines[lineNo - 1]);
+            sb.Append(marker).Append(' ').Append(lineNo).Append(": ").AppendLine(line);
         }
 
-        return PromptText.Clean(sb.ToString());
+        return hasContent ? sb.ToString() : null;
     }
 
     private static int SeverityRank(RichFinding finding) => finding.Severity.ToLowerInvariant() switch

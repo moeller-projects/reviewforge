@@ -5,7 +5,7 @@ namespace ReviewForge.Core.Reasoning;
 /// <summary>
 /// Parses the findings verifier's JSON reply. Extracts from the first '[' to the last ']'
 /// and deserializes a small DTO; unknown keys are ignored (per-finding fail-open) and any
-/// verdict must explicitly be "confirmed" or "rejected" (case-insensitive). Unknown or
+/// verdict must explicitly be "confirmed", "rejected" or "insufficient-context" (case-insensitive). Unknown or
 /// missing verdicts are omitted, not treated as confirmation. Only an explicit suggestion
 /// rejection permits removing that suggestion; missing or unknown suggestion verdicts keep it.
 /// The verifier never edits titles, severities, or anchors.
@@ -53,10 +53,15 @@ public static class VerdictParser
                 continue;
             }
 
-            var rejected = string.Equals(entry.Verdict, "rejected", StringComparison.OrdinalIgnoreCase);
-            if (!rejected && !string.Equals(entry.Verdict, "confirmed", StringComparison.OrdinalIgnoreCase))
-                continue;
-            verdicts[key] = new FindingsVerifierPrompt.Verdict(rejected, entry.Reason ?? string.Empty,
+            FindingsVerifierPrompt.IssueVerdict? issue = entry.Verdict?.ToLowerInvariant() switch
+            {
+                "confirmed" => FindingsVerifierPrompt.IssueVerdict.Confirmed,
+                "rejected" => FindingsVerifierPrompt.IssueVerdict.Rejected,
+                "insufficient-context" => FindingsVerifierPrompt.IssueVerdict.InsufficientContext,
+                _ => null,
+            };
+            if (issue is null) continue;
+            verdicts[key] = new FindingsVerifierPrompt.Verdict(issue.Value, entry.Reason ?? string.Empty,
                 string.Equals(entry.SuggestionVerdict, "rejected", StringComparison.OrdinalIgnoreCase));
         }
 
