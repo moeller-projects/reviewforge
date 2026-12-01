@@ -1,6 +1,7 @@
 using System.Text;
 using ReviewForge.Core.Analysis;
 using ReviewForge.Core.Domain;
+using ReviewForge.Core.Templates;
 
 namespace ReviewForge.Core.Reasoning;
 
@@ -17,158 +18,63 @@ public sealed record PromptInput(
     int MaxDiffChars,
     int MaxDiffCharsPerFile);
 
-/// <summary>
-/// Builds the single user prompt for the review run. Deterministic sections so tests
-/// can assert on content; full reviews emphasize breadth, follow-ups emphasize delta
-/// and open threads.
-/// </summary>
+/// <summary>Prepares bounded, sanitized review context for the user prompt template.</summary>
 public static class PromptBuilder
 {
-    /// <summary>
-    /// Stable marker appended wherever the diff is cut short; tells the agent to inspect
-    /// the skipped content on its own. Tests assert on this exact text.
-    /// </summary>
-    internal const string DiffTruncationMarker =
-        "…[diff truncated — use repo_file_diff for the cut files, repo_read_file for full content]";
-
-    /// <summary>Delimiter pair marking every PR-author-controlled byte in the prompt.</summary>
+    /// <summary>Stable marker telling the agent to inspect content omitted by the diff budget.</summary>
+    internal static string DiffTruncationMarker { get; } = ScribanTextTemplateRenderer.Default.Render("Prompts/diff-truncation");
+    /// <summary>Delimiter pair marking PR-author-controlled bytes in the prompt.</summary>
     internal const string UntrustedBegin = "<pr-supplied-data>";
-
     internal const string UntrustedEnd = "</pr-supplied-data>";
 
-    /// <summary>Strip our own delimiters from embedded content so the boundary cannot be forged from inside.</summary>
+    /// <summary>Strip our own delimiters so the boundary cannot be forged from inside.</summary>
     internal static string StripDelimiters(string? text)
         => string.IsNullOrEmpty(text)
             ? string.Empty
             : text.Replace(UntrustedBegin, string.Empty, StringComparison.Ordinal)
                 .Replace(UntrustedEnd, string.Empty, StringComparison.Ordinal);
 
-    public static string Build(PromptInput input)
-    {
-        var sb = new StringBuilder(16 * 1024);
-
-        sb.AppendLine(input.Kind == ReviewKind.Full
-            ? "# Task: full code review of this pull request"
-            : "# Task: follow-up review — the PR changed since the last review; focus on the delta and open threads");
-        sb.AppendLine();
-
-        sb.AppendLine("## Pull request");
-        sb.AppendLine(UntrustedBegin);
-        sb.AppendLine($"- Title: {PromptText.Clean(input.Pr.Title)}");
-        if (!string.IsNullOrWhiteSpace(input.Pr.Description))
+    public static string Build(PromptInput input, ITextTemplateRenderer? renderer = null)
+        => (renderer ?? ScribanTextTemplateRenderer.Default).Render("Prompts/review-user", new
         {
-            sb.AppendLine($"- Description: {PromptText.Clean(input.Pr.Description)}");
-        }
-
-        sb.AppendLine(UntrustedEnd);
-
-        // commit SHAs are operator/tool-supplied — outside the delimiters:
-        sb.AppendLine($"- Source commit: {input.Pr.SourceCommitSha}");
-        sb.AppendLine($"- Target commit: {input.Pr.TargetCommitSha}");
-        sb.AppendLine();
-
-        if (input.WorkItems.Count > 0)
-        {
-            sb.AppendLine("## Linked work items — verify every requirement and acceptance criterion");
-            sb.AppendLine(UntrustedBegin);
-            foreach (var wi in input.WorkItems)
+            Nl = Environment.NewLine,
+            IsFull = input.Kind == ReviewKind.Full,
+            Title = PromptText.Clean(input.Pr.Title),
+            HasDescription = !string.IsNullOrWhiteSpace(input.Pr.Description),
+            Description = PromptText.Clean(input.Pr.Description),
+            SourceCommit = input.Pr.SourceCommitSha,
+            TargetCommit = input.Pr.TargetCommitSha,
+            WorkItems = input.WorkItems.Select(wi => new
             {
-                sb.AppendLine($"### #{wi.Id} [{PromptText.Clean(wi.Type)}] {PromptText.Clean(wi.Title)} ({PromptText.Clean(wi.State)})");
-                if (!string.IsNullOrWhiteSpace(wi.Description))
-                {
-                    sb.AppendLine(PromptText.Clean(wi.Description.Trim()));
-                }
-
-                if (!string.IsNullOrWhiteSpace(wi.AcceptanceCriteria))
-                {
-                    sb.AppendLine("Acceptance criteria:");
-                    sb.AppendLine(PromptText.Clean(wi.AcceptanceCriteria.Trim()));
-                }
-
-                AppendWorkItemField(sb, "Repro steps", wi.ReproSteps);
-                AppendWorkItemField(sb, "System info", wi.SystemInfo);
-                if (wi.Comments is { Count: > 0 })
-                {
-                    sb.AppendLine("Comments:");
-                    foreach (var comment in wi.Comments)
-                    {
-                        sb.AppendLine(FormatWorkItemComment(comment));
-                    }
-                }
-            }
-
-            sb.AppendLine(UntrustedEnd);
-
-            sb.AppendLine();
-            sb.AppendLine("For every acceptance criterion, return a verdict (met / unmet / unclear, with evidence) in task_done.");
-            sb.AppendLine("Distinguish planned companion work and unavailable integration evidence from missing in-scope behavior. Use unclear with a scope explanation when completion cannot be established here; do not claim overall delivery or excuse an in-scope requirement merely because the author says it is deferred.");
-            sb.AppendLine();
-        }
-
-        if (input.PendingReplies.Count > 0)
-        {
-            sb.AppendLine("## Open threads awaiting your answer");
-            sb.AppendLine(UntrustedBegin);
-            foreach (var reply in input.PendingReplies)
+                wi.Id,
+                Type = PromptText.Clean(wi.Type),
+                Title = PromptText.Clean(wi.Title),
+                State = PromptText.Clean(wi.State),
+                HasDescription = !string.IsNullOrWhiteSpace(wi.Description),
+                Description = PromptText.Clean(wi.Description?.Trim()),
+                HasAcceptanceCriteria = !string.IsNullOrWhiteSpace(wi.AcceptanceCriteria),
+                AcceptanceCriteria = PromptText.Clean(wi.AcceptanceCriteria?.Trim()),
+                HasReproSteps = !string.IsNullOrWhiteSpace(wi.ReproSteps),
+                ReproSteps = PromptText.Clean(wi.ReproSteps?.Trim()),
+                HasSystemInfo = !string.IsNullOrWhiteSpace(wi.SystemInfo),
+                SystemInfo = PromptText.Clean(wi.SystemInfo?.Trim()),
+                Comments = wi.Comments?.Select(FormatWorkItemComment).ToArray() ?? [],
+            }).ToArray(),
+            PendingReplies = input.PendingReplies.Select(reply => new
             {
-                sb.AppendLine($"- Thread {reply.ThreadId} (finding {(reply.DedupeKey is { } k ? PromptText.Clean(k) : "n/a")}), {PromptText.Clean(reply.Author)}: {PromptText.Clean(reply.Text)}");
-            }
+                reply.ThreadId,
+                DedupeKey = reply.DedupeKey is { } key ? PromptText.Clean(key) : "n/a",
+                Author = PromptText.Clean(reply.Author),
+                Text = PromptText.Clean(reply.Text),
+            }).ToArray(),
+            ChangedFiles = input.ChangedFiles.Select(PromptText.Clean).ToArray(),
+            ContextNames = input.ContextNames.ToArray(),
+            HasEnrichment = !string.IsNullOrWhiteSpace(input.Enrichment),
+            Enrichment = StripDelimiters(input.Enrichment?.Trim()),
+            Diff = PromptText.Clean(ShrinkDiff(input.DiffText.Trim(), input.MaxDiffChars, input.MaxDiffCharsPerFile)),
+        });
 
-            sb.AppendLine(UntrustedEnd);
-
-            sb.AppendLine();
-            sb.AppendLine("Decide per thread in task_done: answer with a comment, resolve it, or reopen it with a follow-up comment.");
-            sb.AppendLine();
-        }
-
-        sb.AppendLine("## Changed files");
-        sb.AppendLine(UntrustedBegin);
-        foreach (var file in input.ChangedFiles)
-        {
-            sb.AppendLine($"- {PromptText.Clean(file)}");
-        }
-
-        sb.AppendLine(UntrustedEnd);
-
-        sb.AppendLine("You may read unchanged files for dependency context, but every file-specific finding MUST target a changed file and changed line in this pull request. Do not report pre-existing issues from unchanged files or use a general finding to bypass this scope.");
-        sb.AppendLine();
-
-        sb.AppendLine();
-
-        if (input.ContextNames.Count > 0)
-        {
-            sb.AppendLine("## Staged context (read via read_context)");
-            foreach (var name in input.ContextNames)
-            {
-                sb.AppendLine($"- {name}");
-            }
-
-            sb.AppendLine();
-        }
-
-        if (!string.IsNullOrWhiteSpace(input.Enrichment))
-        {
-            sb.AppendLine("## Structural enrichment (code-review graph)");
-            sb.AppendLine(StripDelimiters(input.Enrichment.Trim()));
-            sb.AppendLine();
-        }
-
-        sb.AppendLine("## Unified diff (base → head)");
-        sb.AppendLine(UntrustedBegin);
-        sb.AppendLine("```diff");
-        sb.AppendLine(PromptText.Clean(ShrinkDiff(input.DiffText.Trim(), input.MaxDiffChars, input.MaxDiffCharsPerFile)));
-        sb.AppendLine("```");
-        sb.AppendLine(UntrustedEnd);
-
-        return sb.ToString();
-    }
-
-    /// <summary>
-    /// Caps the diff at <c>maxTotal</c> characters overall and <c>maxPerFile</c> per file.
-    /// Files over their budget keep the <c>+++ b/</c> header plus a bounded prefix; every
-    /// cut is marked with <see cref="DiffTruncationMarker"/> so the agent falls back to
-    /// repo_read_file / repo_grep instead of missing the change silently.
-    /// </summary>
+    /// <summary>Caps diff text overall and per file, reserving room for the truncation marker.</summary>
     internal static string ShrinkDiff(string diff, int maxTotal, int maxPerFile)
     {
         // Per-file content is bounded by the whole diff, so nothing can trip either cap
@@ -178,8 +84,7 @@ public static class PromptBuilder
             return diff;
         }
 
-        // A fixed '\n' keeps the emitted length equal to the accrued count on every platform,
-        // and the closing marker is reserved so the total never exceeds maxTotal.
+        // Fixed LF keeps the emitted length equal to the accrued count on every platform.
         const string nl = "\n";
         var markerLength = DiffTruncationMarker.Length + nl.Length;
         var result = new StringBuilder(maxTotal + 4096);
@@ -231,14 +136,6 @@ public static class PromptBuilder
         var text = result.ToString();
         return text.EndsWith(nl) ? text[..(text.Length - 1)] : text;
     }
-    private static void AppendWorkItemField(StringBuilder sb, string name, string? value)
-    {
-        if (!string.IsNullOrWhiteSpace(value))
-        {
-            sb.AppendLine($"{name}:");
-            sb.AppendLine(PromptText.Clean(value.Trim()));
-        }
-    }
 
     private static string FormatWorkItemComment(WorkItemComment comment)
     {
@@ -254,7 +151,6 @@ public static class PromptBuilder
         var dateText = metadata.Length == 0 ? string.Empty : $" ({metadata})";
         return $"{PromptText.Clean(comment.Author)}{dateText}: {PromptText.Clean(comment.Text)}";
     }
-
 }
 
 /// <summary>Single trust boundary for PR-author-controlled text embedded in prompts (P2-29):
