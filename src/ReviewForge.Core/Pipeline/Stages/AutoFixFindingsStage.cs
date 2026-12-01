@@ -454,7 +454,8 @@ public sealed class AutoFixFindingsStage : IReviewStage
                         repoDir,
                         new HashSet<string>(RepoPath.PathComparer) {path},
                         _Options.FixPassMaxIterations,
-                        ct, ctx.Transcript is { } transcript ? new(transcript, Name, $"author-fix-{++passNumber}") : null)
+                        ct, ctx.Transcript is { } transcript ? new(transcript, Name, $"author-fix-{++passNumber}") : null,
+                        usage => ctx.RecordUsage("AutoFixFindings", usage))
                     .ConfigureAwait(false);
                 var change = pass.Editor.GetSessionChange(path);
                 _Logger.LogInformation(

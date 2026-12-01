@@ -297,7 +297,8 @@ public class NativeReviewAgentCoverageTests : IDisposable
         const string model = "streaming-usage-model";
         var tokenUsageType = typeof(NativeReviewAgent).GetNestedType(
             "TokenUsage", BindingFlags.NonPublic)!;
-        var usage = Activator.CreateInstance(tokenUsageType, nonPublic: true)!;
+        var usage = tokenUsageType.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+            .Single().Invoke([null]);
         // Test the usage boundary directly: the full tool/history pipeline requires an
         // active AgentSession and its private construction signature is not this contract.
         var trackingType = typeof(NativeReviewAgent).GetNestedType(

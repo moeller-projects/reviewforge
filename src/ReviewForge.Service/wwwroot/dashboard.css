@@ -10,8 +10,8 @@ code, dd, .finding-prose, .decision-history { overflow-wrap: anywhere; }
 .theme-picker select { width: auto; margin: 0; }
 .skip-link { position: fixed; top: -80px; left: 12px; z-index: 10; background: var(--rf-surface); padding: 12px; }
 .skip-link:focus { top: 12px; }
-.dashboard { max-width: 1440px; margin: auto; padding: 24px; }
-.technician-dashboard, .run-detail { max-width: 1200px; margin: auto; }
+.dashboard { max-width: 95vw; margin: auto; padding: 24px; }
+.technician-dashboard, .run-detail { max-width: 95vw; margin: auto; }
 .dashboard-header { justify-content: space-between; margin-bottom: 20px; }
 .dashboard-actions form { margin: 0; }
 a.dashboard-start { min-height: 40px; }

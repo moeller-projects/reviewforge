@@ -118,10 +118,13 @@ clipboard access fails. This surface never includes raw run errors or configurat
 ### Post-run session transcripts
 
 The run-detail transcript panel loads content only after termination. Separate sessions group main
-review, author fix, Resolve triage and bounded edit passes. It shows typed conversation text, tool
+review, author fix, Resolve triage and bounded edit passes, plus direct finding-verifier attempts
+(including a separate malformed-response retry). It shows typed conversation text, tool
 requests/results and optional provider-exposed reasoning, not private chain of thought or physical
-request profiling. Paging replaces rows and stage selection only filters loaded content. Direct
-verifier calls and chat-option system instructions are excluded. Partial, truncated, disabled,
+request profiling. Verifier messages are labeled as direct chat exchanges, not agent history.
+Paging replaces rows and stage selection only filters loaded content. Chat-option system
+instructions remain excluded. Stage inspectors and transcript sessions show input/output/total
+tokens; session usage covers the whole attempt rather than the loaded page. Partial, truncated, disabled,
 expired, empty and legacy states remain explicit. Stored text is untrusted and never rendered as HTML.
 
 `ISessionTranscriptStore` separates source-bearing content from legacy metadata. Capture is on by

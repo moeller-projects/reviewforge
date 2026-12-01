@@ -57,10 +57,42 @@ public sealed class SessionTranscriptViewTests
         Assert.Single(http.Invocations["send"]);
     }
 
+    [Fact]
+    public async Task Transcript_shows_full_session_usage_even_on_a_page_without_its_messages()
+    {
+        await using var c = Context(); var id = Guid.NewGuid();
+        var page = Page(id);
+        page = page with { Sessions = page.Sessions.Select((session, i) => i == 0
+            ? session with { Usage = new(1200, 300, 1500) } : session).ToArray(), Messages = [] };
+        c.JSInterop.SetupModule("./dashboard-http.js").Setup<DashboardBrowserClient.BrowserHttpResponse>("send", _ => true)
+            .SetResult(Response(page));
+        var view = c.Render<SessionTranscriptView>(p => p.Add(x => x.Status, Status(id)));
+        view.Find("[data-transcript-load]").Click();
+        var sessions = view.FindAll("[data-transcript-session]");
+        Assert.Contains("Input: 1.2K tokens", sessions[0].TextContent);
+        Assert.Contains("Output: 300 tokens", sessions[0].TextContent);
+        Assert.Contains("Total: 1.5K tokens", sessions[0].TextContent);
+        Assert.Contains("Input: unavailable", sessions[1].TextContent);
+        Assert.Contains("whole session", view.Markup);
+    }
+
+    [Fact]
+    public async Task Direct_verifier_exchange_is_labeled_separately_from_framework_history()
+    {
+        await using var c = Context(); var id = Guid.NewGuid();
+        var page = Page(id);
+        page = page with { Messages = page.Messages.Select(m => m with { Origin = "direct-chat-exchange" }).ToArray() };
+        c.JSInterop.SetupModule("./dashboard-http.js").Setup<DashboardBrowserClient.BrowserHttpResponse>("send", _ => true)
+            .SetResult(Response(page));
+        var view = c.Render<SessionTranscriptView>(p => p.Add(x => x.Status, Status(id)));
+        view.Find("[data-transcript-load]").Click();
+        Assert.Contains("Direct chat exchange (not framework-agent history)", view.Markup);
+    }
+
     [Theory]
     [InlineData("disabled", "Capture was disabled")]
     [InlineData("not-yet-available", "not yet available")]
-    [InlineData("no-agent-session", "No agent session was invoked")]
+    [InlineData("no-agent-session", "No agent session or verifier exchange was captured")]
     [InlineData("skipped-not-recorded", "Skipped runs")]
     [InlineData("partial", "Partial transcript")]
     [InlineData("truncated", "Truncated transcript")]
@@ -77,7 +109,8 @@ public sealed class SessionTranscriptViewTests
             .SetResult(Response(new(state, id, [], [])));
         var view = c.Render<SessionTranscriptView>(p => p.Add(x => x.Status, Status(id)));
         view.Find("[data-transcript-load]").Click(); Assert.Contains(label, view.Markup);
-        Assert.Contains("instructions and direct verifier calls excluded", view.Markup);
+        Assert.Contains("direct finding-verifier exchanges", view.Markup);
+        Assert.Contains("chat-option instructions excluded", view.Markup);
         Assert.Contains("No session content is available", view.Markup);
     }
 

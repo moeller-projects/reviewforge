@@ -8,7 +8,7 @@ namespace ReviewForge.Core.Transcripts;
 public sealed record TranscriptLimits(int MaxMessages = 10_000, int MaxRunBytes = 10 * 1024 * 1024,
     int MaxContentBytes = 512 * 1024, int MaxSessions = 100);
 public sealed record TranscriptSession(Guid SessionId, string Stage, string Profile, string Pass,
-    DateTimeOffset StartedAt, DateTimeOffset EndedAt, bool Incomplete);
+    DateTimeOffset StartedAt, DateTimeOffset EndedAt, bool Incomplete, ReviewForge.Core.Domain.TokenUsageDiagnostic? Usage = null);
 /// <summary>A conversation observation, not evidence of a tool's side effects. No inferred message time.</summary>
 public sealed record TranscriptMessage(long Sequence, Guid SessionId, string Role, string Kind, string? Text,
     string? CallId = null, string? ToolName = null, string Origin = "framework-history", bool Truncated = false);
@@ -17,7 +17,7 @@ public sealed record TranscriptSnapshot(Guid RunId, string State, DateTimeOffset
     int SchemaVersion = 1);
 public sealed record TranscriptPage(string State, Guid RunId, IReadOnlyList<TranscriptSession> Sessions,
     IReadOnlyList<TranscriptMessage> Messages, long? NextSequence = null, bool Truncated = false, bool Incomplete = false,
-    int SchemaVersion = 1, string Coverage = "native review, author-commanded fix, resolve triage and fix sessions; framework-observed history; compaction and failures may omit content; instructions and direct verifier calls excluded");
+    int SchemaVersion = 1, string Coverage = "native review, author-commanded fix, resolve triage and fix sessions; direct finding-verifier exchanges for runs captured after verifier support was added; framework-observed history; compaction and failures may omit content; chat-option instructions excluded");
 
 /// <summary>Run-owned, content-free when disabled. Projects immediately; never keeps SDK/raw objects.</summary>
 public sealed class RunTranscriptCollector(Guid runId, TranscriptLimits? limits)
@@ -34,9 +34,10 @@ public sealed class RunTranscriptCollector(Guid runId, TranscriptLimits? limits)
     internal void MarkCaptureFailed() { lock (_Gate) { _CaptureFailed = true; _Incomplete = true; } }
 
     public void Retain(string stage, string profile, string pass, DateTimeOffset startedAt, DateTimeOffset endedAt,
-        bool incomplete, IEnumerable<ChatMessage> history)
+        bool incomplete, IEnumerable<ChatMessage> history, ReviewForge.Core.Domain.TokenUsageDiagnostic? usage = null,
+        bool directChat = false)
     {
-        try { RetainCore(stage, profile, pass, startedAt, endedAt, incomplete, history); }
+        try { RetainCore(stage, profile, pass, startedAt, endedAt, incomplete, history, usage, directChat); }
         catch
         {
             MarkCaptureFailed();
@@ -45,7 +46,7 @@ public sealed class RunTranscriptCollector(Guid runId, TranscriptLimits? limits)
     }
 
     private void RetainCore(string stage, string profile, string pass, DateTimeOffset startedAt, DateTimeOffset endedAt,
-        bool incomplete, IEnumerable<ChatMessage> history)
+        bool incomplete, IEnumerable<ChatMessage> history, ReviewForge.Core.Domain.TokenUsageDiagnostic? usage, bool directChat)
     {
         if (limits is null) return;
         lock (_Gate)
@@ -55,7 +56,7 @@ public sealed class RunTranscriptCollector(Guid runId, TranscriptLimits? limits)
             if (_Sessions.Count >= Math.Min(limits.MaxMessages, Math.Min(100, limits.MaxSessions))) { _Truncated = true; return; }
             var id = Guid.NewGuid();
             var retainedSession = new TranscriptSession(id, TranscriptProjection.Bound(TranscriptProjection.Redact(stage), 128),
-                TranscriptProjection.Bound(TranscriptProjection.Redact(profile), 128), TranscriptProjection.Bound(TranscriptProjection.Redact(pass), 128), startedAt, endedAt, incomplete);
+                TranscriptProjection.Bound(TranscriptProjection.Redact(profile), 128), TranscriptProjection.Bound(TranscriptProjection.Redact(pass), 128), startedAt, endedAt, incomplete, usage);
             var sessionBytes = JsonSerializer.SerializeToUtf8Bytes(retainedSession).Length;
             if (_Bytes + sessionBytes + 512 > limits.MaxRunBytes) { _Truncated = true; return; }
             _Sessions.Add(retainedSession);
@@ -65,6 +66,7 @@ public sealed class RunTranscriptCollector(Guid runId, TranscriptLimits? limits)
             {
                 if (_Messages.Count >= limits.MaxMessages || _Bytes >= limits.MaxRunBytes) { _Truncated = true; return; }
                 var projected = TranscriptProjection.Project(message.Role.Value, content, id) with { Sequence = _Messages.Count + 1 };
+                if (directChat) projected = projected with { Origin = "direct-chat-exchange" };
                 var availableBytes = limits.MaxRunBytes - _Bytes - 512;
                 if (availableBytes < JsonSerializer.SerializeToUtf8Bytes(projected with { Text = "" }).Length + 1)
                 { _Truncated = true; return; }

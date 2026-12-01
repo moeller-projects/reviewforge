@@ -90,6 +90,26 @@ public sealed class RunDiagnosticsTests
         Assert.Equal("completed", store.Runs[0].Diagnostics!.Stages.Last().Outcome);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Stage_usage_sums_calls_and_survives_failure_without_transcript_capture(bool fail)
+    {
+        using var ctx = new ReviewContext(Key, DateTimeOffset.UtcNow);
+        var stage = new ProgressStage(StageId.ExecuteReasoning, new ActionStage(c =>
+        {
+            c.RecordUsage("ExecuteReasoning", new(100, 20, 120));
+            c.RecordUsage("ExecuteReasoning", new(200, 30, 230));
+            if (fail) throw new InvalidOperationException();
+        }));
+        if (fail) await Assert.ThrowsAsync<InvalidOperationException>(() => stage.ExecuteAsync(ctx, TestContext.Current.CancellationToken));
+        else await stage.ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        var snapshot = ctx.SnapshotDiagnostics();
+        Assert.Equal(new TokenUsageDiagnostic(300, 50, 350), Assert.Single(snapshot.Stages).Usage);
+        var restored = JsonSerializer.Deserialize<RunDiagnostics>(JsonSerializer.Serialize(snapshot));
+        Assert.Equal(snapshot.Stages[0].Usage, Assert.Single(restored!.Stages).Usage);
+    }
+
     [Fact]
     public void Summary_is_bounded_and_model_provenance_is_not_invented()
     {

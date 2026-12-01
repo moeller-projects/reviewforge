@@ -1,6 +1,6 @@
 # Session transcripts
 
-Session transcripts show framework-observed conversations after a run ends: user and assistant messages, tool requests/results, and readable provider-exposed reasoning when supplied. They replace detailed call profiling for new runs; they are not a physical request audit or a resumable checkpoint.
+Session transcripts show framework-observed agent conversations and direct finding-verifier exchanges after a run ends: user and assistant messages, tool requests/results, and readable provider-exposed reasoning when supplied. They replace detailed call profiling for new runs; they are not a physical request audit or a resumable checkpoint.
 
 ## Capture policy
 
@@ -52,7 +52,7 @@ GET /reviews/{runId}/transcript/download
 
 The export is streamed as `{"pages":[TranscriptPage,...]}` using the same authorization, terminal-only gate, expiry checks and projection as paged reads. It is diagnostic data, never a session import format.
 
-Included sessions cover the main Review/ReviewDraft pass, author-commanded fixes, Resolve triage batches, and Resolve bounded fixes. Session identities keep each profile and writable-set pass separate.
+Included sessions cover the main Review/ReviewDraft pass, author-commanded fixes, Resolve triage batches, Resolve bounded fixes, and direct `VerifyFindings` exchanges. Session identities keep each profile and pass separate. The verifier records the submitted request and returned messages in a `main` session, with a separate `json-retry` session when it retries malformed output. A failed or cancelled request retains its submitted messages as an incomplete session, without exception text. Verifier capture applies only to new runs; older transcripts cannot be backfilled.
 
 ## What the content means
 
@@ -61,7 +61,8 @@ Included sessions cover the main Review/ReviewDraft pass, author-commanded fixes
 - Readable reasoning is provider-exposed content, **not private chain of thought**. Missing reasoning remains unavailable; no model is called to reconstruct it.
 - Protected/encrypted reasoning state, raw SDK objects, arbitrary additional properties, credentials/headers, and exception text are excluded by the typed projection. Unsupported content is identified rather than serialized generically.
 - The application's task-done guard can produce a final synthetic message; its origin is identified rather than attributed to the provider.
-- System instructions supplied through chat options and direct lightweight-verifier requests are outside the native-agent transcript contract.
+- Verifier messages have origin `direct-chat-exchange`, not `framework-history`. They record the direct request/response boundary, not SDK-internal transport retries. Verifier instructions embedded in submitted messages are included; instructions supplied through chat options remain excluded.
+- Stage inspectors and transcript sessions show provider-reported input, output, and total tokens. Session usage covers the whole attempt, not just the current page or retained text. Missing usage is unavailable, not zero; failed attempts may have partial or unavailable usage.
 - Compaction and history-provider behavior can affect what is retained. A successful run does not establish lossless capture of every request, retry, delta, or message.
 
 Known credential patterns and secret-valued tool properties are redacted before durable storage. Redaction cannot guarantee that arbitrary source code contains no secrets. Keep capture restricted even after redaction.
