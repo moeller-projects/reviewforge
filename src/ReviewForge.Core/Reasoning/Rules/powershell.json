@@ -1,7 +1,7 @@
 {
   "id": "powershell",
   "title": "PowerShell rules",
-  "version": 1,
+  "version": 2,
   "activation": {
     "always": false,
     "extensions": [
@@ -24,7 +24,7 @@
     {
       "id": "ps.plaintext-credential",
       "title": "Plaintext credential",
-      "description": "Passwords, tokens, or connection strings as plaintext literals or ConvertFrom-SecureString without a key file story.",
+      "description": "A changed path exposes a real credential in plaintext or fails its required platform/access protections. ConvertFrom-SecureString can use Windows DPAPI without an explicit key; distinguish that from unprotected cross-platform storage and verify ownership/access requirements. Do not equate missing key-file configuration with plaintext, and never quote credential values.",
       "category": "security",
       "defaultSeverity": "critical",
       "enabled": true
@@ -40,7 +40,7 @@
     {
       "id": "ps.write-host",
       "title": "Write-Host in reusable code",
-      "description": "Write-Host inside functions/scripts whose output may be piped or captured — breaks the pipeline. Use Write-Output/Write-Verbose.",
+      "description": "Output goes to the wrong stream and demonstrably breaks a consumer or automation requirement. In modern PowerShell Write-Host writes to the information stream; informational output is not inherently pipeline corruption. Replacing it with Write-Output can contaminate structured return data. Inspect version, capture/redirection and the consumer before suggesting the appropriate existing stream.",
       "category": "style",
       "defaultSeverity": "low",
       "enabled": true

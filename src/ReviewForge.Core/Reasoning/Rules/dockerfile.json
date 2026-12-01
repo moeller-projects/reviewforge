@@ -1,7 +1,7 @@
 {
   "id": "dockerfile",
   "title": "Dockerfile rules",
-  "version": 1,
+  "version": 2,
   "activation": {
     "always": false,
     "extensions": [
@@ -25,7 +25,7 @@
     {
       "id": "docker.root-user",
       "title": "Container runs as root",
-      "description": "No USER directive — the process runs as root inside the container. Add a non-root user.",
+      "description": "Available final-stage image and deployment evidence establishes unnecessary root execution on a reachable runtime path. Check inherited USER configuration and runtime overrides; absence of a local USER directive alone does not establish UID 0. Unknown base-image metadata is uncertainty. Do not confuse a privileged build stage with the final runtime or ignore a demonstrated privilege requirement.",
       "category": "security",
       "defaultSeverity": "high",
       "enabled": true
@@ -41,7 +41,7 @@
     {
       "id": "docker.layer-bloat",
       "title": "Layer and cache bloat",
-      "description": "Many separate RUN commands, missing --no-cache-dir / apt cleanup, or COPY . . before dependency manifests — larger images, worse cache hits.",
+      "description": "The changed build causes demonstrated material final-image size or cache-rebuild cost. Inspect multi-stage outputs, actual retained files and cache boundaries before proposing local cleanup/reordering. Many RUN commands or missing preferred flags alone are not a defect; preserve build correctness and required artifacts.",
       "category": "performance",
       "defaultSeverity": "low",
       "enabled": true

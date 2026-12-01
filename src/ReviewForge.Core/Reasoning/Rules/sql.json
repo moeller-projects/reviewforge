@@ -1,7 +1,7 @@
 {
   "id": "sql",
   "title": "SQL rules",
-  "version": 1,
+  "version": 2,
   "activation": {
     "always": false,
     "extensions": [
@@ -22,7 +22,7 @@
     {
       "id": "sql.missing-where",
       "title": "UPDATE/DELETE without WHERE",
-      "description": "UPDATE or DELETE affecting the whole table — almost always a mistake in a migration or procedure.",
+      "description": "A changed UPDATE/DELETE unintentionally affects rows outside the caller's required scope. Cite the intended row set, missing restriction and harmful writes. An intentional whole-table migration or maintenance operation is not defective merely for lacking WHERE. Choose severity from the demonstrated data-loss/contract impact, not syntax.",
       "category": "bug",
       "defaultSeverity": "critical",
       "enabled": true
@@ -30,7 +30,7 @@
     {
       "id": "sql.no-transaction",
       "title": "Multi-statement write without transaction",
-      "description": "Multiple dependent INSERT/UPDATE/DELETE statements without an explicit transaction — partial application on failure.",
+      "description": "Dependent writes can partially apply in violation of a required invariant after inspecting the effective transaction boundary. A caller or migration runner may already provide the transaction. Show the failing sequence and consequence; do not require a redundant local wrapper or a transaction where independent commits are intentional.",
       "category": "bug",
       "defaultSeverity": "high",
       "enabled": true
@@ -46,7 +46,7 @@
     {
       "id": "sql.index-ignoring-function",
       "title": "Function on filtered column",
-      "description": "Function applied to an indexed column in WHERE/JOIN (e.g. CONVERT(date, col) = ...) — defeats the index, forces scans.",
+      "description": "A changed predicate has demonstrated harmful query cost with the actual database, workload and plan/index evidence. Check expression indexes, indexed computed columns and optimizer-supported seeks before claiming that a function forces a scan. Preserve predicate semantics; possible optimization alone is not a finding.",
       "category": "performance",
       "defaultSeverity": "medium",
       "enabled": true

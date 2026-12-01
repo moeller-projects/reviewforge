@@ -1,7 +1,7 @@
 {
   "id": "typescript",
   "title": "TypeScript rules",
-  "version": 2,
+  "version": 3,
   "activation": {
     "always": false,
     "extensions": [
@@ -17,7 +17,7 @@
     {
       "id": "ts.any-type",
       "title": "any escapes type safety",
-      "description": "Explicit any, as-any cast, or implicit any at a boundary — pushes type errors to runtime. Suggest the precise type or unknown + narrowing.",
+      "description": "Use of any permits a concrete unsafe use on a reachable path. Name the external/incorrect value, consumer and wrong outcome; any alone is not proof of a defect. Prefer a precise existing type or local narrowing without adding validation machinery solely for style.",
       "category": "bug",
       "defaultSeverity": "medium",
       "enabled": true
@@ -49,7 +49,7 @@
     {
       "id": "ts.unhandled-rejection",
       "title": "Unhandled rejection path",
-      "description": "async function or promise chain with no error handling at the boundary — failures surface as unhandled rejections.",
+      "description": "A reachable rejected promise has no effective handler at its owning caller or framework boundary. Trace propagation and identify the unhandled rejection or broken response contract. Do not require catches in each helper when existing boundary handling owns the failure.",
       "category": "bug",
       "defaultSeverity": "medium",
       "enabled": true
@@ -65,7 +65,7 @@
     {
       "id": "ts.type-assertion",
       "title": "Type assertion hides a mismatch",
-      "description": "An as-cast (including as unknown as T) or satisfies-bypass that silences the compiler on data whose shape is not actually guaranteed: parsed JSON, request bodies, third-party values, narrowing from a wider type. Show what is being asserted and why it can be wrong. Prefer a type guard or schema validation. Do not record assertions on values just validated, DOM element lookups that are checked, or const assertions.",
+      "description": "An assertion allows an incompatible value to reach a concrete unsafe consumer. Show the reachable input, actual validation path and failing use. Type assertions do not validate runtime input, but assertions or satisfies syntax alone do not prove a defect. Exclude already validated values, sound framework guarantees, checked DOM lookups and const assertions; prefer a local correction.",
       "category": "bug",
       "defaultSeverity": "medium",
       "enabled": true
@@ -73,7 +73,7 @@
     {
       "id": "ts.unvalidated-external-data",
       "title": "External data used without validation",
-      "description": "Data from outside the process (JSON.parse results, HTTP request bodies or query strings, environment variables, files, message queues, API responses) used as typed values without runtime validation (schema library, type guard, explicit checks). Name the source and the first place the unvalidated value is relied on. Do not record when a validator runs earlier on the same path.",
+      "description": "An external value can violate a required invariant at a reachable consumer. Trace existing validation in parsers, middleware, callers and framework boundaries before claiming it is absent. Name the source, invalid input and concrete consequence. Do not demand a new schema library or duplicate checks when an existing mechanism establishes the invariant.",
       "category": "bug",
       "defaultSeverity": "medium",
       "enabled": true
@@ -81,7 +81,7 @@
     {
       "id": "ts.await-in-loop",
       "title": "Sequential await in a loop over independent work",
-      "description": "await inside a for/while loop where the iterations are independent, so latency adds up. Use Promise.all (bounded concurrency for large sets) or batch the calls. Do not record when order or rate limits require sequential execution, or when each iteration depends on the previous result.",
+      "description": "Sequential awaits cause a demonstrated supported-workload latency problem and equivalent independent execution is safe. Check ordering, transactions, rate limits, resource bounds and failure semantics before proposing concurrency. Do not record merely because Promise.all is possible; prefer existing batching/bounded-concurrency mechanisms when needed.",
       "category": "performance",
       "defaultSeverity": "low",
       "enabled": true

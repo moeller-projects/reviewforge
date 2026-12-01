@@ -1,7 +1,7 @@
 {
   "id": "performance",
   "title": "Cross-language performance rules",
-  "version": 2,
+  "version": 3,
   "activation": {
     "always": true,
     "extensions": [],
@@ -12,7 +12,7 @@
     {
       "id": "perf.n-plus-one",
       "title": "N+1 IO or query pattern",
-      "description": "A database, HTTP, or file call inside a loop over a collection that could be batched, prefetched, or joined.",
+      "description": "Repeated IO per item causes a demonstrated cost at a supported workload. Cite the loop, actual calls/cardinality and consequence; batchability alone is not a defect. Prefer an equivalent existing batch/query mechanism and preserve per-item transactions, rate limits and failure isolation. Choose severity from impact, not the N+1 label.",
       "category": "performance",
       "defaultSeverity": "high",
       "enabled": true
@@ -20,7 +20,7 @@
     {
       "id": "perf.blocking-async",
       "title": "Blocking call in async path",
-      "description": "Sync-over-async (.Result, .Wait, getResult) or a blocking IO call on an async/hot path. Risks thread starvation and deadlocks.",
+      "description": "A blocking wait or IO call on a reachable async/hot path causes a demonstrated deadlock, starvation or supported-workload latency problem. Identify the execution context and consequence; synchronous work in a bounded startup/CLI path is not by itself a defect. Preserve required ordering and failure behavior.",
       "category": "performance",
       "defaultSeverity": "high",
       "enabled": true
@@ -28,7 +28,7 @@
     {
       "id": "perf.allocation.hot-loop",
       "title": "Avoidable allocation in hot loop",
-      "description": "Object/string/collection allocation inside a tight loop that can be hoisted, reused, or pooled.",
+      "description": "Avoidable allocations in a hot loop have measured or demonstrated material cost at supported workloads. Name the allocation and consequence. Do not prescribe pooling, reuse or new infrastructure solely because allocation occurs; retain safe object lifetimes and clarity.",
       "category": "performance",
       "defaultSeverity": "medium",
       "enabled": true
@@ -44,7 +44,7 @@
     {
       "id": "perf.expensive-repeated",
       "title": "Repeated expensive computation",
-      "description": "Identical expensive work (regex compile, reflection, parsing, serialization) recomputed per call instead of cached or hoisted.",
+      "description": "Repeated equivalent work has demonstrated material cost on the supported path. Verify that inputs/results can actually be reused; prefer simple hoisting or existing facilities. Do not demand a cache merely because work repeats; account for cache invalidation, bounded memory, concurrency and correctness before proposing caching.",
       "category": "performance",
       "defaultSeverity": "medium",
       "enabled": true

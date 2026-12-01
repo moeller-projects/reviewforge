@@ -1,7 +1,7 @@
 {
   "id": "bash",
   "title": "Bash rules",
-  "version": 1,
+  "version": 2,
   "activation": {
     "always": false,
     "extensions": [
@@ -15,7 +15,7 @@
     {
       "id": "bash.unquoted-vars",
       "title": "Unquoted variable expansion",
-      "description": "$var unquoted — word splitting and glob expansion corrupt paths with spaces. Use \"$var\".",
+      "description": "An unquoted expansion in its actual shell context permits unintended word splitting/globbing or argument interpretation. Name the reachable input and wrong command arguments. Assignments, arithmetic and [[ tests have different expansion rules; unquoted syntax alone is not proof. Quote locally where the intended contract requires one argument.",
       "category": "bug",
       "defaultSeverity": "medium",
       "enabled": true
@@ -23,7 +23,7 @@
     {
       "id": "bash.set-e-missing",
       "title": "Missing strict mode",
-      "description": "Script without set -euo pipefail continues silently after failures and masks unset variables.",
+      "description": "A script continues after a concrete important failure or relies on an unset value without equivalent error handling. Trace exit status, local guards, callers and intended recovery. Missing set -euo pipefail alone is not a defect; prefer a local correction and do not impose global shell modes that change unrelated semantics.",
       "category": "bug",
       "defaultSeverity": "medium",
       "enabled": true
@@ -39,7 +39,7 @@
     {
       "id": "bash.cd-unchecked",
       "title": "Unchecked cd",
-      "description": "cd without || exit / && — on failure the script operates in the wrong directory (including destructive commands).",
+      "description": "A reachable cd failure lacks effective failure handling and lets a following operation act in the wrong directory. Inspect branches, shell/caller handling and the concrete subsequent command. Existing if/else or equivalent checks are valid; missing a particular || exit or && spelling alone is not a finding.",
       "category": "bug",
       "defaultSeverity": "medium",
       "enabled": true

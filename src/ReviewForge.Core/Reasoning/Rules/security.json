@@ -1,7 +1,7 @@
 {
   "id": "security",
   "title": "Cross-language security rules",
-  "version": 2,
+  "version": 3,
   "activation": {
     "always": true,
     "extensions": [],
@@ -68,7 +68,7 @@
     {
       "id": "sec.missing-authz",
       "title": "Missing authorization check",
-      "description": "New endpoint, handler, or mutation path with no visible authorization enforcement where sibling operations require it.",
+      "description": "A reachable endpoint/resource path permits an operation the caller is not authorized to perform. Trace effective route-group, middleware, global policy and tenant/resource controls before claiming local checks are missing. Name the entry point, protected action and bypass; intentionally public operations and equivalent centralized enforcement are not defects.",
       "category": "security",
       "defaultSeverity": "high",
       "enabled": true
@@ -108,7 +108,7 @@
     {
       "id": "sec.insecure-config",
       "title": "Insecure security configuration",
-      "description": "Security controls disabled or weakened: CORS allowing any origin with credentials, TLS or certificate validation turned off, cookies without Secure/HttpOnly/SameSite, CSRF protection disabled on state-changing endpoints, debug or developer exception pages enabled outside development, overly permissive default policies. Quote the setting and say which environment it applies to. Do not record settings clearly scoped to local development or tests.",
+      "description": "A changed deployed setting weakens a control needed for a concrete threat path: unsafe credentialed origins, disabled certificate validation, exposed debug data, or inappropriate cookie/CSRF policy. Check environment, cookie purpose, credential transport and effective controls; bearer-header paths and non-authentication cookies do not automatically require the same controls as ambient session cookies. Cite the setting and reachable risk without quoting secrets. Exclude safely scoped local/test configuration; never weaken required security guarantees for simplicity.",
       "category": "security",
       "defaultSeverity": "high",
       "enabled": true

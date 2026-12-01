@@ -1,7 +1,7 @@
 {
   "id": "pipeline",
   "title": "CI/CD pipeline and compose rules",
-  "version": 1,
+  "version": 2,
   "activation": {
     "always": false,
     "extensions": [],
@@ -66,7 +66,7 @@
     {
       "id": "pipe.failure-masked",
       "title": "Pipeline failure hidden",
-      "description": "continueOnError, allow_failure, '|| true', condition: always() or ignored exit codes on build, test, lint or security steps, so a failing check still produces a green pipeline. Do not record cleanup or best-effort notification steps that are meant to be non-blocking.",
+      "description": "An important failing check loses its nonzero exit/result and the required pipeline gate succeeds. Trace actual status propagation through continueOnError, allow_failure, ignored exits or equivalent handling. always() alone changes execution eligibility and does not turn earlier failure green. Exclude intended cleanup and best-effort notifications whose failure is not a required gate.",
       "category": "bug",
       "defaultSeverity": "medium",
       "enabled": true

@@ -1,7 +1,7 @@
 {
   "id": "mongodb",
   "title": "MongoDB script rules",
-  "version": 2,
+  "version": 3,
   "activation": {
     "always": false,
     "extensions": [],
@@ -17,7 +17,7 @@
     {
       "id": "mongo.unbounded-find",
       "title": "Unbounded find",
-      "description": "find() over large collections without limit() or batch control in a script — memory and runtime blowup.",
+      "description": "A query's actual consumption exceeds a demonstrated supported resource/runtime bound. find() normally returns a batched cursor; bounded iteration is not whole-result materialization. Cite accumulation/toArray, cardinality and consequence before prescribing a limit. Preserve required complete-result semantics; unknown size is uncertainty, not a new export budget.",
       "category": "performance",
       "defaultSeverity": "medium",
       "enabled": true
@@ -33,7 +33,7 @@
     {
       "id": "mongo.regex-unanchored",
       "title": "Unanchored regex query",
-      "description": "$regex without ^ anchor on an indexed field — full collection scan.",
+      "description": "A regex query has demonstrated supported-workload cost after checking actual pattern, collation, indexes and plan evidence. Do not prescribe a prefix anchor for a required substring search: it changes results. Missing ^ alone does not prove a harmful scan; preserve search semantics and use an equivalent supported correction.",
       "category": "performance",
       "defaultSeverity": "medium",
       "enabled": true
@@ -41,7 +41,7 @@
     {
       "id": "mongo.no-projection",
       "title": "Full-document fetch",
-      "description": "Queries returning whole documents when a few fields are needed — network and memory waste in scripts.",
+      "description": "Fetching unnecessary fields causes demonstrated network/memory cost at a supported workload. Confirm which fields downstream logic uses; prefer an existing equivalent projection. Full-document syntax alone is not a defect or a reason to add new limits.",
       "category": "performance",
       "defaultSeverity": "low",
       "enabled": true
@@ -49,7 +49,7 @@
     {
       "id": "mongo.missing-index",
       "title": "Query without a supporting index",
-      "description": "A new or changed query, sort or aggregation $match filters or sorts on fields that no existing index (visible in the repository's index definitions or scripts) supports, forcing a collection scan on a large collection. Name the fields and the missing or needed index. Do not record when the collection is clearly tiny or an index in the repository covers the access pattern.",
+      "description": "A changed access pattern lacks a supporting index according to actual available index/plan evidence and has material supported-workload cost. Missing repository declarations do not prove deployed indexes are absent. Name fields, relevant index evidence and consequence; unknown deployment state or collection size is uncertainty. Do not require an index for a harmless small scan.",
       "category": "performance",
       "defaultSeverity": "medium",
       "enabled": true
@@ -57,7 +57,7 @@
     {
       "id": "mongo.unbounded-lookup",
       "title": "Expensive or unbounded $lookup",
-      "description": "$lookup without an indexed foreign field, placed before $match/$limit so it runs over the full input, or used in a hot path to join large collections. Recommend filtering first, indexing the foreign field, or denormalizing. Do not record joins over small reference collections.",
+      "description": "A lookup has demonstrated harmful cost at supported cardinality and actual index/plan conditions. Prefer a semantics-preserving local filter/order correction or existing index facility where justified. Do not jump to denormalization or a new protocol merely because a join exists; exclude harmless small reference joins and unverified index assumptions.",
       "category": "performance",
       "defaultSeverity": "medium",
       "enabled": true

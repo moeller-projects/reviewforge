@@ -1,7 +1,7 @@
 {
   "id": "deps",
   "title": "Dependency change rules",
-  "version": 1,
+  "version": 2,
   "activation": {
     "always": false,
     "extensions": [
@@ -48,7 +48,7 @@
     {
       "id": "deps.lockfile-mismatch",
       "title": "Manifest and lockfile out of sync",
-      "description": "A manifest (csproj, Directory.Packages.props, package.json, pyproject.toml) changed without the matching lockfile (packages.lock.json, bun.lock, package-lock.json, uv.lock) in the same diff, or a lockfile changed with no manifest change that explains it. Use the list of changed files as evidence. Do not record when the repository keeps no lockfile for that ecosystem.",
+      "description": "Actual manifest declarations and resolved lockfile entries are incompatible under the repository's package-manager/workspace rules. Compare their contents and identify the frozen-restore or resolution failure. Changed filenames alone do not prove inconsistency; intentional lock-only/transitive updates and correctly locked ranges can be valid. Exclude ecosystems without a committed lockfile.",
       "category": "bug",
       "defaultSeverity": "medium",
       "enabled": true
@@ -56,7 +56,7 @@
     {
       "id": "deps.suspicious-package",
       "title": "Suspicious or non-registry dependency",
-      "description": "Evidence in the diff that a dependency is risky: a package installed from a git URL, tarball or local path instead of the registry, a name that looks like a typo of a well-known package, a postinstall or install script, or a package that nothing in the code uses. Only record what the diff itself shows; do not speculate about registry reputation.",
+      "description": "A dependency introduces a concrete integrity, reproducibility or privileged-execution risk supported by provenance and reachable build/install behavior. Git/local/tarball sources, similar names and install hooks are investigation cues, not high-severity proof by themselves. Check pinned content, trust boundaries and actual use; unknown reputation or provenance is uncertainty, not an invented malicious package.",
       "category": "security",
       "defaultSeverity": "high",
       "enabled": true
@@ -64,7 +64,7 @@
     {
       "id": "deps.unused-or-duplicate",
       "title": "Unused or duplicate dependency",
-      "description": "An added package that no changed or existing code references, a package that duplicates functionality already provided by a dependency in the repository, or the same package declared at different versions in different manifests. Verify with repo_grep before recording.",
+      "description": "An added dependency has no required code, workspace, plugin, analyzer or build tools use after inspecting its actual integration, or creates a demonstrated duplicate/conflicting resolution. A source-import search miss or differing versions across independent workspaces is not sufficient. Name the unnecessary/conflicting use and prefer removal only when that does not break the supported build/runtime.",
       "category": "style",
       "defaultSeverity": "low",
       "enabled": true

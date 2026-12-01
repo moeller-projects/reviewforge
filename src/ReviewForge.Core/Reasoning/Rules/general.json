@@ -1,7 +1,7 @@
 {
   "id": "general",
   "title": "General clean-code and complexity rules",
-  "version": 2,
+  "version": 3,
   "activation": {
     "always": true,
     "extensions": [],
@@ -20,7 +20,7 @@
     {
       "id": "general.complexity.god-class",
       "title": "God class / oversized type",
-      "description": "A type exceeding ~500 lines or ~15 methods, or carrying multiple unrelated responsibilities. Recommend a concrete split by responsibility.",
+      "description": "Size and responsibility count are investigation cues, not defects. Do not record size alone. Name a demonstrated correctness or maintenance consequence in the changed code and the conflicting responsibilities; suggest a split only when it is the smallest justified correction.",
       "category": "style",
       "defaultSeverity": "medium",
       "enabled": true
@@ -28,7 +28,7 @@
     {
       "id": "general.complexity.long-method",
       "title": "Hard-to-understand method",
-      "description": "A method exceeding ~60 lines, nesting deeper than 3 levels, or doing several distinct things. Recommend concrete extraction points.",
+      "description": "Length and nesting are investigation cues. Do not record length alone; identify a concrete reasoning or change hazard in the changed method. Do not demand extraction merely to cross a line-count threshold; prefer a local correction.",
       "category": "style",
       "defaultSeverity": "medium",
       "enabled": true
@@ -52,7 +52,7 @@
     {
       "id": "general.clean-code.duplication",
       "title": "Copy-paste duplication",
-      "description": "Substantially identical blocks (>= ~6 lines) repeated within the change. Recommend the shared abstraction.",
+      "description": "Repeated blocks are actionable when a demonstrated divergence, incorrect update or maintenance obligation causes a concrete problem. Do not require an abstraction solely for a duplicated line count. Keep deliberate similar code when extraction would add coupling without solving that problem.",
       "category": "style",
       "defaultSeverity": "medium",
       "enabled": true
@@ -68,7 +68,7 @@
     {
       "id": "general.requirements.ac-gap",
       "title": "Acceptance criterion not met by the change",
-      "description": "A linked work item's acceptance criterion is unmet due to a concrete gap in the changed code. Record the finding at the code location that should have implemented it; cite the criterion in the description.",
+      "description": "A linked acceptance criterion has a concrete gap in the changed code within this PR's evidenced scope. Cite the criterion, scope and missing behavior at the changed location. Planned companion work or unavailable cross-repository verification is not automatically a defect in this slice; retain a scope-qualified unclear verdict without claiming overall completion. Do not accept an author's deferral assertion as proof that an in-scope obligation disappeared.",
       "category": "bug",
       "defaultSeverity": "high",
       "enabled": true
@@ -116,7 +116,7 @@
     {
       "id": "general.data.migration-risk",
       "title": "Risky schema or data migration",
-      "description": "A migration or schema change that can lose data or break a running system: dropping or renaming a column or collection still read by deployed code, adding a non-nullable column without a default or backfill, changing a type lossy, long-running lock on a large table, no rollback path, or a model change without the matching migration (and the reverse). Name the migration file and line and the concrete failure mode, and say whether old and new application versions must coexist during deploy. Do not record additive, nullable, backward-compatible changes.",
+      "description": "A changed migration/schema has a demonstrated data-loss, compatibility or deployment failure: live readers lose a field, existing rows violate a constraint, conversion loses data, or supported workload causes harmful locking. Inspect the runner's transaction, backfill, coexistence and recovery strategy. An intentional forward-only migration is not defective merely for lacking a rollback script. Cite the changed migration and concrete failure; do not record safe additive/backward-compatible changes.",
       "category": "bug",
       "defaultSeverity": "high",
       "enabled": true
@@ -124,7 +124,7 @@
     {
       "id": "general.tests.missing-coverage",
       "title": "Changed logic without a test",
-      "description": "The diff adds or changes non-trivial logic (new branch, bug fix, boundary handling, error path) and no test in the diff or in the repository covers it. Before recording: check the changed files for test changes and use repo_grep for existing tests of the changed symbol. Name the specific behavior that is untested and the test that should exist. Do not record for pure refactors with unchanged behavior, generated code, configuration, trivial getters, or when an existing test demonstrably covers the changed path.",
+      "description": "Changed non-trivial behavior lacks relevant coverage after checking changed tests, callers and indirect/integration tests. A missing symbol-search match is not proof of no coverage. Name the concrete regression or boundary missed and the smallest test that detects it; do not prescribe a whole-stack test overhaul. Exclude unchanged-behavior refactors, generated/configuration/trivial code and paths already covered by an existing test.",
       "category": "bug",
       "defaultSeverity": "medium",
       "enabled": true
@@ -132,7 +132,7 @@
     {
       "id": "general.tests.weak-assertion",
       "title": "Test that cannot fail or is unreliable",
-      "description": "A test that gives false confidence: no assertion, assertion on a constant or on the mock's own setup, catching and ignoring the exception it should assert, over-mocked so the code under test is not exercised, or nondeterministic (Thread.Sleep or fixed delays, real clock, real network, random without seed, order-dependent shared state). Quote the offending lines and state what regression it would miss. Do not record intentionally smoke-level tests that say so.",
+      "description": "A changed test cannot detect its claimed regression or has a demonstrated nondeterministic dependency: irrelevant assertions, swallowed expected exceptions, unexercised SUT or an actual timing/order race. A real clock, network, random value or delay is not by itself proof of flakiness; inspect controls, bounds and intended integration scope. Cite the missed regression or failing interleaving. Do not demand deeper coverage from an explicitly scoped smoke test.",
       "category": "bug",
       "defaultSeverity": "medium",
       "enabled": true

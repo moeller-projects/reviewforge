@@ -1,7 +1,7 @@
 {
   "id": "angular",
   "title": "Angular rules",
-  "version": 1,
+  "version": 2,
   "activation": {
     "always": false,
     "extensions": [],
@@ -19,7 +19,7 @@
     {
       "id": "ng.subscription-leak",
       "title": "Subscription leak",
-      "description": "subscribe() without takeUntilDestroyed(), async pipe, or explicit unsubscribe — leaks on component destroy.",
+      "description": "A subscription outlives its owner and retains resources or performs invalid work after destruction. Trace the observable and cleanup path. Streams that complete on their own, such as ordinary HttpClient responses, do not imply a persistent leak merely for lacking unsubscribe; still check reachable destruction-time effects. Prefer existing owner-lifetime cleanup where needed.",
       "category": "bug",
       "defaultSeverity": "high",
       "enabled": true
@@ -27,7 +27,7 @@
     {
       "id": "ng.template-heavy-binding",
       "title": "Heavy work in template binding",
-      "description": "Method calls or expensive getters in template bindings re-run on every change detection cycle. Use signals, pure pipes, or precomputed fields.",
+      "description": "A template binding performs demonstrated expensive or side-effecting work at the supported change-detection frequency. Name the work, frequency and consequence. Cheap pure methods/getters are not defects by syntax; use an existing local computation mechanism only when it solves the demonstrated problem.",
       "category": "performance",
       "defaultSeverity": "medium",
       "enabled": true
@@ -35,7 +35,7 @@
     {
       "id": "ng.dom-direct",
       "title": "Direct DOM access",
-      "description": "document.* or nativeElement manipulation instead of Renderer2 — breaks SSR and sanitization.",
+      "description": "DOM access reaches an unsupported server-rendering path or passes untrusted data into an unsafe sink. Verify platform guards, data origin and sanitization. Renderer2 does not automatically provide extra security; direct client-only DOM work is not inherently broken. Prefer the smallest safe existing platform/sanitization mechanism.",
       "category": "bug",
       "defaultSeverity": "medium",
       "enabled": true
@@ -43,7 +43,7 @@
     {
       "id": "ng.trackby-missing",
       "title": "ngFor without trackBy",
-      "description": "*ngFor over changing lists without trackBy forces full DOM re-render of the list.",
+      "description": "A changed list recreates object identities and causes demonstrated harmful DOM reconstruction or lost UI state. Without trackBy Angular uses object identity; stable object identities preserve associated elements. Do not report a missing trackBy solely by syntax; inspect the actual updates and impact.",
       "category": "performance",
       "defaultSeverity": "low",
       "enabled": true
@@ -51,7 +51,7 @@
     {
       "id": "ng.logic-in-template",
       "title": "Business logic in template",
-      "description": "Complex expressions, null-chains with side effects, or data transformation embedded in the template instead of the component/pipe.",
+      "description": "Template logic causes a demonstrated behavior or maintenance problem, such as repeated side effects or inaccessible state. Cite the consequence; expression length or preference for component/pipe code alone is not a finding. Do not require framework restructuring without need.",
       "category": "style",
       "defaultSeverity": "low",
       "enabled": true

@@ -1,7 +1,7 @@
 {
   "id": "web",
   "title": "CSS and HTML rules",
-  "version": 1,
+  "version": 2,
   "activation": {
     "always": false,
     "extensions": [
@@ -25,7 +25,7 @@
     {
       "id": "web.inline-styles",
       "title": "Inline styles",
-      "description": "style attributes with reusable or state-dependent styling that belongs in classes.",
+      "description": "Inline styling breaks a demonstrated layout/state contract or an applicable explicit project requirement. Style placement preference alone is not a finding; do not demand class extraction for otherwise correct markup.",
       "category": "style",
       "defaultSeverity": "low",
       "enabled": true
@@ -33,7 +33,7 @@
     {
       "id": "web.important-overuse",
       "title": "!important overuse",
-      "description": "!important used to win specificity fights instead of fixing selector structure — escalates into unmaintainable CSS.",
+      "description": "An important declaration demonstrably blocks required responsive/state styling or violates an applicable requirement. Accept intentional overrides; !important alone does not establish a defect or justify a CSS redesign.",
       "category": "style",
       "defaultSeverity": "low",
       "enabled": true
@@ -41,7 +41,7 @@
     {
       "id": "web.specificity-hack",
       "title": "Fragile high-specificity selectors",
-      "description": "ID selectors or deep descendant chains (>3 levels) that break on any markup change.",
+      "description": "A selector fails under an actual changed markup/state path or creates a demonstrated maintenance hazard. Identify the broken match and consequence. IDs or nesting depth alone do not prove fragility or require restructuring.",
       "category": "style",
       "defaultSeverity": "low",
       "enabled": true
@@ -49,7 +49,7 @@
     {
       "id": "web.html-semantics",
       "title": "Non-semantic markup",
-      "description": "div/span soup where semantic elements (nav, main, button, table) carry meaning, improve a11y, and reduce ARIA need.",
+      "description": "Changed markup introduces broken semantics, navigation or accessibility, or violates an explicit applicable requirement. Name the affected user interaction/meaning and prefer an equivalent native element. Generic preference for semantic tags is not independently a finding when behavior and accessibility are already correct.",
       "category": "style",
       "defaultSeverity": "info",
       "enabled": true

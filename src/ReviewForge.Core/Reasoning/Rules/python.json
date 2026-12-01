@@ -1,7 +1,7 @@
 {
   "id": "python",
   "title": "Python rules",
-  "version": 1,
+  "version": 2,
   "activation": {
     "always": false,
     "extensions": [
@@ -15,7 +15,7 @@
     {
       "id": "py.mutable-default-arg",
       "title": "Mutable default argument",
-      "description": "def f(x=[]) or x={} — the default is shared across calls. Use None + init in body.",
+      "description": "A shared default causes unintended mutation or state leakage across calls. Identify the mutation/escape and a call sequence with the wrong result. A mutable default that is not mutated, or deliberate documented caching, is not by itself a defect. Prefer a fresh per-call value only where required.",
       "category": "bug",
       "defaultSeverity": "high",
       "enabled": true
@@ -23,7 +23,7 @@
     {
       "id": "py.bare-except",
       "title": "Bare or swallowed except",
-      "description": "except: / except Exception: pass — hides bugs including KeyboardInterrupt. Catch specific exceptions and handle or re-raise.",
+      "description": "An exception handler suppresses a failure that its caller needs to observe or permits harmful continuation. A bare except catches BaseException including KeyboardInterrupt; except Exception does not catch KeyboardInterrupt. Inspect effective outer handling and intentional recovery before requiring narrower catches or rethrowing.",
       "category": "bug",
       "defaultSeverity": "medium",
       "enabled": true
@@ -47,7 +47,7 @@
     {
       "id": "py.global-state",
       "title": "Mutable module-level state",
-      "description": "Module-level mutable globals written by functions — hidden coupling, test pollution, thread hazards.",
+      "description": "Module state causes a demonstrated unintended cross-call dependency, test contamination or concurrent-access failure. Name the state, access paths and wrong outcome. Do not report intentional module state merely because it is mutable or prescribe a dependency-injection redesign without need.",
       "category": "style",
       "defaultSeverity": "medium",
       "enabled": true
