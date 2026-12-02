@@ -1,6 +1,6 @@
-using ReviewForge.Core.Domain;
 using System.Text.RegularExpressions;
 using ReviewForge.Core.Analysis;
+using ReviewForge.Core.Domain;
 
 namespace ReviewForge.Core.Reasoning;
 
@@ -66,7 +66,7 @@ public sealed class RepoPathGuard
         // refused even though its lexical path stays under Root.
         if (rel.Length != 0 && !PathContainment.IsContained(rootReal, resolved))
         {
-            error = $"access denied: path escapes repository root";
+            error = "access denied: path escapes repository root";
             return null;
         }
 

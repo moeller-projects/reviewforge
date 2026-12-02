@@ -1,4 +1,5 @@
 using ReviewForge.Core.Analysis;
+
 namespace ReviewForge.Core.Editing;
 
 /// <summary>One hash-anchored line edit. <see cref="FromHash"/> identifies the line to

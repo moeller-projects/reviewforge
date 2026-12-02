@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Reflection;
 using Scriban;
 using Scriban.Runtime;
 
@@ -42,7 +43,7 @@ public sealed class ScribanTextTemplateRenderer : ITextTemplateRenderer
             // Trusted templates: caller budgets own truncation, never Scriban's default output/loop caps.
             LoopLimit = 0,
             LimitToString = 0,
-            MemberFilter = member => member is System.Reflection.PropertyInfo,
+            MemberFilter = member => member is PropertyInfo,
         };
         var globals = new ScriptObject();
         if (model is not null) globals.Import(model, filter: context.MemberFilter);

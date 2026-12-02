@@ -1,4 +1,5 @@
 using ReviewForge.Core.Domain;
+
 namespace ReviewForge.Core.Analysis;
 
 /// <summary>

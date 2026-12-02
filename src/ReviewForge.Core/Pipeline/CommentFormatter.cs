@@ -1,5 +1,5 @@
-using ReviewForge.Core.Domain;
 using ReviewForge.Core.AutoFix;
+using ReviewForge.Core.Domain;
 using ReviewForge.Core.Templates;
 
 namespace ReviewForge.Core.Pipeline;
@@ -38,7 +38,7 @@ public static class CommentFormatter
             Suggestion = includeSuggestedFix ? Present(finding.Suggestion) : string.Empty,
             finding.AnchorDowngraded,
             Path = finding.Anchor?.FilePath,
-            StartLine = finding.Anchor?.StartLine,
+            finding.Anchor?.StartLine,
         });
     }
 

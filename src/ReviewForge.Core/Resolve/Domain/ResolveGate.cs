@@ -1,4 +1,5 @@
 using ReviewForge.Core.Domain;
+
 namespace ReviewForge.Core.Resolve.Domain;
 
 public enum ResolveGateDecision { Continue, Draft, AuthorNotAllowed, NoComments, NoNewComments }

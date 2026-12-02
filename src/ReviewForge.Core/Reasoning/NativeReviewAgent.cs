@@ -1,4 +1,3 @@
-using ReviewForge.Core.Editing;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -7,12 +6,15 @@ using Microsoft.Agents.AI.Compaction;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using ReviewForge.Core.Analysis;
-using ReviewForge.Core.Resolve.Domain;
 using ReviewForge.Core.Domain;
+using ReviewForge.Core.Editing;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Reasoning.Rules;
+using ReviewForge.Core.Resolve.Domain;
 using ReviewForge.Core.Telemetry;
+using ReviewForge.Core.Templates;
+using ReviewForge.Core.Transcripts;
 
 namespace ReviewForge.Core.Reasoning;
 
@@ -69,7 +71,7 @@ public sealed record AgentRunRequest(
     VerifyFindingsOptions? VerificationOptions = null);
 
 /// <summary>Explicit per-pass ownership; never ambient or attached to a cached provider client.</summary>
-public sealed record AgentTranscriptCapture(ReviewForge.Core.Transcripts.RunTranscriptCollector Collector,
+public sealed record AgentTranscriptCapture(RunTranscriptCollector Collector,
     string Stage, string Pass);
 
 /// <summary>Builds and runs the native review agent with profile-specific tools.</summary>
@@ -211,7 +213,7 @@ public sealed class NativeReviewAgent(
                 verificationVerdicts = ParseVerificationResponse(response.Messages);
                 if (verificationVerdicts is null)
                 {
-                    response = await agent.RunAsync(Templates.ScribanTextTemplateRenderer.Default.Render("Prompts/verify-findings-retry"),
+                    response = await agent.RunAsync(ScribanTextTemplateRenderer.Default.Render("Prompts/verify-findings-retry"),
                         session, cancellationToken: ct).ConfigureAwait(false);
                     verificationVerdicts = ParseVerificationResponse(response.Messages)
                         ?? throw new FormatException("verifier returned malformed output twice");

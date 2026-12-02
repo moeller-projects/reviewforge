@@ -1,9 +1,8 @@
 using Microsoft.Extensions.Logging;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
-using ReviewForge.Core.Resolve;
-using ReviewForge.Core.Resolve.Domain;
 using ReviewForge.Core.Ports;
+using ReviewForge.Core.Resolve.Domain;
 
 namespace ReviewForge.Core.Resolve.Stages;
 

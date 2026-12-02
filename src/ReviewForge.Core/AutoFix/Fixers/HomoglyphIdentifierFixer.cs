@@ -1,5 +1,5 @@
-using ReviewForge.Core.Domain;
 using ReviewForge.Core.Analysis;
+using ReviewForge.Core.Domain;
 
 namespace ReviewForge.Core.AutoFix.Fixers;
 

@@ -1,5 +1,5 @@
-using ReviewForge.Core.Domain;
 using System.Text.RegularExpressions;
+using ReviewForge.Core.Domain;
 
 namespace ReviewForge.Core.AutoFix.Fixers;
 

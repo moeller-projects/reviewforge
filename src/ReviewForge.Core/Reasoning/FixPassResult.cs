@@ -1,5 +1,5 @@
-using ReviewForge.Core.Editing;
 using ReviewForge.Core.Domain;
+using ReviewForge.Core.Editing;
 
 namespace ReviewForge.Core.Reasoning;
 

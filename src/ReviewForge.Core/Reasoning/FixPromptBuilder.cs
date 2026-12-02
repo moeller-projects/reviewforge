@@ -1,5 +1,6 @@
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Templates;
+
 namespace ReviewForge.Core.Reasoning;
 
 /// <summary>Builds the fix-pass user prompt. All PR-supplied text (comment, instruction)

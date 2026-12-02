@@ -1,13 +1,11 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
-using ReviewForge.Core.Analysis;
-using ReviewForge.Core.Domain;
 using ReviewForge.Core.Commits;
+using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
-using ReviewForge.Core.Resolve;
+using ReviewForge.Core.Ports;
 using ReviewForge.Core.Resolve.Domain;
 using ReviewForge.Core.Templates;
-using ReviewForge.Core.Ports;
 
 namespace ReviewForge.Core.Resolve.Stages;
 

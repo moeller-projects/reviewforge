@@ -4,8 +4,8 @@ using ReviewForge.Core.Analysis;
 using ReviewForge.Core.AutoFix;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
-using ReviewForge.Core.Workspaces;
 using ReviewForge.Core.Telemetry;
+using ReviewForge.Core.Workspaces;
 
 namespace ReviewForge.Core.Pipeline.Stages;
 

@@ -1,4 +1,3 @@
-using ReviewForge.Core.Domain;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Reflection;
@@ -6,7 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using ReviewForge.Core.Analysis;
+using ReviewForge.Core.Domain;
 
 namespace ReviewForge.Core.Reasoning.Rules;
 

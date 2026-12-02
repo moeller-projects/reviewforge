@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace ReviewForge.Core.Analysis;
@@ -59,7 +60,7 @@ internal static class DiffPathParser
                     return false;
                 }
 
-                path = Encoding.UTF8.GetString(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(bytes));
+                path = Encoding.UTF8.GetString(CollectionsMarshal.AsSpan(bytes));
                 return true;
             }
 

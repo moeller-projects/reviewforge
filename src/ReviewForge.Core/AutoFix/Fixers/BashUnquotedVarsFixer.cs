@@ -1,4 +1,6 @@
+using System.Text;
 using ReviewForge.Core.Domain;
+
 namespace ReviewForge.Core.AutoFix.Fixers;
 
 /// <summary>
@@ -170,7 +172,7 @@ public sealed class BashUnquotedVarsFixer : IFindingFixer
     private static string? Rewrite(string line, out bool changed)
     {
         changed = false;
-        var sb = new System.Text.StringBuilder(line.Length + 8);
+        var sb = new StringBuilder(line.Length + 8);
         var inSingle = false;
         var inDouble = false;
         for (var i = 0; i < line.Length; i++)

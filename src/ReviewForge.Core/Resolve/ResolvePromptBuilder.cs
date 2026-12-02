@@ -22,8 +22,8 @@ public static class ResolvePromptBuilder
         {
             comment.ThreadId,
             Path = comment.Anchor?.FilePath,
-            StartLine = comment.Anchor?.StartLine,
-            EndLine = comment.Anchor?.EndLine,
+            comment.Anchor?.StartLine,
+            comment.Anchor?.EndLine,
             comment.RequesterName,
             comment.RequesterId,
             Request = Truncate(comment.RequestText, MaxRequestChars),

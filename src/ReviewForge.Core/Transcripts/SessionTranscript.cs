@@ -2,13 +2,15 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
+using ReviewForge.Core.Domain;
+using ReviewForge.Core.Reasoning;
 
 namespace ReviewForge.Core.Transcripts;
 
 public sealed record TranscriptLimits(int MaxMessages = 10_000, int MaxRunBytes = 10 * 1024 * 1024,
     int MaxContentBytes = 512 * 1024, int MaxSessions = 100);
 public sealed record TranscriptSession(Guid SessionId, string Stage, string Profile, string Pass,
-    DateTimeOffset StartedAt, DateTimeOffset EndedAt, bool Incomplete, ReviewForge.Core.Domain.TokenUsageDiagnostic? Usage = null);
+    DateTimeOffset StartedAt, DateTimeOffset EndedAt, bool Incomplete, TokenUsageDiagnostic? Usage = null);
 /// <summary>A conversation observation, not evidence of a tool's side effects. No inferred message time.</summary>
 public sealed record TranscriptMessage(long Sequence, Guid SessionId, string Role, string Kind, string? Text,
     string? CallId = null, string? ToolName = null, string Origin = "framework-history", bool Truncated = false);
@@ -34,7 +36,7 @@ public sealed class RunTranscriptCollector(Guid runId, TranscriptLimits? limits)
     internal void MarkCaptureFailed() { lock (_Gate) { _CaptureFailed = true; _Incomplete = true; } }
 
     public void Retain(string stage, string profile, string pass, DateTimeOffset startedAt, DateTimeOffset endedAt,
-        bool incomplete, IEnumerable<ChatMessage> history, ReviewForge.Core.Domain.TokenUsageDiagnostic? usage = null,
+        bool incomplete, IEnumerable<ChatMessage> history, TokenUsageDiagnostic? usage = null,
         bool directChat = false)
     {
         try { RetainCore(stage, profile, pass, startedAt, endedAt, incomplete, history, usage, directChat); }
@@ -46,7 +48,7 @@ public sealed class RunTranscriptCollector(Guid runId, TranscriptLimits? limits)
     }
 
     private void RetainCore(string stage, string profile, string pass, DateTimeOffset startedAt, DateTimeOffset endedAt,
-        bool incomplete, IEnumerable<ChatMessage> history, ReviewForge.Core.Domain.TokenUsageDiagnostic? usage, bool directChat)
+        bool incomplete, IEnumerable<ChatMessage> history, TokenUsageDiagnostic? usage, bool directChat)
     {
         if (limits is null) return;
         lock (_Gate)
@@ -119,7 +121,7 @@ public static class TranscriptProjection
         return content switch
         {
             TextContent t => new(0, sessionId, safeRole, "text", Redact(t.Text), Origin:
-                safeRole == "assistant" && t.AdditionalProperties?.TryGetValue(Reasoning.TaskDoneGuardChatClient.TranscriptOriginKey, out var guard) == true
+                safeRole == "assistant" && t.AdditionalProperties?.TryGetValue(TaskDoneGuardChatClient.TranscriptOriginKey, out var guard) == true
                     && (guard is true || guard is JsonElement { ValueKind: JsonValueKind.True }) ? "application-task-done-guard" : "framework-history"),
             TextReasoningContent r => new(0, sessionId, safeRole, "provider-exposed-reasoning", Redact(r.Text ?? "")),
             FunctionCallContent c => Tool(sessionId, safeRole, "tool-call", c.Arguments, c.CallId, c.Name),

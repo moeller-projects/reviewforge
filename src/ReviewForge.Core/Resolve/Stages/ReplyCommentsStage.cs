@@ -1,9 +1,8 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using ReviewForge.Core.Domain;
-using ReviewForge.Core.Ports;
 using ReviewForge.Core.Pipeline;
-using ReviewForge.Core.Resolve;
+using ReviewForge.Core.Ports;
 using ReviewForge.Core.Resolve.Domain;
 using ReviewForge.Core.Templates;
 
@@ -127,7 +126,7 @@ public sealed class ReplyCommentsStage(
             Subject = applied.GetValueOrDefault(action.ThreadId)?.CommitSubject,
             Detail = detail,
             Evidence = evidence,
-            Answer = resolve.ThreadVerdicts.FirstOrDefault(v => v.ThreadId == action.ThreadId)?.Answer,
+            resolve.ThreadVerdicts.FirstOrDefault(v => v.ThreadId == action.ThreadId)?.Answer,
             HeadSha = head[..Math.Min(7, head.Length)],
         });
     }

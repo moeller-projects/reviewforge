@@ -1,7 +1,7 @@
-using ReviewForge.Core.Domain;
 using System.ComponentModel;
 using System.Text;
 using ReviewForge.Core.Analysis;
+using ReviewForge.Core.Domain;
 using ReviewForge.Core.Reasoning;
 
 namespace ReviewForge.Core.Editing;
