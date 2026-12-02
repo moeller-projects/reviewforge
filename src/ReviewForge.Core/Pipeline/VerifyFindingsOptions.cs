@@ -4,8 +4,8 @@ namespace ReviewForge.Core.Pipeline;
 
 /// <summary>Configuration for the verify-findings challenge stage (section "VerifyFindings").
 /// Everything is off by default: with <see cref="Enabled"/> false the pipeline is
-/// byte-identical to a run without the stage. The stage costs ONE bounded Fast-tier request
-/// per run (two only when the first response is unparseable) — no agent loop, no tools.</summary>
+/// byte-identical to a run without the stage. Verification uses a bounded, independent
+/// Fast-tier agent with read-only repository tools.</summary>
 public sealed class VerifyFindingsOptions
 {
     public const string SectionName = "VerifyFindings";
@@ -18,7 +18,17 @@ public sealed class VerifyFindingsOptions
     /// <summary>File context lines quoted above and below each finding anchor.</summary>
     [Range(3, 60)] public int ContextLines { get; init; } = 15;
 
-    /// <summary>Wall-clock cap for the verifier call (both attempts share it).</summary>
+    /// <summary>Maximum chat-client invocations, including tool turns, transient retries and format repair.
+    /// Codex's bounded credential-refresh resend after HTTP 401 is not a model generation.</summary>
+    [Range(1, 30)] public int MaxIterations { get; init; } = 25;
+
+    /// <summary>Aggregate repository/context tool-call budget for the verification session.</summary>
+    [Range(1, 100)] public int MaxToolCalls { get; init; } = 12;
+
+    /// <summary>Aggregate input/output token budget; conservative estimates apply when usage is absent.</summary>
+    [Range(1_000, 2_000_000)] public int MaxTokens { get; init; } = 100_000;
+
+    /// <summary>Wall-clock cap for the entire agent session, including format repair.</summary>
     [Range(10, 300)] public int TimeoutSeconds { get; init; } = 60;
 
     /// <summary>Hard cap on the assembled prompt; file slices are dropped beyond it.</summary>

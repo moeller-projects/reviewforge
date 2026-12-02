@@ -390,6 +390,45 @@ public class ChatClientFactoryTests
         finally { Directory.Delete(directory, true); }
     }
 
+    [Theory]
+    [InlineData(ChatProviderKind.OpenAi, HttpStatusCode.ServiceUnavailable, true)]
+    [InlineData(ChatProviderKind.OpenAiCodex, HttpStatusCode.ServiceUnavailable, true)]
+    [InlineData(ChatProviderKind.OpenAi, HttpStatusCode.RequestTimeout, true)]
+    [InlineData(ChatProviderKind.OpenAi, HttpStatusCode.TooManyRequests, true)]
+    [InlineData(ChatProviderKind.OpenAi, HttpStatusCode.BadRequest, false)]
+    public async Task Sdk_does_not_hide_transient_generation_retries_from_agent_budgets(ChatProviderKind provider, HttpStatusCode status, bool transient)
+    {
+        var previous = Environment.GetEnvironmentVariable("OPENAI_API_KEY");
+        Environment.SetEnvironmentVariable("OPENAI_API_KEY", "test-key");
+        var directory = Path.Combine(Path.GetTempPath(), "reviewforge-retry-budget-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var credentialPath = Path.Combine(directory, "auth.json");
+            File.WriteAllText(credentialPath, JsonSerializer.Serialize(new { tokens = new
+            {
+                access_token = CodexCredentialTests.Jwt(DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds()),
+                refresh_token = "refresh", account_id = "account",
+            } }));
+            var handler = new CaptureRequestHandler(status);
+            using var factory = new ChatClientFactory(new ChatProviderOptions
+            {
+                Provider = provider, Model = "gpt-5", CredentialPath = credentialPath,
+            }, handler);
+
+            var error = await Assert.ThrowsAsync<ClientResultException>(() => factory.Create(ChatTier.Fast).GetResponseAsync(
+                [new(ChatRole.User, "verify")], new() { ModelId = "gpt-5" }, TestContext.Current.CancellationToken));
+
+            Assert.Single(handler.RequestBodies);
+            Assert.Equal(transient, factory.IsTransientFailure(error));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("OPENAI_API_KEY", previous);
+            Directory.Delete(directory, true);
+        }
+    }
+
     [Fact]
     public async Task Codex_request_disables_storage_and_enables_streaming()
     {
@@ -686,7 +725,7 @@ public class ChatClientFactoryTests
         Assert.Empty(options.Validate(new ValidationContext(options)));
     }
 
-    private sealed class CaptureRequestHandler : HttpMessageHandler
+    private sealed class CaptureRequestHandler(HttpStatusCode status = HttpStatusCode.BadRequest) : HttpMessageHandler
     {
         public List<string> RequestBodies { get; } = [];
 
@@ -695,7 +734,7 @@ public class ChatClientFactoryTests
             CancellationToken cancellationToken)
         {
             RequestBodies.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
-            return new HttpResponseMessage(HttpStatusCode.BadRequest)
+            return new HttpResponseMessage(status)
             {
                 Content = new StringContent("{}"),
             };

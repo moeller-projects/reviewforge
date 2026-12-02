@@ -1,8 +1,10 @@
+using LukasMoeller.Configuration.Toml;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using ReviewForge.Core.AutoFix;
+using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Reasoning;
 using ReviewForge.Infrastructure.Ado;
@@ -50,6 +52,20 @@ public class OptionsValidationTests
         Assert.NotNull(provider.GetRequiredService<IOptions<HostOptions>>().Value);
         Assert.NotNull(provider.GetRequiredService<IOptions<DiscoveryOptions>>().Value);
         Assert.NotNull(provider.GetRequiredService<IOptions<ApiDocsOptions>>().Value);
+    }
+
+    [Fact]
+    public void Shipped_verification_limits_match_option_defaults()
+    {
+        var defaults = new VerifyFindingsOptions();
+        var configuration = new ConfigurationBuilder().SetBasePath(AppContext.BaseDirectory)
+            .AddTomlFile("config.toml", optional: false).Build();
+        var shipped = configuration.GetSection(VerifyFindingsOptions.SectionName).Get<VerifyFindingsOptions>()!;
+
+        Assert.Equal(25, defaults.MaxIterations);
+        Assert.Equal(100_000, defaults.MaxTokens);
+        Assert.Equal(defaults.MaxIterations, shipped.MaxIterations);
+        Assert.Equal(defaults.MaxTokens, shipped.MaxTokens);
     }
 
     [Fact]

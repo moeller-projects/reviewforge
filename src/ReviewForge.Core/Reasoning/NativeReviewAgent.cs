@@ -45,6 +45,7 @@ public enum ToolProfile
     Review,
     Triage,
     Fix,
+    Verification,
 }
 
 /// <summary>All inputs required to execute one native agent pass.</summary>
@@ -64,7 +65,8 @@ public sealed record AgentRunRequest(
     int? MaxIterationsOverride = null,
     ChatTier Tier = ChatTier.Full,
     AgentTranscriptCapture? Capture = null,
-    Action<TokenUsageDiagnostic>? UsageRecorded = null);
+    Action<TokenUsageDiagnostic>? UsageRecorded = null,
+    VerifyFindingsOptions? VerificationOptions = null);
 
 /// <summary>Explicit per-pass ownership; never ambient or attached to a cached provider client.</summary>
 public sealed record AgentTranscriptCapture(ReviewForge.Core.Transcripts.RunTranscriptCollector Collector,
@@ -99,10 +101,11 @@ public sealed class NativeReviewAgent(
             ToolProfile.Review => SystemPromptComposer.Compose(_Options.PromptOverridePath, request.RuleBook),
             ToolProfile.Triage => SystemPromptComposer.ComposeTriage(),
             ToolProfile.Fix => SystemPromptComposer.ComposeFixPass(),
+            ToolProfile.Verification => FindingsVerifierPrompt.System,
             _ => throw new ArgumentOutOfRangeException(nameof(request.Profile)),
         };
         var effectiveTier = EffectiveTier(request);
-        var maxIterations = request.MaxIterationsOverride ?? _Options.MaxIterations;
+        var maxIterations = request.VerificationOptions?.MaxIterations ?? request.MaxIterationsOverride ?? _Options.MaxIterations;
 
         if (request.Profile == ToolProfile.Fix)
         {
@@ -134,7 +137,7 @@ public sealed class NativeReviewAgent(
                 tools.Add(AIFunctionFactory.Create(reviewTools.RecordUncertainty));
                 tools.Add(AIFunctionFactory.Create(reviewTools.TaskDone));
             }
-            else
+            else if (request.Profile == ToolProfile.Triage)
             {
                 var triageTools = new TriageTools(request.Collector, request.AllowedThreadIds!);
                 tools.Add(AIFunctionFactory.Create(triageTools.RecordVerdict));
@@ -142,7 +145,7 @@ public sealed class NativeReviewAgent(
             }
         }
 
-        var tracked = CreatePipeline(request.Collector, usage, effectiveTier, maxIterations);
+        var tracked = CreatePipeline(request, usage, effectiveTier, maxIterations);
         var chatOptions = chatClientFactory.CreateChatOptions(effectiveTier, _Options.Effort);
         chatOptions.Instructions = instructions;
         chatOptions.Tools = tools;
@@ -153,6 +156,7 @@ public sealed class NativeReviewAgent(
                 ToolProfile.Review => "reviewforge-native",
                 ToolProfile.Triage => "reviewforge-triage",
                 ToolProfile.Fix => "reviewforge-fix",
+                ToolProfile.Verification => "reviewforge-verifier",
                 _ => "reviewforge-native",
             },
             ChatOptions = chatOptions,
@@ -163,10 +167,12 @@ public sealed class NativeReviewAgent(
         });
     }
 
-    private IChatClient CreatePipeline(ReviewCollector collector, TokenUsage usage, ChatTier tier, int maxIterations)
+    private IChatClient CreatePipeline(AgentRunRequest request, TokenUsage usage, ChatTier tier, int maxIterations)
     {
         IChatClient observed = new UsageObservationChatClient(chatClientFactory.Create(tier), usage);
-        IChatClient guarded = new TaskDoneGuardChatClient(collector, observed);
+        if (request.VerificationOptions is { } limits)
+            observed = new VerificationBudgetChatClient(observed, limits);
+        IChatClient guarded = new TaskDoneGuardChatClient(request.Collector, observed);
         IChatClient retrying = new RetryingChatClient(guarded, chatClientFactory.IsTransientFailure, _Logger);
         IChatClient invoking = new ChatClientBuilder(retrying)
             .UseFunctionInvocation(configure: c => c.MaximumIterationsPerRequest = maxIterations)
@@ -174,7 +180,7 @@ public sealed class NativeReviewAgent(
             // UseProvidedChatClientAsIs disables automatic context decorators. Compact
             // each loaded request inside history persistence, not the archival history.
             .UseAIContextProviders(new CompactionProvider(new SlidingWindowCompactionStrategy(
-                CompactionTriggers.TokensExceed(_Options.MaxContextTokens))))
+                CompactionTriggers.TokensExceed(request.VerificationOptions?.MaxTokens ?? _Options.MaxContextTokens))))
             .Build();
         return new UsageTrackingChatClient(invoking, usage, _Logger, _Options.DebugLogging);
     }
@@ -192,14 +198,26 @@ public sealed class NativeReviewAgent(
         ChatClientAgent? agent = null;
         HashLineEditor? editor = null;
         AgentSession? session = null;
+        IReadOnlyDictionary<string, FindingsVerifierPrompt.Verdict>? verificationVerdicts = null;
         var incomplete = true;
         Exception? executionFailure = null;
         try
         {
             agent = BuildAgent(request, usage, out editor);
             session = await agent.CreateSessionAsync(cancellationToken: ct).ConfigureAwait(false);
-            await agent.RunAsync(request.UserPrompt, session, cancellationToken: ct).ConfigureAwait(false);
-            incomplete = !request.Collector.Done;
+            var response = await agent.RunAsync(request.UserPrompt, session, cancellationToken: ct).ConfigureAwait(false);
+            if (request.Profile == ToolProfile.Verification)
+            {
+                verificationVerdicts = ParseVerificationResponse(response.Messages);
+                if (verificationVerdicts is null)
+                {
+                    response = await agent.RunAsync(Templates.ScribanTextTemplateRenderer.Default.Render("Prompts/verify-findings-retry"),
+                        session, cancellationToken: ct).ConfigureAwait(false);
+                    verificationVerdicts = ParseVerificationResponse(response.Messages)
+                        ?? throw new FormatException("verifier returned malformed output twice");
+                }
+            }
+            incomplete = request.Profile != ToolProfile.Verification && !request.Collector.Done;
         }
         catch (Exception ex)
         {
@@ -229,10 +247,17 @@ public sealed class NativeReviewAgent(
         }
         EmitTelemetry(request, usage);
         var result = request.Collector.ToResult(
-            request.Collector.Done ? "agentic tool loop" : "iteration cap reached — task_done missing",
+            request.Profile == ToolProfile.Verification ? "read-only verification agent"
+                : request.Collector.Done ? "agentic tool loop" : "iteration cap reached — task_done missing",
             request.RuleBook?.VersionHash);
         return new AgentRunOutcome(result, editor, request.Collector.ThreadVerdicts,
-            usage.InputTokens, usage.OutputTokens);
+            usage.InputTokens, usage.OutputTokens, verificationVerdicts);
+    }
+
+    private static IReadOnlyDictionary<string, FindingsVerifierPrompt.Verdict>? ParseVerificationResponse(IEnumerable<ChatMessage> messages)
+    {
+        var last = messages.LastOrDefault(m => m.Role == ChatRole.Assistant);
+        return last is null || last.Contents.OfType<FunctionCallContent>().Any() ? null : VerdictParser.Parse(last.Text);
     }
 
     private void EmitTelemetry(AgentRunRequest request, TokenUsage usage)
@@ -246,7 +271,8 @@ public sealed class NativeReviewAgent(
         _Logger?.LogInformation("{Profile} agent token usage: input={InputTokens}, output={OutputTokens}, total={TotalTokens}",
             request.Profile, usage.InputTokens, usage.OutputTokens, usage.TotalTokens);
         LlmTelemetry.AgentIterations.Record(usage.Turns, modelTag);
-        if (!request.Collector.Done) LlmTelemetry.AgentTaskDoneMissing.Add(1, modelTag);
+        if (request.Profile != ToolProfile.Verification && !request.Collector.Done)
+            LlmTelemetry.AgentTaskDoneMissing.Add(1, modelTag);
     }
 
     private static ChatTier EffectiveTier(AgentRunRequest request)
@@ -255,8 +281,20 @@ public sealed class NativeReviewAgent(
             ToolProfile.Review => request.Tier,
             ToolProfile.Triage => ChatTier.Full,
             ToolProfile.Fix => ChatTier.Fast,
+            ToolProfile.Verification => ChatTier.Fast,
             _ => throw new ArgumentOutOfRangeException(nameof(request.Profile)),
         };
+
+    public async Task<IReadOnlyDictionary<string, FindingsVerifierPrompt.Verdict>> RunVerificationAsync(
+        string userPrompt, ContextStore contextStore, string repoDir, VerifyFindingsOptions limits,
+        IReadOnlySet<string>? changedFiles, DiffIndex? diff, string? diffText, CancellationToken ct,
+        AgentTranscriptCapture? capture = null, Action<TokenUsageDiagnostic>? usageRecorded = null)
+    {
+        var request = new AgentRunRequest(userPrompt, new ReviewCollector(), contextStore, repoDir, ToolProfile.Verification,
+            ChangedFiles: changedFiles, Diff: diff, DiffText: diffText, Capture: capture, UsageRecorded: usageRecorded,
+            VerificationOptions: limits);
+        return (await RunCoreAsync(request, ct).ConfigureAwait(false)).VerificationVerdicts!;
+    }
 
     public async Task<IReadOnlyList<ThreadVerdict>> RunTriageAsync(
         string userPrompt, ReviewCollector collector, ContextStore contextStore, string repoDir,
@@ -286,8 +324,17 @@ public sealed class NativeReviewAgent(
         ArgumentNullException.ThrowIfNull(request);
         if (string.IsNullOrWhiteSpace(request.UserPrompt)) throw new ArgumentException("UserPrompt is required.", nameof(request));
         if (string.IsNullOrWhiteSpace(request.RepoDir)) throw new ArgumentException("RepoDir is required.", nameof(request));
+        if (request.Profile != ToolProfile.Verification && request.VerificationOptions is not null)
+            throw new ArgumentException("Only the verification profile can specify verification limits.", nameof(request));
         switch (request.Profile)
         {
+            case ToolProfile.Verification when request.VerificationOptions is null
+                || request.VerificationOptions.MaxIterations < 1 || request.VerificationOptions.MaxToolCalls < 1
+                || request.VerificationOptions.MaxTokens < 1:
+                throw new ArgumentException("Verification profile requires positive request, tool and token limits.", nameof(request));
+            case ToolProfile.Verification when request.AllowedThreadIds is not null || request.WritablePaths is not null
+                || request.MaxIterationsOverride is not null || request.RuleBook is not null || request.ResolvedKeys is not null:
+                throw new ArgumentException("Verification profile cannot specify review, triage or fix-only fields.", nameof(request));
             case ToolProfile.Review when request.AllowedThreadIds is not null
                                          || request.WritablePaths is not null || request.MaxIterationsOverride is not null:
                 throw new ArgumentException("Review profile cannot specify triage or fix-only fields.", nameof(request));
@@ -307,7 +354,8 @@ public sealed class NativeReviewAgent(
         HashLineEditor? Editor,
         IReadOnlyList<ThreadVerdict> Verdicts,
         long UsageInputTokens,
-        long UsageOutputTokens);
+        long UsageOutputTokens,
+        IReadOnlyDictionary<string, FindingsVerifierPrompt.Verdict>? VerificationVerdicts);
 
     private sealed class TokenUsage(Action<TokenUsageDiagnostic>? recorded = null)
     {

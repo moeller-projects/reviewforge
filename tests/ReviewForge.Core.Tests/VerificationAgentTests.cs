@@ -1,0 +1,78 @@
+using Microsoft.Extensions.AI;
+using ReviewForge.Core.Domain;
+using ReviewForge.Core.Pipeline;
+using ReviewForge.Core.Pipeline.Stages;
+using ReviewForge.Core.Reasoning;
+using ReviewForge.Core.Reasoning.Rules;
+using ReviewForge.Core.Transcripts;
+using ReviewForge.Testing;
+using Xunit;
+
+namespace ReviewForge.Core.Tests;
+
+public sealed class VerificationAgentTests : IDisposable
+{
+    private readonly string _Repo = Path.Combine(Path.GetTempPath(), "reviewforge-verification-agent-" + Guid.NewGuid().ToString("N"));
+    public VerificationAgentTests()
+    {
+        Directory.CreateDirectory(_Repo);
+        File.WriteAllText(Path.Combine(_Repo, "code.cs"), "Query(raw);");
+    }
+    public void Dispose() => Directory.Delete(_Repo, true);
+
+    [Theory]
+    [InlineData("missing-limits")]
+    [InlineData("requests")]
+    [InlineData("tools")]
+    [InlineData("tokens")]
+    [InlineData("writable")]
+    [InlineData("threads")]
+    [InlineData("iterations")]
+    [InlineData("rulebook")]
+    [InlineData("resolved")]
+    [InlineData("other-profile")]
+    public void Profile_rejects_missing_limits_and_mutating_or_unrelated_configuration(string scenario)
+    {
+        var request = new AgentRunRequest("verify", new(), new(), _Repo, ToolProfile.Verification,
+            VerificationOptions: new());
+        request = scenario switch
+        {
+            "missing-limits" => request with { VerificationOptions = null },
+            "requests" => request with { VerificationOptions = new() { MaxIterations = 0 } },
+            "tools" => request with { VerificationOptions = new() { MaxToolCalls = 0 } },
+            "tokens" => request with { VerificationOptions = new() { MaxTokens = 0 } },
+            "writable" => request with { WritablePaths = new HashSet<string> { "code.cs" } },
+            "threads" => request with { AllowedThreadIds = new HashSet<long> { 1 } },
+            "iterations" => request with { MaxIterationsOverride = 2 },
+            "rulebook" => request with { RuleBook = new RuleBookComposer().Compose(["code.cs"], []) },
+            "resolved" => request with { ResolvedKeys = new HashSet<string> { "key" } },
+            _ => request with { Profile = ToolProfile.Review },
+        };
+        var agent = new NativeReviewAgent(new FakeChatClientFactory(new ScriptedChatClient()));
+
+        Assert.Throws<ArgumentException>(() => agent.CreateAgent(request));
+    }
+
+    [Fact]
+    public async Task Verification_ignores_review_prompt_override_and_uses_staged_context_and_diff_read_tools()
+    {
+        var chat = new ScriptedChatClient(
+            ScriptedChatClient.FunctionCalls(("ReadContext", new Dictionary<string, object?> { ["name"] = "requirements" }),
+                ("repo_file_diff", new Dictionary<string, object?> { ["path"] = "code.cs" })),
+            ScriptedChatClient.Text("""[{"key":"key","verdict":"confirmed","reason":"code.cs:1 violates the supplied requirement."}]"""));
+        var agent = new NativeReviewAgent(new FakeChatClientFactory(chat), new() { PromptOverridePath = Path.Combine(_Repo, "missing-prompt.md") });
+        var context = new ContextStore();
+        context.Put("requirements", "Never execute untrusted SQL.");
+
+        var verdicts = await agent.RunVerificationAsync("verify key", context, _Repo, new(), new HashSet<string> { "code.cs" }, null,
+            "diff --git a/code.cs b/code.cs\n--- a/code.cs\n+++ b/code.cs\n@@ -1 +1 @@\n-Query(safe);\n+Query(raw);\n", TestContext.Current.CancellationToken);
+
+        Assert.Equal(FindingsVerifierPrompt.IssueVerdict.Confirmed, verdicts["key"].Issue);
+        Assert.Contains("skeptical senior reviewer", chat.ReceivedOptions[0]!.Instructions);
+        Assert.Contains(chat.Received[1].SelectMany(m => m.Contents).OfType<FunctionResultContent>(),
+            r => r.Result?.ToString()?.Contains("Never execute untrusted SQL.") == true);
+        Assert.Contains(chat.Received[1].SelectMany(m => m.Contents).OfType<FunctionResultContent>(),
+            r => r.Result?.ToString()?.Contains("+Query(raw);") == true);
+    }
+
+}

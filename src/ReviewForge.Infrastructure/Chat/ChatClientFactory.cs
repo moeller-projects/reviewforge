@@ -60,6 +60,7 @@ public sealed class ChatClientFactory : IChatClientFactory, IDisposable
         HttpRequestException {StatusCode: HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests} => true,
         HttpRequestException {StatusCode: { } status} when (int) status >= 500 => true,
         TimeoutException => true,
+        ClientResultException { Status: 408 or 429 or >= 500 } => true,
         _ => false,
     };
 
@@ -133,6 +134,7 @@ public sealed class ChatClientFactory : IChatClientFactory, IDisposable
             new OpenAIClient(new ApiKeyCredential("unused"), new OpenAIClientOptions
             {
                 Endpoint = new Uri(CodexEndpoint),
+                RetryPolicy = new ClientRetryPolicy(0), // RetryingChatClient owns retries and per-session budgets.
                 Transport = new HttpClientPipelineTransport(authHttp),
             }).GetResponsesClient());
 
@@ -148,9 +150,12 @@ public sealed class ChatClientFactory : IChatClientFactory, IDisposable
         var apiKey = Environment.GetEnvironmentVariable("OPENAI_API_KEY")
                      ?? throw new InvalidOperationException("OPENAI_API_KEY environment variable missing");
 
-        var clientOptions = _HttpHandler is null
-            ? new OpenAIClientOptions()
-            : new OpenAIClientOptions {Transport = new HttpClientPipelineTransport(new HttpClient(_HttpHandler, disposeHandler: false))};
+        var clientOptions = new OpenAIClientOptions
+        {
+            RetryPolicy = new ClientRetryPolicy(0), // RetryingChatClient owns retries and per-session budgets.
+        };
+        if (_HttpHandler is not null)
+            clientOptions.Transport = new HttpClientPipelineTransport(new HttpClient(_HttpHandler, disposeHandler: false));
 
         return new ChatClientBuilder(new ResponsesChatClientAdapter(
             new OpenAIClient(new ApiKeyCredential(apiKey), clientOptions).GetResponsesClient()))
