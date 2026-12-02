@@ -1,6 +1,5 @@
 using System.CommandLine;
 using System.Diagnostics.CodeAnalysis;
-using System.Net.Http.Json;
 
 // Thin client for the reviewforge service — all logic lives server-side.
 [ExcludeFromCodeCoverage]
