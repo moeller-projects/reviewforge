@@ -63,7 +63,7 @@ public class OptionsValidationTests
         var shipped = configuration.GetSection(VerifyFindingsOptions.SectionName).Get<VerifyFindingsOptions>()!;
 
         Assert.Equal(25, defaults.MaxIterations);
-        Assert.Equal(100_000, defaults.MaxTokens);
+        Assert.Equal(1_000_000, defaults.MaxTokens);
         Assert.Equal(defaults.MaxIterations, shipped.MaxIterations);
         Assert.Equal(defaults.MaxTokens, shipped.MaxTokens);
     }

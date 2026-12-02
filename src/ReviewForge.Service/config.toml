@@ -107,7 +107,7 @@ MaxFindings = 20
 ContextLines = 15
 MaxIterations = 25
 MaxToolCalls = 12
-MaxTokens = 100000
+MaxTokens = 1000000
 TimeoutSeconds = 60
 MaxPromptChars = 24000
 
