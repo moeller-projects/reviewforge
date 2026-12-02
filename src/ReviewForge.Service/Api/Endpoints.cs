@@ -180,8 +180,8 @@ public static class Endpoints
         // Executions made before/after profiler retirement without a stored profile report the
         // established empty profiling-unavailable shape; never fabricate a zero-call success.
         var page = await profiles.ReadModelProfileAsync(runId, after, count, clock.GetUtcNow(), ct).ConfigureAwait(false);
-        return page.State == "legacy-unavailable"
-            ? TypedResults.Ok(new ModelProfilePage("profiling-unavailable", runId, null, 0, false, false, [], null))
+        return page.State == ModelProfilePage.LegacyUnavailable
+            ? TypedResults.Ok(new ModelProfilePage(ModelProfilePage.ProfilingUnavailable, runId, null, 0, false, false, [], null))
             : TypedResults.Ok(page);
     }
 

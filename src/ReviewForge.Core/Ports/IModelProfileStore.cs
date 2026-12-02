@@ -5,7 +5,11 @@ namespace ReviewForge.Core.Ports;
 public sealed record ModelProfilePage(string State, Guid RunId, Guid? ProfileId, long ObservedCalls,
     bool Truncated, bool Incomplete, IReadOnlyList<ModelCallRecord> Calls, long? NextSequence,
     int SchemaVersion = 1, string RetryCoverage = "sdk-internal-unavailable", ModelProfileAggregate? Aggregate = null,
-    bool Finalized = false, IReadOnlyList<ExecutionActivityRecord>? Activities = null);
+    bool Finalized = false, IReadOnlyList<ExecutionActivityRecord>? Activities = null)
+{
+    public const string LegacyUnavailable = "legacy-unavailable";
+    public const string ProfilingUnavailable = "profiling-unavailable";
+}
 
 /// <summary>Historical metadata readers and cleanup. Write methods remain solely for legacy
 /// import/fixture compatibility; production executions must never call them.</summary>
