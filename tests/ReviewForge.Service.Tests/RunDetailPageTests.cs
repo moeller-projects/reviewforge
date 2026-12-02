@@ -60,6 +60,74 @@ public sealed class RunDetailPageTests
         Assert.Equal("Posted", page.Find("[aria-label='Publication filter']").GetAttribute("value"));
     }
 
+    [Fact]
+    public async Task Compact_header_keeps_full_metadata_and_refresh_in_run_info()
+    {
+        await using var c = Context(Details(Finding()));
+        var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
+        Assert.Equal("PR title", page.Find(".dashboard-header h1").TextContent);
+        var info = page.Find("details.run-info");
+        Assert.Single(info.QuerySelectorAll(".run-info-body"));
+        Assert.Contains(Id.ToString(), info.TextContent);
+        Assert.Contains("head", info.TextContent);
+        Assert.Single(info.QuerySelectorAll("[data-refresh-run]"));
+        Assert.Contains("Review publication", page.Find(".dashboard-header .post-selected").TextContent);
+        Assert.Equal("-1", page.Find("#publication-action").GetAttribute("tabindex"));
+        Assert.Empty(page.FindAll(".finding-toolbar .post-selected"));
+    }
+
+    [Fact]
+    public async Task Publication_entry_is_hidden_in_other_sections_without_losing_selection()
+    {
+        await using var c = Context(Details(Finding()));
+        var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
+        page.Find(".finding-row input").Change(true);
+        page.FindAll(".run-sections button")[1].Click();
+        Assert.True(page.Find(".run-publication").HasAttribute("hidden"));
+        page.FindAll(".run-sections button")[0].Click();
+        Assert.False(page.Find(".run-publication").HasAttribute("hidden"));
+        Assert.False(page.Find(".post-selected").HasAttribute("disabled"));
+        Assert.Contains("1 eligible approved selected", page.Markup);
+    }
+
+    [Fact]
+    public async Task Source_warning_and_unknown_head_share_one_notice_without_losing_details()
+    {
+        var details = Details(Finding()) with { Source = new(null, null, null, null, null, true, "PR is not in the retrieved inventory.") };
+        await using var c = Context(details);
+        var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
+        var notice = Assert.Single(page.FindAll(".run-guardrail"));
+        Assert.Contains("Current head is unknown", notice.TextContent);
+        Assert.Contains("PR is not in the retrieved inventory", notice.TextContent);
+        Assert.Equal("PR #1", page.Find(".dashboard-header h1").TextContent);
+        page.Find(".finding-row input").Change(true);
+        Assert.False(page.Find(".post-selected").HasAttribute("disabled"));
+    }
+
+    [Fact]
+    public async Task Human_progress_is_separate_from_completed_execution_and_missing_observations()
+    {
+        await using var c = Context(Details(Finding("a"), Finding("b", FindingDecisionState.Pending),
+            Finding("c", FindingDecisionState.Deferred), Finding("d", FindingDecisionState.Rejected)));
+        var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
+        page.WaitForAssertion(() => Assert.Equal(4, page.FindAll(".finding-row").Count));
+        Assert.Contains("Completed", page.Find(".run-summary").TextContent);
+        var progress = page.Find(".run-decision-counts").TextContent;
+        Assert.Contains("1 pending", progress);
+        Assert.Contains("1 approved", progress);
+        Assert.Contains("1 deferred", progress);
+        Assert.Contains("1 rejected", progress);
+        var next = Guid.NewGuid();
+        c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!
+            .Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{next:D}/details"))
+            .SetResult(new(200, JsonSerializer.SerializeToElement(Details() with { ObservationsAvailable = false })));
+        page.Render(p => p.Add(x => x.RunId, next));
+        page.WaitForAssertion(() => Assert.Contains("Counts unavailable", page.Find(".run-decision-counts").TextContent));
+    }
+
     [Theory]
     [InlineData("execution", "Execution")]
     [InlineData("invalid", "Findings")]
