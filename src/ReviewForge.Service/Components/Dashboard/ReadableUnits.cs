@@ -31,6 +31,8 @@ public static class ReadableUnits
 
     public static string Count(long? value) => value?.ToString("N0", CultureInfo.InvariantCulture) ?? "unavailable";
 
+    public static string ExactTokens(long? value) => value is >= 0 ? Count(value) + " tokens" : "unavailable";
+
     public static string Tokens(long? value)
     {
         if (value is null or < 0) return "unavailable";

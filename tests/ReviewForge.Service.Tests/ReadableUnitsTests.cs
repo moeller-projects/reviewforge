@@ -46,6 +46,14 @@ public sealed class ReadableUnitsTests
     public void Tokens_use_compact_decimal_counts(long? value, string expected) =>
         Assert.Equal(expected, ReadableUnits.Tokens(value));
 
+    [Theory]
+    [InlineData(null, "unavailable")]
+    [InlineData(-1L, "unavailable")]
+    [InlineData(0L, "0 tokens")]
+    [InlineData(999999L, "999,999 tokens")]
+    public void Exact_tokens_preserve_precision_without_treating_missing_or_invalid_usage_as_zero(long? value, string expected) =>
+        Assert.Equal(expected, ReadableUnits.ExactTokens(value));
+
     [Fact]
     public void Exact_duration_preserves_original_measurement()
     {

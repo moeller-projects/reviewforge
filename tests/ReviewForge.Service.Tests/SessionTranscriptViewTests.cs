@@ -69,9 +69,9 @@ public sealed class SessionTranscriptViewTests
         var view = c.Render<SessionTranscriptView>(p => p.Add(x => x.Status, Status(id)));
         view.Find("[data-transcript-load]").Click();
         var sessions = view.FindAll("[data-transcript-session]");
-        Assert.Contains("Input: 1.2K tokens", sessions[0].TextContent);
+        Assert.Contains("Input: 1,200 tokens", sessions[0].TextContent);
         Assert.Contains("Output: 300 tokens", sessions[0].TextContent);
-        Assert.Contains("Total: 1.5K tokens", sessions[0].TextContent);
+        Assert.Contains("Total: 1,500 tokens", sessions[0].TextContent);
         Assert.Contains("Input: unavailable", sessions[1].TextContent);
         Assert.Contains("whole session", view.Markup);
     }

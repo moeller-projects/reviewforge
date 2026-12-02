@@ -56,9 +56,9 @@
                             <h5>@session.Profile · @session.Pass</h5>
                             <p class="worklist-muted">Session <code>@session.SessionId</code> · @session.StartedAt.ToString("u") – @session.EndedAt.ToString("u")</p>
                             <p class="worklist-muted" data-transcript-usage>
-                                Input: <span title="@ReadableUnits.Count(session.Usage?.InputTokens)">@ReadableUnits.Tokens(session.Usage?.InputTokens)</span> ·
-                                Output: <span title="@ReadableUnits.Count(session.Usage?.OutputTokens)">@ReadableUnits.Tokens(session.Usage?.OutputTokens)</span> ·
-                                Total: <span title="@ReadableUnits.Count(session.Usage?.TotalTokens)">@ReadableUnits.Tokens(session.Usage?.TotalTokens)</span>
+                                Input: <span>@ReadableUnits.ExactTokens(session.Usage?.InputTokens)</span> ·
+                                Output: <span>@ReadableUnits.ExactTokens(session.Usage?.OutputTokens)</span> ·
+                                Total: <span>@ReadableUnits.ExactTokens(session.Usage?.TotalTokens)</span>
                             </p>
                             @if (session.Incomplete) { <p>Partial session: invocation did not complete normally.</p> }
                             @if (messages.Length == 0) { <p>No messages from this session on this page.</p> }

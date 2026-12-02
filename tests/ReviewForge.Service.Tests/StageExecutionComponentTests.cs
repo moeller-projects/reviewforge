@@ -50,9 +50,9 @@ public sealed class StageExecutionComponentTests
         Assert.Contains("Tokens: unavailable", page.FindAll(".stage-diagnostic")[0].TextContent);
         page.Find("[data-stage-index='1']").Click();
         var inspector = page.Find("[aria-label='Stage inspector']").TextContent;
-        Assert.Contains("Input tokens1.2K tokens", inspector);
+        Assert.Contains("Input tokens1,200 tokens", inspector);
         Assert.Contains("Output tokens300 tokens", inspector);
-        Assert.Contains("Total tokens1.5K tokens", inspector);
+        Assert.Contains("Total tokens1,500 tokens", inspector);
         page.Find("button[aria-label='Show duration table']").Click();
         Assert.Contains("Total tokens", page.Find("thead").TextContent);
         Assert.Contains("1.5K tokens", page.FindAll("tbody tr")[1].TextContent);
