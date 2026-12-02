@@ -275,14 +275,21 @@ stops further processing. No automatic retry occurs. The UI removes only confirm
 from selection and retains unresolved items, including hidden ones. After an unconfirmed
 transport outcome, refresh authoritative data and inspect decisions before another save.
 
-A human approval cannot override failed anchor validation or a rejected verifier outcome.
-Deep repository investigation, objection-driven reinvestigation, and confidence assessment are
-phase-two work. The current lightweight verifier is not a confidence score; an unverified finding
-must not be displayed as confirmed. Ordinary reviews can retain findings when lightweight
-verification fails or context is insufficient; strict drafts fail instead when usable context
-or definitive issue verdicts are missing. `Unverified` reasons distinguish `context-unavailable`,
-`prompt-budget`, and model `insufficient-context`. A failed draft remains read-only and cannot
-be made publishable by a human approval.
+A human approval cannot override failed anchor validation, verifier rejection, or a failed
+verification outcome. Unverified findings are eligible for publication after explicit human
+approval for the reviewed head, without changing their verification status. Legacy publish-all
+skips unverified findings until approved; explicitly selecting an unapproved finding is rejected.
+Verification now uses an independent, bounded Fast-tier agent with read-only repository search,
+file/diff/reference reads and staged context. It has no shell, edit or finding-recording tools.
+Objection-driven reinvestigation and confidence assessment remain future work; verification is
+not a confidence score, and an unverified finding must not be displayed as confirmed. Ordinary
+reviews can retain findings when verification fails or context is insufficient. Drafts complete when the model explicitly returns
+`insufficient-context`: the finding remains visible and decidable, and can be published after
+human approval. The verifier's explanation is retained alongside the reason
+code and shown on the finding card. Strict drafts still fail on preflight context/budget limits,
+missing verdicts, malformed output or provider errors. `Unverified` reasons distinguish
+`context-unavailable`, `prompt-budget`, and model `insufficient-context`. A failed draft remains
+read-only and cannot be made publishable by a human approval.
 
 Publication can partially succeed. Inspect each finding's posted, already-posted, failed,
 unknown, or not-attempted result. Unknown means reconciliation is needed, not that no external

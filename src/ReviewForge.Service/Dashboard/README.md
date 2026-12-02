@@ -118,10 +118,12 @@ clipboard access fails. This surface never includes raw run errors or configurat
 ### Post-run session transcripts
 
 The run-detail transcript panel loads content only after termination. Separate sessions group main
-review, author fix, Resolve triage and bounded edit passes, plus direct finding-verifier attempts
-(including a separate malformed-response retry). It shows typed conversation text, tool
-requests/results and optional provider-exposed reasoning, not private chain of thought or physical
-request profiling. Verifier messages are labeled as direct chat exchanges, not agent history.
+review, author fix, Resolve triage, bounded edit passes and read-only finding verification.
+New verification sessions use framework history, including tool calls/results and optional
+JSON-format repair within the same session. Historical tool-free verifier attempts retain
+`direct-chat-exchange` labels and may have separate malformed-response retry sessions.
+The panel shows typed conversation text, tool requests/results and optional provider-exposed
+reasoning, not private chain of thought or physical request profiling.
 Paging replaces rows and stage selection only filters loaded content. Chat-option system
 instructions remain excluded. Stage inspectors and transcript sessions show input/output/total
 tokens; session usage covers the whole attempt rather than the loaded page. Partial, truncated, disabled,

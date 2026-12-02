@@ -15,7 +15,7 @@ for a better reviewer. It separates deterministic regression evidence from model
   tests cover reading first, lookup recovery and existing publication/follow-up behavior.
 - The verifier uses explicit supported/disproved/insufficient-context outcomes and a trusted
   submission manifest. Missing/budget-dropped context never becomes a claim-only request.
-- Original observations, accepted payloads, strict-draft failure gates, public status/reasons,
+- Original observations, accepted payloads, strict-draft error gates, approval-gated abstentions, public status/reasons,
   SQLite roundtrips and the suggested-fix publication toggle have regression coverage.
 
 These tests do not establish that a live model will choose the correct judgment for new code.
@@ -134,7 +134,8 @@ A real review must still check its target's version, execution path, requirement
   changed pack versions; do not overwrite team policy without review.
 - The verifier remains disabled by shipped default configuration. Do not enable it as a hidden
   side effect of changing prompts.
-- Honest abstention may increase strict-draft failures. Keep them visible and investigate
-  missing evidence rather than silently relaxing verification or adding a fallback engine.
+- Honest abstention leaves draft findings unverified; publication requires explicit human approval.
+  Keep their status visible and investigate missing evidence rather than treating approval as verification
+  or adding a fallback engine.
 - No live-model quality result, full-suite coverage result or cross-platform result is asserted
   by this guide. Record those separately when the relevant execution is authorized.

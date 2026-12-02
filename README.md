@@ -125,9 +125,9 @@ agent-chat clients, with the same `X-Api-Key` auth and the status rate-limit pol
 JSON-RPC message is a POST, so the submit budget would strangle a session). Tools:
 `enqueue_review(org, project, repositoryId, prId)` → `{accepted, runId, statusUrl, error}`
 (conflicts and a full queue are reported, never retried internally),
-`enqueue_review_draft(org, project, repositoryId, prId)` → the same submission result for a read-only, verified draft (requires `VerifyFindings:Enabled=true`),
-`get_review_findings(runId)` → verified findings and their stable `findingId` values,
-`publish_review_findings(runId, findingIds?)` → explicit publication result; omit `findingIds` to publish all,
+`enqueue_review_draft(org, project, repositoryId, prId)` → the same submission result for a read-only draft with verification (requires `VerifyFindings:Enabled=true`),
+`get_review_findings(runId)` → validated findings (including unverified findings), stable `findingId` values, and `verification` / `verificationExplanation` metadata (`null` when unavailable for legacy runs),
+`publish_review_findings(runId, findingIds?)` → explicit publication result; omit `findingIds` to publish all eligible findings. Unverified findings require a current-head human approval; publish-all skips them until approved,
 `get_review_status(runId)` → the run status or null, and `list_open_prs(project?, repositoryId?,
 maxResults=100)` → open PRs in the org with title/author/draft/branch fields (bounded — when
 `truncated` is true, narrow the filters), so an agent can call `enqueue_review` or
@@ -402,31 +402,51 @@ and AI-drafted fixes are marked as such.
 ## Findings verification (challenge stage, off by default)
 
 `VerifyFindings` (env overrides use `VerifyFindings__…`) adds an adversarial stage between
-validation and auto-fix: one bounded, tool-free Fast-tier request assesses each accepted
-finding and suggested fix from a deterministic ±15-line file slice around its anchor.
+validation and auto-fix: an independent Fast-tier verification agent starts with each accepted
+finding, suggested fix and deterministic ±15-line anchor slice. It can read/search the checkout,
+inspect PR file diffs and references, and read staged context to investigate cross-file claims.
+Only read-only tools are registered: no shell, edits, finding recording or reviewer conversation
+reuse. The fixed verification instructions are not affected by `Review:PromptOverridePath`.
 Issue outcomes are `confirmed`, `rejected`, or `insufficient-context`; uncertainty is neither
 confirmation nor disproof. Severity disagreement alone does not remove a valid defect.
 
 Only complete claim/suggestion/code sections are submitted. Missing or unusable slices record
 `Unverified` / `context-unavailable`; sections exceeding the context budget record `Unverified`
-/ `prompt-budget`. Model abstention records `Unverified` / `insufficient-context`. Original
-candidate observations remain intact. Ordinary reviews retain skipped/abstained findings;
-strict drafts record the evidence and fail instead of completing an unverifiable draft.
+/ `prompt-budget`. Model abstention records `Unverified` / `insufficient-context`, with the
+verifier's explanation stored separately. Original candidate observations remain intact.
+Ordinary reviews retain skipped/abstained findings. Drafts complete with model abstentions.
+Unverified findings can be published after explicit human approval for the reviewed head;
+approval does not change their verification status. Publish-all skips unapproved unverified
+findings. Rejected and failed verification outcomes remain blocked. Strict drafts still fail on preflight context/budget
+limits, missing verdicts, malformed output or provider errors.
 A preflight failure or an entirely skipped ordinary batch makes no verifier request.
 
 For confirmed issues, an explicit rejected suggestion removes only that field from accepted
 persistence/publication. Missing or unknown suggestion verdicts, and issue abstention, retain
 the original suggestion. The verifier never invents replacement text or changes severity.
 Ordinary provider failures retain existing fail-open behavior; strict drafts fail visibly.
-There is at most one primary Fast-tier request plus one JSON-format repair, with no tool loop.
-The configured character budget bounds finding context; fixed verifier instructions are additional.
+The entire agent session shares chat-invocation, tool-call, token and wall-clock budgets. One malformed
+JSON response may be repaired within the same session and budgets, not a second review run.
+Token limits use provider-reported usage when available and conservative UTF-8 byte estimates
+otherwise; a response exceeding reported usage limits fails before further tool dispatch.
+Each request reserves estimated input plus bounded output before dispatch; failed requests
+keep that reservation when consumption is unknown. SDK-hidden transient retries are disabled;
+the shared agent retry layer owns retries so they count against verification budgets.
+Codex's existing one-time credential refresh/resend after HTTP 401 is preserved: it can add
+an HTTP attempt inside one chat invocation, but does not repeat an authenticated generation.
+The configured character budget bounds starting finding context; fixed instructions and tool
+schemas are additional. Repository reads retain the existing line caps and secret/path guards.
+Transcripts retain framework-observed tool exchanges in a separate `Verification` session.
 
 ```json
 "VerifyFindings": {
   "Enabled": false,       // master switch; false = byte-identical pipeline
   "MaxFindings": 20,      // highest-severity first; the rest pass unverified
-  "ContextLines": 15,     // file context quoted around each anchor
-  "TimeoutSeconds": 60,   // shared by the request and its single retry
+  "ContextLines": 15,     // starting file context quoted around each anchor
+  "MaxIterations": 25,    // chat invocations, including transient retries and format repair
+  "MaxToolCalls": 12,     // aggregate repository/context calls
+  "MaxTokens": 100000,    // aggregate input/output tokens or conservative estimates
+  "TimeoutSeconds": 60,   // shared by the entire verification session
   "MaxPromptChars": 24000 // finding-context cap; complete sections only
 }
 ```
