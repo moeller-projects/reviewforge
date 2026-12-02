@@ -17,7 +17,7 @@ public sealed class QueueRequestModelTests
             ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded);
 
         var request = new ReviewRequest(
-            runId, pr, enqueuedAt, activity, "head-sha", EnqueueTrigger.Discovery, RunKind.Review);
+            runId, pr, enqueuedAt, activity, "head-sha", EnqueueTrigger.Discovery);
 
         Assert.Equal(runId, request.RunId);
         Assert.Equal(pr, request.Pr);

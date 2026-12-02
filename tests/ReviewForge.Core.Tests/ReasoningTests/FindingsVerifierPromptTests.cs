@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Reasoning;
 using Xunit;
@@ -214,7 +215,7 @@ public sealed class VerdictParserTests
     [InlineData(null, false)]
     public void Parse_treats_only_explicit_suggestion_rejection_as_a_separate_decision(string? suggestionVerdict, bool rejected)
     {
-        var response = System.Text.Json.JsonSerializer.Serialize(new[]
+        var response = JsonSerializer.Serialize(new[]
         {
             new { key = "k1", verdict = "confirmed", reason = "real issue", suggestionVerdict },
         });

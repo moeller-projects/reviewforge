@@ -1,3 +1,5 @@
+using System.ComponentModel.DataAnnotations;
+using System.Text.Json;
 using Microsoft.Extensions.AI;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Reasoning;
@@ -89,7 +91,7 @@ public sealed class VerificationBudgetChatClientTests
     [Fact]
     public async Task Token_estimate_includes_tool_arguments_results_reasoning_and_instructions()
     {
-        using var json = System.Text.Json.JsonDocument.Parse("\"" + new string('x', 500) + "\"");
+        using var json = JsonDocument.Parse("\"" + new string('x', 500) + "\"");
         var script = new ScriptedChatClient();
         var client = new VerificationBudgetChatClient(script, new() { MaxTokens = 300 });
         ChatMessage[] messages = [new(ChatRole.Assistant,
@@ -105,7 +107,7 @@ public sealed class VerificationBudgetChatClientTests
     [Fact]
     public void Verification_budget_options_validate_ranges()
     {
-        static bool Valid(VerifyFindingsOptions options) => System.ComponentModel.DataAnnotations.Validator.TryValidateObject(
+        static bool Valid(VerifyFindingsOptions options) => Validator.TryValidateObject(
             options, new(options), [], validateAllProperties: true);
         Assert.True(Valid(new()));
         foreach (var invalid in new VerifyFindingsOptions[]

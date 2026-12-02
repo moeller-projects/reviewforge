@@ -1,3 +1,4 @@
+using System.Text;
 using ReviewForge.Core.Analysis;
 using ReviewForge.Core.Reasoning.Rules;
 using Xunit;
@@ -308,7 +309,7 @@ public sealed class HomoglyphDetectorTests
     [Fact]
     public void Analyze_stays_under_allocation_budget_for_large_diffs()
     {
-        var builder = new System.Text.StringBuilder();
+        var builder = new StringBuilder();
         builder.Append("+++ b/f.cs\n@@ -0,0 +1,10001 @@\n");
         for (var i = 0; i < 10_000; i++)
         {
@@ -405,8 +406,8 @@ public sealed class HomoglyphDetectorTests
 
         private static string Skeleton(string token)
         {
-            var builder = new System.Text.StringBuilder(token.Length);
-            foreach (var c in token.Normalize(System.Text.NormalizationForm.FormKC))
+            var builder = new StringBuilder(token.Length);
+            foreach (var c in token.Normalize(NormalizationForm.FormKC))
             {
                 builder.Append(Confusables.TryGetValue(c, out var mapped) ? mapped : c);
             }

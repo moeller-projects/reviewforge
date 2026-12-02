@@ -1,4 +1,6 @@
 using Microsoft.Extensions.AI;
+using ReviewForge.Core.Analysis;
+using ReviewForge.Core.Editing;
 using ReviewForge.Core.Reasoning;
 using ReviewForge.Testing;
 using Xunit;
@@ -115,7 +117,7 @@ public class ExecutionProfilingTests
             {
                 calls.Add(("ReadFileWithHashes", new Dictionary<string, object?> { ["path"] = "A.cs" }));
                 calls.Add(("EditFile", new Dictionary<string, object?> { ["path"] = "A.cs", ["edits"] = new[] {
-                    new ReviewForge.Core.Editing.LineEdit(ReviewForge.Core.Analysis.HashLine.Of("class A {}"), null, null, null, "class B {}") } }));
+                    new LineEdit(HashLine.Of("class A {}"), null, null, null, "class B {}") } }));
             }
             else
             {

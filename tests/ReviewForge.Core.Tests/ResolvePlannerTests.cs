@@ -1,5 +1,5 @@
-using ReviewForge.Core.Resolve.Domain;
 using ReviewForge.Core.Domain;
+using ReviewForge.Core.Resolve.Domain;
 using Xunit;
 
 namespace ReviewForge.Core.Tests;

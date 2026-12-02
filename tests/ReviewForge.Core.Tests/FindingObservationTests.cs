@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Pipeline.Stages;
@@ -104,7 +105,7 @@ public sealed class FindingObservationTests : IDisposable
         Assert.Equal(1000, observation.VerificationExplanation!.Length);
         var json = JsonSerializer.Serialize(observation);
         Assert.Equal(observation, JsonSerializer.Deserialize<FindingObservation>(json));
-        var legacy = System.Text.Json.Nodes.JsonNode.Parse(json)!.AsObject();
+        var legacy = JsonNode.Parse(json)!.AsObject();
         legacy.Remove("VerificationExplanation");
         Assert.Null(JsonSerializer.Deserialize<FindingObservation>(legacy.ToJsonString())!.VerificationExplanation);
 

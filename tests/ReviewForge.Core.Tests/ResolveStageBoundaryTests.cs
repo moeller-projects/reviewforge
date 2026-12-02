@@ -1,14 +1,13 @@
 using Microsoft.Extensions.AI;
+using ReviewForge.Core.Analysis;
+using ReviewForge.Core.Domain;
+using ReviewForge.Core.Editing;
+using ReviewForge.Core.Pipeline;
+using ReviewForge.Core.Ports;
+using ReviewForge.Core.Reasoning;
 using ReviewForge.Core.Resolve;
 using ReviewForge.Core.Resolve.Domain;
 using ReviewForge.Core.Resolve.Stages;
-using ReviewForge.Core.Editing;
-using ReviewForge.Core.Analysis;
-using ReviewForge.Core.Domain;
-using ReviewForge.Core.Pipeline;
-using ReviewForge.Core.Pipeline.Stages;
-using ReviewForge.Core.Ports;
-using ReviewForge.Core.Reasoning;
 using ReviewForge.Testing;
 using Xunit;
 

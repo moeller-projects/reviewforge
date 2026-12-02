@@ -1,5 +1,5 @@
-using System.Text.Json;
 using System.Reflection;
+using System.Text.Json;
 using ReviewForge.Core.Reasoning.Rules;
 using Xunit;
 

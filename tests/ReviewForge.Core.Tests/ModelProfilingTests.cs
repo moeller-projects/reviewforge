@@ -1,4 +1,6 @@
+using System.Text.Json;
 using Microsoft.Extensions.AI;
+using ReviewForge.Core.Profiling;
 using ReviewForge.Core.Reasoning;
 using ReviewForge.Testing;
 using Xunit;
@@ -13,18 +15,18 @@ public class ModelProfilingTests
     [InlineData(1, 2, "partial")]
     [InlineData(2, 2, "complete")]
     public void Historical_usage_reports_missing_and_partial_token_coverage(long reported, long observed, string expected)
-        => Assert.Equal(expected, new ReviewForge.Core.Profiling.ModelTokenSummary(null, reported, observed).Coverage);
+        => Assert.Equal(expected, new ModelTokenSummary(null, reported, observed).Coverage);
 
     [Fact]
     public void Historical_profile_contract_roundtrips_without_inventing_missing_measurements()
     {
-        var collector = new ReviewForge.Core.Profiling.ModelProfileCollector(Guid.NewGuid());
-        collector.Begin("ExecuteReasoning", ReviewForge.Core.Profiling.ModelCallProfile.Review, "openai", "gpt-5")
+        var collector = new ModelProfileCollector(Guid.NewGuid());
+        collector.Begin("ExecuteReasoning", ModelCallProfile.Review, "openai", "gpt-5")
             .Complete("completed", new UsageDetails { InputTokenCount = 12, OutputTokenCount = 0 });
         collector.BeginActivity("tool", toolName: "TaskDone").Complete("completed");
         var snapshot = collector.Snapshot();
-        var json = System.Text.Json.JsonSerializer.Serialize(snapshot);
-        var restored = System.Text.Json.JsonSerializer.Deserialize<ReviewForge.Core.Profiling.ModelProfileSnapshot>(json)!;
+        var json = JsonSerializer.Serialize(snapshot);
+        var restored = JsonSerializer.Deserialize<ModelProfileSnapshot>(json)!;
 
         Assert.Equal(snapshot.RunId, restored.RunId);
         Assert.Equal(snapshot.ProfileId, restored.ProfileId);
@@ -40,7 +42,7 @@ public class ModelProfilingTests
         Assert.Equal(1, restored.Aggregate!.Activities!["tool"].Completed);
         Assert.Equal("complete", restored.Aggregate.Usage!.InputTokens.Coverage);
         Assert.Equal("unavailable", restored.Aggregate.Usage.TotalTokens.Coverage);
-        Assert.Equal(json, System.Text.Json.JsonSerializer.Serialize(restored));
+        Assert.Equal(json, JsonSerializer.Serialize(restored));
     }
 
     [Theory]

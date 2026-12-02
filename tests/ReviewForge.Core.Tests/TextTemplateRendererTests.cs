@@ -1,4 +1,6 @@
 using ReviewForge.Core.Templates;
+using Scriban;
+using Scriban.Syntax;
 using Xunit;
 
 namespace ReviewForge.Core.Tests;
@@ -26,7 +28,7 @@ public sealed class TextTemplateRendererTests
         {
             using var stream = assembly.GetManifestResourceStream(name)!;
             using var reader = new StreamReader(stream);
-            var template = Scriban.Template.Parse(reader.ReadToEnd(), name);
+            var template = Template.Parse(reader.ReadToEnd(), name);
             Assert.False(template.HasErrors, string.Join("; ", template.Messages));
         }
     }
@@ -48,7 +50,7 @@ public sealed class TextTemplateRendererTests
     public void Missing_variables_and_members_fail_instead_of_omitting_text(string template)
     {
         ITextTemplateRenderer renderer = new ScribanTextTemplateRenderer(_ => template);
-        Assert.Throws<Scriban.Syntax.ScriptRuntimeException>(() => renderer.Render("strict", new { Value = new { Present = "yes" } }));
+        Assert.Throws<ScriptRuntimeException>(() => renderer.Render("strict", new { Value = new { Present = "yes" } }));
     }
 
     [Fact]

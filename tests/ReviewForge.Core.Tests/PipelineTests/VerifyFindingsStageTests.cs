@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using ReviewForge.Core.Domain;
@@ -109,7 +110,7 @@ public sealed class VerifyFindingsStageTests : IDisposable
         Assert.Contains(snapshot.Messages, m => m.Role == "assistant" && m.Kind == "text" && m.Text!.Contains("confirmed"));
         Assert.Contains(snapshot.Messages, m => m.Kind == "provider-exposed-reasoning" && m.Text == "check source");
         Assert.All(snapshot.Messages, m => Assert.Equal("framework-history", m.Origin));
-        var json = System.Text.Json.JsonSerializer.Serialize(snapshot);
+        var json = JsonSerializer.Serialize(snapshot);
         Assert.DoesNotContain("fixture-secret", json);
         Assert.DoesNotContain("fixture-password", json);
         Assert.DoesNotContain("protected-fixture", json);
@@ -149,7 +150,7 @@ public sealed class VerifyFindingsStageTests : IDisposable
         Assert.True(session.Incomplete);
         Assert.Null(session.Usage);
         Assert.All(snapshot.Messages, m => Assert.Equal("user", m.Role));
-        Assert.DoesNotContain("private-error", System.Text.Json.JsonSerializer.Serialize(snapshot));
+        Assert.DoesNotContain("private-error", JsonSerializer.Serialize(snapshot));
     }
 
     [Fact]
@@ -310,12 +311,12 @@ public sealed class VerifyFindingsStageTests : IDisposable
         var run = Assert.Single(store.Runs);
         Assert.Equal(kind.ToString(), run.Pipeline);
         var saved = Assert.Single(run.Findings, f => f.DedupeKey == "enqueue");
-        Assert.Null(System.Text.Json.JsonSerializer.Deserialize<RichFinding>(saved.FindingJson!,
-            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!.Suggestion);
+        Assert.Null(JsonSerializer.Deserialize<RichFinding>(saved.FindingJson!,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web))!.Suggestion);
         var observation = Assert.Single(run.FindingObservations!, o => o.DedupeKey == "enqueue");
         Assert.Equal(FindingVerificationStatus.Confirmed, observation.Verification);
-        Assert.Equal(enqueue.Suggestion, System.Text.Json.JsonSerializer.Deserialize<RichFinding>(observation.FindingJson,
-            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!.Suggestion);
+        Assert.Equal(enqueue.Suggestion, JsonSerializer.Deserialize<RichFinding>(observation.FindingJson,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web))!.Suggestion);
         Assert.Equal("Persist a durable notification intent atomically and add a retryable relay.", enqueue.Suggestion);
     }
 

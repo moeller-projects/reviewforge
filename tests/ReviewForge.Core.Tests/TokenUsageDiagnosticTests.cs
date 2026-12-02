@@ -1,4 +1,5 @@
-using Microsoft.Agents.AI;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.AI;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Reasoning;
@@ -113,10 +114,10 @@ public sealed class TokenUsageDiagnosticTests
         var capture = new RunTranscriptCollector(Guid.NewGuid(), new());
         capture.Retain("stage", "profile", "pass", now, now, false, [], new(100, 20, 120));
         var session = Assert.Single(capture.Snapshot(now, now.AddDays(1)).Sessions);
-        var json = System.Text.Json.JsonSerializer.Serialize(session);
-        Assert.Equal(session, System.Text.Json.JsonSerializer.Deserialize<TranscriptSession>(json));
-        var oldJson = System.Text.Json.Nodes.JsonNode.Parse(json)!;
+        var json = JsonSerializer.Serialize(session);
+        Assert.Equal(session, JsonSerializer.Deserialize<TranscriptSession>(json));
+        var oldJson = JsonNode.Parse(json)!;
         oldJson.AsObject().Remove("Usage");
-        Assert.Null(System.Text.Json.JsonSerializer.Deserialize<TranscriptSession>(oldJson.ToJsonString())!.Usage);
+        Assert.Null(JsonSerializer.Deserialize<TranscriptSession>(oldJson.ToJsonString())!.Usage);
     }
 }

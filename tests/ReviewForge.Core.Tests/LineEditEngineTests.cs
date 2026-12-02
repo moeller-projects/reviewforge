@@ -1,5 +1,5 @@
-using ReviewForge.Core.Editing;
 using ReviewForge.Core.Analysis;
+using ReviewForge.Core.Editing;
 using Xunit;
 
 namespace ReviewForge.Core.Tests;

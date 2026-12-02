@@ -119,7 +119,7 @@ public class FindingPublicationAuditTests
         Assert.Empty(source.PostedFindings);
         var row = Assert.Single((await store.GetRunAsync(ctx.RunId, CancellationToken.None))!.Findings);
         Assert.Equal(reopened, row.Published);
-        Assert.Equal(reopened ? 17 : (int?)null, row.ThreadId);
+        Assert.Equal(reopened ? 17 : null, row.ThreadId);
         Assert.Equal(0, FindingObservationCounts.From(ctx.SnapshotFindingObservations()).NewlyPosted);
     }
 }

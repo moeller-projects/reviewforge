@@ -1,5 +1,7 @@
-using ReviewForge.Core.Editing;
+using System.Net.Sockets;
+using System.Reflection;
 using ReviewForge.Core.Analysis;
+using ReviewForge.Core.Editing;
 using ReviewForge.Core.Reasoning;
 using Xunit;
 
@@ -533,11 +535,11 @@ public sealed class HashLineEditorTests : IDisposable
 
             // A Unix-domain socket is a non-file endpoint; ReadAllBytes reports IOException.
             var socketPath = Path.Combine(_Root, "src", "raw.sock");
-            using var socket = new System.Net.Sockets.Socket(
-                System.Net.Sockets.AddressFamily.Unix,
-                System.Net.Sockets.SocketType.Stream,
-                System.Net.Sockets.ProtocolType.Unspecified);
-            socket.Bind(new System.Net.Sockets.UnixDomainSocketEndPoint(socketPath));
+            using var socket = new Socket(
+                AddressFamily.Unix,
+                SocketType.Stream,
+                ProtocolType.Unspecified);
+            socket.Bind(new UnixDomainSocketEndPoint(socketPath));
             Assert.Equal(
                 "unreadable: src/raw.sock",
                 InvokeReadRawLines(editor, "src/raw.sock", socketPath));
@@ -552,10 +554,10 @@ public sealed class HashLineEditorTests : IDisposable
         File.WriteAllText(outsidePath, "outside");
         try
         {
-            var textError = Assert.Throws<System.Reflection.TargetInvocationException>(
+            var textError = Assert.Throws<TargetInvocationException>(
                 () => InvokeWriteAtomic(editor, "src/Foo.cs", outsidePath, "text"));
             Assert.IsType<IOException>(textError.InnerException);
-            var bytesError = Assert.Throws<System.Reflection.TargetInvocationException>(
+            var bytesError = Assert.Throws<TargetInvocationException>(
                 () => InvokeWriteAtomic(editor, "src/Foo.cs", outsidePath, (byte[])[0x01, 0x02]));
             Assert.IsType<IOException>(bytesError.InnerException);
         }
@@ -573,12 +575,12 @@ public sealed class HashLineEditorTests : IDisposable
 
         // Moving a file onto an existing directory throws IOException on Linux and
         // UnauthorizedAccessException on Windows; either way the temp file must be cleaned up.
-        var textError = Assert.Throws<System.Reflection.TargetInvocationException>(
+        var textError = Assert.Throws<TargetInvocationException>(
             () => InvokeWriteAtomic(editor, "src", directory, "text"));
         Assert.True(textError.InnerException is IOException or UnauthorizedAccessException,
             $"unexpected inner exception: {textError.InnerException}");
 
-        var bytesError = Assert.Throws<System.Reflection.TargetInvocationException>(
+        var bytesError = Assert.Throws<TargetInvocationException>(
             () => InvokeWriteAtomic(editor, "src", directory, (byte[])[0x01, 0x02]));
         Assert.True(bytesError.InnerException is IOException or UnauthorizedAccessException,
             $"unexpected inner exception: {bytesError.InnerException}");
@@ -669,7 +671,7 @@ public sealed class HashLineEditorTests : IDisposable
     {
         var method = typeof(HashLineEditor).GetMethod(
             "EnsureStablePath",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
         var args = new object?[] { rel, full, null };
         Assert.False((bool)method.Invoke(editor, args)!);
         Assert.Equal(expected, args[2]);
@@ -679,7 +681,7 @@ public sealed class HashLineEditorTests : IDisposable
     {
         var method = typeof(HashLineEditor).GetMethod(
             "ReadRawLines",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
         var result = method.Invoke(editor, [rel, full])!;
         return (string?)result.GetType().GetField("Item3")!.GetValue(result);
     }
@@ -689,7 +691,7 @@ public sealed class HashLineEditorTests : IDisposable
         var isBytes = value is byte[];
         var method = typeof(HashLineEditor).GetMethod(
             "WriteAtomic",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
+            BindingFlags.Instance | BindingFlags.NonPublic,
             binder: null,
             types: isBytes ? [typeof(string), typeof(string), typeof(byte[])] : [typeof(string), typeof(string), typeof(string)],
             modifiers: null)!;
