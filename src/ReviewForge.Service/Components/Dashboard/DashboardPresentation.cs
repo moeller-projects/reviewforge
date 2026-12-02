@@ -3,6 +3,10 @@ namespace ReviewForge.Service.Components.Dashboard;
 /// <summary>Presentation only; no eligibility or scheduling decisions.</summary>
 public static class DashboardPresentation
 {
+    public static string SeverityClass(string? severity) => severity?.ToLowerInvariant() switch
+    {
+        "critical" => "critical", "high" => "high", "medium" => "medium", "low" => "low", "info" => "info", _ => "unknown",
+    };
     public static string Coverage(bool? reviewed) => reviewed switch { true => "Reviewed", false => "Unreviewed", _ => "Coverage unknown" };
     public static string? ExternalUrl(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
         uri.Scheme is "https" or "http" && string.IsNullOrEmpty(uri.UserInfo) ? uri.AbsoluteUri : null;

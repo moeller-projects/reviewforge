@@ -1,22 +1,33 @@
 @if (Payload is { } payload)
 {
-    <section class="finding-evidence" aria-label="@Label">
-        <h3>@Label · @payload.Title</h3>
-        <p>@payload.Severity · @payload.RuleId · @payload.Category</p>
+    <section class="finding-evidence severity-@DashboardPresentation.SeverityClass(payload.Severity)" aria-label="@Label">
+        <div class="finding-eyebrow"><span class="badge finding-severity">@payload.Severity</span><span>@payload.Category</span><span>@Label</span></div>
+        @if (Primary) { <h2 tabindex="-1" data-inspector-focus>@payload.Title</h2> }
+        else { <h3>@Label · @payload.Title</h3> }
         <p class="finding-prose">@payload.Description</p>
-        @if (payload.Anchor is { } anchor)
+        @if (payload.AnchorDowngraded) { <p class="anchor-warning">Original anchor downgraded during validation.</p> }
+        @if (payload.Snippet is { } snippet)
         {
-            <p><code>@anchor.FilePath:@anchor.StartLine–@anchor.EndLine</code></p>
+            var lineCount = snippet.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n').Length;
+            <section class="code-panel" aria-label="Finding snippet">
+                <div class="code-heading">@if (payload.Anchor is { } anchor) { <span>@anchor.FilePath:@anchor.StartLine–@anchor.EndLine</span> } else { <span>Location unavailable / general finding</span> }</div>
+                <div class="snippet-body"><pre class="snippet-gutter" aria-hidden="true">@string.Join('\n', Enumerable.Range(1, lineCount))</pre><pre class="finding-snippet"><code>@snippet</code></pre></div>
+                <small class="snippet-caption">Snippet-relative line numbers, not file-line mapping.</small>
+            </section>
         }
+        else if (payload.Anchor is { } location) { <p><code>@location.FilePath:@location.StartLine–@location.EndLine</code></p> }
         else { <p>Location unavailable / general finding</p> }
-        @if (payload.AnchorDowngraded) { <p>Original anchor downgraded during validation.</p> }
-        @if (payload.Snippet is not null) { <h4>Snippet</h4><pre><code>@payload.Snippet</code></pre> }
-        @if (payload.Suggestion is not null) { <h4>Suggestion</h4><pre><code>@payload.Suggestion</code></pre> }
+        @if (payload.Suggestion is { } suggestion)
+        {
+            <section class="finding-suggestion"><h4>Suggested direction</h4><p class="finding-prose">@suggestion</p></section>
+        }
     </section>
 }
+else if (Primary) { <h2 tabindex="-1" data-inspector-focus>@Label payload unavailable.</h2> }
 else { <p>@Label payload unavailable.</p> }
 
 @code {
     [Parameter] public FindingPayloadDto? Payload { get; set; }
     [Parameter] public string Label { get; set; } = "Evidence";
+    [Parameter] public bool Primary { get; set; }
 }
