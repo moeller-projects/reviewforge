@@ -93,6 +93,25 @@ public sealed class FindingObservationTests : IDisposable
         Assert.Equal("lightweight-verifier/fast", observation.VerificationProvenance);
     }
 
+    [Fact]
+    public void Verification_explanation_is_bounded_serializable_and_cleared_on_a_new_observation()
+    {
+        var finding = Finding("candidate");
+        using var ctx = Context(finding);
+        ctx.ObserveVerification(finding, FindingVerificationStatus.Unverified, "insufficient-context", "lightweight-verifier/fast",
+            new string('x', 1001));
+        var observation = Assert.Single(ctx.SnapshotFindingObservations());
+        Assert.Equal(1000, observation.VerificationExplanation!.Length);
+        var json = JsonSerializer.Serialize(observation);
+        Assert.Equal(observation, JsonSerializer.Deserialize<FindingObservation>(json));
+        var legacy = System.Text.Json.Nodes.JsonNode.Parse(json)!.AsObject();
+        legacy.Remove("VerificationExplanation");
+        Assert.Null(JsonSerializer.Deserialize<FindingObservation>(legacy.ToJsonString())!.VerificationExplanation);
+
+        ctx.ObserveVerification(finding, FindingVerificationStatus.Confirmed, "evidence", "lightweight-verifier/fast");
+        Assert.Null(Assert.Single(ctx.SnapshotFindingObservations()).VerificationExplanation);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

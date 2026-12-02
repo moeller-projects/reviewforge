@@ -88,7 +88,7 @@ public sealed class FindingWorkspaceStateTests
         state.Reconcile([]); Assert.Null(state.FocusedId);
         Assert.Null(FindingWorkspaceState.Payload(a with { Candidate = null }));
         Assert.Equal("Pipeline-accepted", FindingWorkspaceState.PipelineLabel(a with { AcceptedFinding = a.Candidate }));
-        Assert.Equal("Pipeline-rejected", FindingWorkspaceState.PipelineLabel(a with { Evidence = new(FindingValidationStatus.Rejected, "", "", FindingVerificationStatus.Rejected, "", "") }));
+        Assert.Equal("Pipeline-rejected", FindingWorkspaceState.PipelineLabel(a with { Evidence = new(FindingValidationStatus.Rejected, "", "", FindingVerificationStatus.Rejected, "", null, "") }));
         foreach (var severity in new[] { "medium", "info", "other" }) Assert.Single(new FindingWorkspaceState().Matching([Row("x", severity, "x")]));
     }
 }

@@ -33,6 +33,26 @@ public class SqliteFindingStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task Verifier_abstention_explanation_survives_reopen()
+    {
+        var observation = FindingObservation.Create(new RichFinding
+        {
+            RuleId = "r", Title = "title", Severity = "high", Category = "bug", Description = "claim", DedupeKey = "key",
+        }) with
+        {
+            Validation = FindingValidationStatus.Accepted, VerificationReason = "insufficient-context",
+            VerificationExplanation = "Caller code is unavailable.", VerificationProvenance = "lightweight-verifier/fast",
+        };
+        var run = Run("head", DateTimeOffset.UtcNow) with { Pipeline = "ReviewDraft", FindingObservations = [observation] };
+        await _Store.SaveRunAsync(run, TestContext.Current.CancellationToken);
+
+        var reopened = new SqliteFindingStore(_ConnectionString);
+        var saved = (await reopened.GetRunAsync(run.Id, TestContext.Current.CancellationToken))!;
+
+        Assert.Equal(observation, Assert.Single(saved.FindingObservations!));
+    }
+
+    [Fact]
     public async Task Diagnostics_upgrade_reopen_and_journal_only_update_preserve_publication_and_legacy()
     {
         var observation = FindingObservation.Create(new RichFinding {

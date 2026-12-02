@@ -18,7 +18,9 @@ public sealed record DraftFindingResult(
     FindingAnchor? Anchor,
     bool AnchorDowngraded,
     bool Published,
-    int? ThreadId);
+    int? ThreadId,
+    FindingVerificationStatus? Verification,
+    string? VerificationExplanation);
 
 public sealed record DraftFindingsResult(
     bool Success,
@@ -66,14 +68,16 @@ public sealed class DraftReviewService(
             return new DraftFindingsResult(false, "review draft failed", run.HeadSha, []);
 
         var findings = new List<DraftFindingResult>();
-        foreach (var row in run.Findings.Where(f => f.FindingJson is not null))
+        foreach (var resolved in FindingDecisionService.ResolveFindings(run).Where(f => f.PublicationEligible))
         {
+            var row = resolved.AcceptedFinding!;
             var finding = JsonSerializer.Deserialize<RichFinding>(row.FindingJson!, JsonOptions)
                           ?? throw new InvalidOperationException($"stored finding {row.DedupeKey} is invalid");
             findings.Add(new DraftFindingResult(
                 row.DedupeKey, finding.RuleId, finding.Title, finding.Severity, finding.Category,
                 finding.Description, finding.Snippet, finding.Suggestion, finding.Anchor,
-                finding.AnchorDowngraded, row.Published, row.ThreadId));
+                finding.AnchorDowngraded, row.Published, row.ThreadId,
+                resolved.Observation?.Verification, resolved.Observation?.VerificationExplanation));
         }
 
         return new DraftFindingsResult(true, null, run.HeadSha, findings);

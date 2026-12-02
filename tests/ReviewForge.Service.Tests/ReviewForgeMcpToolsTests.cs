@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using ReviewForge.Core.Domain;
@@ -36,6 +37,60 @@ public sealed class ReviewForgeMcpToolsTests
         var accepted = CreateTools().EnqueueReviewDraft("org", "proj", "repo", 42);
         Assert.True(accepted.Accepted);
         Assert.Equal(RunKind.ReviewDraft, _Queue.TryGetQueued(accepted.RunId!.Value)!.Kind);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Draft_findings_expose_verification_and_explanation_or_explicit_legacy_unavailability(bool captured)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var jsonOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var finding = new RichFinding
+        {
+            DedupeKey = "confirmed", RuleId = "rule", Title = "claim", Severity = "high", Category = "bug", Description = "evidence",
+        };
+        RichFinding[] findings = [finding, finding with { DedupeKey = "unverified" },
+            finding with { DedupeKey = "deterministic", RuleId = "homoglyph/test" }];
+        FindingVerificationStatus[] statuses = [FindingVerificationStatus.Confirmed, FindingVerificationStatus.Unverified,
+            FindingVerificationStatus.Deterministic];
+        const string explanation = "Caller context is missing.";
+        var observations = findings.Select((f, i) => FindingObservation.Create(f) with
+        {
+            Validation = FindingValidationStatus.Accepted, Verification = statuses[i],
+            VerificationReason = i == 1 ? "insufficient-context" : "supported",
+            VerificationExplanation = i == 1 ? explanation : null,
+        }).ToArray();
+        var id = Guid.NewGuid();
+        _Store.Runs.Add(new ReviewRun(id, new("org", "proj", "repo", 42), "head", ReviewKind.Full,
+            DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, true,
+            findings.Select(f => new StoredFinding(f.DedupeKey!, f.RuleId, f.Severity, f.Title, null, null, null,
+                FindingJson: JsonSerializer.Serialize(f, jsonOptions))).ToArray(),
+            Pipeline: nameof(RunKind.ReviewDraft), FindingObservations: captured ? observations : null));
+
+        var result = await CreateTools().GetReviewFindings(id, ct);
+
+        Assert.True(result.Success);
+        Assert.Equal(findings.Select(f => f.DedupeKey), result.Findings.Select(f => f.FindingId));
+        if (captured)
+        {
+            Assert.Equal(statuses.Select(s => (FindingVerificationStatus?)s), result.Findings.Select(f => f.Verification));
+            Assert.Equal(explanation, result.Findings[1].VerificationExplanation);
+            Assert.Null(result.Findings[0].VerificationExplanation);
+            Assert.Null(result.Findings[2].VerificationExplanation);
+        }
+        else
+        {
+            Assert.All(result.Findings, f => Assert.Null(f.Verification));
+            Assert.All(result.Findings, f => Assert.Null(f.VerificationExplanation));
+            var json = JsonSerializer.SerializeToElement(result, jsonOptions);
+            Assert.All(json.GetProperty("findings").EnumerateArray(), f =>
+            {
+                Assert.Equal(JsonValueKind.Null, f.GetProperty("verification").ValueKind);
+                Assert.Equal(JsonValueKind.Null, f.GetProperty("verificationExplanation").ValueKind);
+            });
+        }
+        Assert.Empty(_Source.PostedFindings);
     }
 
     [Fact]

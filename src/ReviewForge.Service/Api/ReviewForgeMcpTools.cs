@@ -82,8 +82,10 @@ public sealed class ReviewForgeMcpTools(
             : new EnqueueReviewResult(false, null, null, "review draft requires VerifyFindings:Enabled=true");
 
     [McpServerTool(Name = "get_review_findings"),
-     Description("Get validated, verified findings from a completed review draft. Use each "
-                 + "findingId to select findings for explicit publication.")]
+     Description("Get validated findings, including unverified findings, from a completed review draft. "
+                 + "Each finding includes verification status and explanation, or null when unavailable for legacy runs. "
+                 + "Use each findingId to select findings for explicit publication. Unverified findings "
+                 + "require human approval for the reviewed head before publication.")]
     public Task<DraftFindingsResult> GetReviewFindings(
         [Description("Run id returned by enqueue_review_draft")]
         Guid runId,

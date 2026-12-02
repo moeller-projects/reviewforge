@@ -17,7 +17,7 @@ public sealed class RunDetailPageTests
         new("rule", "<script>title</script>", "high", "bug", "Claim", "<script>snippet</script>", "Suggestion", new("file.cs", 1, 2), false),
         eligible ? new("rule", "Accepted", "high", "bug", "Accepted claim", "snippet", null, new("file.cs", 2, 3), false) : null,
         new(eligible ? FindingValidationStatus.Accepted : FindingValidationStatus.Rejected, "validation reason", "validator",
-            eligible ? FindingVerificationStatus.Confirmed : FindingVerificationStatus.Rejected, "verification reason", "lightweight"),
+            eligible ? FindingVerificationStatus.Confirmed : FindingVerificationStatus.Rejected, "verification reason", null, "lightweight"),
         false, new(Id, id, "head", state, "human reason", "dashboard-session", DateTimeOffset.UtcNow, 3), 3, published, published ? 12 : null, eligible, true);
     private static RunDetailsResponse Details(params RunFindingDto[] findings) => new(
         new(Id, new("org", "project", "repo", 1), RunState.Completed, null, DateTimeOffset.UtcNow, RunKind.ReviewDraft),

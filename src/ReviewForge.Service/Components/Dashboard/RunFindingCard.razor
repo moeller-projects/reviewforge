@@ -8,9 +8,10 @@
     @if (Finding.Evidence is { } evidence)
     {
         <p>Validation: @evidence.Validation · @evidence.ValidationReason <small>(@evidence.ValidationProvenance)</small></p>
-        <p>Lightweight verification: @evidence.Verification · @evidence.VerificationReason <small>(@evidence.VerificationProvenance)</small></p>
+        <p>Verification: @evidence.Verification · @evidence.VerificationReason <small>(@evidence.VerificationProvenance)</small></p>
+        @if (!string.IsNullOrWhiteSpace(evidence.VerificationExplanation)) { <p>@evidence.VerificationExplanation</p> }
     }
-    else { <p>Validation and lightweight verification unavailable.</p> }
+    else { <p>Validation and verification unavailable.</p> }
     <p>Human decision: @(Finding.Decision?.State.ToString() ?? "Pending") · @(Finding.Decision?.Reason ?? "No reason recorded") · version @Finding.DecisionVersion</p>
     <p>Publication: @((PublicationUnknown || Finding.PublicationUnknown) ? "Unknown — reconcile before any retry" : Finding.Published switch { true => "Posted", false => "Unpublished", null => "Unknown / legacy" })
         @if (ThreadUrl is { } link) { <a href="@link" target="_blank" rel="noopener noreferrer">Open thread</a> }
