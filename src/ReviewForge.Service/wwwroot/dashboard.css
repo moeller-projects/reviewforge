@@ -176,16 +176,6 @@ kbd { font: inherit; color: var(--rf-muted); border: 1px solid var(--rf-line); b
     .execution-toolbar label { flex-wrap: wrap; min-width: 0; }
     .execution-toolbar select { max-width: 100%; }
 }
-.transcript-section { margin-block-start: 24px; min-width: 0; }
-.transcript-stage, .transcript-session { min-width: 0; }
-.transcript-stage h4 { font-size: .9375rem; margin: 20px 0 8px; }
-.transcript-session { padding-block: 12px; border-top: 1px solid var(--rf-line); }
-.transcript-session h5 { font-size: .875rem; margin: 0 0 8px; }
-.transcript-section code, .transcript-section summary, .transcript-section p, .transcript-session h5 { overflow-wrap: anywhere; }
-.transcript-messages { margin: 12px 0; padding-inline-start: 24px; }
-.transcript-messages > li { padding-block: 8px; min-width: 0; }
-.transcript-messages pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 28rem; overflow: auto; padding: 12px; background: var(--rf-raised); }
-.transcript-section select { max-width: 100%; }
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }

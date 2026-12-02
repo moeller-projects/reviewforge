@@ -110,7 +110,7 @@
         <p>Durable execution history unavailable for this run. No stage execution is inferred from live status or the plan.</p>
         <details><summary>Planned stages (not execution evidence)</summary><ol>@foreach (var stage in Status.LoadedStages) { <li>@StageLabels.Label(stage)</li> }</ol></details>
     }
-    <p class="worklist-muted">Tokens are provider-reported usage across the stage's calls, not transcript text size. Missing usage is unavailable, not zero; failed stages may have partial usage. Durations are observed stage times, not progress estimates. Stage counts are not time progress. Session transcripts can be loaded below after execution ends. Select a recorded stage to filter the loaded transcript page; unloaded pages are not searched. Use run/trace correlation when inspecting service logs.</p>
+    <p class="worklist-muted">Tokens are provider-reported usage across the stage's calls, not text size. Missing usage is unavailable, not zero; failed stages may have partial usage. Durations are observed stage times, not progress estimates. Stage counts are not time progress. Select a recorded stage to focus its execution activities. Use run/trace correlation when inspecting service logs.</p>
 </section>
 
 @code {

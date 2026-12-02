@@ -98,7 +98,6 @@
         <div hidden="@(_Section != "Execution")">
             <h2>Execution</h2>
             <RunExecutionView Status="details.Status" Diagnostics="details.Diagnostics" SelectedStage="@_ProfileStage" StageSelected="SelectProfileStage" />
-            <SessionTranscriptView @key="RunId" Status="details.Status" StageFilter="@_ProfileStage" StageFilterVersion="_ProfileStageVersion" StageSelected="SelectProfileStage" />
         </div>
         @if (_Section == "Context")
         {
