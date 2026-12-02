@@ -322,14 +322,9 @@ public sealed class NativeReviewAgent(
         public long OutputTokens { get; private set; }
         public long TotalTokens { get; private set; }
         public int Turns { get; private set; }
-        public TokenUsageDiagnostic? Diagnostic { get; private set; }
 
         public void Observe(UsageDetails? details)
-        {
-            var observation = TokenUsageDiagnostic.From(details);
-            Diagnostic = Diagnostic is null ? observation : Diagnostic.Add(observation);
-            recorded?.Invoke(observation);
-        }
+            => recorded?.Invoke(TokenUsageDiagnostic.From(details));
 
         public void Add(UsageDetails? details)
         {
