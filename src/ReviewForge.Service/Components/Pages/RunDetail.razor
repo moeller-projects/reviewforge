@@ -84,16 +84,9 @@
                 </section>
             }
             <FindingQueue @key="RunId" State="_Workspace" Findings="details.Findings" HeadSha="@(details.ReviewedHeadSha ?? "")"
-                Disabled="@(Busy || _Stale || _AuthenticationExpired)" Submitting="_Saving" Hidden="@(_Section != "Findings")" Unknown="_Unknown" BrowserUrl="@(details.Source?.BrowserUrl)"
-                OnChanged="StateHasChanged" OnSave="SaveAsync" OnBatch="SaveBatchAsync" OnHistory="HistoryAsync" />
-            @if (_HistoryId is not null)
-            {
-                <section class="decision-history" aria-label="Decision history"><h2>Decision history · <code>@_HistoryId</code></h2>
-                    @if (_History is { Events.Count: 0 }) { <p>No saved decisions.</p> }
-                    @if (_History is { } history)
-                    { <ol>@foreach (var item in history.Events) { <li>Version @item.Version · @item.State · @item.Reason · @item.DecidedAt.ToString("u") · @item.Actor</li> }</ol><p>Newest first; at most 100 immutable events for this finding and revision.</p> }
-                </section>
-            }
+                Disabled="@(Busy || _Stale || _AuthenticationExpired)" Submitting="_Saving" Hidden="@(_Section != "Findings")" Unknown="_Unknown" BrowserUrl="@(details.Source?.BrowserUrl)" CurrentHeadSha="@(details.Source?.CurrentHeadSha)"
+                OnChanged="StateHasChanged" OnSave="SaveAsync" OnBatch="SaveBatchAsync" OnHistory="HistoryAsync"
+                HistoryFindingId="@_HistoryId" History="@_History" HistoryLoading="@_HistoryLoading" />
         </div>
         <div hidden="@(_Section != "Execution")">
             <h2>Execution</h2>

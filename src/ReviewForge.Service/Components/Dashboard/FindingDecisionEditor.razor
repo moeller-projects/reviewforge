@@ -2,23 +2,35 @@
 <div class="finding-decision-editor" aria-label="Human finding decision">
     @if (_Draft.Dirty && _Draft.Version != Finding.DecisionVersion) { <p class="notice" role="status">Authoritative decision changed. Your unsaved draft is retained; review the new version before saving.</p><button type="button" disabled="@Disabled" @onclick="() => _Draft.Version = Finding.DecisionVersion">Use current version with my draft</button> }
     @if (BlockReason is { } blocked) { <small role="status">@blocked</small> }
-    <label>Decision
-        <select value="@_State.ToString()" @onchange="ChangeState" disabled="@CannotEdit" aria-label="Finding decision">
-            <option value="Pending">Pending</option>
-            <option value="Approved">Approve</option>
-            <option value="Rejected">Reject</option>
-            <option value="Deferred">Defer</option>
-        </select>
-    </label>
-    <label>@(_State == FindingDecisionState.Rejected ? "Rejection reason (required)" : "Reason (optional)")
-        <textarea value="@_Reason" @oninput="ChangeReason" maxlength="@FindingDecision.MaxReasonLength" rows="2"
-            disabled="@CannotEdit" aria-label="Decision reason"></textarea>
-    </label>
-    <button type="button" class="compact-action" @onclick="SaveAsync"
-        disabled="@(CannotEdit || (_State == FindingDecisionState.Rejected && string.IsNullOrWhiteSpace(_Reason)))">
-        @(_Saving ? "Saving…" : "Save decision")
-    </button>
-    <small class="worklist-muted">Approval does not post. Rejection stays internal and applies only to this reviewed revision.</small>
+    <div id="@_ReasonId" class="decision-reason-form" hidden="@(!ReasonOpen)">
+        <label>Decision
+            <select value="@_State.ToString()" @onchange="ChangeState" disabled="@CannotEdit" aria-label="Finding decision">
+                <option value="Pending">Pending</option>
+                <option value="Approved">Approve</option>
+                <option value="Rejected">Reject</option>
+                <option value="Deferred">Defer</option>
+            </select>
+        </label>
+        <label>@(_State == FindingDecisionState.Rejected ? "Rejection reason (required)" : "Reason (optional)")
+            <textarea value="@_Reason" @oninput="ChangeReason" maxlength="@FindingDecision.MaxReasonLength" rows="2"
+                disabled="@CannotEdit" aria-label="Decision reason"></textarea>
+        </label>
+        <button type="button" class="compact-action" data-save-decision @onclick="SaveAsync"
+            disabled="@(CannotEdit || (_State == FindingDecisionState.Rejected && string.IsNullOrWhiteSpace(_Reason)))">
+            @(_Saving ? "Saving…" : "Save decision")
+        </button>
+        <small class="worklist-muted">Rejection stays internal and applies only to this reviewed revision.</small>
+    </div>
+    <div class="decision-footer-actions hstack" aria-label="Finding decision commands">
+        @foreach (var command in new[] { ("approve", "Approve"), ("reject", "Reject…") })
+        { <button type="button" class="@(command.Item1 == "approve" ? "primary-action" : "compact-action")" data-command="@command.Item1" disabled="@CommandDisabled(command.Item1)" aria-description="@CommandBlockReason?.Invoke(command.Item1)" @onclick="() => RunCommandAsync(command.Item1)">@command.Item2</button> }
+        <details class="decision-more"><summary>More</summary><div class="decision-menu">
+            @foreach (var command in new[] { ("defer", "Defer"), ("reset", "Reset to pending") })
+            { <button type="button" data-command="@command.Item1" disabled="@CommandDisabled(command.Item1)" aria-description="@CommandBlockReason?.Invoke(command.Item1)" @onclick="() => RunCommandAsync(command.Item1)">@command.Item2</button> }
+            <button type="button" data-edit-reason aria-controls="@_ReasonId" aria-expanded="@ReasonOpen.ToString().ToLowerInvariant()" disabled="@CannotEdit" @onclick="EditReasonAsync">Edit decision / reason</button>
+        </div></details>
+        <small class="worklist-muted">Approval does not post.</small>
+    </div>
 </div>
 
 @code {
@@ -28,11 +40,18 @@
     [Parameter] public EventCallback<SetFindingDecisionRequest> OnSave { get; set; }
     [Parameter] public EventCallback OnChanged { get; set; }
     [Parameter] public Dictionary<string, FindingEditorDraft>? Drafts { get; set; }
+    [Parameter] public EventCallback<string> OnCommand { get; set; }
+    [Parameter] public Func<string, string?>? CommandBlockReason { get; set; }
     private readonly Dictionary<string, FindingEditorDraft> _Local = new(StringComparer.Ordinal);
     private FindingEditorDraft _Draft = new(0, FindingDecisionState.Pending, "");
     private FindingDecisionState _State { get => _Draft.State; set { _Draft.State = value; _Draft.Dirty = true; } }
     private string _Reason { get => _Draft.Reason; set { _Draft.Reason = value; _Draft.Dirty = true; } }
-    private bool _Saving;
+    private readonly string _ReasonId = "decision-reason-" + Guid.NewGuid().ToString("N");
+    private bool _Saving, _Editing;
+    private async Task EditReasonAsync() { _Editing = true; await OnCommand.InvokeAsync("edit-reason"); }
+    private bool ReasonOpen => _Editing || _Draft.Dirty || _State == FindingDecisionState.Rejected;
+    private bool CommandDisabled(string command) => CannotEdit || !OnCommand.HasDelegate || CommandBlockReason?.Invoke(command) is not null;
+    private Task RunCommandAsync(string command) => CommandDisabled(command) ? Task.CompletedTask : OnCommand.InvokeAsync(command);
     private string? BlockReason => FindingWorkspaceState.DecisionBlockReason(Finding, HeadSha, Disabled || _Saving, _Draft);
     private bool CannotEdit => BlockReason is not null;
 

@@ -9,6 +9,31 @@ public sealed class FindingCommandTests
 {
     private static RunFindingDto Row(string id) => new(id, new("RULE", id, "high", "bug", "claim", null, null, new("file", 1, 2), false), null, null, false, null, 0, false, null, false, true);
     [Fact]
+    public async Task Single_decision_footer_uses_queue_commands_and_reveals_required_reason_before_focus()
+    {
+        await using var c = new BunitContext(); c.JSInterop.Mode = JSRuntimeMode.Loose;
+        var state = new FindingWorkspaceState { FocusedId = "a" };
+        var saves = new List<SetFindingDecisionRequest>();
+        var view = c.Render<FindingQueue>(p => p.Add(x => x.State, state).Add(x => x.Findings, new[] { Row("a") })
+            .Add(x => x.HeadSha, "head").Add(x => x.OnSave, r => saves.Add(r)));
+        Assert.Empty(view.FindAll(".finding-inspector > .decision-commands"));
+        Assert.Single(view.FindAll("[data-command='approve']"));
+        Assert.True(view.Find(".decision-reason-form").HasAttribute("hidden"));
+        view.Find("[data-command='reject']").Click();
+        Assert.False(view.Find(".decision-reason-form").HasAttribute("hidden"));
+        Assert.Contains(c.JSInterop.Invocations, i => i.Identifier == "focusReason");
+        Assert.True(view.Find("[data-save-decision]").HasAttribute("disabled"));
+        view.Find("textarea").Input("required reason");
+        Assert.True(view.Find("[data-command='approve']").HasAttribute("disabled"));
+        view.Find("[data-save-decision]").Click();
+        var request = Assert.Single(saves);
+        Assert.Equal("head", request.HeadSha);
+        Assert.Equal(0, request.ExpectedVersion);
+        Assert.Equal(FindingDecisionState.Rejected, request.State);
+        Assert.Equal("required reason", request.Reason);
+    }
+
+    [Fact]
     public async Task Commands_share_selection_focus_reason_and_guarded_save_without_publication()
     {
         await using var c = new BunitContext(); c.JSInterop.Mode = JSRuntimeMode.Loose;

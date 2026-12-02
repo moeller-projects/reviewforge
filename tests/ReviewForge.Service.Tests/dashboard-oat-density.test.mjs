@@ -31,4 +31,7 @@ test('product exceptions preserve compact action groups, modal/footer spacing an
     assert.match(css, /\.notice\.error, \[role="alert"\][^}]*border-left-width:\s*1px/);
     assert.match(css, /\.execution-table[^}]*table-layout:\s*fixed/);
     assert.match(css, /\.finding-inspector[^}]*min-width:\s*0/);
+    assert.match(css, /@media \(min-width: 561px\)\s*\{[^@]*\.run-detail \.finding-workspace\.inspecting \.finding-queue\s*\{\s*display:\s*block/);
+    assert.match(css, /\.run-detail \.view-settings\s*\{[^}]*overflow:\s*visible/);
+    assert.match(css, /\.run-detail \.decision-more\s*\{[^}]*overflow:\s*visible/);
 });

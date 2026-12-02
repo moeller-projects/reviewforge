@@ -15,6 +15,14 @@ test('pane preference is bounded, scoped, restored and detached; return targets 
   returnToRow(root, 'a'); assert.ok(focused && scrolled);
   detach(root); assert.equal(removed, listener); detach(root);
 });
+test('unset preference leaves CSS defaults in control until explicit resizing', () => {
+  let listener, width, removed = false;
+  const input = { value: '40', addEventListener: (name, fn) => listener = fn, removeEventListener() {} };
+  const root = { querySelector: () => input, style: { setProperty: (name, value) => width = value, removeProperty: () => removed = true } };
+  globalThis.localStorage = { getItem: () => null, setItem: (key, value) => assert.equal(value, '52') };
+  attach(root); assert.equal(width, undefined); assert.equal(removed, true);
+  input.value = '52'; listener(); assert.equal(width, '52%'); detach(root);
+});
 test('pending focus return is retired on detach', () => {
   let callback, focused = false;
   const input = { value: '40', addEventListener() {}, removeEventListener() {} };
@@ -74,6 +82,6 @@ test('storage denial and invalid preferences do not block resizing', () => {
   const input = { value: '40', addEventListener() {}, removeEventListener() {} };
   const root = { querySelector: () => input, style: { setProperty: (n, v) => width = v } };
   globalThis.localStorage = { getItem: () => { throw Error('denied'); } };
-  attach(root); assert.equal(width, '40%'); detach(root);
-  globalThis.localStorage = { getItem: () => 'bad' }; attach(root); assert.equal(width, '40%'); detach(root);
+  attach(root); assert.equal(width, undefined); detach(root);
+  globalThis.localStorage = { getItem: () => 'bad' }; attach(root); assert.equal(width, undefined); detach(root);
 });

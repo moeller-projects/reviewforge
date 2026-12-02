@@ -32,6 +32,34 @@ public sealed class RunDetailPageTests
             .SetResult(new(status, JsonSerializer.SerializeToElement(details)));
         return c;
     }
+    [Fact]
+    public async Task Compact_filters_disclose_advanced_state_and_bulk_actions_follow_selection()
+    {
+        await using var c = Context(Details(Finding("a"), Finding("b")));
+        var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
+        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".finding-row").Count));
+        Assert.True(page.Find(".queue-selection").HasAttribute("hidden"));
+        Assert.Single(page.FindAll(".queue-primary-filters select"));
+        Assert.True(page.Find(".queue-advanced-filters").HasAttribute("hidden"));
+        Assert.Single(page.FindAll("details.view-settings [data-pane-size]"));
+        page.Find(".finding-row input").Change(true);
+        Assert.False(page.Find(".queue-selection").HasAttribute("hidden"));
+        page.Find(".finding-row button").Click();
+        page.Find("[data-toggle-filters]").Click();
+        Assert.Equal("true", page.Find("[data-toggle-filters]").GetAttribute("aria-expanded"));
+        page.Find("[aria-label='Publication filter']").Change("Posted");
+        page.Find("[aria-label='Finding order']").Change("file");
+        page.Find("[data-toggle-filters]").Click();
+        Assert.True(page.Find(".queue-advanced-filters").HasAttribute("hidden"));
+        Assert.Contains("Filters (2)", page.Find("[data-toggle-filters]").TextContent);
+        Assert.Contains("1 selected · 1 hidden", page.Find(".queue-selection").TextContent);
+        page.Find("[data-clear-selection]").Click();
+        Assert.True(page.Find(".queue-selection").HasAttribute("hidden"));
+        Assert.Empty(page.FindAll(".finding-workspace.inspecting"));
+        Assert.Contains(c.JSInterop.Invocations, i => i.Identifier == "returnToRow");
+        Assert.Equal("Posted", page.Find("[aria-label='Publication filter']").GetAttribute("value"));
+    }
+
     [Theory]
     [InlineData("execution", "Execution")]
     [InlineData("invalid", "Findings")]
@@ -194,7 +222,7 @@ public sealed class RunDetailPageTests
                 [new("a", BatchFindingDecisionStatus.Saved, 4), new("b", BatchFindingDecisionStatus.Conflict, 4)]))));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
         page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".finding-row").Count));
-        page.FindAll(".queue-selection button")[0].Click();
+        page.Find("[data-select-matching]").Click();
         page.Find("[data-command='batch-reject']").Click();
         Assert.True(page.Find("[data-rejection-save]").HasAttribute("disabled"));
         page.Find("[aria-label='Shared rejection reason']").Input(" shared reason ");
@@ -238,7 +266,7 @@ public sealed class RunDetailPageTests
                 [new("a", BatchFindingDecisionStatus.Saved, 4), new("b", BatchFindingDecisionStatus.Conflict, 4), new("c", BatchFindingDecisionStatus.Unknown)]))));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
         page.WaitForAssertion(() => Assert.Equal(3, page.FindAll(".finding-row").Count));
-        page.FindAll(".queue-selection button")[0].Click();
+        page.Find("[data-select-matching]").Click();
         page.Find("select[aria-label='Decision filter']").Change("Pending");
         page.Find("[data-command='batch-approve']").Click();
         page.WaitForAssertion(() => Assert.Contains("2 selected · 2 hidden", page.Markup));
@@ -347,7 +375,7 @@ public sealed class RunDetailPageTests
             .SetResult(new(200, JsonSerializer.SerializeToElement(new PublishSelectedDraftResult(true, null, [new("approved", PublishFindingStatus.Posted)]))));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
         page.WaitForAssertion(() => Assert.Equal(3, page.FindAll(".finding-row").Count));
-        page.FindAll(".queue-selection button")[0].Click();
+        page.Find("[data-select-matching]").Click();
         page.Find("input[type=search]").Input("no match");
         page.Find("button.post-selected").Click();
         var preview = page.Find("dialog[aria-label='Confirm publication']");
@@ -469,8 +497,8 @@ public sealed class RunDetailPageTests
         module.SetupVoid("returnToRow", _ => true).SetVoidResult();
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
         page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".finding-row").Count));
-        Assert.Contains("Technically eligible", page.FindAll(".finding-row")[0].TextContent);
-        Assert.Contains("Not technically eligible", page.FindAll(".finding-row")[1].TextContent);
+        Assert.DoesNotContain("Technically eligible", page.FindAll(".finding-row")[0].TextContent);
+        Assert.Contains("Technically eligible", page.Find(".finding-inspector").TextContent);
         Assert.DoesNotContain(module.Invocations, i => i.Identifier == "enterInspector");
         page.Find(".finding-row button").Click();
         page.WaitForAssertion(() => Assert.Single(module.Invocations["enterInspector"]));
@@ -490,7 +518,7 @@ public sealed class RunDetailPageTests
         await using var c = Context(Details(Finding("approved"), Finding("pending", FindingDecisionState.Pending), Finding("unknown") with { PublicationUnknown = true }));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
         page.WaitForAssertion(() => Assert.Equal(3, page.FindAll(".finding-row").Count));
-        page.FindAll(".queue-selection button")[0].Click();
+        page.Find("[data-select-matching]").Click();
         Assert.Contains("3 selected · 0 hidden", page.Markup);
         Assert.Contains("1 eligible approved selected · 2 excluded", page.Markup);
         page.Find("button.post-selected").Click();
@@ -813,6 +841,30 @@ public sealed class RunDetailPageTests
             Assert.Equal("noopener noreferrer", links[0].GetAttribute("rel"));
         }
     }
+    [Fact]
+    public async Task Lazy_history_stays_inside_its_finding_when_focus_changes_during_the_read()
+    {
+        await using var c = Context(Details(Finding("a"), Finding("b")));
+        var module = c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!;
+        var response = module.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/decisions/history?findingId=a"));
+        var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
+        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".finding-row").Count));
+        Assert.DoesNotContain(module.Invocations, i => i.Identifier == "send" && i.Arguments[2]?.ToString()?.Contains("history?") == true);
+        page.Find("button.finding-history").Click();
+        page.WaitForAssertion(() => Assert.Contains("Loading decision history", page.Find("article.finding-card").TextContent));
+        page.FindAll(".finding-row button")[1].Click();
+        page.WaitForAssertion(() => Assert.Equal("b", page.FindComponent<RunFindingCard>().Instance.Finding.FindingId));
+        response.SetResult(new(200, JsonSerializer.SerializeToElement(new FindingDecisionHistoryResponse([
+            new(Id, "a", "head", FindingDecisionState.Approved, "history for a only", "dashboard-session", DateTimeOffset.UtcNow, 3)]))));
+        page.WaitForAssertion(() => Assert.False(page.FindComponent<FindingQueue>().Instance.Disabled));
+        Assert.DoesNotContain("history for a only", page.Find("article.finding-card").TextContent);
+        page.FindAll(".finding-row button")[0].Click();
+        page.WaitForAssertion(() => Assert.Equal("a", page.FindComponent<RunFindingCard>().Instance.Finding.FindingId));
+        page.Find("button.finding-history").Click();
+        page.WaitForAssertion(() => Assert.Contains("history for a only", page.Find("article.finding-card .decision-history").TextContent));
+        Assert.Single(module.Invocations, i => i.Identifier == "send" && i.Arguments[2]?.ToString()?.Contains("history?") == true);
+    }
+
     [Fact]
     public async Task History_is_lazy_and_decision_conflicts_refresh_without_overwrite()
     {

@@ -1,26 +1,56 @@
 @using System.Globalization
 @using Microsoft.AspNetCore.WebUtilities
 <article class="finding-card">
-    <header>
-        <small><code>@Finding.FindingId</code></small>
-    </header>
-    <FindingEvidence Label="Candidate" Payload="Finding.Candidate" />
-    <details><summary>Accepted evidence and location</summary><FindingEvidence Label="Accepted" Payload="Finding.AcceptedFinding" /></details>
-    @if (Finding.Evidence is { } evidence)
-    {
-        <p>Validation: @evidence.Validation · @evidence.ValidationReason <small>(@evidence.ValidationProvenance)</small></p>
-        <p>Verification: @evidence.Verification · @evidence.VerificationReason <small>(@evidence.VerificationProvenance)</small></p>
-        @if (!string.IsNullOrWhiteSpace(evidence.VerificationExplanation)) { <p>@evidence.VerificationExplanation</p> }
-    }
-    else { <p>Validation and verification unavailable.</p> }
-    <p>Human decision: @(Finding.Decision?.State.ToString() ?? "Pending") · @(Finding.Decision?.Reason ?? "No reason recorded") · version @Finding.DecisionVersion</p>
-    <p>Publication: @((PublicationUnknown || Finding.PublicationUnknown) ? "Unknown — reconcile before any retry" : Finding.Published switch { true => "Posted", false => "Unpublished", null => "Unknown / legacy" })
-        @if (ThreadUrl is { } link) { <a href="@link" target="_blank" rel="noopener noreferrer">Open thread</a> }
-        @if (Finding.PreviouslyKnown) { <span> · Previously known</span> }
-    </p>
-    @if (!Finding.CanDecide || string.IsNullOrWhiteSpace(HeadSha)) { <p>Read-only: decisions require a successful completed draft run and an available reviewed revision.</p> }
-    <FindingDecisionEditor Finding="Finding" HeadSha="@HeadSha" Disabled="Disabled" Drafts="Drafts" OnSave="OnSave" OnChanged="OnChanged" />
-    <button type="button" class="compact-action finding-history" disabled="@Disabled" @onclick="() => OnHistory.InvokeAsync(Finding.FindingId)">Decision history</button>
+    <div class="finding-main">
+        <div class="finding-content">
+            <FindingEvidence Label="Candidate" Payload="Finding.Candidate" Primary="true" />
+            <details class="verification-evidence" open="@(Finding.Evidence?.Validation == ReviewForge.Core.Domain.FindingValidationStatus.Rejected || Finding.Evidence?.Verification is ReviewForge.Core.Domain.FindingVerificationStatus.Failed or ReviewForge.Core.Domain.FindingVerificationStatus.Rejected)">
+                <summary>Verification evidence · @(Finding.Evidence?.Verification.ToString() ?? "Unavailable")</summary>
+                @if (Finding.Evidence is { } evidence)
+                {
+                    <p>Validation: @evidence.Validation · @evidence.ValidationReason <small>(@evidence.ValidationProvenance)</small></p>
+                    <p>Verification: @evidence.Verification · @evidence.VerificationReason <small>(@evidence.VerificationProvenance)</small></p>
+                    @if (!string.IsNullOrWhiteSpace(evidence.VerificationExplanation)) { <p>@evidence.VerificationExplanation</p> }
+                }
+                else { <p>Validation and verification unavailable.</p> }
+                <p class="worklist-muted">Bounded read-only investigation, not a confidence score.</p>
+            </details>
+            <details><summary>Original candidate, accepted evidence &amp; provenance</summary>
+                <p>Finding: <code>@Finding.FindingId</code> · Candidate rule: <code>@(Finding.Candidate?.RuleId ?? "unavailable")</code></p>
+                <p>Accepted rule: <code>@(Finding.AcceptedFinding?.RuleId ?? "unavailable")</code></p>
+                <FindingEvidence Label="Accepted" Payload="Finding.AcceptedFinding" />
+            </details>
+            <section class="decision-history" aria-label="Decision history">
+                <button type="button" class="compact-action finding-history" aria-expanded="@_HistoryOpen.ToString().ToLowerInvariant()" aria-controls="@_HistoryRegionId" disabled="@(Disabled && !_HistoryOpen)" @onclick="ToggleHistoryAsync">Decision history</button>
+                <div id="@_HistoryRegionId" hidden="@(!_HistoryOpen)">
+                    @if (HistoryLoading || _RequestingHistory) { <p role="status">Loading decision history…</p> }
+                    else if (History is { } history)
+                    {
+                        @if (history.Events.Count == 0) { <p>No saved decisions.</p> }
+                        else { <ol>@foreach (var item in history.Events) { <li>Version @item.Version · @item.State · @item.Reason · @item.DecidedAt.ToString("u") · @item.Actor</li> }</ol> }
+                        <p>Newest first; at most 100 immutable events for this finding and revision.</p>
+                    }
+                    else { <p>Decision history is unavailable. No history has been inferred.</p> }
+                </div>
+            </section>
+        </div>
+        @if (!Finding.CanDecide || string.IsNullOrWhiteSpace(HeadSha)) { <p class="finding-readonly">Read-only: decisions require a successful completed draft run and an available reviewed revision.</p> }
+        <FindingDecisionEditor Finding="Finding" HeadSha="@HeadSha" Disabled="Disabled" Drafts="Drafts" OnSave="OnSave" OnChanged="OnChanged" OnCommand="OnCommand" CommandBlockReason="CommandBlockReason" />
+    </div>
+    <aside class="finding-status" aria-label="Finding review status">
+        <p class="finding-signal"><span class="finding-status-label">Verification: </span><strong data-verification-status class="verification-@Finding.Evidence?.Verification">@(Finding.Evidence?.Verification.ToString() ?? "Unavailable")</strong></p>
+        <p class="finding-signal"><span class="finding-status-label">Human decision: </span><strong data-decision-status class="decision-@(Finding.Decision?.State ?? ReviewForge.Core.Domain.FindingDecisionState.Pending)">@(Finding.Decision?.State.ToString() ?? "Pending")</strong></p>
+        <p class="finding-signal"><span class="finding-status-label">Publication: </span><strong data-publication-status>@((PublicationUnknown || Finding.PublicationUnknown) ? "Unknown — reconcile before any retry" : Finding.Published switch { true => "Posted", false => "Unpublished", null => "Unknown / legacy" })</strong>
+            @if (ThreadUrl is { } link) { <a href="@link" target="_blank" rel="noopener noreferrer">Open thread</a> }
+            @if (Finding.PreviouslyKnown) { <span> · Previously known</span> }
+        </p>
+        <details class="finding-status-details"><summary>Eligibility &amp; revision</summary>
+            <p class="finding-eligibility">@(Finding.PublicationEligible ? "Technically eligible" : "Not technically eligible") · Approval and current-head checks remain separate.</p>
+            <p>Reviewed head: <code>@(string.IsNullOrWhiteSpace(HeadSha) ? "unavailable" : HeadSha)</code></p>
+            <p>Current head: <code>@(CurrentHeadSha ?? "unknown")</code>. Rechecked on the server before posting.</p>
+            <p>Human decision reason: @(Finding.Decision?.Reason ?? "No reason recorded") · version @Finding.DecisionVersion</p>
+        </details>
+    </aside>
 </article>
 
 @code {
@@ -30,9 +60,26 @@
     [Parameter] public bool Disabled { get; set; }
     [Parameter] public bool PublicationUnknown { get; set; }
     [Parameter] public string? BrowserUrl { get; set; }
+    [Parameter] public string? CurrentHeadSha { get; set; }
     [Parameter] public EventCallback<SetFindingDecisionRequest> OnSave { get; set; }
     [Parameter] public EventCallback OnChanged { get; set; }
+    [Parameter] public EventCallback<string> OnCommand { get; set; }
+    [Parameter] public Func<string, string?>? CommandBlockReason { get; set; }
     [Parameter] public EventCallback<string> OnHistory { get; set; }
+    [Parameter] public FindingDecisionHistoryResponse? History { get; set; }
+    [Parameter] public bool HistoryLoading { get; set; }
+    private readonly string _HistoryRegionId = "finding-history-" + Guid.NewGuid().ToString("N");
+    private bool _HistoryOpen, _RequestingHistory;
+    private async Task ToggleHistoryAsync()
+    {
+        if (_HistoryOpen) { _HistoryOpen = false; return; }
+        if (Disabled) return;
+        _HistoryOpen = true;
+        if (History is not null || HistoryLoading) return;
+        _RequestingHistory = true;
+        try { await OnHistory.InvokeAsync(Finding.FindingId); }
+        finally { _RequestingHistory = false; }
+    }
     private string? ThreadUrl
     {
         get

@@ -8,6 +8,22 @@ namespace ReviewForge.Service.Tests;
 public sealed class FindingDecisionEditorTests
 {
     [Fact]
+    public async Task Optional_reason_form_is_disclosed_without_remounting_and_dirty_drafts_stay_visible()
+    {
+        await using var context = new BunitContext();
+        var component = context.Render<FindingDecisionEditor>(p => p.Add(x => x.Finding, Finding()).Add(x => x.HeadSha, "head"));
+        Assert.True(component.Find(".decision-reason-form").HasAttribute("hidden"));
+        Assert.Single(component.FindAll(".decision-footer-actions"));
+        component.Find("[data-edit-reason]").Click();
+        Assert.False(component.Find(".decision-reason-form").HasAttribute("hidden"));
+        component.Find("textarea").Input("retained optional reason");
+        component.Render(p => p.Add(x => x.Finding, Finding() with { DecisionVersion = 2 }));
+        Assert.False(component.Find(".decision-reason-form").HasAttribute("hidden"));
+        Assert.Equal("retained optional reason", component.Find("textarea").GetAttribute("value"));
+        Assert.True(component.Find("[data-save-decision]").HasAttribute("disabled"));
+    }
+
+    [Fact]
     public async Task Rejection_requires_reason_and_submits_pinned_revision_and_expected_version()
     {
         await using var context = new BunitContext();

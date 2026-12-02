@@ -4,10 +4,15 @@ function bounded(value) { const n = Number(value); return Number.isFinite(n) ? M
 export function attach(root) {
     detach(root);
     const input = root.querySelector('[data-pane-size]');
-    let width = 40;
-    try { const stored = localStorage.getItem(preferenceKey); if (stored !== null) width = bounded(stored); } catch { /* Presentation preference is optional. */ }
+    let width = 40, hasPreference = false;
+    try {
+        const stored = localStorage.getItem(preferenceKey);
+        if (stored !== null && stored.trim() !== '' && Number.isFinite(Number(stored))) { width = bounded(stored); hasPreference = true; }
+    } catch { /* Presentation preference is optional. */ }
     const apply = () => { width = bounded(input.value); input.value = String(width); root.style.setProperty('--queue-width', `${width}%`); };
-    input.value = String(width); apply();
+    input.value = String(width);
+    if (hasPreference) apply();
+    else root.style.removeProperty?.('--queue-width');
     const resize = () => { apply(); try { localStorage.setItem(preferenceKey, String(width)); } catch { /* No finding data is stored. */ } };
     input.addEventListener('input', resize);
     const scope = { input, resize, scroll: new Map(), views: new Map() };
