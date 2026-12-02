@@ -86,9 +86,9 @@
                             <dt>Outcome</dt><dd>@selected.Outcome</dd>
                             <dt>Start offset from run start</dt><dd>@Milliseconds(selected.OffsetMilliseconds)</dd>
                             <dt>Observed duration</dt><dd>@Milliseconds(selected.DurationMilliseconds)</dd>
-                            <dt>Input tokens</dt><dd title="@ReadableUnits.Count(selected.Stage.Usage?.InputTokens)">@ReadableUnits.Tokens(selected.Stage.Usage?.InputTokens)</dd>
-                            <dt>Output tokens</dt><dd title="@ReadableUnits.Count(selected.Stage.Usage?.OutputTokens)">@ReadableUnits.Tokens(selected.Stage.Usage?.OutputTokens)</dd>
-                            <dt>Total tokens</dt><dd title="@ReadableUnits.Count(selected.Stage.Usage?.TotalTokens)">@ReadableUnits.Tokens(selected.Stage.Usage?.TotalTokens)</dd>
+                            <dt>Input tokens</dt><dd>@ReadableUnits.Tokens(selected.Stage.Usage?.InputTokens) (exact: @ReadableUnits.Count(selected.Stage.Usage?.InputTokens))</dd>
+                            <dt>Output tokens</dt><dd>@ReadableUnits.Tokens(selected.Stage.Usage?.OutputTokens) (exact: @ReadableUnits.Count(selected.Stage.Usage?.OutputTokens))</dd>
+                            <dt>Total tokens</dt><dd>@ReadableUnits.Tokens(selected.Stage.Usage?.TotalTokens) (exact: @ReadableUnits.Count(selected.Stage.Usage?.TotalTokens))</dd>
                             <dt>Exact start offset</dt><dd>@ReadableUnits.ExactMilliseconds(selected.OffsetMilliseconds)</dd>
                             <dt>Exact observed duration</dt><dd>@ReadableUnits.ExactMilliseconds(selected.DurationMilliseconds)</dd>
                             <dt>Started (UTC)</dt><dd>@StageTime(selected.Stage.StartedAt)</dd>
