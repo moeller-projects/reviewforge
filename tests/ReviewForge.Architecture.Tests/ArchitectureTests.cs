@@ -1,14 +1,18 @@
 using System.Reflection;
 using System.Xml.Linq;
 using NetArchTest.Rules;
-using ReviewForge.Core.Domain;
 using ReviewForge.Core.Commits;
+using ReviewForge.Core.Domain;
 using ReviewForge.Core.Editing;
-using ReviewForge.Core.Resolve.Domain;
 using ReviewForge.Core.Pipeline;
+using ReviewForge.Core.Ports;
+using ReviewForge.Core.Profiling;
+using ReviewForge.Core.Resolve.Domain;
 using ReviewForge.Infrastructure.Persistence;
+using ReviewForge.Service;
 using ReviewForge.Testing;
 using Xunit;
+using TestResult = NetArchTest.Rules.TestResult;
 
 namespace ReviewForge.Architecture.Tests;
 
@@ -78,10 +82,10 @@ public sealed class ArchitectureTests
         AssertRule(Types.InAssembly(Core).That().ResideInNamespaceStartingWith("ReviewForge.Core.Profiling")
             .ShouldNot().HaveDependencyOnAny("ReviewForge.Infrastructure", "Microsoft.EntityFrameworkCore",
                 "Microsoft.Data.Sqlite", "OpenAI", "System.Net.Http", "System.IO").GetResult());
-        Assert.All(Enum.GetNames<ReviewForge.Service.StageId>(), stage =>
-            Assert.Equal(stage, ReviewForge.Core.Profiling.ModelProfileCollector.SafeStage(stage)));
-        Assert.True(typeof(ReviewForge.Core.Ports.IModelProfileStore).IsAssignableFrom(typeof(SqliteFindingStore)));
-        Assert.True(typeof(ReviewForge.Core.Ports.IModelProfileStore).IsAssignableFrom(typeof(FakeFindingStore)));
+        Assert.All(Enum.GetNames<StageId>(), stage =>
+            Assert.Equal(stage, ModelProfileCollector.SafeStage(stage)));
+        Assert.True(typeof(IModelProfileStore).IsAssignableFrom(typeof(SqliteFindingStore)));
+        Assert.True(typeof(IModelProfileStore).IsAssignableFrom(typeof(FakeFindingStore)));
     }
 
     [Fact]
@@ -90,11 +94,11 @@ public sealed class ArchitectureTests
         Assert.DoesNotContain(Core.GetTypes(), type => type.Name is
             "ProfiledChatClient" or "ModelProfileChatClient" or "ProfiledAIFunction" or "ModelProfileCollector" or "ModelCallContext");
         Assert.Equal(typeof(FakeFindingStore).Assembly,
-            typeof(ReviewForge.Core.Profiling.ModelProfileCollector).Assembly);
-        Assert.True(typeof(ReviewForge.Core.Ports.ISessionTranscriptStore).IsAssignableFrom(typeof(SqliteFindingStore)));
-        Assert.True(typeof(ReviewForge.Core.Ports.ISessionTranscriptStore).IsAssignableFrom(typeof(FakeFindingStore)));
-        Assert.True(typeof(ReviewForge.Core.Ports.IRunExecutionStore).IsAssignableFrom(typeof(SqliteFindingStore)));
-        Assert.True(typeof(ReviewForge.Core.Ports.IRunExecutionStore).IsAssignableFrom(typeof(FakeFindingStore)));
+            typeof(ModelProfileCollector).Assembly);
+        Assert.True(typeof(ISessionTranscriptStore).IsAssignableFrom(typeof(SqliteFindingStore)));
+        Assert.True(typeof(ISessionTranscriptStore).IsAssignableFrom(typeof(FakeFindingStore)));
+        Assert.True(typeof(IRunExecutionStore).IsAssignableFrom(typeof(SqliteFindingStore)));
+        Assert.True(typeof(IRunExecutionStore).IsAssignableFrom(typeof(FakeFindingStore)));
         AssertRule(Types.InAssembly(Core).That().ResideInNamespaceStartingWith("ReviewForge.Core.Transcripts")
             .ShouldNot().HaveDependencyOnAny("ReviewForge.Infrastructure", "Microsoft.EntityFrameworkCore",
                 "Microsoft.Data.Sqlite", "OpenAI", "System.Net.Http").GetResult());
@@ -254,7 +258,7 @@ public sealed class ArchitectureTests
         Assert.Contains("read_only: true", compose);
     }
 
-    private static void AssertRule(NetArchTest.Rules.TestResult result)
+    private static void AssertRule(TestResult result)
     {
         Assert.True(result.IsSuccessful,
             string.Join("; ", result.FailingTypeNames ?? Array.Empty<string>()));
