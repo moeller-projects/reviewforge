@@ -1,14 +1,17 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.RegularExpressions;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Routing;
-using Microsoft.Extensions.Options;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
+using ReviewForge.Core.Domain;
+using ReviewForge.Core.Ports;
 using Xunit;
 
 namespace ReviewForge.Service.Tests;
@@ -48,7 +51,7 @@ public class BrowserSessionTests
         using var factory = new ReviewForgeFactory().WithoutWorkers();
         using var host = factory.WithWebHostBuilder(builder => builder.UseEnvironment(environment));
         Assert.Equal("https://localhost:9090",
-            host.Services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()["Urls"]);
+            host.Services.GetRequiredService<IConfiguration>()["Urls"]);
     }
 
     [Theory]
@@ -250,7 +253,7 @@ public class BrowserSessionTests
         var endpoint = factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
             .Single(e => e.RoutePattern.RawText == "/reviews/{runId:guid}/decisions/history");
         Assert.NotNull(endpoint.Metadata.GetMetadata<DashboardSessionAccess>());
-        Assert.Equal(ApiKeyOptions.StatusPolicy, endpoint.Metadata.GetMetadata<Microsoft.AspNetCore.RateLimiting.EnableRateLimitingAttribute>()!.PolicyName);
+        Assert.Equal(ApiKeyOptions.StatusPolicy, endpoint.Metadata.GetMetadata<EnableRateLimitingAttribute>()!.PolicyName);
     }
 
     [Fact]
@@ -299,17 +302,17 @@ public class BrowserSessionTests
             Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(path, Ct)).StatusCode);
             client.DefaultRequestHeaders.Remove(ApiKeyOptions.HeaderName);
         }
-        var finding = new ReviewForge.Core.Domain.RichFinding { RuleId = "r", Title = "t", Severity = "high", Category = "bug", Description = "claim" };
-        var observation = ReviewForge.Core.Domain.FindingObservation.Create(finding);
-        await factory.Services.GetRequiredService<ReviewForge.Core.Ports.IFindingStore>().SaveRunAsync(new(id,
-            new("o", "p", "r", 4), "head", ReviewForge.Core.Domain.ReviewKind.Full, DateTimeOffset.UtcNow,
+        var finding = new RichFinding { RuleId = "r", Title = "t", Severity = "high", Category = "bug", Description = "claim" };
+        var observation = FindingObservation.Create(finding);
+        await factory.Services.GetRequiredService<IFindingStore>().SaveRunAsync(new(id,
+            new("o", "p", "r", 4), "head", ReviewKind.Full, DateTimeOffset.UtcNow,
             DateTimeOffset.UtcNow, true, [], Pipeline: "ReviewDraft", FindingObservations: [observation]), Ct);
         foreach (var path in new[] { "/reviews/drafts", $"/reviews/{id}/decisions", $"/reviews/{id}/decisions/batch" })
         {
             object body = path.EndsWith("decisions", StringComparison.Ordinal)
-                ? new SetFindingDecisionRequest(observation.Id.ToString("N"), "head", ReviewForge.Core.Domain.FindingDecisionState.Approved, null, 0)
+                ? new SetFindingDecisionRequest(observation.Id.ToString("N"), "head", FindingDecisionState.Approved, null, 0)
                 : path.EndsWith("batch", StringComparison.Ordinal)
-                    ? new BatchFindingDecisionRequest("head", [new(observation.Id.ToString("N"), 1, ReviewForge.Core.Domain.FindingDecisionState.Deferred, null)])
+                    ? new BatchFindingDecisionRequest("head", [new(observation.Id.ToString("N"), 1, FindingDecisionState.Deferred, null)])
                     : new SubmitReviewRequest("o", "p", "r", 1);
             Assert.Equal(HttpStatusCode.BadRequest, (await HttpClientJsonExtensions.PostAsJsonAsync(client, path, body, Ct)).StatusCode);
             client.DefaultRequestHeaders.Add("X-CSRF-TOKEN", await Token(client));
@@ -319,10 +322,10 @@ public class BrowserSessionTests
             client.DefaultRequestHeaders.Remove(ApiKeyOptions.HeaderName);
             client.DefaultRequestHeaders.Remove("X-CSRF-TOKEN");
         }
-        var latest = Assert.Single(await factory.Services.GetRequiredService<ReviewForge.Core.Ports.IFindingDecisionStore>().GetFindingDecisionsAsync(id, Ct));
+        var latest = Assert.Single(await factory.Services.GetRequiredService<IFindingDecisionStore>().GetFindingDecisionsAsync(id, Ct));
         Assert.Equal("dashboard-session", latest.Actor);
         Assert.Equal(2, latest.Version);
-        Assert.Equal(ReviewForge.Core.Domain.FindingDecisionState.Deferred, latest.State);
+        Assert.Equal(FindingDecisionState.Deferred, latest.State);
         Assert.Empty(factory.Source.PostedFindings);
     }
 
@@ -336,7 +339,7 @@ public class BrowserSessionTests
         using var client = Browser(factory);
         var path = $"/reviews/{Guid.NewGuid()}/{action}";
         object request = action == "publish" ? new PublishSelectedDraftRequest("head", [new("id", 1)])
-            : action == "decisions/batch" ? new BatchFindingDecisionRequest("head", [new("id", 0, ReviewForge.Core.Domain.FindingDecisionState.Approved, null)]) : new ReconcileDraftRequest(["id"]);
+            : action == "decisions/batch" ? new BatchFindingDecisionRequest("head", [new("id", 0, FindingDecisionState.Approved, null)]) : new ReconcileDraftRequest(["id"]);
         Assert.Equal(HttpStatusCode.Unauthorized, (await HttpClientJsonExtensions.PostAsJsonAsync(client, path, request, Ct)).StatusCode);
         await Login(client, await Token(client));
         Assert.Equal(HttpStatusCode.BadRequest, (await HttpClientJsonExtensions.PostAsJsonAsync(client, path, request, Ct)).StatusCode);
@@ -374,7 +377,7 @@ public class BrowserSessionTests
     {
         using var original = new ReviewForgeFactory().WithoutWorkers().WithSubmitLimit(3, 600);
         using var factory = original.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
-            services.AddSingleton<ReviewForge.Core.Ports.IReviewQueue>(new ReviewQueue(1))));
+            services.AddSingleton<IReviewQueue>(new ReviewQueue(1))));
         using var client = Browser(factory);
         await Login(client, await Token(client));
         client.DefaultRequestHeaders.Add("X-CSRF-TOKEN", await Token(client));

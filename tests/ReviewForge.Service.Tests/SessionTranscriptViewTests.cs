@@ -1,10 +1,10 @@
 using System.Text.Json;
 using Bunit;
 using Microsoft.Extensions.DependencyInjection;
-using ReviewForge.Core.Domain;
 using ReviewForge.Core.Transcripts;
 using ReviewForge.Service.Components.Dashboard;
 using Xunit;
+using TestContext = Xunit.TestContext;
 
 namespace ReviewForge.Service.Tests;
 
@@ -227,7 +227,7 @@ public sealed class SessionTranscriptViewTests
         // bUnit's renderer or invoke the component's IDisposable implementation.
         if (dispose) await c.DisposeComponentsAsync();
         else view.Render(p => p.Add(x => x.Status, Status(Guid.NewGuid())));
-        await load.WaitAsync(TimeSpan.FromSeconds(5), Xunit.TestContext.Current.CancellationToken);
+        await load.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Assert.True(request.CancellationToken?.IsCancellationRequested);
         var abort = Assert.Single(http.Invocations["abort"]);
         Assert.Equal(request.Arguments[0], Assert.Single(abort.Arguments));

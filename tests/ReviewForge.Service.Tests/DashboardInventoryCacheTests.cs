@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
 using ReviewForge.Core.Domain;
 using ReviewForge.Testing;
@@ -101,9 +103,9 @@ public sealed class DashboardInventoryCacheTests
     [InlineData(true)]
     public async Task Host_stop_or_disposal_cancels_shared_fetch(bool hostStop)
     {
-        using var host = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder().Build();
-        var lifetime = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions
-            .GetRequiredService<Microsoft.Extensions.Hosting.IHostApplicationLifetime>(host.Services);
+        using var host = Host.CreateApplicationBuilder().Build();
+        var lifetime = ServiceProviderServiceExtensions
+            .GetRequiredService<IHostApplicationLifetime>(host.Services);
         var source = new Source();
         using var cache = new DashboardInventoryCache(source, new FakeTimeProvider(), lifetime);
         var waiting = cache.GetAsync(TestContext.Current.CancellationToken);

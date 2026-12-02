@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
@@ -124,7 +125,7 @@ public sealed class ForcedReviewTests
         using var factory = new ReviewForgeFactory().WithoutWorkers();
         using var client = factory.CreateClient();
         var runs = factory.Services.GetRequiredService<RunSubmissionService>();
-        var request = System.Text.Json.JsonSerializer.Deserialize<SubmitReviewRequest>(
+        var request = JsonSerializer.Deserialize<SubmitReviewRequest>(
             """{"Org":"o","Project":"p","RepositoryId":"r","PrId":7,"ForceReview":true}""")!;
         Assert.IsType<SubmitOutcome.Invalid>(runs.Submit(request, kind));
         Assert.IsType<SubmitOutcome.Accepted>(runs.Submit(request, RunKind.Review));

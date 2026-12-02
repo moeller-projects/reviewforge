@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using ReviewForge.Core.Domain;
+using ReviewForge.Core.Pipeline;
 using ReviewForge.Testing;
 using Xunit;
 
@@ -49,7 +50,7 @@ public sealed class RunDetailsServiceTests
         var store = new FakeFindingStore();
         var runs = new RunSubmissionService(new ReviewQueue(), new RunTracker(), new InFlightClaims(), store, TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
         var query = new RunDetailsService(runs, store, store);
-        using var ctx = new ReviewForge.Core.Pipeline.ReviewContext(new("o", "p", "r", 1), DateTimeOffset.UtcNow);
+        using var ctx = new ReviewContext(new("o", "p", "r", 1), DateTimeOffset.UtcNow);
         var run = new ReviewRun(ctx.RunId, ctx.Pr, "head", ReviewKind.Full, ctx.StartedAt, DateTimeOffset.UtcNow, true, []);
         await store.SaveRunAsync(run, TestContext.Current.CancellationToken);
         Assert.Null((await query.GetAsync(run.Id, TestContext.Current.CancellationToken))!.Diagnostics);

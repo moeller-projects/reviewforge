@@ -1,6 +1,6 @@
 using System.Net;
-using System.Net.Http.Json;
 using Microsoft.Extensions.DependencyInjection;
+using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
 using Xunit;
 
@@ -65,7 +65,7 @@ public sealed class RunHistoryEndpointTests
         var store = factory.Services.GetRequiredService<IFindingStore>();
         var now = DateTimeOffset.UtcNow;
         var id = Guid.NewGuid();
-        await store.SaveRunAsync(new(id, new("closed-org", "p", "r", 42), "head", ReviewForge.Core.Domain.ReviewKind.Full,
+        await store.SaveRunAsync(new(id, new("closed-org", "p", "r", 42), "head", ReviewKind.Full,
             now, now, false, []), TestContext.Current.CancellationToken);
         var result = await client.GetFromJsonAsync<RunWorklistResponse>("/reviews/history?offset=0&count=50&attentionOnly=true&org=closed-org&project=p&repositoryId=r&prId=42", TestContext.Current.CancellationToken);
         Assert.Equal(id, Assert.Single(result!.Items).Run.RunId);

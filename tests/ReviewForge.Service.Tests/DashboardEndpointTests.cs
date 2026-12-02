@@ -1,8 +1,8 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
-using ReviewForge.Core.Ports;
 using ReviewForge.Core.Domain;
+using ReviewForge.Core.Ports;
 using Xunit;
 
 namespace ReviewForge.Service.Tests;

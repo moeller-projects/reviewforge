@@ -1,13 +1,12 @@
-using ReviewForge.Core.Resolve;
-using ReviewForge.Core.Resolve.Domain;
-using ReviewForge.Core.Resolve.Stages;
 using Microsoft.Extensions.Logging.Abstractions;
 using ReviewForge.Core.Analysis;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
-using ReviewForge.Core.Pipeline.Stages;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Reasoning;
+using ReviewForge.Core.Resolve;
+using ReviewForge.Core.Resolve.Domain;
+using ReviewForge.Core.Resolve.Stages;
 using ReviewForge.Testing;
 using Xunit;
 

@@ -1,5 +1,4 @@
 using Bunit;
-using Microsoft.Extensions.DependencyInjection;
 using ReviewForge.Core.Domain;
 using ReviewForge.Service.Components.Dashboard;
 using Xunit;
@@ -18,20 +17,20 @@ public sealed class FindingCommandTests
         Assert.Single(view.FindAll("[data-finding-id][tabindex='0']"));
         await view.InvokeAsync(() => view.Instance.ExecuteCommand("next", true));
         Assert.Equal("b", state.FocusedId); Assert.Equal(2, state.Selected.Count);
-        await view.InvokeAsync(() => view.Instance.ExecuteCommand("select", false)); Assert.DoesNotContain("b", state.Selected);
-        await view.InvokeAsync(() => view.Instance.ExecuteCommand("inspect", false)); Assert.Single(view.FindAll(".inspecting"));
-        await view.InvokeAsync(() => view.Instance.ExecuteCommand("reject", false));
+        await view.InvokeAsync(() => view.Instance.ExecuteCommand("select")); Assert.DoesNotContain("b", state.Selected);
+        await view.InvokeAsync(() => view.Instance.ExecuteCommand("inspect")); Assert.Single(view.FindAll(".inspecting"));
+        await view.InvokeAsync(() => view.Instance.ExecuteCommand("reject"));
         Assert.Empty(saves); Assert.Equal(FindingDecisionState.Rejected, state.Drafts["b"].State);
         Assert.True(view.Find(".finding-decision-editor button").HasAttribute("disabled"));
         view.Find("textarea").Input("required reason"); view.Find(".finding-decision-editor button").Click();
         Assert.Equal("required reason", Assert.Single(saves).Reason);
-        await view.InvokeAsync(() => view.Instance.ExecuteCommand("escape", false)); Assert.Empty(view.FindAll(".inspecting")); Assert.Equal("required reason", state.Drafts["b"].Reason);
-        await view.InvokeAsync(() => view.Instance.ExecuteCommand("escape", false)); Assert.Empty(state.Selected);
-        await view.InvokeAsync(() => view.Instance.ExecuteCommand("next", false));
-        await view.InvokeAsync(() => view.Instance.ExecuteCommand("approve", false)); Assert.Equal(FindingDecisionState.Approved, saves.Last().State);
-        await view.InvokeAsync(() => view.Instance.ExecuteCommand("defer", false)); Assert.Equal(FindingDecisionState.Deferred, saves.Last().State);
+        await view.InvokeAsync(() => view.Instance.ExecuteCommand("escape")); Assert.Empty(view.FindAll(".inspecting")); Assert.Equal("required reason", state.Drafts["b"].Reason);
+        await view.InvokeAsync(() => view.Instance.ExecuteCommand("escape")); Assert.Empty(state.Selected);
+        await view.InvokeAsync(() => view.Instance.ExecuteCommand("next"));
+        await view.InvokeAsync(() => view.Instance.ExecuteCommand("approve")); Assert.Equal(FindingDecisionState.Approved, saves.Last().State);
+        await view.InvokeAsync(() => view.Instance.ExecuteCommand("defer")); Assert.Equal(FindingDecisionState.Deferred, saves.Last().State);
         view.Render(p => p.Add(x => x.Disabled, true));
-        var count = saves.Count; await view.InvokeAsync(() => view.Instance.ExecuteCommand("approve", false)); Assert.Equal(count, saves.Count);
+        var count = saves.Count; await view.InvokeAsync(() => view.Instance.ExecuteCommand("approve")); Assert.Equal(count, saves.Count);
     }
     [Fact]
     public async Task Remembered_preferences_navigation_bounds_and_completion_have_control_alternatives()
@@ -45,15 +44,15 @@ public sealed class FindingCommandTests
         Assert.Contains("Review complete", view.Markup);
         view.Find("input[type=search]").Input("a"); Assert.DoesNotContain("Review complete", view.Markup);
         view.Find("input[type=search]").Input("");
-        await view.InvokeAsync(() => view.Instance.ExecuteCommand("previous", false)); Assert.Equal("a", state.FocusedId); Assert.False(state.Complete);
+        await view.InvokeAsync(() => view.Instance.ExecuteCommand("previous")); Assert.Equal("a", state.FocusedId); Assert.False(state.Complete);
         view.Find(".command-help").Click();
         Assert.True(view.Find("[aria-label='Single-letter shortcuts']").HasAttribute("checked"));
         view.FindAll(".command-list button")[0].Click(); Assert.Equal("b", state.FocusedId); Assert.Empty(view.FindAll("dialog"));
-        await view.InvokeAsync(() => view.Instance.ExecuteCommand("next", false)); Assert.Equal("b", state.FocusedId);
+        await view.InvokeAsync(() => view.Instance.ExecuteCommand("next")); Assert.Equal("b", state.FocusedId);
         view.Find("input[type=search]").Input("no matching findings");
         Assert.Empty(view.FindAll("[data-finding-id][tabindex='0']"));
-        await view.InvokeAsync(() => view.Instance.ExecuteCommand("approve", false)); Assert.Contains("Choose a finding", view.Markup);
-        await view.InvokeAsync(() => view.Instance.ExecuteCommand("return", false));
+        await view.InvokeAsync(() => view.Instance.ExecuteCommand("approve")); Assert.Contains("Choose a finding", view.Markup);
+        await view.InvokeAsync(() => view.Instance.ExecuteCommand("return"));
     }
     [Fact]
     public async Task Keyboard_palette_preserves_invoking_focus_instead_of_forcing_help_entry()
@@ -81,16 +80,16 @@ public sealed class FindingCommandTests
         var state = new FindingWorkspaceState { FocusedId = "a" };
         var view = c.Render<FindingQueue>(p => p.Add(x => x.State, state).Add(x => x.Findings, new[] { Row("a") }).Add(x => x.HeadSha, "head"));
         view.Find(".command-help").Click(); Assert.Single(view.FindAll("dialog"));
-        await view.InvokeAsync(() => view.Instance.ExecuteCommand("next", false)); Assert.Equal("a", state.FocusedId);
+        await view.InvokeAsync(() => view.Instance.ExecuteCommand("next")); Assert.Equal("a", state.FocusedId);
         Assert.False(view.Find("[aria-label='Single-letter shortcuts']").HasAttribute("checked"));
         view.Find("[aria-label='Single-letter shortcuts']").Change(true);
         view.Find("[aria-label='Advance after saving']").Change(false); Assert.False(state.Advance);
         await view.InvokeAsync(view.FindComponent<WorkbenchDialog>().Instance.OnNativeClose); Assert.Empty(view.FindAll("dialog"));
         state.Drafts["a"] = new(0, FindingDecisionState.Pending, "unsaved") { Dirty = true };
-        await view.InvokeAsync(() => view.Instance.ExecuteCommand("approve", false)); Assert.Contains("unsaved", view.Markup);
-        await view.InvokeAsync(() => view.Instance.ExecuteCommand("search", false));
-        await view.InvokeAsync(() => view.Instance.ExecuteCommand("unknown", false));
+        await view.InvokeAsync(() => view.Instance.ExecuteCommand("approve")); Assert.Contains("unsaved", view.Markup);
+        await view.InvokeAsync(() => view.Instance.ExecuteCommand("search"));
+        await view.InvokeAsync(() => view.Instance.ExecuteCommand("unknown"));
         await view.InvokeAsync(() => view.Instance.DisposeAsync().AsTask());
-        await view.InvokeAsync(() => view.Instance.ExecuteCommand("commands", false)); Assert.Empty(view.FindAll("dialog"));
+        await view.InvokeAsync(() => view.Instance.ExecuteCommand("commands")); Assert.Empty(view.FindAll("dialog"));
     }
 }

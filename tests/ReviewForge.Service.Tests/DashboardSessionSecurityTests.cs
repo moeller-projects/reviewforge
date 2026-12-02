@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.Server;
@@ -47,7 +48,7 @@ public class DashboardSessionSecurityTests
         Assert.True((await provider.GetAuthenticationStateAsync()).User.Identity!.IsAuthenticated);
         // Exercise the production revalidator's protected framework callback without waiting 30 wall-clock seconds.
         var method = typeof(DashboardAuthenticationStateProvider).GetMethod("ValidateAuthenticationStateAsync",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
         async Task<bool> Validate() => await (Task<bool>)method.Invoke(provider, [state, TestContext.Current.CancellationToken])!;
         Assert.True(await Validate());
         sessions.Revoke(state.User);

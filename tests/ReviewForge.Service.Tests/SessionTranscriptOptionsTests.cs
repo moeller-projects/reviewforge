@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using ReviewForge.Core.Transcripts;
 using Xunit;
 
 namespace ReviewForge.Service.Tests;
@@ -10,7 +11,7 @@ public class SessionTranscriptOptionsTests
     {
         var options = new SessionTranscriptOptions();
         Assert.True(options.Enabled);
-        Assert.Equal(new ReviewForge.Core.Transcripts.TranscriptLimits(), options.CaptureLimits());
+        Assert.Equal(new TranscriptLimits(), options.CaptureLimits());
         Assert.Equal(7, options.RetentionDays);
         options.Enabled = false;
         Assert.Null(options.CaptureLimits());

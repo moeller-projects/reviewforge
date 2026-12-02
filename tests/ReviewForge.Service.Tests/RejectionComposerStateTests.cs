@@ -1,4 +1,3 @@
-using ReviewForge.Core.Domain;
 using Xunit;
 
 namespace ReviewForge.Service.Tests;

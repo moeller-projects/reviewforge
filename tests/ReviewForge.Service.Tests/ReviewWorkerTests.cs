@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
@@ -384,7 +385,7 @@ public class ReviewWorkerTests
         Assert.NotNull(failed.Diagnostics);
         Assert.Equal("failed", failed.Diagnostics.Stages.Last().Outcome);
         Assert.Equal("PrepareRepository", failed.Diagnostics.Stages.Last().Stage);
-        Assert.DoesNotContain("git exploded", System.Text.Json.JsonSerializer.Serialize(failed.Diagnostics));
+        Assert.DoesNotContain("git exploded", JsonSerializer.Serialize(failed.Diagnostics));
 
         await cts.CancelAsync();
         try

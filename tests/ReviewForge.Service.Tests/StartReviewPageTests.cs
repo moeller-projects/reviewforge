@@ -2,10 +2,10 @@ using System.Text.Json;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
-using ReviewForge.Core.Domain;
 using ReviewForge.Service.Components.Pages;
 using ReviewForge.Testing;
 using Xunit;
+using TestContext = Xunit.TestContext;
 
 namespace ReviewForge.Service.Tests;
 
@@ -38,7 +38,7 @@ public sealed class StartReviewPageTests
     {
         await using var context = Context();
         var id = Guid.NewGuid();
-        context.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!
+        context.JSInterop.TryGetModuleJSInterop("import", "./dashboard-http.js")!
             .Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], "/reviews/drafts"))
             .SetResult(new(202, JsonSerializer.SerializeToElement(new SubmitReviewResponse(id, $"/reviews/{id}"))));
         var page = context.Render<StartReview>();
@@ -77,7 +77,7 @@ public sealed class StartReviewPageTests
             { Key = first.PullRequest.Candidate.Key with { PrId = 43 } } } };
         await using var context = Context(inventory: inventory with { Rows = [first, second] });
         var submitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var post = context.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!
+        var post = context.JSInterop.TryGetModuleJSInterop("import", "./dashboard-http.js")!
             .Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i =>
             {
                 if (!Equals(i.Arguments[2], "/reviews")) return false;
@@ -89,7 +89,7 @@ public sealed class StartReviewPageTests
         page.Find("select").Change("0");
         page.Find("button[aria-label='Rerun review']").Click();
         await page.InvokeAsync(() => context.Services.GetRequiredService<DashboardConfirmation>().Complete(true));
-        await submitted.Task.WaitAsync(TimeSpan.FromSeconds(5), Xunit.TestContext.Current.CancellationToken);
+        await submitted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Assert.Single(context.JSInterop.Invocations, i => i.Identifier == "send" && Equals(i.Arguments[2], "/reviews"));
         page.Find("select").Change("1");
         var accepted = Guid.NewGuid();
@@ -101,7 +101,7 @@ public sealed class StartReviewPageTests
     public async Task Ambiguous_submission_is_not_automatically_retried()
     {
         await using var context = Context();
-        context.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!
+        context.JSInterop.TryGetModuleJSInterop("import", "./dashboard-http.js")!
             .Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], "/reviews/drafts"))
             .SetResult(new(0, null));
         var page = context.Render<StartReview>();

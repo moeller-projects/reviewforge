@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Extensions.Time.Testing;
 using ReviewForge.Core.Domain;
@@ -19,7 +20,7 @@ public sealed class RunDiagnosticsTests
     public async Task Actual_execution_records_clock_duration_and_safe_outcome(string outcome)
     {
         var clock = new FakeTimeProvider();
-        using var activity = new System.Diagnostics.Activity("diagnostic-test").SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
+        using var activity = new Activity("diagnostic-test").SetIdFormat(ActivityIdFormat.W3C).Start();
         using var ctx = new ReviewContext(Key, clock.GetUtcNow());
         var original = outcome == "cancelled" ? new OperationCanceledException("secret-provider-token")
             : new Exception("secret-provider-token");

@@ -1,8 +1,9 @@
 using Bunit;
-using Microsoft.JSInterop;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.JSInterop;
 using ReviewForge.Service.Components.Dashboard;
 using Xunit;
+using TestContext = Xunit.TestContext;
 
 namespace ReviewForge.Service.Tests;
 
@@ -16,13 +17,13 @@ public class WorkbenchShellTests
         confirmation.Changed += () => changes++;
         using var lifetime = new CancellationTokenSource();
         var first = confirmation.ConfirmAsync("Original prompt", lifetime.Token);
-        Assert.False(await confirmation.ConfirmAsync("Duplicate", Xunit.TestContext.Current.CancellationToken));
+        Assert.False(await confirmation.ConfirmAsync("Duplicate", TestContext.Current.CancellationToken));
         Assert.Equal("Original prompt", confirmation.Prompt);
         lifetime.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
         Assert.Null(confirmation.Prompt);
         confirmation.Complete(true); // A stale completion cannot become a later command.
-        var second = confirmation.ConfirmAsync("New prompt", Xunit.TestContext.Current.CancellationToken);
+        var second = confirmation.ConfirmAsync("New prompt", TestContext.Current.CancellationToken);
         Assert.False(second.IsCompleted);
         confirmation.Complete(false);
         Assert.False(await second);
@@ -72,7 +73,7 @@ public class WorkbenchShellTests
         context.Render<WorkbenchDialog>();
         await context.DisposeComponentsAsync();
         module.Loaded.SetResult(module);
-        await module.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(5), Xunit.TestContext.Current.CancellationToken);
+        await module.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Assert.Equal(0, module.OpenCalls);
     }
 
@@ -88,7 +89,7 @@ public class WorkbenchShellTests
             => InvokeCoreAsync<TValue>(identifier);
         private async ValueTask<TValue> InvokeCoreAsync<TValue>(string identifier)
         {
-            if (identifier == "import") return (TValue)(object)await Loaded.Task;
+            if (identifier == "import") return (TValue)await Loaded.Task;
             if (identifier == "open") OpenCalls++;
             return default!;
         }

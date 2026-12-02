@@ -1,8 +1,8 @@
+using System.Text.Json;
 using ReviewForge.Core.Domain;
-using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
-using ReviewForge.Testing;
 using ReviewForge.Infrastructure.Persistence;
+using ReviewForge.Testing;
 using Xunit;
 
 namespace ReviewForge.Service.Tests;
@@ -101,7 +101,7 @@ public sealed class DashboardQueryServiceTests
         Assert.True(row.CurrentHeadReviewed);
         Assert.Equal(success.Id, row.LastSuccessfulReview!.RunId);
         Assert.Equal(state, row.LatestAttempt!.State);
-        var json = System.Text.Json.JsonSerializer.Serialize(row);
+        var json = JsonSerializer.Serialize(row);
         Assert.DoesNotContain("secret exception", json);
         Assert.DoesNotContain("/private/path", json);
         Assert.True(row.CanRerun);
@@ -207,7 +207,7 @@ public sealed class DashboardQueryServiceTests
         var row = Assert.Single(response.Rows);
         Assert.Null(row.LatestAttempt);
         Assert.False(row.CurrentHeadReviewed);
-        var json = System.Text.Json.JsonSerializer.SerializeToElement(row);
+        var json = JsonSerializer.SerializeToElement(row);
         Assert.True(json.TryGetProperty("LatestPrAttempt", out var latest));
         Assert.Equal(request.RunId, latest.GetProperty("RunId").GetGuid());
         Assert.Equal(terminal, response.RunStates[request.RunId]);

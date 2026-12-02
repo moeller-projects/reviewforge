@@ -7,6 +7,7 @@ using ReviewForge.Service.Components.Dashboard;
 using ReviewForge.Service.Components.Pages;
 using ReviewForge.Testing;
 using Xunit;
+using TestContext = Xunit.TestContext;
 
 namespace ReviewForge.Service.Tests;
 
@@ -259,7 +260,7 @@ public class DashboardComponentTests
         module.SetupVoid("abort", _ => true).SetVoidResult();
         var page = c.Render<Dashboard>();
         Assert.Contains("Loading runs", page.Markup);
-        await page.InvokeAsync(async () => await page.Instance.DisposeAsync()).WaitAsync(TimeSpan.FromSeconds(5), Xunit.TestContext.Current.CancellationToken);
+        await page.InvokeAsync(async () => await page.Instance.DisposeAsync()).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Assert.Single(module.Invocations["abort"]);
         send.SetResult(new(200, JsonSerializer.SerializeToElement(Data())));
         ((FakeTimeProvider)c.Services.GetRequiredService<TimeProvider>()).Advance(TimeSpan.FromMinutes(1));

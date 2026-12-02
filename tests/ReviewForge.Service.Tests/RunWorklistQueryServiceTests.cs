@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
+using ReviewForge.Infrastructure.Persistence;
 using ReviewForge.Testing;
 using Xunit;
 
@@ -86,7 +87,7 @@ public sealed class RunWorklistQueryServiceTests
             var at = DateTimeOffset.UtcNow.AddMinutes(-2);
             var completed = new ReviewRequest(Guid.NewGuid(), pr, at);
             var unfinished = new ReviewRequest(Guid.NewGuid(), pr, at.AddSeconds(1));
-            var originalQueue = new ReviewForge.Infrastructure.Persistence.SqliteReviewQueue(connection);
+            var originalQueue = new SqliteReviewQueue(connection);
             Assert.True(originalQueue.TryEnqueue(completed).Accepted);
             Assert.True(originalQueue.TryEnqueue(unfinished).Accepted);
             await using (var reader = originalQueue.ReadAllAsync(ct).GetAsyncEnumerator(ct))
@@ -95,15 +96,15 @@ public sealed class RunWorklistQueryServiceTests
                 Assert.True(await reader.MoveNextAsync());
             }
             IFindingStore store = sqlite
-                ? new ReviewForge.Infrastructure.Persistence.SqliteFindingStore(connection)
+                ? new SqliteFindingStore(connection)
                 : new FakeFindingStore();
             await store.SaveRunAsync(new(completed.RunId, pr, "completed-head", ReviewKind.Full,
                 at, at.AddMinutes(1), true, []), ct);
             await store.SaveRunAsync(new(unfinished.RunId, pr, "unfinished-head", ReviewKind.Full,
                 at.AddSeconds(1), null, false, []), ct);
             // Crash after persistence but before queue acknowledgement: restart with no tracker observations.
-            if (sqlite) store = new ReviewForge.Infrastructure.Persistence.SqliteFindingStore(connection);
-            var queue = new ReviewForge.Infrastructure.Persistence.SqliteReviewQueue(connection);
+            if (sqlite) store = new SqliteFindingStore(connection);
+            var queue = new SqliteReviewQueue(connection);
             Assert.All(await queue.GetPendingHistoryAsync(1000, ct), p => Assert.True(p.IsClaimed));
             var service = new RunWorklistQueryService(cache, new RunTracker(), queue,
                 new InFlightClaims(), (IRunHistoryStore)store, TimeProvider.System);
@@ -209,7 +210,7 @@ public sealed class RunWorklistQueryServiceTests
         var path = Path.Combine(Path.GetTempPath(), $"pending-history-{Guid.NewGuid():N}.db");
         try
         {
-            IReviewQueue queue = sqlite ? new ReviewForge.Infrastructure.Persistence.SqliteReviewQueue($"Data Source={path};Pooling=False") : new ReviewQueue();
+            IReviewQueue queue = sqlite ? new SqliteReviewQueue($"Data Source={path};Pooling=False") : new ReviewQueue();
             var first = new ReviewRequest(Guid.NewGuid(), new("o", "p", "r", 1), DateTimeOffset.UtcNow.AddMinutes(-1));
             var last = new ReviewRequest(Guid.NewGuid(), new("o", "p", "closed", 1), DateTimeOffset.UtcNow);
             Assert.True(queue.TryEnqueue(first).Accepted);
@@ -233,7 +234,7 @@ public sealed class RunWorklistQueryServiceTests
         var path = Path.Combine(Path.GetTempPath(), $"pending-ticks-{Guid.NewGuid():N}.db");
         try
         {
-            IReviewQueue queue = sqlite ? new ReviewForge.Infrastructure.Persistence.SqliteReviewQueue($"Data Source={path};Pooling=False") : new ReviewQueue();
+            IReviewQueue queue = sqlite ? new SqliteReviewQueue($"Data Source={path};Pooling=False") : new ReviewQueue();
             var at = DateTimeOffset.Parse("2026-01-01T00:00:00Z");
             var older = new ReviewRequest(Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff"), new("o", "p", "r", 1), at.AddTicks(1));
             var newer = older with { RunId = Guid.Parse("00000000-0000-0000-0000-000000000001"), EnqueuedAt = at.AddTicks(2).ToOffset(TimeSpan.FromHours(2)) };

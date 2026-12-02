@@ -1,5 +1,7 @@
 using System.Net;
-using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
@@ -23,7 +25,7 @@ public class SessionTranscriptEndpointTests
         var now = DateTimeOffset.UtcNow;
         var collector = new RunTranscriptCollector(id, new());
         collector.Retain("apply-fixes", "Fix", "fix-1", now, now, false,
-            Enumerable.Range(0, messageCount).Select(i => new Microsoft.Extensions.AI.ChatMessage(Microsoft.Extensions.AI.ChatRole.User, $"private-fixture-{i}" + new string('\0', payloadBytes))));
+            Enumerable.Range(0, messageCount).Select(i => new ChatMessage(ChatRole.User, $"private-fixture-{i}" + new string('\0', payloadBytes))));
         await factory.Store.FinalizeTranscriptAsync(collector.Snapshot(now, now.AddDays(7)), TestContext.Current.CancellationToken);
         tracker.Set(id, new("o", "p", "r", 1), RunState.Completed);
         using var response = await client.GetAsync($"/reviews/{id}/transcript/download", HttpCompletionOption.ResponseHeadersRead, TestContext.Current.CancellationToken);
@@ -31,10 +33,10 @@ public class SessionTranscriptEndpointTests
         Assert.Equal("application/json", response.Content.Headers.ContentType!.MediaType);
         Assert.True(response.Headers.CacheControl?.NoStore);
         Assert.Contains(id.ToString("D"), response.Content.Headers.ContentDisposition!.FileName);
-        using var export = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        using var export = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         var pages = export.RootElement.GetProperty("pages").EnumerateArray().ToArray();
         Assert.True(pages.Length >= 3);
-        Assert.All(pages, page => Assert.True(System.Text.Encoding.UTF8.GetByteCount(page.GetRawText()) <= TranscriptPages.MaxPageBytes));
+        Assert.All(pages, page => Assert.True(Encoding.UTF8.GetByteCount(page.GetRawText()) <= TranscriptPages.MaxPageBytes));
         var messages = pages.SelectMany(p => p.GetProperty("messages").EnumerateArray()).ToArray();
         Assert.Equal(messageCount, messages.Length);
         Assert.Equal(Enumerable.Range(1, messageCount).Select(i => (long)i), messages.Select(m => m.GetProperty("sequence").GetInt64()));
@@ -56,10 +58,10 @@ public class SessionTranscriptEndpointTests
         factory.Services.GetRequiredService<RunTracker>().Set(id, new("o", "p", "r", 1), state);
         var now = DateTimeOffset.UtcNow;
         var collector = new RunTranscriptCollector(id, new());
-        collector.Retain("s", "p", "1", now, now, false, [new(Microsoft.Extensions.AI.ChatRole.User, "must-not-export")]);
+        collector.Retain("s", "p", "1", now, now, false, [new(ChatRole.User, "must-not-export")]);
         await factory.Store.FinalizeTranscriptAsync(collector.Snapshot(now.AddDays(-8), now.AddDays(-1)), TestContext.Current.CancellationToken);
         factory.Store.ThrowOnTranscriptRead = state != RunState.Completed;
-        using var document = System.Text.Json.JsonDocument.Parse(await client.GetStringAsync($"/reviews/{id}/transcript/download", TestContext.Current.CancellationToken));
+        using var document = JsonDocument.Parse(await client.GetStringAsync($"/reviews/{id}/transcript/download", TestContext.Current.CancellationToken));
         var page = document.RootElement.GetProperty("pages")[0];
         Assert.Equal(expected, page.GetProperty("state").GetString());
         Assert.Empty(page.GetProperty("messages").EnumerateArray());
@@ -81,7 +83,7 @@ public class SessionTranscriptEndpointTests
             var collector = new RunTranscriptCollector(id, expected == "disabled" ? null : new TranscriptLimits());
             await factory.Store.FinalizeTranscriptAsync(collector.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1)), TestContext.Current.CancellationToken);
         }
-        using var document = System.Text.Json.JsonDocument.Parse(await client.GetStringAsync($"/reviews/{id}/transcript/download", TestContext.Current.CancellationToken));
+        using var document = JsonDocument.Parse(await client.GetStringAsync($"/reviews/{id}/transcript/download", TestContext.Current.CancellationToken));
         Assert.Equal(expected, document.RootElement.GetProperty("pages")[0].GetProperty("state").GetString());
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/reviews/{Guid.NewGuid()}/transcript/download", TestContext.Current.CancellationToken)).StatusCode);
     }
