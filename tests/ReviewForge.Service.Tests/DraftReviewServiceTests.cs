@@ -211,11 +211,109 @@ public sealed class DraftReviewServiceTests
         Assert.Empty(_Source.PostedFindings);
     }
 
+    [Theory]
+    [InlineData(FindingVerificationStatus.Failed)]
+    [InlineData(FindingVerificationStatus.Rejected)]
+    public async Task Neither_publication_endpoint_can_publish_failed_or_rejected_findings_even_after_approval(FindingVerificationStatus verification)
+    {
+        var finding = Finding("one");
+        var observation = FindingObservation.Create(finding) with
+        {
+            Validation = FindingValidationStatus.Accepted, Verification = verification,
+        };
+        var run = Draft([finding]) with { FindingObservations = [observation] };
+        _Store.Runs.Add(run);
+        var id = observation.Id.ToString("N");
+        await Approve(run, id);
+
+        var selected = await _Service.PublishSelectedAsync(run.Id, new("head-sha", [new(id, 1)]), CancellationToken.None);
+        Assert.Equal("ineligible-finding", selected.ErrorCode);
+        Assert.False((await _Service.PublishAsync(run.Id, ["one"], CancellationToken.None)).Accepted);
+        var all = await _Service.PublishAsync(run.Id, null, CancellationToken.None);
+        Assert.True(all.Accepted);
+        Assert.Equal(0, all.PublishedCount);
+        Assert.Empty(_Source.PostedFindings);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Unverified_finding_requires_human_approval_before_publication(bool legacy)
+    {
+        var finding = Finding("one");
+        var observation = FindingObservation.Create(finding) with
+        {
+            Validation = FindingValidationStatus.Accepted, VerificationReason = "insufficient-context",
+        };
+        var run = Draft([finding]) with { FindingObservations = [observation] };
+        _Store.Runs.Add(run);
+        var id = observation.Id.ToString("N");
+
+        async Task<bool> Publish() => legacy
+            ? (await _Service.PublishAsync(run.Id, ["one"], CancellationToken.None)).Accepted
+            : (await _Service.PublishSelectedAsync(run.Id, new("head-sha", [new(id, 1)]), CancellationToken.None)).Accepted;
+
+        Assert.False(await Publish());
+        Assert.Empty(_Source.PostedFindings);
+        await Approve(run, id);
+        Assert.True(await Publish());
+        Assert.Equal("one", Assert.Single(_Source.PostedFindings).Finding.DedupeKey);
+        Assert.Equal(FindingVerificationStatus.Unverified, _Store.Runs.Single().FindingObservations![0].Verification);
+    }
+
+    [Theory]
+    [InlineData(FindingDecisionState.Pending, "head-sha")]
+    [InlineData(FindingDecisionState.Deferred, "head-sha")]
+    [InlineData(FindingDecisionState.Rejected, "head-sha")]
+    [InlineData(FindingDecisionState.Approved, "old-head")]
+    public async Task Legacy_publication_does_not_treat_other_decisions_or_stale_approval_as_approval(FindingDecisionState state, string head)
+    {
+        var finding = Finding("one");
+        var observation = FindingObservation.Create(finding) with { Validation = FindingValidationStatus.Accepted };
+        var run = Draft([finding]) with { HeadSha = head, FindingObservations = [observation] };
+        _Store.Runs.Add(run);
+        Assert.True(await _Store.TryAppendFindingDecisionAsync(FindingDecision.Record(run.Id, observation.Id.ToString("N"),
+            head, state, "reason", "dashboard-session", DateTimeOffset.UtcNow, 1), 0, CancellationToken.None));
+        _Store.Runs[0] = run with { HeadSha = "head-sha" };
+
+        Assert.False((await _Service.PublishAsync(run.Id, ["one"], CancellationToken.None)).Accepted);
+        Assert.Equal(0, (await _Service.PublishAsync(run.Id, null, CancellationToken.None)).PublishedCount);
+        Assert.Empty(_Source.PostedFindings);
+    }
+
+    [Fact]
+    public async Task Publish_all_skips_unverified_findings_until_approved()
+    {
+        var findings = new[] { Finding("confirmed"), Finding("abstained") };
+        var observations = findings.Select(f => FindingObservation.Create(f) with
+        {
+            Validation = FindingValidationStatus.Accepted,
+            Verification = f.DedupeKey == "confirmed" ? FindingVerificationStatus.Confirmed : FindingVerificationStatus.Unverified,
+        }).ToArray();
+        var run = Draft(findings) with { FindingObservations = observations };
+        _Store.Runs.Add(run);
+
+        var query = await _Service.GetFindingsAsync(run.Id, CancellationToken.None);
+        Assert.True(query.Success);
+        Assert.Equal(["confirmed", "abstained"], query.Findings.Select(f => f.FindingId));
+        var result = await _Service.PublishAsync(run.Id, null, CancellationToken.None);
+
+        Assert.True(result.Accepted);
+        Assert.Equal(1, result.PublishedCount);
+        Assert.Equal("confirmed", Assert.Single(_Source.PostedFindings).Finding.DedupeKey);
+        await Approve(run, observations[1].Id.ToString("N"));
+        var approved = await _Service.PublishAsync(run.Id, null, CancellationToken.None);
+        Assert.True(approved.Accepted);
+        Assert.Equal(1, approved.PublishedCount);
+        Assert.Equal(1, approved.AlreadyPublishedCount);
+        Assert.Equal(["confirmed", "abstained"], _Source.PostedFindings.Select(f => f.Finding.DedupeKey));
+    }
+
     [Fact]
     public async Task Technician_partial_failure_returns_unknown_and_retry_reconciles_without_new_post_count()
     {
         var fs = new[] { Finding("one"), Finding("two"), Finding("three") };
-        var os = fs.Select(f => FindingObservation.Create(f) with { Validation = FindingValidationStatus.Accepted }).ToArray();
+        var os = fs.Select(VerifiedObservation).ToArray();
         var run = Draft(fs) with { FindingObservations = os };
         _Store.Runs.Add(run);
         foreach (var o in os) await Approve(run, o.Id.ToString("N"));
@@ -241,7 +339,7 @@ public sealed class DraftReviewServiceTests
     public async Task Publication_and_decisions_share_claim_and_audit_survives_browser_cancellation()
     {
         var f = Finding("one") with { AnchorDowngraded = true };
-        var run = Draft([f]) with { FindingObservations = [FindingObservation.Create(f) with { Validation = FindingValidationStatus.Accepted }] };
+        var run = Draft([f]) with { FindingObservations = [VerifiedObservation(f)] };
         _Store.Runs.Add(run);
         var id = run.FindingObservations![0].Id.ToString("N");
         await Approve(run, id);
@@ -342,7 +440,7 @@ public sealed class DraftReviewServiceTests
     public async Task Publication_and_new_post_attribution_are_atomic_even_when_separate_snapshot_save_would_fail()
     {
         var f = Finding("one");
-        var run = Draft([f]) with { FindingObservations = [FindingObservation.Create(f) with { Validation = FindingValidationStatus.Accepted }] };
+        var run = Draft([f]) with { FindingObservations = [VerifiedObservation(f)] };
         _Store.Runs.Add(run);
         var id = run.FindingObservations![0].Id.ToString("N");
         await Approve(run, id);
@@ -367,7 +465,7 @@ public sealed class DraftReviewServiceTests
     {
         var finding = Finding("ambiguous");
         var run = Draft([finding]) with { FindingObservations = captured
-            ? [FindingObservation.Create(finding) with { Validation = FindingValidationStatus.Accepted }] : null };
+            ? [VerifiedObservation(finding)] : null };
         _Store.Runs.Add(run);
         var id = captured ? run.FindingObservations![0].Id.ToString("N") : "ambiguous";
         await Approve(run, id);
@@ -410,7 +508,7 @@ public sealed class DraftReviewServiceTests
     {
         var finding = Finding("one");
         var run = Draft([finding]) with { FindingObservations = captured
-            ? [FindingObservation.Create(finding) with { Validation = FindingValidationStatus.Accepted }] : null };
+            ? [VerifiedObservation(finding)] : null };
         _Store.Runs.Add(run);
         var id = captured ? run.FindingObservations![0].Id.ToString("N") : "one";
         await Approve(run, id);
@@ -507,7 +605,7 @@ public sealed class DraftReviewServiceTests
     {
         var findings = new[] { Finding("one"), Finding("two"), Finding("three") };
         var run = Draft(findings) with { FindingObservations = captured
-            ? findings.Select(f => FindingObservation.Create(f) with { Validation = FindingValidationStatus.Accepted }).ToArray() : null };
+            ? findings.Select(VerifiedObservation).ToArray() : null };
         _Store.Runs.Add(run);
         var ids = captured ? run.FindingObservations!.Select(o => o.Id.ToString("N")).ToArray() : ["one", "two", "three"];
         foreach (var id in ids) await Approve(run, id);
@@ -559,6 +657,11 @@ public sealed class DraftReviewServiceTests
 
     private async Task Approve(ReviewRun run, string id) => Assert.True(await _Store.TryAppendFindingDecisionAsync(
         FindingDecision.Record(run.Id, id, run.HeadSha, FindingDecisionState.Approved, null, "dashboard-session", DateTimeOffset.UtcNow, 1), 0, CancellationToken.None));
+
+    private static FindingObservation VerifiedObservation(RichFinding finding) => FindingObservation.Create(finding) with
+    {
+        Validation = FindingValidationStatus.Accepted, Verification = FindingVerificationStatus.Confirmed,
+    };
 
     private static ReviewRun Draft(IReadOnlyList<RichFinding> findings)
     {

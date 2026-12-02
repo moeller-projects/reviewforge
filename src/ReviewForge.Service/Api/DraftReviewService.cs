@@ -113,6 +113,16 @@ public sealed class DraftReviewService(
         var heartbeat = new ClaimHeartbeat(claims, run.Pr, claimId, claims.Ttl / 3).RunUntilCancelled(heartbeatStop.Token);
         try
         {
+            // Legacy publish-all must not bypass human approval of unverified findings.
+            var latest = await decisions.GetFindingDecisionsAsync(runId, ct).ConfigureAwait(false);
+            var eligibleKeys = FindingDecisionService.ResolveFindings(run).Where(f => f.PublicationEligible &&
+                    (f.Observation?.Verification != FindingVerificationStatus.Unverified ||
+                     latest.Any(d => d.FindingId == f.Id && d.State == FindingDecisionState.Approved && d.HeadSha == run.HeadSha)))
+                .Select(f => f.AcceptedFinding!.DedupeKey).ToHashSet(StringComparer.Ordinal);
+            if (selectedIds is not null && selectedIds.Except(eligibleKeys, StringComparer.Ordinal).Any())
+                return Rejected("one or more selected findings are ineligible or require human approval");
+            rows = rows.Where(r => eligibleKeys.Contains(r.DedupeKey)).ToArray();
+
             var currentPr = await source.GetPullRequestAsync(run.Pr, ct).ConfigureAwait(false);
             if (!string.Equals(currentPr.SourceCommitSha, run.HeadSha, StringComparison.OrdinalIgnoreCase))
                 return Rejected("pull request head changed; enqueue a new review draft");

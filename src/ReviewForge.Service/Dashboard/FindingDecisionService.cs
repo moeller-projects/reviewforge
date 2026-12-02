@@ -14,7 +14,8 @@ public sealed record ResolvedDecisionFinding(string Id, FindingObservation? Obse
 {
     public bool PublicationEligible => FindingPayloadReader.Read(AcceptedFinding?.FindingJson) is not null &&
         (Observation is null || (Observation.Validation == FindingValidationStatus.Accepted &&
-            Observation.Verification != FindingVerificationStatus.Rejected));
+            Observation.Verification is FindingVerificationStatus.Confirmed or FindingVerificationStatus.Deterministic
+                or FindingVerificationStatus.Unverified));
 }
 
 /// <summary>Validates human decisions without any PR-host writes. Actor must come from

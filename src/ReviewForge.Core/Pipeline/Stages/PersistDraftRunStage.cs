@@ -5,7 +5,7 @@ using ReviewForge.Core.Ports;
 
 namespace ReviewForge.Core.Pipeline.Stages;
 
-/// <summary>Persists only the verified findings from a review draft. Draft runs have no
+/// <summary>Persists accepted findings and verification evidence from a review draft. Draft runs have no
 /// external writes, so a pre-publication shell is unnecessary; their rows must not carry
 /// findings forward from the previous ordinary review.</summary>
 public sealed class PersistDraftRunStage(
@@ -38,7 +38,7 @@ public sealed class PersistDraftRunStage(
             Pipeline: RunKind.ReviewDraft.ToString(),
             FindingObservations: ctx.SnapshotFindingObservations(),
             Diagnostics: ctx.SnapshotDiagnostics());
-        logger?.LogDebug("persisted review draft {RunId} with {FindingCount} verified findings", ctx.RunId, findings.Length);
+        logger?.LogDebug("persisted review draft {RunId} with {FindingCount} accepted findings", ctx.RunId, findings.Length);
         return store.SaveRunAsync(run, ct);
     }
 }

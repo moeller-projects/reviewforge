@@ -93,13 +93,14 @@ public sealed class ReviewForgeMcpTools(
         => drafts.GetFindingsAsync(runId, cancellationToken);
 
     [McpServerTool(Name = "publish_review_findings"),
-     Description("Post all findings from a completed review draft, or only the selected "
-                 + "findingIds. Publication is rejected if the PR head changed. Repeating the "
+     Description("Post eligible findings from a completed review draft, or only the selected "
+                 + "findingIds. Unverified findings require current-head human approval; publish-all "
+                 + "skips them until approved. Publication is rejected if the PR head changed. Repeating the "
                  + "call safely reconciles already-posted findings.")]
     public async Task<PublishReviewFindingsResult> PublishReviewFindings(
         [Description("Run id returned by enqueue_review_draft")]
         Guid runId,
-        [Description("Optional findingIds from get_review_findings; omit to publish all")]
+        [Description("Optional findingIds from get_review_findings; omit to publish all eligible findings")]
         IReadOnlyList<string>? findingIds = null,
         CancellationToken cancellationToken = default)
     {

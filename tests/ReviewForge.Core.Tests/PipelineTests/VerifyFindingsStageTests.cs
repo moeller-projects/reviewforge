@@ -234,7 +234,7 @@ public sealed class VerifyFindingsStageTests : IDisposable
         var chat = new ScriptedChatClient(
             ScriptedChatClient.FunctionCalls(("ReadFile", new Dictionary<string, object?> { ["path"] = path })),
             ScriptedChatClient.Text("""[{"key":"k1","verdict":"insufficient-context","reason":"Evidence unavailable."}]"""));
-        using var ctx = Ctx(Finding("k1"));
+        using var ctx = DraftCtx(Finding("k1"));
 
         await Stage(chat).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
 
@@ -359,7 +359,7 @@ public sealed class VerifyFindingsStageTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Insufficient_context_preserves_original_payload_and_explanation_and_fails_only_strict_drafts(bool strict)
+    public async Task Insufficient_context_preserves_original_payload_and_explanation_without_failing_drafts(bool strict)
     {
         var finding = Finding("k1") with { Suggestion = "Keep the original remedy." };
         using var ctx = Ctx(finding);
@@ -367,10 +367,7 @@ public sealed class VerifyFindingsStageTests : IDisposable
         var chat = new ScriptedChatClient(ScriptedChatClient.Text(
             """[{"key":"k1","verdict":"insufficient-context","suggestionVerdict":"rejected","reason":"Caller and delivery requirements are unavailable."}]"""));
 
-        var error = await Record.ExceptionAsync(() => Stage(chat).ExecuteAsync(ctx, CancellationToken.None));
-
-        if (strict) Assert.IsType<InvalidOperationException>(error);
-        else Assert.Null(error);
+        await Stage(chat).ExecuteAsync(ctx, CancellationToken.None);
 
         Assert.Equal(1, chat.Calls);
         Assert.Same(finding, Assert.Single(ctx.Validation.AcceptedFindings));
@@ -380,6 +377,32 @@ public sealed class VerifyFindingsStageTests : IDisposable
         Assert.Equal("Caller and delivery requirements are unavailable.", observation.VerificationExplanation);
         Assert.Equal("read-only-verifier/fast", observation.VerificationProvenance);
         Assert.Contains("Keep the original remedy.", observation.FindingJson);
+    }
+
+    [Fact]
+    public async Task Draft_with_complete_mixed_verdicts_finishes_and_persists_all_evidence()
+    {
+        var confirmed = Finding("confirmed");
+        var rejected = Finding("rejected");
+        var abstained = Finding("abstained") with { Suggestion = "Original remedy." };
+        using var ctx = Ctx(confirmed, rejected, abstained);
+        ctx.RunKind = RunKind.ReviewDraft;
+        ctx.Fetch = ctx.Fetch with { PullRequest = new FakePullRequestSource().Pr };
+        var chat = new ScriptedChatClient(ScriptedChatClient.Text(
+            """[{"key":"confirmed","verdict":"confirmed","reason":"Reachable defect."},{"key":"rejected","verdict":"rejected","reason":"Existing control."},{"key":"abstained","verdict":"insufficient-context","reason":"Caller unavailable."}]"""));
+
+        await Stage(chat).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        var store = new FakeFindingStore();
+        await new PersistDraftRunStage(store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+
+        var run = Assert.Single(store.Runs);
+        Assert.True(run.Success);
+        Assert.Equal(["confirmed", "abstained"], run.Findings.Select(f => f.DedupeKey));
+        Assert.Equal([FindingVerificationStatus.Confirmed, FindingVerificationStatus.Rejected,
+            FindingVerificationStatus.Unverified], run.FindingObservations!.Select(o => o.Verification));
+        Assert.Equal("Caller unavailable.", run.FindingObservations![2].VerificationExplanation);
+        Assert.Same(abstained, ctx.Validation.AcceptedFindings[1]);
+        Assert.Equal(1, chat.Calls);
     }
 
     [Theory]

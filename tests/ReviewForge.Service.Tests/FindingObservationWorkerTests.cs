@@ -15,10 +15,8 @@ namespace ReviewForge.Service.Tests;
 
 public sealed class FindingObservationWorkerTests
 {
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Strict_verifier_failure_is_persisted_with_full_candidate_but_no_dedupe_identity(bool abstains)
+    [Fact]
+    public async Task Strict_verifier_failure_is_persisted_with_full_candidate_but_no_dedupe_identity()
     {
         var key = new PrKey("org", "project", "repo", 1);
         var queue = new ReviewQueue();
@@ -27,7 +25,7 @@ public sealed class FindingObservationWorkerTests
         var store = new FakeFindingStore();
         var request = new ReviewRequest(Guid.NewGuid(), key, DateTimeOffset.UtcNow, Kind: RunKind.ReviewDraft);
         Assert.True(queue.TryEnqueue(request).Accepted);
-        using var pipeline = new StrictFailurePipeline(abstains);
+        using var pipeline = new StrictFailurePipeline(abstains: false);
         using var worker = new ReviewWorker(queue, Options.Create(new HostOptions { WorkerCount = 1 }),
             tracker, pipeline, claims, store, NullLogger<ReviewWorker>.Instance);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -47,8 +45,8 @@ public sealed class FindingObservationWorkerTests
             Assert.Empty(run.Findings);
             var observation = Assert.Single(run.FindingObservations!);
             Assert.Equal(FindingValidationStatus.Accepted, observation.Validation);
-            Assert.Equal(abstains ? FindingVerificationStatus.Unverified : FindingVerificationStatus.Failed, observation.Verification);
-            Assert.Equal(abstains ? "insufficient-context" : "malformed-response", observation.VerificationReason);
+            Assert.Equal(FindingVerificationStatus.Failed, observation.Verification);
+            Assert.Equal("malformed-response", observation.VerificationReason);
             Assert.Contains("full claim", observation.FindingJson);
             Assert.Empty(await store.GetKnownDedupeKeysAsync(key, TestContext.Current.CancellationToken));
 
@@ -83,22 +81,26 @@ public sealed class FindingObservationWorkerTests
         }
     }
 
-    [Fact]
-    public async Task Ordinary_abstention_remains_durable_unverified_evidence_without_losing_the_candidate()
+    [Theory]
+    [InlineData(RunKind.Review)]
+    [InlineData(RunKind.ReviewDraft)]
+    public async Task Abstention_completes_with_durable_evidence_and_remains_eligible_for_human_approval(RunKind kind)
     {
         var ct = TestContext.Current.CancellationToken;
         using var pipeline = new StrictFailurePipeline(abstains: true);
         var key = new PrKey("org", "project", "repo", 1);
-        using var context = new ReviewContext(key, DateTimeOffset.UtcNow);
+        using var context = new ReviewContext(key, DateTimeOffset.UtcNow) { RunKind = kind };
         await pipeline.ExecuteAsync(context, ct);
         var store = new FakeFindingStore();
-        await new PersistRunStage(store).ExecuteAsync(context, ct);
+        if (kind == RunKind.ReviewDraft) await new PersistDraftRunStage(store).ExecuteAsync(context, ct);
+        else await new PersistRunStage(store).ExecuteAsync(context, ct);
         var run = Assert.Single(store.Runs);
         Assert.True(run.Success);
-        Assert.Equal(nameof(RunKind.Review), run.Pipeline);
+        Assert.Equal(kind.ToString(), run.Pipeline);
         var observation = Assert.Single(run.FindingObservations!);
         Assert.Equal(FindingVerificationStatus.Unverified, observation.Verification);
         Assert.Equal("insufficient-context", observation.VerificationReason);
+        Assert.Equal("Caller code is unavailable.", observation.VerificationExplanation);
         Assert.Equal(observation.FindingJson, Assert.Single(run.Findings).FindingJson);
         Assert.Equal(1, FindingObservationCounts.From(run.FindingObservations!).Accepted);
         var runs = new RunSubmissionService(new ReviewQueue(), new RunTracker(), new InFlightClaims(), store,
@@ -109,12 +111,21 @@ public sealed class FindingObservationWorkerTests
         Assert.Equal(finding.Candidate, finding.AcceptedFinding);
         Assert.Equal(FindingVerificationStatus.Unverified, finding.Evidence!.Verification);
         Assert.Equal("insufficient-context", finding.Evidence.VerificationReason);
+        Assert.Equal("Caller code is unavailable.", finding.Evidence.VerificationExplanation);
         Assert.True(finding.PublicationEligible);
-        Assert.False(finding.CanDecide);
+        Assert.Equal(kind == RunKind.ReviewDraft, finding.CanDecide);
+        if (kind == RunKind.ReviewDraft)
+        {
+            var decision = await new FindingDecisionService(store, store, TimeProvider.System, new InFlightClaims())
+                .DecideAsync(run.Id, finding.FindingId, run.HeadSha, FindingDecisionState.Approved, null, "header-key", 0, ct);
+            Assert.Equal(FindingDecisionStatus.Saved, decision.Status);
+            Assert.True(Assert.Single(FindingDecisionService.ResolveFindings(run)).PublicationEligible);
+        }
         await using var rendering = new BunitContext();
         var card = rendering.Render<RunFindingCard>(p => p.Add(c => c.Finding, finding).Add(c => c.HeadSha, run.HeadSha));
         Assert.Contains("Unverified", card.Markup);
         Assert.Contains("insufficient-context", card.Markup);
+        Assert.Contains("Caller code is unavailable.", card.Markup);
     }
 
     // Single-use boundary double: the worker owns failure finalization, while the real

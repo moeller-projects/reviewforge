@@ -73,7 +73,7 @@ public sealed class FindingDecisionServiceTests
         var ct = TestContext.Current.CancellationToken;
         var store = new FakeFindingStore();
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero));
-        var observation = Candidate() with { Validation = FindingValidationStatus.Accepted };
+        var observation = Candidate() with { Validation = FindingValidationStatus.Accepted, Verification = FindingVerificationStatus.Confirmed };
         var row = new StoredFinding("key", "rule", "high", "title", null, null, null, FindingJson: observation.FindingJson);
         var run = Run() with { FindingObservations = [observation], Findings = [row] };
         await store.SaveRunAsync(run, ct);
@@ -95,6 +95,22 @@ public sealed class FindingDecisionServiceTests
         var history = await store.GetFindingDecisionHistoryAsync(run.Id, resolved.Id, 100, ct);
         Assert.Equal(new[] { FindingDecisionState.Pending, FindingDecisionState.Rejected }, history.Select(d => d.State));
         Assert.True(Assert.Single(FindingDecisionService.ResolveFindings(run)).PublicationEligible);
+    }
+
+    [Theory]
+    [InlineData(FindingVerificationStatus.Confirmed, true)]
+    [InlineData(FindingVerificationStatus.Deterministic, true)]
+    [InlineData(FindingVerificationStatus.Rejected, false)]
+    [InlineData(FindingVerificationStatus.Unverified, true)]
+    [InlineData(FindingVerificationStatus.Failed, false)]
+    [InlineData((FindingVerificationStatus)99, false)]
+    public void Publication_allows_unverified_but_blocks_rejected_and_failed_verification(FindingVerificationStatus verification, bool eligible)
+    {
+        var observation = Candidate() with { Validation = FindingValidationStatus.Accepted, Verification = verification };
+        var row = new StoredFinding("key", "rule", "high", "title", null, null, null, FindingJson: observation.FindingJson);
+        var run = Run() with { FindingObservations = [observation], Findings = [row] };
+
+        Assert.Equal(eligible, Assert.Single(FindingDecisionService.ResolveFindings(run)).PublicationEligible);
     }
 
     [Fact]

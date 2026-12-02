@@ -172,9 +172,8 @@ public sealed class VerifyFindingsStage(
             else
                 Observe(ctx, [finding], FindingVerificationStatus.Unverified, "missing-verdict", VerifierProvenance);
         }
-        if (strictDraft && candidates.Any(f => f.DedupeKey is null || !verdicts.TryGetValue(f.DedupeKey, out var verdict)
-                || verdict.Issue == FindingsVerifierPrompt.IssueVerdict.InsufficientContext))
-            throw new InvalidOperationException("review draft verifier omitted one or more finding verdicts or returned insufficient context");
+        if (strictDraft && candidates.Any(f => f.DedupeKey is null || !verdicts.ContainsKey(f.DedupeKey)))
+            throw new InvalidOperationException("review draft verifier omitted one or more finding verdicts");
 
         // Only submitted candidates may be subtracted. Ignore invented keys and verdicts
         // for deterministic, capped or prompt-omitted findings.
