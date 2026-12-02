@@ -117,11 +117,13 @@ public class ReviewWorkerTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Failed_agent_pass_is_recorded_independently_of_run_cancellation(bool cancel)
+    public async Task Provider_failure_and_provider_cancellation_are_both_recorded_as_failures(bool providerCancelled)
     {
+        // Neither exception is the worker's stopping token, so both must be recorded as failures
+        // rather than mistaken for host-shutdown cancellation.
         var chat = new ScriptedChatClient(ScriptedChatClient.FunctionCalls(("ReadFile", new Dictionary<string, object?> { ["path"] = "A.cs" })))
         {
-            ThrowOnResponse = cancel ? new OperationCanceledException() : new InvalidOperationException("fixture failure"),
+            ThrowOnResponse = providerCancelled ? new OperationCanceledException() : new InvalidOperationException("fixture failure"),
             ThrowOnResponseAfterCalls = 1,
         };
         using var h = new Harness(

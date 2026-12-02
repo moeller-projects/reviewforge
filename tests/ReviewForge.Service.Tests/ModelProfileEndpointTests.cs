@@ -95,6 +95,8 @@ public class ModelProfileEndpointTests
             .OfType<RouteEndpoint>()
             .Select(endpoint => endpoint.RoutePattern.RawText ?? string.Empty)
             .ToArray();
+        // Positive anchor: proves the route table was actually built before asserting absence.
+        Assert.Contains(routes, route => route.Contains("/model-calls", StringComparison.Ordinal));
         Assert.DoesNotContain(routes, route => route.Contains("/transcript", StringComparison.OrdinalIgnoreCase));
     }
 }
