@@ -187,7 +187,11 @@ kbd { font: inherit; color: var(--rf-muted); border: 1px solid var(--rf-line); b
 .run-detail .decision-more summary { padding-inline: 8px; }
 .run-detail .decision-more[open] .decision-menu { position: absolute; z-index: 3; bottom: 100%; right: 0; display: grid; gap: 4px; min-width: 190px; padding: 8px; border: 1px solid var(--rf-line); border-radius: 8px; background: var(--rf-surface); }
 .run-detail .decision-menu button { text-align: left; }
-@container finding-inspector (max-width: 500px) { .run-detail .decision-reason-form:not([hidden]) { grid-template-columns: minmax(0, 1fr); } }
+@container finding-inspector (max-width: 500px) {
+    .run-detail .decision-reason-form:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
+    .run-detail .decision-more[open] { flex-basis: 100%; }
+    .run-detail .decision-more[open] .decision-menu { position: static; min-width: 0; margin: 0; }
+}
 .run-detail .board-workspace { grid-template-columns: minmax(0, 65%) minmax(0, 1fr); }
 @media (min-width: 561px) {
     .run-detail .finding-workspace { display: grid; }

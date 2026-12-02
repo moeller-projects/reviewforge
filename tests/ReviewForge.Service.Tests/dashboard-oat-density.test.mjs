@@ -36,3 +36,14 @@ test('product exceptions preserve compact action groups, modal/footer spacing an
     assert.match(css, /\.run-detail \.view-settings\s*\{[^}]*overflow:\s*visible/);
     assert.match(css, /\.run-detail \.decision-more\s*\{[^}]*overflow:\s*visible/);
 });
+
+test('narrow inspectors expand the decision menu inline while preserving desktop popups and pane scrolling', () => {
+    const narrow = css.match(/@container finding-inspector \(max-width: 500px\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+    assert.match(narrow, /\.run-detail \.decision-more\[open\]\s*\{[^}]*flex-basis:\s*100%/);
+    const menu = narrow.match(/\.run-detail \.decision-more\[open\] \.decision-menu\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(menu, /position:\s*static\s*;/);
+    assert.match(menu, /min-width:\s*0\s*;/);
+    assert.match(menu, /margin:\s*0\s*;/);
+    assert.match(css, /\.run-detail \.decision-more\[open\] \.decision-menu\s*\{[^}]*position:\s*absolute/);
+    assert.match(css, /\.finding-queue, \.finding-inspector\s*\{[^}]*overflow:\s*auto/);
+});
