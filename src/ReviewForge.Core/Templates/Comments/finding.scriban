@@ -1,8 +1,6 @@
 {{ preamble }}
 
-### {{ icon }}{{ if is_regression }} ⚠️ regressed:{{ end }} {{ title }}
-
-**Severity:** `{{ severity }}` · **Rule:** `{{ rule_id }}` · **Category:** `{{ category }}`
+### {{ icon }}{{ if is_regression }} ⚠️ regressed:{{ end }} {{ title }} (<small>`{{ severity }}` / `{{ rule_id }}` / `{{ category }}`</small>)
 
 {{ description }}
 {{ if suggestion != "" }}

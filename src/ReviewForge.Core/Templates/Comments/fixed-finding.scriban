@@ -1,8 +1,6 @@
 {{ preamble }}
 
-### 🔧 {{ title }}
-
-**Severity:** `{{ severity }}` · **Rule:** `{{ rule_id }}` · **Category:** `{{ category }}`
+### 🔧 {{ title }} (<small>`{{ severity }}` / `{{ rule_id }}` / `{{ category }}`</small>)
 
 {{ description }}
 

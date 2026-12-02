@@ -2137,8 +2137,7 @@ public class CommentFormatterTests
         };
         var text = CommentFormatter.FormatFinding(finding);
         Assert.Contains("### 🔴 t", text);
-        Assert.Contains("**Rule:** `r`", text);
-        Assert.Contains("**Category:** `bug`", text);
+        Assert.Contains("(<small>`high` / `r` / `bug`</small>)", text);
         Assert.Contains("**Suggested fix**", text);
         Assert.Contains("fix it", text);
         Assert.Contains("Location could not be verified", text);
