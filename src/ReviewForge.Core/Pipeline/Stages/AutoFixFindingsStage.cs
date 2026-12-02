@@ -394,7 +394,6 @@ public sealed class AutoFixFindingsStage : IReviewStage
             .ToHashSet(RepoPath.PathComparer);
         // Audit rows are durable watermarks; a handled command must never spend fix budget twice.
 
-        var passNumber = 0;
         foreach (var command in commands.OrderBy(c => c.ThreadId))
         {
             ct.ThrowIfCancellationRequested();
@@ -455,7 +454,7 @@ public sealed class AutoFixFindingsStage : IReviewStage
                         repoDir,
                         new HashSet<string>(RepoPath.PathComparer) {path},
                         _Options.FixPassMaxIterations,
-                        ct, ctx.Transcript is { } transcript ? new(transcript, Name, $"author-fix-{++passNumber}") : null,
+                        ct,
                         usage => ctx.RecordUsage("AutoFixFindings", usage))
                     .ConfigureAwait(false);
                 var change = pass.Editor.GetSessionChange(path);

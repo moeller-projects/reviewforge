@@ -1,9 +1,6 @@
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using Microsoft.Extensions.AI;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Reasoning;
-using ReviewForge.Core.Transcripts;
 using ReviewForge.Testing;
 using Xunit;
 
@@ -22,21 +19,6 @@ public sealed class TokenUsageDiagnosticTests
         Assert.Equal(150, TokenUsageDiagnostic.From(new() { InputTokenCount = 100, OutputTokenCount = 20, TotalTokenCount = 150 }).TotalTokens);
     }
 
-    [Fact]
-    public async Task Agent_reports_usage_to_stage_and_retains_the_same_whole_session_usage()
-    {
-        var response = ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> { ["reviewSummary"] = "done" }));
-        response.Usage = new() { InputTokenCount = 100, OutputTokenCount = 20, TotalTokenCount = 120 };
-        var agent = new NativeReviewAgent(new FakeChatClientFactory(new ScriptedChatClient(response)));
-        var capture = new RunTranscriptCollector(Guid.NewGuid(), new());
-        TokenUsageDiagnostic? observed = null;
-        await agent.RunAsync(new("review", new(), new(), Path.GetTempPath(), ToolProfile.Review,
-            Capture: new(capture, "ExecuteReasoning", "main"), UsageRecorded: usage => observed = usage), TestContext.Current.CancellationToken);
-        var session = Assert.Single(capture.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1)).Sessions);
-        Assert.Equal(new TokenUsageDiagnostic(100, 20, 120), observed);
-        Assert.Equal(observed, session.Usage);
-    }
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -48,14 +30,12 @@ public sealed class TokenUsageDiagnosticTests
         done.Usage = missingUsage ? null : new() { InputTokenCount = 200, OutputTokenCount = 30, TotalTokenCount = 230 };
         var script = new ScriptedChatClient(read, done);
         var agent = new NativeReviewAgent(new FakeChatClientFactory(script));
-        var capture = new RunTranscriptCollector(Guid.NewGuid(), new());
         var observations = new List<TokenUsageDiagnostic>();
         await agent.RunAsync(new("review", new(), new(), Path.GetTempPath(), ToolProfile.Review,
-            Capture: new(capture, "ExecuteReasoning", "main"), UsageRecorded: observations.Add), TestContext.Current.CancellationToken);
+            UsageRecorded: observations.Add), TestContext.Current.CancellationToken);
         Assert.Equal(2, script.Calls);
         Assert.Equal(2, observations.Count);
-        Assert.Equal(missingUsage ? new(null, null, null) : new TokenUsageDiagnostic(300, 50, 350),
-            Assert.Single(capture.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1)).Sessions).Usage);
+        Assert.Equal(missingUsage ? new(null, null, null) : new TokenUsageDiagnostic(300, 50, 350), observations.Aggregate((a, b) => a.Add(b)));
     }
 
     [Theory]
@@ -84,19 +64,15 @@ public sealed class TokenUsageDiagnosticTests
         var failure = new InvalidOperationException("provider failure");
         var script = new ScriptedChatClient(response) { ThrowOnResponse = failure, ThrowOnResponseAfterCalls = 1 };
         var agent = new NativeReviewAgent(new FakeChatClientFactory(script));
-        var capture = new RunTranscriptCollector(Guid.NewGuid(), new());
         TokenUsageDiagnostic? observed = null;
         var error = await Record.ExceptionAsync(() => agent.RunAsync(new("review", new(), new(), Path.GetTempPath(), ToolProfile.Review,
-            Capture: new(capture, "ExecuteReasoning", "main"), UsageRecorded: usage => observed = usage), TestContext.Current.CancellationToken));
+            UsageRecorded: usage => observed = usage), TestContext.Current.CancellationToken));
         Assert.Same(failure, error);
         Assert.Equal(new TokenUsageDiagnostic(100, 20, 120), observed);
-        var session = Assert.Single(capture.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1)).Sessions);
-        Assert.True(session.Incomplete);
-        Assert.Equal(observed, session.Usage);
     }
 
     [Fact]
-    public async Task Stage_usage_is_reported_when_transcript_capture_is_disabled()
+    public async Task Stage_usage_is_reported()
     {
         var response = ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> { ["reviewSummary"] = "done" }));
         response.Usage = new() { InputTokenCount = 100, OutputTokenCount = 20, TotalTokenCount = 120 };
@@ -105,19 +81,5 @@ public sealed class TokenUsageDiagnosticTests
         await agent.RunAsync(new("review", new(), new(), Path.GetTempPath(), ToolProfile.Review,
             UsageRecorded: usage => observed = usage), TestContext.Current.CancellationToken);
         Assert.Equal(new TokenUsageDiagnostic(100, 20, 120), observed);
-    }
-
-    [Fact]
-    public void Old_session_json_has_unknown_usage_and_new_usage_round_trips()
-    {
-        var now = DateTimeOffset.UtcNow;
-        var capture = new RunTranscriptCollector(Guid.NewGuid(), new());
-        capture.Retain("stage", "profile", "pass", now, now, false, [], new(100, 20, 120));
-        var session = Assert.Single(capture.Snapshot(now, now.AddDays(1)).Sessions);
-        var json = JsonSerializer.Serialize(session);
-        Assert.Equal(session, JsonSerializer.Deserialize<TranscriptSession>(json));
-        var oldJson = JsonNode.Parse(json)!;
-        oldJson.AsObject().Remove("Usage");
-        Assert.Null(JsonSerializer.Deserialize<TranscriptSession>(oldJson.ToJsonString())!.Usage);
     }
 }

@@ -5,7 +5,6 @@ using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Telemetry;
-using ReviewForge.Core.Transcripts;
 
 namespace ReviewForge.Service;
 
@@ -21,8 +20,7 @@ public sealed class ReviewWorker(
     InFlightClaims claims,
     IFindingStore store,
     ILogger<ReviewWorker> logger,
-    TimeProvider? clock = null,
-    IOptions<SessionTranscriptOptions>? transcriptOptions = null) : BackgroundService
+    TimeProvider? clock = null) : BackgroundService
 {
     private readonly TimeProvider _Clock = clock ?? TimeProvider.System;
 
@@ -105,8 +103,6 @@ public sealed class ReviewWorker(
 
                 ctx = new ReviewContext(request.Pr, _Clock.GetUtcNow(), request.RunId)
                 {
-                    Transcript = new RunTranscriptCollector(request.RunId,
-                        (transcriptOptions?.Value ?? new SessionTranscriptOptions()).CaptureLimits()),
                     RunKind = request.Kind,
                     PublishGuard = () => claims.IsHeldBy(request.Pr, request.RunId),
                     EnqueueContext = request.EnqueueContext,
@@ -214,20 +210,10 @@ public sealed class ReviewWorker(
     private async Task FinalizeExecutionAsync(ReviewContext ctx, TimeSpan timeout)
     {
         using var token = new CancellationTokenSource(timeout);
-        var completed = _Clock.GetUtcNow();
-        // Diagnostic persistence must succeed before the independent execution marker.
-        if (ctx.Transcript is { } transcript)
-        {
-            if (store is not ISessionTranscriptStore transcripts)
-                throw new InvalidOperationException("The finding store must support session transcripts.");
-            await transcripts.FinalizeTranscriptAsync(transcript.Snapshot(completed,
-                completed.AddDays(transcriptOptions?.Value.RetentionDays ?? 7)), token.Token);
-            if (transcript.CaptureFailed)
-                throw new InvalidOperationException("Session transcript capture failed; retained history is partial.");
-        }
+        // The independent durable completion marker is the execution lifecycle signal.
         if (store is not IRunExecutionStore executions)
             throw new InvalidOperationException("The finding store must support execution completion.");
-        await executions.FinalizeExecutionAsync(ctx.RunId, completed, token.Token);
+        await executions.FinalizeExecutionAsync(ctx.RunId, _Clock.GetUtcNow(), token.Token);
     }
 
     /// <summary>

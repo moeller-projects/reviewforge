@@ -6,7 +6,6 @@ using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Pipeline.Stages;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Reasoning;
-using ReviewForge.Core.Transcripts;
 using ReviewForge.Testing;
 using Xunit;
 
@@ -40,13 +39,10 @@ public sealed class VerifyFindingsStageTests : IDisposable
             DedupeKey = key,
         };
 
-    private ReviewContext Ctx(params RichFinding[] findings) => Ctx(null, findings);
-
-    private ReviewContext Ctx(RunTranscriptCollector? transcript, params RichFinding[] findings)
+    private ReviewContext Ctx(params RichFinding[] findings)
     {
         return new ReviewContext(Key, DateTimeOffset.UtcNow)
         {
-            Transcript = transcript,
             Repository = new() {RepoDir = _RepoDir},
             Validation = new() {AcceptedFindings = findings},
             Reasoning = new()
@@ -88,122 +84,52 @@ public sealed class VerifyFindingsStageTests : IDisposable
         Assert.Equal(new TokenUsageDiagnostic(300, 50, 350), Assert.Single(ctx.SnapshotDiagnostics().Stages).Usage);
     }
 
-    [Fact]
-    public async Task Verifier_captures_framework_history_reasoning_and_usage_with_redaction()
-    {
-        var capture = new RunTranscriptCollector(Guid.NewGuid(), new());
-        var reply = new ChatResponse(new ChatMessage(ChatRole.Assistant,
-            [new TextContent("""[{"key":"k1","verdict":"confirmed","reason":"token=fixture-secret"}]"""),
-             new TextReasoningContent("check source") { ProtectedData = "protected-fixture" }]));
-        reply.Usage = new() { InputTokenCount = 100, OutputTokenCount = 20, TotalTokenCount = 120 };
-        var finding = Finding("k1") with { Description = "password=fixture-password" };
-        using var ctx = Ctx(capture, finding);
-        await Stage(new ScriptedChatClient(reply)).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
-        var snapshot = capture.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
-        var session = Assert.Single(snapshot.Sessions);
-        Assert.Equal("VerifyFindings", session.Stage);
-        Assert.Equal("Verification", session.Profile);
-        Assert.Equal("main", session.Pass);
-        Assert.False(session.Incomplete);
-        Assert.Equal(new TokenUsageDiagnostic(100, 20, 120), session.Usage);
-        Assert.Contains(snapshot.Messages, m => m.Role == "user" && m.Text!.Contains("var query = raw;"));
-        Assert.Contains(snapshot.Messages, m => m.Role == "assistant" && m.Kind == "text" && m.Text!.Contains("confirmed"));
-        Assert.Contains(snapshot.Messages, m => m.Kind == "provider-exposed-reasoning" && m.Text == "check source");
-        Assert.All(snapshot.Messages, m => Assert.Equal("framework-history", m.Origin));
-        var json = JsonSerializer.Serialize(snapshot);
-        Assert.DoesNotContain("fixture-secret", json);
-        Assert.DoesNotContain("fixture-password", json);
-        Assert.DoesNotContain("protected-fixture", json);
-    }
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Verifier_capture_obeys_disabled_and_truncation_limits(bool enabled)
-    {
-        var capture = new RunTranscriptCollector(Guid.NewGuid(), enabled ? new(MaxMessages: 1) : null);
-        using var ctx = Ctx(capture, Finding("k1"));
-        await Stage(new ScriptedChatClient(ScriptedChatClient.Text("[]"))).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
-        var snapshot = capture.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
-        Assert.Equal(enabled ? "truncated" : "disabled", snapshot.State);
-        Assert.Equal(enabled ? 1 : 0, snapshot.Sessions.Count);
-        Assert.Equal(enabled ? 1 : 0, snapshot.Messages.Count);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Failed_or_cancelled_verifier_attempt_retains_only_incomplete_request(bool cancelled)
+    public async Task Failed_or_cancelled_verifier_attempt_preserves_findings_and_cancellation(bool cancelled)
     {
         using var shutdown = new CancellationTokenSource();
-        var capture = new RunTranscriptCollector(Guid.NewGuid(), new());
         Exception failure = cancelled ? new OperationCanceledException("private-error") : new InvalidOperationException("private-error");
         var script = new ScriptedChatClient { ThrowOnResponse = failure, CancelOnResponseFailure = cancelled ? shutdown : null };
-        using var ctx = Ctx(capture, Finding("k1"));
+        using var ctx = Ctx(Finding("k1"));
         var error = await Record.ExceptionAsync(() => Stage(script).ExecuteAsync(ctx, shutdown.Token));
         if (cancelled) Assert.Same(failure, error);
         else Assert.Null(error); // Ordinary verifier failures still keep findings.
         Assert.Single(ctx.Validation.AcceptedFindings);
-        var snapshot = capture.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
-        Assert.Equal("partial", snapshot.State);
-        var session = Assert.Single(snapshot.Sessions);
-        Assert.True(session.Incomplete);
-        Assert.Null(session.Usage);
-        Assert.All(snapshot.Messages, m => Assert.Equal("user", m.Role));
-        Assert.DoesNotContain("private-error", JsonSerializer.Serialize(snapshot));
     }
 
     [Fact]
-    public async Task Invalid_provider_history_fails_a_strict_draft_and_retains_an_incomplete_session()
+    public async Task Invalid_provider_history_fails_a_strict_draft()
     {
-        var capture = new RunTranscriptCollector(Guid.NewGuid(), new());
         var response = ScriptedChatClient.Text("[]");
-        response.Messages.Add(null!); // Invalid provider history makes typed projection fail.
-        using var ctx = Ctx(capture, Finding("k1"));
+        response.Messages.Add(null!); // Invalid provider history in the returned message set.
+        using var ctx = Ctx(Finding("k1"));
         ctx.RunKind = RunKind.ReviewDraft;
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             Stage(new ScriptedChatClient(response)).ExecuteAsync(ctx, TestContext.Current.CancellationToken));
-        Assert.True(capture.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow).Incomplete);
     }
 
     [Fact]
-    public async Task Skipped_verifier_does_not_invent_a_session()
+    public async Task Malformed_response_repair_reuses_one_session_and_shared_usage()
     {
-        var capture = new RunTranscriptCollector(Guid.NewGuid(), new());
-        using var ctx = Ctx(capture, Finding("k1"));
-        var script = new ScriptedChatClient();
-        await Stage(script, new() { Enabled = false }).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
-        Assert.Equal(0, script.Calls);
-        Assert.Empty(capture.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow).Sessions);
-    }
-
-    [Fact]
-    public async Task Malformed_response_repair_reuses_one_framework_session_and_shared_usage()
-    {
-        var capture = new RunTranscriptCollector(Guid.NewGuid(), new());
         var first = ScriptedChatClient.Text("malformed");
         first.Usage = new() { InputTokenCount = 100, OutputTokenCount = 20, TotalTokenCount = 120 };
         var second = ScriptedChatClient.Text("[]");
         second.Usage = new() { InputTokenCount = 200, OutputTokenCount = 30, TotalTokenCount = 230 };
         var script = new ScriptedChatClient(first, second);
-        using var ctx = Ctx(capture, Finding("k1"));
+        using var ctx = Ctx(Finding("k1"));
         await Stage(script).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
-        var snapshot = capture.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
-        var session = Assert.Single(snapshot.Sessions);
-        Assert.Equal("main", session.Pass);
-        Assert.Equal(350L, session.Usage!.TotalTokens);
-        Assert.Equal(2, snapshot.Messages.Count(m => m.Role == "user"));
-        Assert.Equal(2, snapshot.Messages.Count(m => m.Role == "assistant"));
+        // The retry shares one session/context: the second request still carries the first reply.
+        Assert.Equal(2, script.Calls);
         Assert.Contains(script.Received[1], m => m.Role == ChatRole.Assistant && m.Text == "malformed");
-        Assert.All(snapshot.Messages, m => Assert.Equal("framework-history", m.Origin));
     }
 
     [Fact]
-    public async Task Verifier_investigates_cross_file_context_with_only_read_tools_and_an_independent_session()
+    public async Task Verifier_investigates_cross_file_context_with_only_read_tools()
     {
         File.WriteAllText(Path.Combine(_RepoDir, "Caller.cs"), "Query(raw); // supporting caller evidence");
-        var capture = new RunTranscriptCollector(Guid.NewGuid(), new());
-        using var ctx = Ctx(capture, Finding("k1"));
+        using var ctx = Ctx(Finding("k1"));
         new ReviewTools(ctx.Reasoning.Collector, ctx.Reasoning.ContextStore).TaskDone("original reviewer private summary");
         var chat = new ScriptedChatClient(
             ScriptedChatClient.FunctionCalls(("ReadFile", new Dictionary<string, object?> { ["path"] = "Caller.cs" })),
@@ -220,10 +146,6 @@ public sealed class VerifyFindingsStageTests : IDisposable
         Assert.Empty(ctx.Reasoning.Collector.Findings);
         Assert.True(ctx.Reasoning.Collector.Done);
         Assert.Equal(FindingVerificationStatus.Confirmed, Assert.Single(ctx.SnapshotFindingObservations()).Verification);
-        var transcript = capture.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
-        Assert.Equal("Verification", Assert.Single(transcript.Sessions).Profile);
-        Assert.Contains(transcript.Messages, m => m.Kind == "tool-call" && m.ToolName == "ReadFile");
-        Assert.Contains(transcript.Messages, m => m.Kind == "tool-result" && m.Text!.Contains("supporting caller evidence"));
     }
 
     [Theory]

@@ -15,7 +15,6 @@ public sealed class ReviewContext(PrKey pr, DateTimeOffset startedAt, Guid? runI
     public PrKey Pr { get; } = pr;
     public Guid RunId { get; } = runId ?? Guid.NewGuid();
     public DateTimeOffset StartedAt { get; } = startedAt;
-    public ReviewForge.Core.Transcripts.RunTranscriptCollector? Transcript { get; init; }
 
     /// <summary>How the run entered the queue (from the dequeued <see cref="ReviewRequest"/>).
     /// The loop guard suppresses discovery-triggered runs on bot-authored heads only.</summary>

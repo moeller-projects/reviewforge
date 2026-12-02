@@ -14,7 +14,6 @@ using ReviewForge.Core.Reasoning.Rules;
 using ReviewForge.Core.Resolve.Domain;
 using ReviewForge.Core.Telemetry;
 using ReviewForge.Core.Templates;
-using ReviewForge.Core.Transcripts;
 
 namespace ReviewForge.Core.Reasoning;
 
@@ -66,15 +65,8 @@ public sealed record AgentRunRequest(
     IReadOnlySet<string>? WritablePaths = null,
     int? MaxIterationsOverride = null,
     ChatTier Tier = ChatTier.Full,
-    AgentTranscriptCapture? Capture = null,
     Action<TokenUsageDiagnostic>? UsageRecorded = null,
     VerifyFindingsOptions? VerificationOptions = null);
-
-/// <summary>Explicit per-pass ownership; never ambient or attached to a cached provider client.</summary>
-public sealed record AgentTranscriptCapture(
-    RunTranscriptCollector Collector,
-    string Stage,
-    string Pass);
 
 /// <summary>Builds and runs the native review agent with profile-specific tools.</summary>
 public sealed class NativeReviewAgent(
@@ -196,56 +188,19 @@ public sealed class NativeReviewAgent(
     {
         Validate(request);
         var usage = new TokenUsage(request.UsageRecorded);
-        var startedAt = DateTimeOffset.UtcNow;
-        ChatClientAgent? agent = null;
-        HashLineEditor? editor = null;
-        AgentSession? session = null;
+        var agent = BuildAgent(request, usage, out var editor);
+        var session = await agent.CreateSessionAsync(cancellationToken: ct).ConfigureAwait(false);
+        var response = await agent.RunAsync(request.UserPrompt, session, cancellationToken: ct).ConfigureAwait(false);
         IReadOnlyDictionary<string, FindingsVerifierPrompt.Verdict>? verificationVerdicts = null;
-        var incomplete = true;
-        Exception? executionFailure = null;
-        try
+        if (request.Profile == ToolProfile.Verification)
         {
-            agent = BuildAgent(request, usage, out editor);
-            session = await agent.CreateSessionAsync(cancellationToken: ct).ConfigureAwait(false);
-            var response = await agent.RunAsync(request.UserPrompt, session, cancellationToken: ct).ConfigureAwait(false);
-            if (request.Profile == ToolProfile.Verification)
+            verificationVerdicts = ParseVerificationResponse(response.Messages);
+            if (verificationVerdicts is null)
             {
-                verificationVerdicts = ParseVerificationResponse(response.Messages);
-                if (verificationVerdicts is null)
-                {
-                    response = await agent.RunAsync(ScribanTextTemplateRenderer.Default.Render("Prompts/verify-findings-retry"),
-                        session, cancellationToken: ct).ConfigureAwait(false);
-                    verificationVerdicts = ParseVerificationResponse(response.Messages)
-                                           ?? throw new FormatException("verifier returned malformed output twice");
-                }
-            }
-
-            incomplete = request.Profile != ToolProfile.Verification && !request.Collector.Done;
-        }
-        catch (Exception ex)
-        {
-            executionFailure = ex;
-            throw;
-        }
-        finally
-        {
-            // Only framework-observed history: compaction and failed in-flight calls can omit content.
-            if (request.Capture is {Collector.Enabled: true} capture)
-            {
-                try
-                {
-                    capture.Collector.Retain(capture.Stage, request.Profile.ToString(), capture.Pass,
-                        startedAt, DateTimeOffset.UtcNow, incomplete,
-                        session is null ? [] : ((InMemoryChatHistoryProvider) agent!.ChatHistoryProvider!).GetMessages(session), usage.Diagnostic);
-                }
-                catch
-                {
-                    // Keep the original agent failure/cancellation. The worker checks this
-                    // flag and reports failed capture through its bounded failure journal;
-                    // successful execution must still fail immediately on capture failure.
-                    capture.Collector.MarkCaptureFailed();
-                    if (executionFailure is null) throw;
-                }
+                response = await agent.RunAsync(ScribanTextTemplateRenderer.Default.Render("Prompts/verify-findings-retry"),
+                    session, cancellationToken: ct).ConfigureAwait(false);
+                verificationVerdicts = ParseVerificationResponse(response.Messages)
+                                       ?? throw new FormatException("verifier returned malformed output twice");
             }
         }
 
@@ -292,10 +247,10 @@ public sealed class NativeReviewAgent(
     public async Task<IReadOnlyDictionary<string, FindingsVerifierPrompt.Verdict>> RunVerificationAsync(
         string userPrompt, ContextStore contextStore, string repoDir, VerifyFindingsOptions limits,
         IReadOnlySet<string>? changedFiles, DiffIndex? diff, string? diffText, CancellationToken ct,
-        AgentTranscriptCapture? capture = null, Action<TokenUsageDiagnostic>? usageRecorded = null)
+        Action<TokenUsageDiagnostic>? usageRecorded = null)
     {
         var request = new AgentRunRequest(userPrompt, new ReviewCollector(), contextStore, repoDir, ToolProfile.Verification,
-            ChangedFiles: changedFiles, Diff: diff, DiffText: diffText, Capture: capture, UsageRecorded: usageRecorded,
+            ChangedFiles: changedFiles, Diff: diff, DiffText: diffText, UsageRecorded: usageRecorded,
             VerificationOptions: limits);
         return (await RunCoreAsync(request, ct).ConfigureAwait(false)).VerificationVerdicts!;
     }
@@ -303,21 +258,21 @@ public sealed class NativeReviewAgent(
     public async Task<IReadOnlyList<ThreadVerdict>> RunTriageAsync(
         string userPrompt, ReviewCollector collector, ContextStore contextStore, string repoDir,
         IReadOnlySet<string>? changedFiles, DiffIndex? diff, string? diffText,
-        IReadOnlySet<long>? allowedThreadIds, CancellationToken ct, AgentTranscriptCapture? capture = null,
+        IReadOnlySet<long>? allowedThreadIds, CancellationToken ct,
         Action<TokenUsageDiagnostic>? usageRecorded = null)
     {
         var request = new AgentRunRequest(userPrompt, collector, contextStore, repoDir, ToolProfile.Triage,
-            ChangedFiles: changedFiles, Diff: diff, DiffText: diffText, AllowedThreadIds: allowedThreadIds, Capture: capture, UsageRecorded: usageRecorded);
+            ChangedFiles: changedFiles, Diff: diff, DiffText: diffText, AllowedThreadIds: allowedThreadIds, UsageRecorded: usageRecorded);
         return (await RunCoreAsync(request, ct).ConfigureAwait(false)).Verdicts;
     }
 
     public async Task<FixPassResult> RunWithEditToolsAsync(
         string userPrompt, ReviewCollector collector, ContextStore contextStore, string repoDir,
-        IReadOnlySet<string> writablePaths, int maxIterations, CancellationToken ct, AgentTranscriptCapture? capture = null,
+        IReadOnlySet<string> writablePaths, int maxIterations, CancellationToken ct,
         Action<TokenUsageDiagnostic>? usageRecorded = null)
     {
         var request = new AgentRunRequest(userPrompt, collector, contextStore, repoDir, ToolProfile.Fix,
-            WritablePaths: writablePaths, MaxIterationsOverride: maxIterations, Capture: capture, UsageRecorded: usageRecorded);
+            WritablePaths: writablePaths, MaxIterationsOverride: maxIterations, UsageRecorded: usageRecorded);
         var outcome = await RunCoreAsync(request, ct).ConfigureAwait(false);
         return new FixPassResult(outcome.Result, outcome.Editor!,
             outcome.UsageInputTokens, outcome.UsageOutputTokens);
