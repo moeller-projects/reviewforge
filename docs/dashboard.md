@@ -194,18 +194,50 @@ documents the browser cookie/antiforgery boundary.
 2. Select a PR to start a read-only draft. Verification must be enabled. Accepted submission
    opens `/dashboard/runs/{runId}`; it does not mean analysis has completed.
 3. Inspect **Findings**, with **Execution** and **Context** available for investigation.
-   Compare candidate evidence, pipeline validation, lightweight verification, and publication state.
-4. Save **Approve**, **Reject**, or **Defer**. Reject requires a reason. Approval does not post;
+   Compare candidate evidence with the independent verification, human-decision and publication states.
+4. Use the finding's decision footer: **Approve**, **Reject**, or **More → Defer**. Use **More → Edit decision / reason**
+   to edit an optional reason. Reject opens the required reason form. Approval does not post;
    rejection is internal and never closes a thread or posts a rebuttal. Decisions are scoped to
    this run's reviewed revision and do not silently suppress findings on later revisions.
-5. Select findings and prepare **Post eligible approved findings**. Review the frozen preview's
+5. Select findings and choose **Review publication (N)** in the run header. Review the frozen preview's
    titles/locations, reviewed head, approval versions and per-finding exclusions before confirming.
    The server checks approval versions, the PR claim, and the current head again. If the head changed,
    start a new draft. Empty selection is never interpreted as publish all in the technician API.
 
+### Review workspace
+
+The compact run header shows the PR, run kind/state, repository, reviewed head and update time.
+Run details inherit the application background, accent and semantic success/warning/error colors; cards use
+subtle gradients of the existing surface colors rather than a separate palette. Finding rows have a common
+left edge after the checkbox gutter.
+**Run info** exposes full identifiers, observed-head metadata and **Refresh** in a bounded panel. Source/head warnings share one
+notice with expandable details; a changed head blocks posting, while an unknown head still requires the server check.
+Human-decision counts are separate from run completion, and unavailable observation counts stay unavailable.
+
+Search and the decision filter stay visible. **Filters** contains Pipeline, Publication, Severity and Order;
+its count indicates non-default advanced filters even when the panel is closed. **View** contains Queue/Board
+and queue-width preferences. Closing these controls does not clear filters or selection.
+
+On wide screens, findings use a queue, evidence pane and status rail. The rail becomes a compact strip when
+available inspector space is narrower, including with a wide saved queue preference. Phones show the list or
+focused finding with **Return to findings**. The queue marks severity, focus and selection separately;
+full locations remain accessible, and ambiguous shortened paths expand rather than identifying two files alike.
+
+Snippets use a contrasting, scrollable code panel. The location header is the stored file anchor; gutter numbers
+are explicitly snippet-relative and do not claim a file-line mapping. Suggestions retain their original text and
+whitespace. Snippets and suggestions are encoded text, not evaluated HTML or Markdown. Verification evidence,
+original/accepted payload details and provenance are expandable. Blocking validation/verification evidence opens
+by default. **Decision history** loads only on request, inside the focused finding, not under a different finding.
+The execution timeline aligns stage/outcome, elapsed-time interval, duration and token columns. Bars share
+one scale: their position is the start offset and their length is the measured duration, not completion progress.
+Missing/partial timing stays explicitly unavailable. The layout reflows when the stage pane is narrow, and
+failed-stage navigation appears only when there are recorded failures.
+Execution's stage inspector and transcript session usage show exact token counts as visible text, without
+DOM-mutating tooltip enhancement; timeline and table totals retain compact units.
+
 ### Queue or decision board
 
-Findings open in **Queue** by default. **Board** groups the same filtered findings into
+Findings open in **Queue** by default. Choose **View → Board** to group the same filtered findings into
 Pending, Approved, Deferred, and Rejected columns. Pipeline and publication state remain
 separate labels. Both views share the evidence inspector, history, selection, filters and
 unsaved reasons; switching views or run sections retains that context and run-local scroll.
@@ -226,7 +258,7 @@ Real-browser drag, focus, touch, reflow and assistive-technology validation rema
 In the findings queue or board, focus a row/card: Up/Down moves focus, Enter opens evidence,
 Space toggles selection, and Shift+Up/Down extends a range. Escape returns from evidence
 before clearing selection; it does not discard reason drafts. `/` focuses loaded-finding search.
-Use **Commands & keyboard help** or Ctrl/Cmd+K for the scoped command dialog and ordinary
+Use the **?** control (Commands and keyboard help) or Ctrl/Cmd+K for the scoped command dialog and ordinary
 button alternatives. Commands do not capture typing, IME composition, inputs, textareas,
 selects, contenteditable, unrelated native controls, or an open dialog.
 
@@ -237,7 +269,7 @@ confirmed save and successful authoritative refresh, follows the current filtere
 and announces completion without changing filters. Bulk saves never advance through items.
 
 Color theme defaults to System, with immediate Light/Dark overrides. Browser storage contains
-only theme, shortcut/advance preferences and queue width (25–65%), not findings, selections,
+only theme, shortcut/advance preferences and queue width (25–65%, under **View**), not findings, selections,
 reasons, profiling payloads or credentials. Run-local drafts, focus, selection and scroll stay
 in circuit memory across reads and run-section/view changes, not durable cross-device storage.
 On phones, inspect a finding then use **Return to findings**; Board also offers a column picker
@@ -246,8 +278,8 @@ and **Move to** instead of precision dragging. Real-browser focus and touch chec
 ### Selected decisions
 
 Select findings with their checkboxes, a Shift range, or **Select all matching**. Selection
-includes loaded findings hidden by subsequent filters; the toolbar reports the hidden count.
-**Approve selected**, **Defer selected**, and **Reset selected to pending** save internal
+includes loaded findings hidden by subsequent filters. The contextual bulk bar appears only with selection and
+reports the hidden count. **Approve selected**, **More → Defer selected**, and **More → Reset selected to pending** save internal
 decisions for the entire selection, not just visible rows. Review unsaved individual drafts
 first. Bulk actions never advance the focused finding or post external comments.
 
