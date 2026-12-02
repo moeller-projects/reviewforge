@@ -1,6 +1,7 @@
+using System.Diagnostics;
+using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
-using ReviewForge.Core.Domain;
 
 namespace ReviewForge.Service;
 
@@ -27,7 +28,7 @@ public sealed class ProgressStage(StageId id, IReviewStage inner, IRunProgress? 
     public async Task ExecuteAsync(ReviewContext ctx, CancellationToken ct)
     {
         var time = clock ?? TimeProvider.System;
-        ctx.DiagnosticTraceId ??= System.Diagnostics.Activity.Current?.TraceId.ToString();
+        ctx.DiagnosticTraceId ??= Activity.Current?.TraceId.ToString();
         progress?.StageStarting(id);
         var index = ctx.StageExecutions.Count;
         var timestamp = time.GetTimestamp();

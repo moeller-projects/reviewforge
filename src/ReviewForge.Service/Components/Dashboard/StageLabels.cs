@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace ReviewForge.Service.Components.Dashboard;
 
 /// <summary>Display labels only. Stage identity and order always come from the run.</summary>
@@ -35,7 +37,7 @@ public static class StageLabels
 
     private static string Humanize(string id)
     {
-        var text = System.Text.RegularExpressions.Regex.Replace(id, "([a-z0-9])([A-Z])", "$1 $2");
+        var text = Regex.Replace(id, "([a-z0-9])([A-Z])", "$1 $2");
         return char.ToUpperInvariant(text[0]) + text[1..].ToLowerInvariant();
     }
 

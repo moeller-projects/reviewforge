@@ -1,7 +1,11 @@
 using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
+using System.Text.Json;
 using Microsoft.Extensions.Options;
 using ReviewForge.Core.Domain;
+using ReviewForge.Core.Pipeline;
+using ReviewForge.Core.Ports;
+using ReviewForge.Core.Transcripts;
 
 namespace ReviewForge.Service;
 
@@ -73,7 +77,7 @@ public static class Endpoints
             .Produces<SubmitReviewResponse>(202)
             .Produces<TechnicianErrorResponse>(503);
 
-        reviews.MapGet("/drafts/capability", (IOptions<ReviewForge.Core.Pipeline.VerifyFindingsOptions> options) =>
+        reviews.MapGet("/drafts/capability", (IOptions<VerifyFindingsOptions> options) =>
                 TypedResults.Ok(new DraftCapabilityResponse(options.Value.Enabled,
                     options.Value.Enabled ? null : "Lightweight finding verification is disabled.")))
             .WithMetadata(new DashboardSessionAccess())
@@ -82,7 +86,7 @@ public static class Endpoints
         reviews.MapGet("/{runId:guid}/transcript", GetTranscript)
             .WithMetadata(new DashboardSessionAccess())
             .RequireRateLimiting(ApiKeyOptions.StatusPolicy)
-            .Produces<ReviewForge.Core.Transcripts.TranscriptPage>()
+            .Produces<TranscriptPage>()
             .Produces<TechnicianErrorResponse>(400)
             .Produces<TechnicianErrorResponse>(404);
 
@@ -95,7 +99,7 @@ public static class Endpoints
         reviews.MapGet("/{runId:guid}/model-calls", GetModelCalls)
             .WithMetadata(new DashboardSessionAccess())
             .RequireRateLimiting(ApiKeyOptions.StatusPolicy)
-            .Produces<ReviewForge.Core.Ports.ModelProfilePage>()
+            .Produces<ModelProfilePage>()
             .Produces<TechnicianErrorResponse>(400)
             .Produces<TechnicianErrorResponse>(404);
 
@@ -171,12 +175,12 @@ public static class Endpoints
         => Submit(request, RunKind.Review, runs);
 
     private static IResult SubmitDraft(SubmitReviewRequest request, RunSubmissionService runs,
-        IOptions<ReviewForge.Core.Pipeline.VerifyFindingsOptions> options)
+        IOptions<VerifyFindingsOptions> options)
         => options.Value.Enabled ? Submit(request, RunKind.ReviewDraft, runs)
             : TypedResults.Json(new TechnicianErrorResponse("verification-disabled"), statusCode: 503);
 
     private static async Task<IResult> GetTranscript(Guid runId, RunSubmissionService runs,
-        ReviewForge.Core.Ports.ISessionTranscriptStore transcripts, TimeProvider clock, HttpContext http, CancellationToken ct,
+        ISessionTranscriptStore transcripts, TimeProvider clock, HttpContext http, CancellationToken ct,
         long after = 0, int count = 50)
     {
         http.Response.Headers.CacheControl = "no-store";
@@ -185,19 +189,19 @@ public static class Endpoints
         var status = await runs.GetStatusAsync(runId, ct).ConfigureAwait(false);
         if (status is null) return TypedResults.NotFound(new TechnicianErrorResponse("run-not-found"));
         if (status.State is RunState.Queued or RunState.Running or RunState.Skipped)
-            return TypedResults.Ok(new ReviewForge.Core.Transcripts.TranscriptPage(
+            return TypedResults.Ok(new TranscriptPage(
                 status.State == RunState.Skipped ? "skipped-not-recorded" : "not-yet-available", runId, [], []));
         return TypedResults.Ok(await transcripts.ReadTranscriptAsync(runId, after, count, clock.GetUtcNow(), ct).ConfigureAwait(false));
     }
 
     private static async Task<IResult> DownloadTranscript(Guid runId, RunSubmissionService runs,
-        ReviewForge.Core.Ports.ISessionTranscriptStore transcripts, TimeProvider clock, HttpContext http, CancellationToken ct)
+        ISessionTranscriptStore transcripts, TimeProvider clock, HttpContext http, CancellationToken ct)
     {
         var status = await runs.GetStatusAsync(runId, ct).ConfigureAwait(false);
         if (status is null) return TypedResults.NotFound(new TechnicianErrorResponse("run-not-found"));
         var blocked = status.State is RunState.Queued or RunState.Running or RunState.Skipped;
         var first = blocked
-            ? new ReviewForge.Core.Transcripts.TranscriptPage(status.State == RunState.Skipped
+            ? new TranscriptPage(status.State == RunState.Skipped
                 ? "skipped-not-recorded" : "not-yet-available", runId, [], [])
             : await transcripts.ReadTranscriptAsync(runId, 0, 100, clock.GetUtcNow(), ct).ConfigureAwait(false);
         http.Response.Headers.CacheControl = "no-store";
@@ -206,14 +210,14 @@ public static class Endpoints
             // Page-envelope export: only one bounded page is retained at a time, with awaited
             // writes/backpressure. No resumable SDK state, whole-run buffer, or browser copy.
             var token = http.RequestAborted;
-            var json = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+            var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
             await stream.WriteAsync("{\"pages\":["u8.ToArray(), token).ConfigureAwait(false);
             var page = first;
             long after = 0;
             var pages = 0;
             while (true)
             {
-                await System.Text.Json.JsonSerializer.SerializeAsync(stream, page, json, token).ConfigureAwait(false);
+                await JsonSerializer.SerializeAsync(stream, page, json, token).ConfigureAwait(false);
                 await stream.FlushAsync(token).ConfigureAwait(false);
                 if (page.NextSequence is not { } next) break;
                 // Defensive cap: collector accepts at most 10,000 messages. Reject corrupt
@@ -229,7 +233,7 @@ public static class Endpoints
     }
 
     private static async Task<IResult> GetModelCalls(Guid runId, RunSubmissionService runs,
-        ReviewForge.Core.Ports.IModelProfileStore profiles, ReviewForge.Core.Ports.ISessionTranscriptStore transcripts,
+        IModelProfileStore profiles, ISessionTranscriptStore transcripts,
         TimeProvider clock, CancellationToken ct,
         long after = 0, int count = 50)
     {
@@ -238,14 +242,14 @@ public static class Endpoints
         var status = await runs.GetStatusAsync(runId, ct).ConfigureAwait(false);
         if (status is null) return TypedResults.NotFound(new TechnicianErrorResponse("run-not-found"));
         if (status.State is RunState.Queued or RunState.Running or RunState.Skipped)
-            return TypedResults.Ok(new ReviewForge.Core.Ports.ModelProfilePage(
+            return TypedResults.Ok(new ModelProfilePage(
                 status.State == RunState.Skipped ? "skipped-not-recorded" : "not-yet-available",
                 runId, null, 0, false, false, [], null));
         // A terminal transcript marker survives disabled capture and content expiry. Never
         // fabricate a zero-call profile for executions made after profiler retirement.
         var transcript = await transcripts.ReadTranscriptAsync(runId, 0, 1, clock.GetUtcNow(), ct).ConfigureAwait(false);
         if (transcript.State != "legacy-not-recorded")
-            return TypedResults.Ok(new ReviewForge.Core.Ports.ModelProfilePage(
+            return TypedResults.Ok(new ModelProfilePage(
                 "profiling-unavailable", runId, null, 0, false, false, [], null));
         return TypedResults.Ok(await profiles.ReadModelProfileAsync(runId, after, count, clock.GetUtcNow(), ct).ConfigureAwait(false));
     }

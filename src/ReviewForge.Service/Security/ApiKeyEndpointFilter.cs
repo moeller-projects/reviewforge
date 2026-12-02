@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.Extensions.Options;
 
 namespace ReviewForge.Service;
@@ -22,7 +23,7 @@ public sealed class ApiKeyEndpointFilter(
             && http.RequestServices.GetRequiredService<DashboardSessions>().IsValid(http.User))
         {
             if (HttpMethods.IsPost(http.Request.Method)
-                && !await DashboardHosting.ValidCsrf(http, http.RequestServices.GetRequiredService<Microsoft.AspNetCore.Antiforgery.IAntiforgery>()))
+                && !await DashboardHosting.ValidCsrf(http, http.RequestServices.GetRequiredService<IAntiforgery>()))
                 return Results.BadRequest();
             return await next(context);
         }

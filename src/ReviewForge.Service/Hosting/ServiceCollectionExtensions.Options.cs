@@ -1,11 +1,11 @@
+using System.Globalization;
 using Microsoft.Extensions.Options;
 using ReviewForge.Core.AutoFix;
-using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
+using ReviewForge.Core.Resolve.Domain;
 using ReviewForge.Infrastructure.Ado;
 using ReviewForge.Infrastructure.Chat;
 using ReviewForge.Infrastructure.Persistence;
-using ReviewForge.Core.Resolve.Domain;
 
 namespace ReviewForge.Service;
 
@@ -166,7 +166,7 @@ public static partial class ServiceCollectionExtensions
 
             normalizedValues[key] = Enum.GetNames<TEnum>()
                 .FirstOrDefault(name => name.Equals(configuredValue, StringComparison.OrdinalIgnoreCase))
-                ?? int.MaxValue.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                ?? int.MaxValue.ToString(CultureInfo.InvariantCulture);
         }
 
         return new ConfigurationBuilder().AddInMemoryCollection(normalizedValues).Build();

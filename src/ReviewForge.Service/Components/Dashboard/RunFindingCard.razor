@@ -1,4 +1,5 @@
-@using ReviewForge.Core.Domain
+@using System.Globalization
+@using Microsoft.AspNetCore.WebUtilities
 <article class="finding-card">
     <header>
         <small><code>@Finding.FindingId</code></small>
@@ -39,10 +40,10 @@
             if (Finding.ThreadId is not > 0 || !Uri.TryCreate(BrowserUrl, UriKind.Absolute, out var uri)
                 || uri.Scheme is not ("https" or "http") || !string.IsNullOrEmpty(uri.UserInfo)) return null;
             var builder = new UriBuilder(uri) { Fragment = "" };
-            var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query)
+            var query = QueryHelpers.ParseQuery(uri.Query)
                 .Where(p => !string.Equals(p.Key, "discussionId", StringComparison.OrdinalIgnoreCase))
                 .SelectMany(p => p.Value.Select(v => $"{Uri.EscapeDataString(p.Key)}={Uri.EscapeDataString(v ?? "")}"));
-            builder.Query = string.Join("&", query.Append($"discussionId={Finding.ThreadId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}"));
+            builder.Query = string.Join("&", query.Append($"discussionId={Finding.ThreadId.Value.ToString(CultureInfo.InvariantCulture)}"));
             return builder.Uri.AbsoluteUri;
         }
     }

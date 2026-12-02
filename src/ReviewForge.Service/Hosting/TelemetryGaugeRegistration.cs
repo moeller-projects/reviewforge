@@ -1,8 +1,7 @@
-using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
+using ReviewForge.Core.Telemetry;
 using ReviewForge.Core.Workspaces;
 using ReviewForge.Infrastructure.Chat;
-using ReviewForge.Core.Telemetry;
 
 namespace ReviewForge.Service;
 

@@ -1,12 +1,13 @@
 @page "/dashboard"
-@attribute [Microsoft.AspNetCore.Authorization.Authorize]
-@using ReviewForge.Service.Components.Dashboard
-@using static ReviewForge.Service.Components.Dashboard.DashboardPresentation
+@attribute [Authorize]
+@using System.Globalization
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.JSInterop
+@using static Components.Dashboard.DashboardPresentation
 @inject DashboardBrowserClient Browser
 @inject TimeProvider Clock
 @inject DashboardWorklistState Context
-@inject Microsoft.JSInterop.IJSRuntime JS
-@using Microsoft.JSInterop
+@inject IJSRuntime JS
 @implements IAsyncDisposable
 <PageTitle>ReviewForge dashboard</PageTitle>
 <main class="dashboard technician-dashboard" tabindex="-1" @ref="_Root" aria-busy="@_Loading.ToString().ToLowerInvariant()">
@@ -93,7 +94,7 @@
     private int _PageCount { get => Context.PageCount; set => Context.PageCount = value; }
     private string _Search { get => Context.Search; set => Context.Search = value; }
     private DateTimeOffset _LastSuccess { get => Context.LastSuccess; set => Context.LastSuccess = value; }
-    private Microsoft.AspNetCore.Components.ElementReference _Root;
+    private ElementReference _Root;
     private IJSObjectReference? _Commands;
     private DotNetObjectReference<Dashboard>? _Callback;
     private bool _CommandsOpen, _FocusSearch;
@@ -118,7 +119,7 @@
         return Task.CompletedTask;
     }
     private IReadOnlyList<RunWorklistItem> Filtered => string.IsNullOrWhiteSpace(_Search) ? _Items : _Items.Where(i =>
-        Contains(i.Title) || Contains(i.Pr.PrId.ToString(System.Globalization.CultureInfo.InvariantCulture)) ||
+        Contains(i.Title) || Contains(i.Pr.PrId.ToString(CultureInfo.InvariantCulture)) ||
         Contains(i.RepositoryName) || Contains(i.Pr.RepositoryId) || Contains(i.Pr.Project) || Contains(i.Pr.Org)).ToArray();
     private bool Contains(string? value) => value?.Contains(_Search.Trim(), StringComparison.OrdinalIgnoreCase) == true;
     private void SearchChanged(ChangeEventArgs args) => _Search = args.Value?.ToString() ?? "";
@@ -178,7 +179,7 @@
         var pages = 0;
         for (var page = 0; page < requested; page++)
         {
-            var result = await Browser.GetRunWorklistAsync(page * PageSize, PageSize, attentionOnly: attentionOnly, ct: ct);
+            var result = await Browser.GetRunWorklistAsync(page * PageSize, attentionOnly: attentionOnly, ct: ct);
             if (_Disposed || ct.IsCancellationRequested || viewGeneration != _ViewGeneration) return;
             if (result.Outcome != BrowserOutcome.Ok || result.Value is not { } value)
             {

@@ -35,10 +35,10 @@ public static class ReadableUnits
     {
         if (value is null or < 0) return "unavailable";
         var index = 0;
-        while (index < CountUnits.Length - 1 && decimal.Round((decimal)value.Value / CountUnits[index].Scale, 2, MidpointRounding.AwayFromZero) >= 1000)
+        while (index < CountUnits.Length - 1 && decimal.Round(value.Value / CountUnits[index].Scale, 2, MidpointRounding.AwayFromZero) >= 1000)
             index++;
         var unit = CountUnits[index];
-        return decimal.Round((decimal)value.Value / unit.Scale, 2, MidpointRounding.AwayFromZero).ToString("0.##", CultureInfo.InvariantCulture) + unit.Suffix + " tokens";
+        return decimal.Round(value.Value / unit.Scale, 2, MidpointRounding.AwayFromZero).ToString("0.##", CultureInfo.InvariantCulture) + unit.Suffix + " tokens";
     }
 
     private static bool ValidDuration(double? value) => value is { } ms && double.IsFinite(ms) && ms >= 0;

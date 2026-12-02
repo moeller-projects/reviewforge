@@ -5,6 +5,7 @@ using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Telemetry;
+using ReviewForge.Core.Transcripts;
 
 namespace ReviewForge.Service;
 
@@ -104,7 +105,7 @@ public sealed class ReviewWorker(
 
                 ctx = new ReviewContext(request.Pr, _Clock.GetUtcNow(), request.RunId)
                 {
-                    Transcript = new ReviewForge.Core.Transcripts.RunTranscriptCollector(request.RunId,
+                    Transcript = new RunTranscriptCollector(request.RunId,
                         (transcriptOptions?.Value ?? new SessionTranscriptOptions()).CaptureLimits()),
                     RunKind = request.Kind,
                     PublishGuard = () => claims.IsHeldBy(request.Pr, request.RunId),
@@ -147,12 +148,12 @@ public sealed class ReviewWorker(
 
                 if (!ctx.Terminated)
                     await FinalizeExecutionAsync(ctx, TimeSpan.FromSeconds(5));
-                var state = ctx.Terminated == true ? RunState.Skipped : RunState.Completed;
+                var state = ctx.Terminated ? RunState.Skipped : RunState.Completed;
                 tracker.Set(request.RunId, request.Pr, state, ctx.TerminationReason, request.Kind);
                 logger.LogInformation("run {RunId} {State}: {Reason}",
                     request.RunId, state, ctx.TerminationReason ?? "ok");
                 var tags = repoTag;
-                tags.Add(ReviewForgeTelemetry.TagResult, ctx.Terminated == true ? "skipped" : "completed");
+                tags.Add(ReviewForgeTelemetry.TagResult, ctx.Terminated ? "skipped" : "completed");
                 ReviewTelemetry.ReviewsCompleted.Add(1, tags);
                 ReviewTelemetry.ReviewDurationMilliseconds.Record(
                     Stopwatch.GetElapsedTime(runStart).TotalMilliseconds, tags);

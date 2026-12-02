@@ -1,11 +1,11 @@
 @page "/dashboard/runs/{RunId:guid}"
-@attribute [Microsoft.AspNetCore.Authorization.Authorize]
-@using ReviewForge.Core.Domain
-@using ReviewForge.Service.Components.Dashboard
+@attribute [Authorize]
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.JSInterop
 @implements IAsyncDisposable
 @inject DashboardBrowserClient Browser
 @inject TimeProvider Clock
-@inject Microsoft.JSInterop.IJSRuntime JS
+@inject IJSRuntime JS
 
 @if (_Workspace.Rejection is not null || HasUnsaved || _Saving)
 {

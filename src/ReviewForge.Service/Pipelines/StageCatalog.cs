@@ -1,13 +1,11 @@
 using Microsoft.Extensions.Options;
 using ReviewForge.Core.AutoFix;
-using ReviewForge.Core.Domain;
-using ReviewForge.Core.Resolve;
-using ReviewForge.Core.Resolve.Domain;
-using ReviewForge.Core.Resolve.Stages;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Pipeline.Stages;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Reasoning;
+using ReviewForge.Core.Resolve.Domain;
+using ReviewForge.Core.Resolve.Stages;
 using ReviewForge.Core.Workspaces;
 
 namespace ReviewForge.Service;

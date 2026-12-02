@@ -1,5 +1,5 @@
-using ReviewForge.Core.Ports;
 using Microsoft.Extensions.Options;
+using ReviewForge.Core.Ports;
 using ReviewForge.Core.Reasoning;
 
 namespace ReviewForge.Service;

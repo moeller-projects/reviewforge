@@ -1,5 +1,5 @@
-@using Microsoft.JSInterop
 @inject IJSRuntime JS
+@using Microsoft.JSInterop
 @implements IAsyncDisposable
 <dialog @ref="_Dialog" id="@Id" class="workbench-dialog" aria-label="@Label" tabindex="-1">
     @ChildContent

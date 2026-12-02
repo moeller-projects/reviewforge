@@ -1,5 +1,4 @@
 @using ReviewForge.Core.Domain
-
 <div class="finding-decision-editor" aria-label="Human finding decision">
     @if (_Draft.Dirty && _Draft.Version != Finding.DecisionVersion) { <p class="notice" role="status">Authoritative decision changed. Your unsaved draft is retained; review the new version before saving.</p><button type="button" disabled="@Disabled" @onclick="() => _Draft.Version = Finding.DecisionVersion">Use current version with my draft</button> }
     @if (BlockReason is { } blocked) { <small role="status">@blocked</small> }

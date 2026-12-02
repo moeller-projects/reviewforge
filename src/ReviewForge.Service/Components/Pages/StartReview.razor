@@ -1,9 +1,9 @@
 @page "/dashboard/start"
-@attribute [Microsoft.AspNetCore.Authorization.Authorize]
-@using ReviewForge.Core.Domain
-@using ReviewForge.Service.Components.Dashboard
+@attribute [Authorize]
 @inject DashboardBrowserClient Browser
 @inject NavigationManager Navigation
+@using Microsoft.AspNetCore.Authorization
+@using ReviewForge.Core.Domain
 @implements IAsyncDisposable
 
 <PageTitle>Start a draft review · ReviewForge</PageTitle>

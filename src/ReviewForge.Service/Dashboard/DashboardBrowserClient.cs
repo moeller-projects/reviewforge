@@ -1,5 +1,8 @@
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.JSInterop;
+using ReviewForge.Core.Domain;
+using ReviewForge.Core.Transcripts;
 
 namespace ReviewForge.Service;
 
@@ -17,7 +20,7 @@ public sealed class DashboardBrowserClient(IJSRuntime js) : IAsyncDisposable
         => SendAsync<DashboardResponse>("GET", "/reviews/dashboard", null, ct);
 
     public Task<BrowserResult<RunWorklistResponse>> GetRunWorklistAsync(int offset = 0, int count = 50,
-        ReviewForge.Core.Domain.PrKey? pr = null, bool attentionOnly = false, CancellationToken ct = default)
+        PrKey? pr = null, bool attentionOnly = false, CancellationToken ct = default)
     {
         if (offset is < 0 or > 10_000) throw new ArgumentOutOfRangeException(nameof(offset));
         if (count is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(count));
@@ -25,7 +28,7 @@ public sealed class DashboardBrowserClient(IJSRuntime js) : IAsyncDisposable
             || string.IsNullOrWhiteSpace(pr.RepositoryId) || pr.PrId < 1)) throw new ArgumentException("Full PR scope required.", nameof(pr));
         var path = FormattableString.Invariant($"/reviews/history?offset={offset}&count={count}&attentionOnly={(attentionOnly ? "true" : "false")}");
         if (pr is not null)
-            path += $"&org={Uri.EscapeDataString(pr.Org)}&project={Uri.EscapeDataString(pr.Project)}&repositoryId={Uri.EscapeDataString(pr.RepositoryId)}&prId={pr.PrId.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+            path += $"&org={Uri.EscapeDataString(pr.Org)}&project={Uri.EscapeDataString(pr.Project)}&repositoryId={Uri.EscapeDataString(pr.RepositoryId)}&prId={pr.PrId.ToString(CultureInfo.InvariantCulture)}";
         return SendAsync<RunWorklistResponse>("GET", path, null, ct);
     }
 
@@ -41,13 +44,13 @@ public sealed class DashboardBrowserClient(IJSRuntime js) : IAsyncDisposable
     public Task<BrowserResult<RunStatus>> GetRunStatusAsync(Guid runId, CancellationToken ct = default)
         => SendAsync<RunStatus>("GET", $"/reviews/{runId:D}", null, ct);
 
-    public async Task<BrowserResult<ReviewForge.Core.Transcripts.TranscriptPage>> GetTranscriptAsync(Guid runId,
+    public async Task<BrowserResult<TranscriptPage>> GetTranscriptAsync(Guid runId,
         long after = 0, int count = 50, CancellationToken ct = default)
     {
         if (runId == Guid.Empty) throw new ArgumentException("Run ID required.", nameof(runId));
         if (after < 0) throw new ArgumentOutOfRangeException(nameof(after));
         if (count is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(count));
-        var result = await SendAsync<ReviewForge.Core.Transcripts.TranscriptPage>("GET",
+        var result = await SendAsync<TranscriptPage>("GET",
             FormattableString.Invariant($"/reviews/{runId:D}/transcript?after={after}&count={count}"), null, ct);
         if (result.Outcome != BrowserOutcome.Ok) return result;
         var page = result.Value;
