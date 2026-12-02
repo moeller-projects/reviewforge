@@ -38,6 +38,49 @@ public sealed class StageExecutionComponentTests
     }
 
     [Fact]
+    public async Task Timeline_has_shared_elapsed_axis_and_aligned_stage_duration_and_usage_columns()
+    {
+        await using var c = Context();
+        var s = Status();
+        var page = c.Render<RunExecutionView>(p => p.Add(x => x.Status, s).Add(x => x.Diagnostics, Diagnostics(s)));
+        var heading = page.Find(".execution-timeline-heading");
+        Assert.Contains("Stage", heading.TextContent);
+        Assert.Contains("Duration", heading.TextContent);
+        Assert.Contains("Tokens", heading.TextContent);
+        Assert.Equal("6 s", heading.QuerySelector(".execution-axis-end")!.TextContent);
+        var rows = page.FindAll(".execution-timeline button");
+        Assert.All(rows, row => {
+            Assert.NotNull(row.QuerySelector(".execution-stage strong"));
+            Assert.NotNull(row.QuerySelector(".execution-duration"));
+            Assert.NotNull(row.QuerySelector(".execution-tokens"));
+        });
+        Assert.Equal("completed", rows[0].GetAttribute("data-outcome"));
+        Assert.Equal("failed", rows[1].GetAttribute("data-outcome"));
+        Assert.Contains("margin-inline-start:66.6667%;width:33.3333%", rows[1].QuerySelector(".execution-bar")!.GetAttribute("style"));
+        Assert.Contains("Timeline measurement unavailable", rows[2].TextContent);
+        page.Find("[data-stage-index='1']").Click();
+        Assert.Equal("true", page.Find("[data-stage-index='1']").GetAttribute("aria-pressed"));
+        Assert.Contains("stage-failed", page.Find("[aria-label='Stage inspector']").TextContent);
+    }
+
+    [Theory]
+    [InlineData(0.5, "500 µs", "width:100%")]
+    [InlineData(0, "0 ms", "width:0%")]
+    public async Task Timeline_scale_preserves_submillisecond_and_zero_duration_intervals(double duration, string axis, string width)
+    {
+        await using var c = Context();
+        var s = Status();
+        var diagnostics = Diagnostics(s) with { Stages = [new("FetchPrContext", At, At.AddMilliseconds(duration), duration, "completed", null)] };
+        var page = c.Render<RunExecutionView>(p => p.Add(x => x.Status, s).Add(x => x.Diagnostics, diagnostics));
+        Assert.Equal(axis, page.Find(".execution-axis-end").TextContent);
+        var style = page.Find(".execution-bar").GetAttribute("style");
+        Assert.Contains(width, style);
+        Assert.DoesNotContain("NaN", style);
+        Assert.DoesNotContain("Infinity", style);
+        Assert.True(page.Find(".execution-failure-navigation").HasAttribute("hidden"));
+    }
+
+    [Fact]
     public async Task Tokens_are_visible_in_timeline_table_and_inspector_without_inventing_legacy_usage()
     {
         await using var c = Context();

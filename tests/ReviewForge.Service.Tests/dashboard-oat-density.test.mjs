@@ -14,6 +14,17 @@ test('workbench shares Oat stack/card/badge primitives rather than custom copies
     assert.doesNotMatch(css, /\.execution-table\s*\{[^}]*border-collapse:/);
 });
 
+test('run details inherit the application palette and content rows reset action-button centering', async () => {
+    const theme = await readFile(new URL('wwwroot/dashboard-oat-theme.css', root), 'utf8');
+    const overrides = [...theme.matchAll(/(?:^|\})\s*(?::root\[data-theme="dark"\]\s+)?\.run-detail\s*\{([^}]*)\}/g)];
+    for (const [, declarations] of overrides) {
+        assert.doesNotMatch(declarations, /--rf-(?:ground|surface|raised|ink|muted|line|accent|focus|on-accent|selected|success|warning|error)\s*:/);
+        assert.doesNotMatch(declarations, /#[\da-f]{3,8}\b/i);
+    }
+    for (const token of ['success', 'warning', 'error']) assert.match(theme, new RegExp(`--rf-${token}:`));
+    assert.match(css, /\.finding-row button,\s*\.board-card > button,\s*\.execution-timeline button\s*\{[^}]*justify-content:\s*stretch/);
+});
+
 test('product exceptions preserve compact action groups, modal/footer spacing and dense evidence', async () => {
     assert.match(css, /\.theme-picker select[^}]*width:\s*auto/);
     assert.match(css, /\.workbench-dialog > footer/);

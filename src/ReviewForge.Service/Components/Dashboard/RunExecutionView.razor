@@ -30,10 +30,12 @@
                 <option value="duration-desc">Duration: slowest first</option>
                 <option value="duration-asc">Duration: fastest first</option>
             </select></label>
-            <button type="button" aria-label="Previous failed stage" disabled="@(!_Rows.Any(r => r.Stage.Outcome == "failed"))" @onclick="() => MoveFailed(-1)">Previous failed stage</button>
-            <button type="button" aria-label="Next failed stage" disabled="@(!_Rows.Any(r => r.Stage.Outcome == "failed"))" @onclick="() => MoveFailed(1)">Next failed stage</button>
+            <div class="execution-failure-navigation hstack" hidden="@(!_Rows.Any(r => r.Stage.Outcome == "failed"))">
+                <button type="button" aria-label="Previous failed stage" disabled="@(!_Rows.Any(r => r.Stage.Outcome == "failed"))" @onclick="() => MoveFailed(-1)">Previous failed stage</button>
+                <button type="button" aria-label="Next failed stage" disabled="@(!_Rows.Any(r => r.Stage.Outcome == "failed"))" @onclick="() => MoveFailed(1)">Next failed stage</button>
+            </div>
         </div>
-        <p id="@_HelpId" class="worklist-muted">Select a stage to inspect. On stage buttons, use Up/Down or Home/End to select. Failed-stage navigation wraps in chronological order. Times use automatically scaled units. Exact millisecond values are available in the stage inspector.</p>
+        <p id="@_HelpId" class="worklist-muted">Select a stage to inspect; use ↑/↓ or Home/End on stage rows. Bars share an elapsed-time axis: position is start time, length is duration. Exact measurements are in the inspector.</p>
         @if (_Rows.Count == 0)
         {
             <p>No recorded stage executions. Planned stages below do not prove execution.</p>
@@ -60,18 +62,24 @@
                     }
                     else
                     {
+                        <div class="execution-timeline-heading" aria-hidden="true">
+                            <span>Stage</span>
+                            <span class="execution-axis">@if (_TimelineExtent is not null) { <span>0</span><span>Elapsed time</span><span class="execution-axis-end">@Milliseconds(_TimelineExtent)</span> } else { <span>Timing unavailable</span> }</span>
+                            <span>Duration</span><span>Tokens</span>
+                        </div>
                         <ol class="execution-timeline" aria-label="Recorded stage timeline">
                             @foreach (var row in Sort(_Rows, _Order))
                             {
                                 <li class="stage-diagnostic" @key="row.Index">
-                                    <button type="button" data-stage-index="@row.Index" tabindex="@(row.Index == _Selected ? 0 : -1)" aria-pressed="@((row.Index == _Selected).ToString().ToLowerInvariant())" @onclick="() => Select(row.Index)">
-                                        <strong>@StageLabels.Label(row.Stage.Stage)</strong><span>@row.Outcome</span>
-                                        <span>Start offset: @Milliseconds(row.OffsetMilliseconds) · Duration: @Milliseconds(row.DurationMilliseconds) · Tokens: @ReadableUnits.Tokens(row.Stage.Usage?.TotalTokens)</span>
-                                        @if (row.HasBar)
-                                        {
-                                            <span class="execution-track" aria-hidden="true"><span class="execution-bar" style="@BarStyle(row)"></span></span>
-                                        }
-                                        else { <span class="worklist-muted">Timeline measurement unavailable</span> }
+                                    <button type="button" data-stage-index="@row.Index" data-outcome="@row.Stage.Outcome" tabindex="@(row.Index == _Selected ? 0 : -1)" aria-pressed="@((row.Index == _Selected).ToString().ToLowerInvariant())" @onclick="() => Select(row.Index)">
+                                        <span class="execution-stage"><strong>@StageLabels.Label(row.Stage.Stage)</strong><span class="execution-outcome">@row.Outcome</span></span>
+                                        <span class="execution-lane">
+                                            @if (row.HasBar) { <span class="execution-track" aria-hidden="true"><span class="execution-bar" style="@BarStyle(row)"></span></span> }
+                                            else { <span class="execution-unavailable">Timeline measurement unavailable</span> }
+                                            <span class="execution-offset"><span class="execution-metric-label sr-only">Start offset: </span>@Milliseconds(row.OffsetMilliseconds)</span>
+                                        </span>
+                                        <span class="execution-duration"><span class="execution-metric-label sr-only">Duration: </span>@Milliseconds(row.DurationMilliseconds)</span>
+                                        <span class="execution-tokens"><span class="execution-metric-label sr-only">Tokens: </span>@ReadableUnits.Tokens(row.Stage.Usage?.TotalTokens)</span>
                                     </button>
                                 </li>
                             }
@@ -123,6 +131,7 @@
     private ElementReference _Root;
     private IJSObjectReference? _Module, _Controller;
     private IReadOnlyList<StageExecutionRow> _Rows = [];
+    private double? _TimelineExtent;
     private Guid _RunId;
     private int _Selected;
     private bool _Table, _FocusSelected, _Disposed;
@@ -138,6 +147,7 @@
             _Table = false;
         }
         _Rows = Project(Diagnostics?.Stages ?? [], Status.StartedAt, Status.State == RunState.Running);
+        _TimelineExtent = _Rows.Where(r => r.HasBar).Select(r => r.OffsetMilliseconds + r.DurationMilliseconds).Max();
         if (!_Rows.Any(r => r.Index == _Selected)) _Selected = _Rows.FirstOrDefault()?.Index ?? 0;
         if (_PreviousSelectedStage != SelectedStage)
         {
@@ -166,7 +176,7 @@
 
     private string BarStyle(StageExecutionRow row)
     {
-        var scale = Math.Max(1, _Rows.Where(r => r.HasBar).Max(r => r.OffsetMilliseconds!.Value + r.DurationMilliseconds!.Value));
+        var scale = _TimelineExtent is > 0 ? _TimelineExtent.Value : 1;
         return FormattableString.Invariant($"margin-inline-start:{row.OffsetMilliseconds / scale * 100:0.####}%;width:{row.DurationMilliseconds / scale * 100:0.####}%");
     }
 
