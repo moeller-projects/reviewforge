@@ -6,6 +6,7 @@ using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Pipeline.Stages;
 using ReviewForge.Core.Ports;
+using ReviewForge.Core.Reasoning;
 using ReviewForge.Testing;
 using Xunit;
 using TestContext = Xunit.TestContext;
@@ -148,7 +149,7 @@ public sealed class FindingObservationWorkerTests
             var chat = abstains
                 ? new ScriptedChatClient(ScriptedChatClient.Text("""[{"key":"candidate","verdict":"insufficient-context","reason":"Caller code is unavailable."}]"""))
                 : new ScriptedChatClient(ScriptedChatClient.Text("malformed"), ScriptedChatClient.Text("malformed"));
-            var stage = new VerifyFindingsStage(new FakeChatClientFactory(chat), new() { Enabled = true });
+            var stage = new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(chat)), new() { Enabled = true });
             await stage.ExecuteAsync(ctx, ct);
         }
     }

@@ -1,11 +1,10 @@
 using System.Text;
-using Microsoft.Extensions.AI;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Templates;
 
 namespace ReviewForge.Core.Reasoning;
 
-/// <summary>Prepares bounded, untrusted evidence for the tool-free findings verifier.</summary>
+/// <summary>Prepares bounded, untrusted starting evidence for the read-only verification agent.</summary>
 public static class FindingsVerifierPrompt
 {
     public enum IssueVerdict { Confirmed, Rejected, InsufficientContext }
@@ -14,7 +13,7 @@ public static class FindingsVerifierPrompt
     public sealed record SkippedCandidate(string? Key, string Reason);
     public sealed record BuildResult(string Text, IReadOnlySet<string?> SubmittedKeys, IReadOnlyList<SkippedCandidate> Skipped);
 
-    // Despite the historical name, these instructions remain in the user message.
+    // Native verification sessions use these fixed instructions; PR data stays in the user prompt.
     public static string System => ScribanTextTemplateRenderer.Default.Render("Prompts/verify-findings-instructions");
 
     /// <summary>Includes each complete cleaned claim, suggestion and usable local slice or
@@ -69,15 +68,4 @@ public static class FindingsVerifierPrompt
         return new(sb.ToString(), submitted, skipped);
     }
 
-    public static ChatMessage[] Messages(string prompt)
-        => [new ChatMessage(ChatRole.User, WithIdentity(prompt))];
-
-    public static ChatMessage[] RetryMessages(string prompt)
-        =>
-        [
-            new ChatMessage(ChatRole.User, WithIdentity(prompt)),
-            new ChatMessage(ChatRole.User, ScribanTextTemplateRenderer.Default.Render("Prompts/verify-findings-retry")),
-        ];
-
-    private static string WithIdentity(string prompt) => $"{System}{Environment.NewLine}{Environment.NewLine}{prompt}";
 }

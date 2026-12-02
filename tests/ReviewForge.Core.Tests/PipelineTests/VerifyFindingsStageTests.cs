@@ -4,6 +4,7 @@ using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Pipeline.Stages;
 using ReviewForge.Core.Ports;
+using ReviewForge.Core.Reasoning;
 using ReviewForge.Core.Transcripts;
 using ReviewForge.Testing;
 using Xunit;
@@ -61,16 +62,16 @@ public sealed class VerifyFindingsStageTests : IDisposable
         return ctx;
     }
 
-    private static VerifyFindingsStage Stage(ScriptedChatClient chat, VerifyFindingsOptions? options = null)
+    private static VerifyFindingsStage Stage(IChatClient chat, VerifyFindingsOptions? options = null)
         => new(
-            new FakeChatClientFactory(chat),
+            new NativeReviewAgent(new FakeChatClientFactory(chat)),
             options ?? new VerifyFindingsOptions {Enabled = true},
             NullLogger<VerifyFindingsStage>.Instance);
 
     [Theory]
     [InlineData(RunKind.Review)]
     [InlineData(RunKind.ReviewDraft)]
-    public async Task Separate_verifier_client_retries_malformed_response_without_an_agent_session(RunKind kind)
+    public async Task Verifier_agent_repairs_malformed_response_with_aggregated_usage(RunKind kind)
     {
         var first = ScriptedChatClient.Text("malformed private-response");
         first.Usage = new() { InputTokenCount = 100, OutputTokenCount = 20, TotalTokenCount = 120 };
@@ -87,7 +88,7 @@ public sealed class VerifyFindingsStageTests : IDisposable
     }
 
     [Fact]
-    public async Task Verifier_captures_direct_request_response_reasoning_and_usage_with_redaction()
+    public async Task Verifier_captures_framework_history_reasoning_and_usage_with_redaction()
     {
         var capture = new RunTranscriptCollector(Guid.NewGuid(), new());
         var reply = new ChatResponse(new ChatMessage(ChatRole.Assistant,
@@ -100,14 +101,14 @@ public sealed class VerifyFindingsStageTests : IDisposable
         var snapshot = capture.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
         var session = Assert.Single(snapshot.Sessions);
         Assert.Equal("VerifyFindings", session.Stage);
-        Assert.Equal("Verifier", session.Profile);
+        Assert.Equal("Verification", session.Profile);
         Assert.Equal("main", session.Pass);
         Assert.False(session.Incomplete);
         Assert.Equal(new TokenUsageDiagnostic(100, 20, 120), session.Usage);
         Assert.Contains(snapshot.Messages, m => m.Role == "user" && m.Text!.Contains("var query = raw;"));
         Assert.Contains(snapshot.Messages, m => m.Role == "assistant" && m.Kind == "text" && m.Text!.Contains("confirmed"));
         Assert.Contains(snapshot.Messages, m => m.Kind == "provider-exposed-reasoning" && m.Text == "check source");
-        Assert.All(snapshot.Messages, m => Assert.Equal("direct-chat-exchange", m.Origin));
+        Assert.All(snapshot.Messages, m => Assert.Equal("framework-history", m.Origin));
         var json = System.Text.Json.JsonSerializer.Serialize(snapshot);
         Assert.DoesNotContain("fixture-secret", json);
         Assert.DoesNotContain("fixture-password", json);
@@ -152,15 +153,15 @@ public sealed class VerifyFindingsStageTests : IDisposable
     }
 
     [Fact]
-    public async Task Transcript_capture_failure_is_not_swallowed_by_verifier_fail_open()
+    public async Task Invalid_provider_history_fails_a_strict_draft_and_retains_an_incomplete_session()
     {
         var capture = new RunTranscriptCollector(Guid.NewGuid(), new());
         var response = ScriptedChatClient.Text("[]");
         response.Messages.Add(null!); // Invalid provider history makes typed projection fail.
         using var ctx = Ctx(capture, Finding("k1"));
-        await Assert.ThrowsAsync<NullReferenceException>(() =>
+        ctx.RunKind = RunKind.ReviewDraft;
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
             Stage(new ScriptedChatClient(response)).ExecuteAsync(ctx, TestContext.Current.CancellationToken));
-        Assert.True(capture.CaptureFailed);
         Assert.True(capture.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow).Incomplete);
     }
 
@@ -176,7 +177,7 @@ public sealed class VerifyFindingsStageTests : IDisposable
     }
 
     [Fact]
-    public async Task Malformed_response_retry_has_its_own_session_and_exact_submitted_messages()
+    public async Task Malformed_response_repair_reuses_one_framework_session_and_shared_usage()
     {
         var capture = new RunTranscriptCollector(Guid.NewGuid(), new());
         var first = ScriptedChatClient.Text("malformed");
@@ -187,14 +188,60 @@ public sealed class VerifyFindingsStageTests : IDisposable
         using var ctx = Ctx(capture, Finding("k1"));
         await Stage(script).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
         var snapshot = capture.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
-        Assert.Equal(["main", "json-retry"], snapshot.Sessions.Select(s => s.Pass));
-        Assert.Equal([120L, 230L], snapshot.Sessions.Select(s => s.Usage!.TotalTokens!.Value));
-        foreach (var (session, index) in snapshot.Sessions.Select((s, i) => (s, i)))
-        {
-            var messages = snapshot.Messages.Where(m => m.SessionId == session.SessionId).ToArray();
-            Assert.Equal(script.Received[index].Select(m => m.Text), messages.Where(m => m.Role == "user").Select(m => m.Text));
-            Assert.Single(messages, m => m.Role == "assistant");
-        }
+        var session = Assert.Single(snapshot.Sessions);
+        Assert.Equal("main", session.Pass);
+        Assert.Equal(350L, session.Usage!.TotalTokens);
+        Assert.Equal(2, snapshot.Messages.Count(m => m.Role == "user"));
+        Assert.Equal(2, snapshot.Messages.Count(m => m.Role == "assistant"));
+        Assert.Contains(script.Received[1], m => m.Role == ChatRole.Assistant && m.Text == "malformed");
+        Assert.All(snapshot.Messages, m => Assert.Equal("framework-history", m.Origin));
+    }
+
+    [Fact]
+    public async Task Verifier_investigates_cross_file_context_with_only_read_tools_and_an_independent_session()
+    {
+        File.WriteAllText(Path.Combine(_RepoDir, "Caller.cs"), "Query(raw); // supporting caller evidence");
+        var capture = new RunTranscriptCollector(Guid.NewGuid(), new());
+        using var ctx = Ctx(capture, Finding("k1"));
+        new ReviewTools(ctx.Reasoning.Collector, ctx.Reasoning.ContextStore).TaskDone("original reviewer private summary");
+        var chat = new ScriptedChatClient(
+            ScriptedChatClient.FunctionCalls(("ReadFile", new Dictionary<string, object?> { ["path"] = "Caller.cs" })),
+            ScriptedChatClient.Text("""[{"key":"k1","verdict":"confirmed","reason":"Caller.cs:1 reaches the unsafe query."}]"""));
+
+        await Stage(chat).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, chat.Calls);
+        Assert.Contains(chat.Received[1].SelectMany(m => m.Contents).OfType<FunctionResultContent>(),
+            r => r.Result?.ToString()?.Contains("supporting caller evidence") == true);
+        Assert.Equal(["ReadFile", "List", "Grep", "repo_file_diff", "FindReferences", "ReadContext"],
+            chat.ReceivedOptions[0]!.Tools!.Select(t => t.Name));
+        Assert.DoesNotContain("original reviewer private summary", string.Join("\n", chat.Received[0].Select(m => m.Text)));
+        Assert.Empty(ctx.Reasoning.Collector.Findings);
+        Assert.True(ctx.Reasoning.Collector.Done);
+        Assert.Equal(FindingVerificationStatus.Confirmed, Assert.Single(ctx.SnapshotFindingObservations()).Verification);
+        var transcript = capture.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
+        Assert.Equal("Verification", Assert.Single(transcript.Sessions).Profile);
+        Assert.Contains(transcript.Messages, m => m.Kind == "tool-call" && m.ToolName == "ReadFile");
+        Assert.Contains(transcript.Messages, m => m.Kind == "tool-result" && m.Text!.Contains("supporting caller evidence"));
+    }
+
+    [Theory]
+    [InlineData(".env")]
+    [InlineData("../outside.cs")]
+    public async Task Verifier_repository_tools_keep_the_existing_secret_and_containment_guards(string path)
+    {
+        File.WriteAllText(Path.Combine(_RepoDir, ".env"), "private-fixture-value");
+        var chat = new ScriptedChatClient(
+            ScriptedChatClient.FunctionCalls(("ReadFile", new Dictionary<string, object?> { ["path"] = path })),
+            ScriptedChatClient.Text("""[{"key":"k1","verdict":"insufficient-context","reason":"Evidence unavailable."}]"""));
+        using var ctx = Ctx(Finding("k1"));
+
+        await Stage(chat).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+
+        var result = Assert.Single(chat.Received[1].SelectMany(m => m.Contents).OfType<FunctionResultContent>());
+        Assert.Contains("denied", result.Result?.ToString(), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("private-fixture-value", result.Result?.ToString());
+        Assert.Equal(FindingVerificationStatus.Unverified, Assert.Single(ctx.SnapshotFindingObservations()).Verification);
     }
 
     [Fact]
@@ -312,7 +359,7 @@ public sealed class VerifyFindingsStageTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Insufficient_context_preserves_original_payload_and_fails_only_strict_drafts(bool strict)
+    public async Task Insufficient_context_preserves_original_payload_and_explanation_and_fails_only_strict_drafts(bool strict)
     {
         var finding = Finding("k1") with { Suggestion = "Keep the original remedy." };
         using var ctx = Ctx(finding);
@@ -324,12 +371,14 @@ public sealed class VerifyFindingsStageTests : IDisposable
 
         if (strict) Assert.IsType<InvalidOperationException>(error);
         else Assert.Null(error);
+
         Assert.Equal(1, chat.Calls);
         Assert.Same(finding, Assert.Single(ctx.Validation.AcceptedFindings));
         var observation = Assert.Single(ctx.SnapshotFindingObservations());
         Assert.Equal(FindingVerificationStatus.Unverified, observation.Verification);
         Assert.Equal("insufficient-context", observation.VerificationReason);
-        Assert.Equal("lightweight-verifier/fast", observation.VerificationProvenance);
+        Assert.Equal("Caller and delivery requirements are unavailable.", observation.VerificationExplanation);
+        Assert.Equal("read-only-verifier/fast", observation.VerificationProvenance);
         Assert.Contains("Keep the original remedy.", observation.FindingJson);
     }
 
@@ -342,7 +391,7 @@ public sealed class VerifyFindingsStageTests : IDisposable
         using var ctx = Ctx(finding);
         ctx.RunKind = strict ? RunKind.ReviewDraft : RunKind.Review;
         var chat = new ScriptedChatClient(ScriptedChatClient.Text("[]"));
-        var stage = new VerifyFindingsStage(new FakeChatClientFactory(chat),
+        var stage = new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(chat)),
             new() { Enabled = true, MaxPromptChars = 600 }, lineReader: _ => ["code", new string('x', 2_000)]);
 
         var error = await Record.ExceptionAsync(() => stage.ExecuteAsync(ctx, CancellationToken.None));
@@ -442,7 +491,7 @@ public sealed class VerifyFindingsStageTests : IDisposable
         };
         var chat = new ScriptedChatClient(ScriptedChatClient.Text("[]"));
         using var ctx = Ctx(finding);
-        var stage = new VerifyFindingsStage(new FakeChatClientFactory(chat), new() { Enabled = true },
+        var stage = new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(chat)), new() { Enabled = true },
             lineReader: _ => scenario switch
             {
                 "io" => throw new IOException("unreadable"),
@@ -524,10 +573,7 @@ public sealed class VerifyFindingsStageTests : IDisposable
     [Fact]
     public async Task Draft_verifier_failure_fails_the_run()
     {
-        var stage = new VerifyFindingsStage(
-            new FakeChatClientFactory(new ThrowingChatClient()),
-            new VerifyFindingsOptions {Enabled = true},
-            NullLogger<VerifyFindingsStage>.Instance);
+        var stage = Stage(new ThrowingChatClient());
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             stage.ExecuteAsync(DraftCtx(Finding("k1")), CancellationToken.None));
@@ -565,10 +611,7 @@ public sealed class VerifyFindingsStageTests : IDisposable
     public async Task Verifier_exception_fails_open()
     {
         var chat = new ThrowingChatClient();
-        var stage = new VerifyFindingsStage(
-            new FakeChatClientFactory(chat),
-            new VerifyFindingsOptions {Enabled = true},
-            NullLogger<VerifyFindingsStage>.Instance);
+        var stage = Stage(chat);
         var ctx = Ctx(Finding("k1"));
 
         await stage.ExecuteAsync(ctx, CancellationToken.None);
@@ -581,10 +624,7 @@ public sealed class VerifyFindingsStageTests : IDisposable
     {
         var chat = new TransientThenSuccessChatClient(
             """[{"key":"k1","verdict":"rejected","reason":"not a defect"}]""");
-        var stage = new VerifyFindingsStage(
-            new FakeChatClientFactory(chat),
-            new VerifyFindingsOptions {Enabled = true},
-            NullLogger<VerifyFindingsStage>.Instance);
+        var stage = Stage(chat);
         var ctx = Ctx(Finding("k1"));
 
         await stage.ExecuteAsync(ctx, CancellationToken.None);
@@ -598,10 +638,7 @@ public sealed class VerifyFindingsStageTests : IDisposable
     public async Task Host_shutdown_cancellation_propagates()
     {
         var chat = new ThrowingChatClient(new OperationCanceledException());
-        var stage = new VerifyFindingsStage(
-            new FakeChatClientFactory(chat),
-            new VerifyFindingsOptions {Enabled = true},
-            NullLogger<VerifyFindingsStage>.Instance);
+        var stage = Stage(chat);
         var ctx = Ctx(Finding("k1"));
 
         await Assert.ThrowsAsync<OperationCanceledException>(() => stage.ExecuteAsync(ctx, new CancellationToken(canceled: true)));
@@ -611,10 +648,7 @@ public sealed class VerifyFindingsStageTests : IDisposable
     public async Task Disabled_stage_makes_no_model_call()
     {
         var chat = new ScriptedChatClient();
-        var stage = new VerifyFindingsStage(
-            new FakeChatClientFactory(chat),
-            new VerifyFindingsOptions {Enabled = false},
-            NullLogger<VerifyFindingsStage>.Instance);
+        var stage = Stage(chat, new() { Enabled = false });
         var ctx = Ctx(Finding("k1"));
 
         await stage.ExecuteAsync(ctx, CancellationToken.None);
@@ -698,7 +732,7 @@ public sealed class VerifyFindingsStageTests : IDisposable
         var chat = new ScriptedChatClient(ScriptedChatClient.Text("[]"));
         var factory = new FakeChatClientFactory(chat, model: "strong-model", fastModel: "fast-model");
         var stage = new VerifyFindingsStage(
-            factory,
+            new NativeReviewAgent(factory),
             new VerifyFindingsOptions {Enabled = true},
             NullLogger<VerifyFindingsStage>.Instance);
         var ctx = Ctx(Finding("k1"));
@@ -726,6 +760,19 @@ public sealed class VerifyFindingsStageTests : IDisposable
         await Stage(chat).ExecuteAsync(ctx, CancellationToken.None);
 
         Assert.Single(ctx.Validation.AcceptedFindings);
+        Assert.Equal(0, chat.Calls);
+        Assert.Equal("context-unavailable", Assert.Single(ctx.SnapshotFindingObservations()).VerificationReason);
+    }
+
+    [Fact]
+    public async Task Denied_anchor_file_is_not_included_in_the_starting_prompt()
+    {
+        File.WriteAllText(Path.Combine(_RepoDir, ".env"), "private-fixture-value");
+        var chat = new ScriptedChatClient();
+        using var ctx = Ctx(Finding("k1") with { Anchor = new(".env", 1, 1) });
+
+        await Stage(chat).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+
         Assert.Equal(0, chat.Calls);
         Assert.Equal("context-unavailable", Assert.Single(ctx.SnapshotFindingObservations()).VerificationReason);
     }

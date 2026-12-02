@@ -27,7 +27,6 @@ public sealed class StageCatalog
     private readonly IPullRequestSource _Source;
     private readonly IFindingStore _Store;
     private readonly RepoCheckoutPool _CheckoutPool;
-    private readonly IChatClientFactory _ChatClientFactory;
     private readonly IContextEnricher? _Enricher;
     private readonly TimeProvider _Clock;
     private readonly ILoggerFactory _LoggerFactory;
@@ -46,7 +45,6 @@ public sealed class StageCatalog
         IPullRequestSource source,
         IFindingStore store,
         RepoCheckoutPool checkoutPool,
-        IChatClientFactory chatClientFactory,
         IContextEnricher? enricher,
         TimeProvider clock,
         ILoggerFactory loggerFactory,
@@ -63,7 +61,6 @@ public sealed class StageCatalog
         _Source = source;
         _Store = store;
         _CheckoutPool = checkoutPool;
-        _ChatClientFactory = chatClientFactory;
         _Enricher = enricher;
         _Clock = clock;
         _LoggerFactory = loggerFactory;
@@ -130,7 +127,7 @@ public sealed class StageCatalog
             StageId.ValidateFindings => new ValidateFindingsStage(
                 _LoggerFactory.CreateLogger<ValidateFindingsStage>()),
             StageId.VerifyFindings => new VerifyFindingsStage(
-                _ChatClientFactory,
+                build.Agent,
                 _VerifyFindingsOptions,
                 _LoggerFactory.CreateLogger<VerifyFindingsStage>()),
             StageId.PersistDraftRun => new PersistDraftRunStage(

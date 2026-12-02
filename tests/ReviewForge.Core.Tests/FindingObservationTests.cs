@@ -86,11 +86,11 @@ public sealed class FindingObservationTests : IDisposable
     {
         using var ctx = VerifierContext(Finding("candidate"));
         var chat = new ScriptedChatClient(ScriptedChatClient.Text($"[{{\"key\":\"candidate\",\"verdict\":\"{verdict}\",\"reason\":\"evidence\"}}]"));
-        await new VerifyFindingsStage(new FakeChatClientFactory(chat), new() { Enabled = true }).ExecuteAsync(ctx, CancellationToken.None);
+        await new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(chat)), new() { Enabled = true }).ExecuteAsync(ctx, CancellationToken.None);
         var observation = Assert.Single(ctx.SnapshotFindingObservations()!);
         Assert.Equal(expected, observation.Verification);
         Assert.Equal("evidence", observation.VerificationReason);
-        Assert.Equal("lightweight-verifier/fast", observation.VerificationProvenance);
+        Assert.Equal("read-only-verifier/fast", observation.VerificationProvenance);
     }
 
     [Fact]
@@ -119,7 +119,7 @@ public sealed class FindingObservationTests : IDisposable
     {
         using var ctx = VerifierContext(Finding("candidate"));
         ctx.RunKind = strict ? RunKind.ReviewDraft : RunKind.Review;
-        var stage = new VerifyFindingsStage(new FakeChatClientFactory(new ScriptedChatClient(ScriptedChatClient.Text("[]"))), new() { Enabled = true });
+        var stage = new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(new ScriptedChatClient(ScriptedChatClient.Text("[]")))), new() { Enabled = true });
         if (strict) await Assert.ThrowsAsync<InvalidOperationException>(() => stage.ExecuteAsync(ctx, CancellationToken.None));
         else await stage.ExecuteAsync(ctx, CancellationToken.None);
         var observation = Assert.Single(ctx.SnapshotFindingObservations()!);
@@ -138,7 +138,7 @@ public sealed class FindingObservationTests : IDisposable
         using var ctx = VerifierContext(Finding("candidate"));
         ctx.RunKind = strict ? RunKind.ReviewDraft : RunKind.Review;
         var stage = new VerifyFindingsStage(
-            new FakeChatClientFactory(new ScriptedChatClient(ScriptedChatClient.Text(response))), new() { Enabled = true });
+            new NativeReviewAgent(new FakeChatClientFactory(new ScriptedChatClient(ScriptedChatClient.Text(response)))), new() { Enabled = true });
 
         if (strict) await Assert.ThrowsAsync<InvalidOperationException>(() => stage.ExecuteAsync(ctx, CancellationToken.None));
         else await stage.ExecuteAsync(ctx, CancellationToken.None);
@@ -157,7 +157,7 @@ public sealed class FindingObservationTests : IDisposable
         using var ctx = VerifierContext(Finding("candidate"));
         ctx.RunKind = strict ? RunKind.ReviewDraft : RunKind.Review;
         var chat = new ScriptedChatClient(ScriptedChatClient.Text("bad"), ScriptedChatClient.Text("bad"));
-        var stage = new VerifyFindingsStage(new FakeChatClientFactory(chat), new() { Enabled = true });
+        var stage = new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(chat)), new() { Enabled = true });
         if (strict) await Assert.ThrowsAsync<InvalidOperationException>(() => stage.ExecuteAsync(ctx, CancellationToken.None));
         else await stage.ExecuteAsync(ctx, CancellationToken.None);
         Assert.Equal(FindingVerificationStatus.Failed, Assert.Single(ctx.SnapshotFindingObservations()!).Verification);
@@ -177,7 +177,7 @@ public sealed class FindingObservationTests : IDisposable
     public async Task Disabled_verification_does_not_hide_deterministic_provenance()
     {
         using var ctx = Context(Finding("model"), Finding("deterministic", "homoglyph/test"));
-        await new VerifyFindingsStage(new FakeChatClientFactory(new ScriptedChatClient()), new() { Enabled = false }).ExecuteAsync(ctx, CancellationToken.None);
+        await new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(new ScriptedChatClient())), new() { Enabled = false }).ExecuteAsync(ctx, CancellationToken.None);
         var observations = ctx.SnapshotFindingObservations()!;
         Assert.Equal("disabled", observations[0].VerificationReason);
         Assert.Equal(FindingVerificationStatus.Unverified, observations[0].Verification);
@@ -188,7 +188,7 @@ public sealed class FindingObservationTests : IDisposable
     public async Task Cap_and_trivial_skips_are_explicit_and_strict_cap_leaves_observations()
     {
         using var ctx = VerifierContext(Finding("first"), Finding("second"));
-        var stage = new VerifyFindingsStage(new FakeChatClientFactory(new ScriptedChatClient(ScriptedChatClient.Text("[]"))), new() { Enabled = true, MaxFindings = 1 });
+        var stage = new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(new ScriptedChatClient(ScriptedChatClient.Text("[]")))), new() { Enabled = true, MaxFindings = 1 });
         await stage.ExecuteAsync(ctx, CancellationToken.None);
         Assert.Equal("finding-cap", ctx.SnapshotFindingObservations()![1].VerificationReason);
         ctx.RunKind = RunKind.ReviewDraft;
@@ -203,7 +203,7 @@ public sealed class FindingObservationTests : IDisposable
     public async Task Prompt_budget_omissions_are_unverified_and_strict_failure_keeps_the_snapshot()
     {
         using var ctx = VerifierContext(Finding("candidate"));
-        var stage = new VerifyFindingsStage(new FakeChatClientFactory(new ScriptedChatClient()), new() { Enabled = true, MaxPromptChars = 80 });
+        var stage = new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(new ScriptedChatClient())), new() { Enabled = true, MaxPromptChars = 80 });
         await stage.ExecuteAsync(ctx, CancellationToken.None);
         Assert.Equal("prompt-budget", Assert.Single(ctx.SnapshotFindingObservations()).VerificationReason);
         ctx.RunKind = RunKind.ReviewDraft;
@@ -216,7 +216,7 @@ public sealed class FindingObservationTests : IDisposable
     {
         using var ctx = VerifierContext(Finding("first"), Finding("second"), Finding("deterministic", "homoglyph/test"));
         var chat = new ScriptedChatClient(ScriptedChatClient.Text("""[{"key":"first","verdict":"confirmed"},{"key":"second","verdict":"rejected"},{"key":"deterministic","verdict":"rejected"}]"""));
-        await new VerifyFindingsStage(new FakeChatClientFactory(chat), new() { Enabled = true, MaxFindings = 1 }).ExecuteAsync(ctx, CancellationToken.None);
+        await new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(chat)), new() { Enabled = true, MaxFindings = 1 }).ExecuteAsync(ctx, CancellationToken.None);
         Assert.Equal(3, ctx.Validation.AcceptedFindings.Count);
         Assert.Equal("finding-cap", ctx.SnapshotFindingObservations()[1].VerificationReason);
         Assert.Equal(FindingVerificationStatus.Deterministic, ctx.SnapshotFindingObservations()[2].Verification);

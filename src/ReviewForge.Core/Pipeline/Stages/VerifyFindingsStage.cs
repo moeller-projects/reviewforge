@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Text;
-using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using ReviewForge.Core.Analysis;
 using ReviewForge.Core.Domain;
@@ -11,23 +10,24 @@ using ReviewForge.Core.Telemetry;
 namespace ReviewForge.Core.Pipeline.Stages;
 
 /// <summary>
-/// Stage 7.1: adversarial verification of accepted findings on the Fast tier. ONE bounded
-/// non-agent request per run (a second only to retry malformed output) — no tools, no
-/// function invocation, no compaction. Fail-open by design: any verifier failure keeps the
-/// findings; the verifier may only remove findings or their suggestions, never add or rewrite text.
+/// Stage 7.1: independent, bounded adversarial verification on the Fast tier with read-only
+/// repository tools. Ordinary reviews fail open; drafts fail on verifier
+/// errors but retain abstentions as unverified. The verifier may only remove findings or
+/// their suggestions, never add or rewrite text.
 /// </summary>
 /// <remarks>
 /// Direct System.IO by design — same exception as RepoReadTools/ValidateFindingsStage
 /// (see the IWorkspaceFs scope note). File slices are read via <paramref name="lineReader"/>,
-/// contained by <see cref="PathSafety.IsContainedReal"/>, and cleaned with
+/// guarded by <see cref="RepoPathGuard"/>, and cleaned with
 /// <see cref="PromptText.Clean"/> before crossing the prompt boundary.
 /// </remarks>
 public sealed class VerifyFindingsStage(
-    IChatClientFactory chatClientFactory,
+    NativeReviewAgent agent,
     VerifyFindingsOptions options,
     ILogger<VerifyFindingsStage>? logger = null,
     Func<string, string[]>? lineReader = null) : IReviewStage
 {
+    private const string VerifierProvenance = "read-only-verifier/fast";
     private readonly Func<string, string[]> _LineReader = lineReader ?? File.ReadAllLines;
     private readonly Dictionary<string, string[]?> _FileCache = new(StringComparer.Ordinal);
 
@@ -53,7 +53,7 @@ public sealed class VerifyFindingsStage(
                 .Where(o => o.Verification == FindingVerificationStatus.Unverified && o.VerificationReason == "not-run")
                 .Select(o => o.DedupeKey).ToHashSet(StringComparer.Ordinal);
             foreach (var finding in ctx.Validation.AcceptedFindings.Where(f => unfinished.Contains(f.DedupeKey)))
-                ctx.ObserveVerification(finding, FindingVerificationStatus.Failed, "verification-interrupted", "lightweight-verifier/fast");
+                ctx.ObserveVerification(finding, FindingVerificationStatus.Failed, "verification-interrupted", VerifierProvenance);
             throw;
         }
     }
@@ -107,8 +107,9 @@ public sealed class VerifyFindingsStage(
         }
 
         var repoDir = ctx.RequireRepoDir();
+        var pathGuard = new RepoPathGuard(repoDir);
         var submission = FindingsVerifierPrompt.Build(
-            candidates, anchor => Slice(repoDir, anchor, options.ContextLines), options.MaxPromptChars);
+            candidates, anchor => Slice(pathGuard, anchor, options.ContextLines), options.MaxPromptChars);
         foreach (var skipped in submission.Skipped)
             Observe(ctx, candidates.Where(f => f.DedupeKey == skipped.Key), FindingVerificationStatus.Unverified, skipped.Reason);
         if (strictDraft && submission.Skipped.Count > 0)
@@ -129,11 +130,10 @@ public sealed class VerifyFindingsStage(
         var stopwatch = Stopwatch.StartNew();
         try
         {
-            var client = new RetryingChatClient(chatClientFactory.Create(ChatTier.Fast), chatClientFactory.IsTransientFailure, logger);
-            var chatOptions = chatClientFactory.CreateChatOptions(ChatTier.Fast);
-            var response = await RequestAsync(client, chatOptions, FindingsVerifierPrompt.Messages(prompt),
-                ctx, "main", timeout.Token).ConfigureAwait(false);
-            verdicts = VerdictParser.Parse(response.Text) ?? await Retry(client, chatOptions, prompt, ctx, timeout.Token).ConfigureAwait(false);
+            verdicts = await agent.RunVerificationAsync(prompt, ctx.Reasoning.ContextStore, repoDir, options,
+                ctx.Fetch.ChangedFiles.ToHashSet(RepoPath.PathComparer), ctx.Repository.Diff, ctx.Repository.DiffText, timeout.Token,
+                ctx.Transcript is { } transcript ? new(transcript, "VerifyFindings", "main") : null,
+                usage => ctx.RecordUsage("VerifyFindings", usage)).ConfigureAwait(false);
         }
         catch (Exception ex) when (ctx.Transcript?.CaptureFailed != true &&
             (ex is not OperationCanceledException || !ct.IsCancellationRequested))
@@ -141,7 +141,7 @@ public sealed class VerifyFindingsStage(
             FindingsTelemetry.FindingsVerifierFailures.Add(
                 1, new TagList {{ReviewForgeTelemetry.TagReason, ex.GetType().Name}});
             Observe(ctx, candidates, FindingVerificationStatus.Failed,
-                ex is FormatException ? "malformed-response" : "verifier-request-failed", "lightweight-verifier/fast");
+                ex is FormatException ? "malformed-response" : "verifier-request-failed", VerifierProvenance);
             if (strictDraft)
             {
                 logger?.LogWarning(ex, "review draft finding verification failed");
@@ -167,9 +167,10 @@ public sealed class VerifyFindingsStage(
                         _ => FindingVerificationStatus.Unverified,
                     },
                     verdict.Issue == FindingsVerifierPrompt.IssueVerdict.InsufficientContext ? "insufficient-context" : verdict.Reason,
-                    "lightweight-verifier/fast");
+                    VerifierProvenance,
+                    verdict.Issue == FindingsVerifierPrompt.IssueVerdict.InsufficientContext ? verdict.Reason : null);
             else
-                Observe(ctx, [finding], FindingVerificationStatus.Unverified, "missing-verdict", "lightweight-verifier/fast");
+                Observe(ctx, [finding], FindingVerificationStatus.Unverified, "missing-verdict", VerifierProvenance);
         }
         if (strictDraft && candidates.Any(f => f.DedupeKey is null || !verdicts.TryGetValue(f.DedupeKey, out var verdict)
                 || verdict.Issue == FindingsVerifierPrompt.IssueVerdict.InsufficientContext))
@@ -202,65 +203,15 @@ public sealed class VerifyFindingsStage(
             ctx.Pr, rejected.Count, ctx.Validation.AcceptedFindings.Count);
     }
 
-    /// <summary>One retry with a JSON-only nudge; a second malformed reply fails open (all kept).</summary>
-    private async Task<IReadOnlyDictionary<string, FindingsVerifierPrompt.Verdict>> Retry(
-        IChatClient client, ChatOptions chatOptions, string prompt, ReviewContext ctx, CancellationToken ct)
-    {
-        var retry = await RequestAsync(client, chatOptions, FindingsVerifierPrompt.RetryMessages(prompt),
-            ctx, "json-retry", ct).ConfigureAwait(false);
-        if (VerdictParser.Parse(retry.Text) is { } verdicts)
-        {
-            return verdicts;
-        }
-
-        throw new FormatException("verifier returned malformed output twice");
-    }
-
-    private static async Task<ChatResponse> RequestAsync(IChatClient client, ChatOptions chatOptions,
-        ChatMessage[] messages, ReviewContext ctx, string pass, CancellationToken ct)
-    {
-        var startedAt = DateTimeOffset.UtcNow;
-        ChatResponse? response = null;
-        Exception? requestFailure = null;
-        try
-        {
-            response = await client.GetResponseAsync(messages, chatOptions, ct).ConfigureAwait(false);
-            ctx.RecordUsage("VerifyFindings", TokenUsageDiagnostic.From(response.Usage));
-            return response;
-        }
-        catch (Exception ex)
-        {
-            requestFailure = ex;
-            throw;
-        }
-        finally
-        {
-            if (ctx.Transcript is { Enabled: true } capture)
-            {
-                try
-                {
-                    capture.Retain("VerifyFindings", "Verifier", pass, startedAt, DateTimeOffset.UtcNow,
-                        response is null, messages.Concat(response?.Messages ?? []),
-                        response is null ? null : TokenUsageDiagnostic.From(response.Usage), directChat: true);
-                }
-                catch when (requestFailure is not null)
-                {
-                    // Retain marks capture failed; preserve the original request error for finalization.
-                }
-            }
-        }
-    }
-
     /// <summary>Numbered file slice of ±<paramref name="contextLines"/> around the anchor,
     /// anchor lines marked "&gt;&gt;". Null when the file is missing, unreadable, or escapes
     /// the checkout — the candidate is then skipped, never verified from its claim alone.</summary>
-    private string? Slice(string repoDir, FindingAnchor anchor, int contextLines)
+    private string? Slice(RepoPathGuard pathGuard, FindingAnchor anchor, int contextLines)
     {
         if (anchor.StartLine < 1 || anchor.EndLine < anchor.StartLine) return null;
-        var path = Path.GetFullPath(Path.Combine(repoDir, anchor.FilePath.Replace('/', Path.DirectorySeparatorChar)));
-        // Real-path check: checkout-planted symlinks must not let the verifier read outside
-        // the checkout (lexical containment alone is insufficient — see P1-10).
-        if (!PathSafety.IsContainedReal(repoDir, path) || !File.Exists(path))
+        // Starting evidence follows the same containment and credential-deny policy as agent reads.
+        var path = pathGuard.Resolve(anchor.FilePath, out _);
+        if (path is null || !File.Exists(path))
         {
             return null;
         }

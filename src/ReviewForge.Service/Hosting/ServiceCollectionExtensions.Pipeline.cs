@@ -45,7 +45,6 @@ public static partial class ServiceCollectionExtensions
             sp.GetRequiredService<IPullRequestSource>(),
             sp.GetRequiredService<IFindingStore>(),
             sp.GetRequiredService<RepoCheckoutPool>(),
-            sp.GetRequiredService<IChatClientFactory>(),
             sp.GetService<IContextEnricher>(),
             sp.GetRequiredService<TimeProvider>(),
             sp.GetRequiredService<ILoggerFactory>(),

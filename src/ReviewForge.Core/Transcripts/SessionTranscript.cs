@@ -17,7 +17,7 @@ public sealed record TranscriptSnapshot(Guid RunId, string State, DateTimeOffset
     int SchemaVersion = 1);
 public sealed record TranscriptPage(string State, Guid RunId, IReadOnlyList<TranscriptSession> Sessions,
     IReadOnlyList<TranscriptMessage> Messages, long? NextSequence = null, bool Truncated = false, bool Incomplete = false,
-    int SchemaVersion = 1, string Coverage = "native review, author-commanded fix, resolve triage and fix sessions; direct finding-verifier exchanges for runs captured after verifier support was added; framework-observed history; compaction and failures may omit content; chat-option instructions excluded");
+    int SchemaVersion = 1, string Coverage = "native review, author-commanded fix, resolve triage and fix sessions; read-only finding verification sessions; historical direct finding-verifier exchanges; framework-observed history; compaction and failures may omit content; chat-option instructions excluded");
 
 /// <summary>Run-owned, content-free when disabled. Projects immediately; never keeps SDK/raw objects.</summary>
 public sealed class RunTranscriptCollector(Guid runId, TranscriptLimits? limits)

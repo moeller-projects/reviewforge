@@ -37,7 +37,6 @@ internal static class PipelineBuilderTestFactory
             source,
             store,
             checkoutPool,
-            chatClientFactory,
             enricher: null,
             TimeProvider.System,
             loggerFactory,

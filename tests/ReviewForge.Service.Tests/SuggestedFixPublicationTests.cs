@@ -31,7 +31,7 @@ public sealed class SuggestedFixPublicationTests
         var autoFix = new AutoFixOptions();
         var workDir = Path.GetTempPath();
         var catalog = new StageCatalog(source, store,
-            new RepoCheckoutPool(new FakeGitOps(), new FakeWorkspaceFs(), workDir), chat, null,
+            new RepoCheckoutPool(new FakeGitOps(), new FakeWorkspaceFs(), workDir), null,
             TimeProvider.System, NullLoggerFactory.Instance, Options.Create(review), Options.Create(new ResolveOptions()),
             Options.Create(new WorkspaceOptions { WorkDir = workDir }), Options.Create(autoFix),
             Options.Create(new VerifyFindingsOptions()), [], null, new PipelineBuilderTestFactory.UnusedProcessRunner(),

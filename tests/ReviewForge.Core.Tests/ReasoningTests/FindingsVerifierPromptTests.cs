@@ -1,4 +1,3 @@
-using Microsoft.Extensions.AI;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Reasoning;
 using Xunit;
@@ -138,24 +137,13 @@ public sealed class FindingsVerifierPromptTests
     }
 
     [Fact]
-    public void Messages_puts_verifier_identity_at_top_of_user_prompt()
+    public void System_requires_independent_bounded_read_only_investigation()
     {
-        var messages = FindingsVerifierPrompt.Messages("verify these");
-
-        var message = Assert.Single(messages);
-        Assert.Equal(ChatRole.User, message.Role);
-        Assert.StartsWith(FindingsVerifierPrompt.System, message.Text);
-        Assert.EndsWith("verify these", message.Text);
-    }
-
-    [Fact]
-    public void RetryMessages_keeps_identity_and_adds_json_only_nudge()
-    {
-        var messages = FindingsVerifierPrompt.RetryMessages("verify these");
-
-        Assert.All(messages, message => Assert.Equal(ChatRole.User, message.Role));
-        Assert.StartsWith(FindingsVerifierPrompt.System, messages[0].Text);
-        Assert.Contains("ONLY the JSON array", messages[1].Text);
+        Assert.Contains("independent, read-only verification session", FindingsVerifierPrompt.System);
+        Assert.Contains("FindReferences and ReadContext", FindingsVerifierPrompt.System);
+        Assert.Contains("after bounded", FindingsVerifierPrompt.System);
+        Assert.Contains("cannot edit files, invoke a shell or record new findings", FindingsVerifierPrompt.System);
+        Assert.Contains("not a task_done call", FindingsVerifierPrompt.System);
     }
 }
 
