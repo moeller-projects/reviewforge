@@ -158,12 +158,18 @@ public sealed class VerifyFindingsStageTests : IDisposable
     {
         var capture = new RunTranscriptCollector(Guid.NewGuid(), new());
         var response = ScriptedChatClient.Text("[]");
-        response.Messages.Add(null!); // Invalid provider history makes typed projection fail.
+        response.Messages.Add(null!); // The SDK rejects this; capture also fails on the invalid history.
         using var ctx = Ctx(capture, Finding("k1"));
         ctx.RunKind = RunKind.ReviewDraft;
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        // Capture failure must not mask the original SDK exception with the draft-policy wrapper.
+        await Assert.ThrowsAsync<NullReferenceException>(() =>
             Stage(new ScriptedChatClient(response)).ExecuteAsync(ctx, TestContext.Current.CancellationToken));
+        Assert.True(capture.CaptureFailed);
         Assert.True(capture.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow).Incomplete);
+        Assert.Single(ctx.Validation.AcceptedFindings);
+        var observation = Assert.Single(ctx.SnapshotFindingObservations());
+        Assert.Equal(FindingVerificationStatus.Failed, observation.Verification);
+        Assert.Equal("verification-interrupted", observation.VerificationReason);
     }
 
     [Fact]

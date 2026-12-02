@@ -76,17 +76,14 @@ public sealed class VerificationAgentTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task Budget_exhaustion_preserves_evidence_and_draft_failure_policy(bool strict, bool tokens)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Iteration_cap_allows_format_repair_then_preserves_draft_failure_policy(bool strict)
     {
-        const int tokenBudget = 64_000;
-        var response = tokens ? ScriptedChatClient.Text("[]")
-            : ScriptedChatClient.FunctionCalls(("ReadFile", new Dictionary<string, object?> { ["path"] = "code.cs" }));
-        if (tokens) response.Usage = new() { InputTokenCount = tokenBudget, OutputTokenCount = 1, TotalTokenCount = tokenBudget + 1 };
-        var chat = new ScriptedChatClient(response, ScriptedChatClient.Text("[]"));
+        var chat = new ScriptedChatClient(
+            ScriptedChatClient.FunctionCalls(("ReadFile", new Dictionary<string, object?> { ["path"] = "code.cs" })),
+            ScriptedChatClient.Text("malformed"),
+            ScriptedChatClient.Text("still malformed"));
         var capture = new RunTranscriptCollector(Guid.NewGuid(), new());
         using var ctx = new ReviewContext(new("o", "p", "r", 1), DateTimeOffset.UtcNow)
         {
@@ -99,19 +96,56 @@ public sealed class VerificationAgentTests : IDisposable
             }] },
         };
         var stage = new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(chat)),
-            new() { Enabled = true, MaxIterations = 1, MaxTokens = tokenBudget });
+            new() { Enabled = true, MaxIterations = 1 });
 
         var error = await Record.ExceptionAsync(() => stage.ExecuteAsync(ctx, TestContext.Current.CancellationToken));
 
         if (strict) Assert.IsType<InvalidOperationException>(error);
         else Assert.Null(error);
-        Assert.Equal(1, chat.Calls);
+        Assert.Equal(3, chat.Calls); // One tool turn, a final response, then the separate format-repair run.
+        Assert.Contains(chat.Received[1].SelectMany(m => m.Contents).OfType<FunctionResultContent>(),
+            r => r.Result?.ToString()?.Contains("Query(raw);") == true);
+        Assert.Contains(chat.Received[2], m => m.Role == ChatRole.User && m.Text!.Contains("previous answer was not parseable"));
+        if (strict) Assert.IsType<FormatException>(error!.InnerException);
         Assert.Single(ctx.Validation.AcceptedFindings);
         var observation = Assert.Single(ctx.SnapshotFindingObservations());
         Assert.Equal(FindingVerificationStatus.Failed, observation.Verification);
-        Assert.Equal("verifier-request-failed", observation.VerificationReason);
+        Assert.Equal("malformed-response", observation.VerificationReason);
         var transcript = capture.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
         Assert.True(Assert.Single(transcript.Sessions).Incomplete);
-        if (tokens) Assert.Equal(tokenBudget + 1L, Assert.Single(transcript.Sessions).Usage!.TotalTokens);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reported_token_usage_above_compaction_threshold_does_not_fail_verification(bool strict)
+    {
+        const int tokenThreshold = 64_000;
+        var response = ScriptedChatClient.Text("""[{"key":"key","verdict":"confirmed","reason":"code.cs:1 violates the requirement."}]""");
+        response.Usage = new() { InputTokenCount = tokenThreshold, OutputTokenCount = 1, TotalTokenCount = tokenThreshold + 1 };
+        var chat = new ScriptedChatClient(response);
+        var capture = new RunTranscriptCollector(Guid.NewGuid(), new());
+        using var ctx = new ReviewContext(new("o", "p", "r", 1), DateTimeOffset.UtcNow)
+        {
+            RunKind = strict ? RunKind.ReviewDraft : RunKind.Review, Transcript = capture,
+            Repository = new() { RepoDir = _Repo },
+            Validation = new() { AcceptedFindings = [new RichFinding
+            {
+                RuleId = "rule", DedupeKey = "key", Title = "claim", Severity = "high", Category = "bug",
+                Description = "claim", Anchor = new("code.cs", 1, 1),
+            }] },
+        };
+        var stage = new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(chat)),
+            new() { Enabled = true, MaxIterations = 1, MaxTokens = tokenThreshold });
+
+        await stage.ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, chat.Calls);
+        Assert.Single(ctx.Validation.AcceptedFindings);
+        Assert.Equal(FindingVerificationStatus.Confirmed, Assert.Single(ctx.SnapshotFindingObservations()).Verification);
+        var transcript = capture.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
+        var session = Assert.Single(transcript.Sessions);
+        Assert.False(session.Incomplete);
+        Assert.Equal(tokenThreshold + 1L, session.Usage!.TotalTokens);
     }
 }
