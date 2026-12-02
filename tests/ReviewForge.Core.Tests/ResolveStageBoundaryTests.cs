@@ -60,12 +60,41 @@ public sealed class ResolveStageBoundaryTests : IDisposable
         static string Prompt(ScriptedChatClient script, int index)
             => script.Received[index].Last(m => m.Role == ChatRole.User).Text ?? "";
         // Each triage batch and each fix pass is its own provider request with its own scope.
+        // This inspects the scripted requests; enforcement is covered behaviorally below.
         Assert.Contains("A.cs", Prompt(script, 0));
         Assert.Contains("B.cs", Prompt(script, 1));
         Assert.Contains("A.cs", Prompt(script, 2));
         Assert.DoesNotContain("B.cs", Prompt(script, 2));
         Assert.Contains("B.cs", Prompt(script, 3));
         Assert.DoesNotContain("A.cs", Prompt(script, 3));
+    }
+
+    [Fact]
+    public async Task Fix_pass_cannot_edit_a_file_outside_its_planned_writable_set()
+    {
+        var aPath = Path.Combine(_Root, "A.cs");
+        var bPath = Path.Combine(_Root, "B.cs");
+        File.WriteAllText(aPath, "alpha\n");
+        File.WriteAllText(bPath, "bravo\n");
+        // Fix 1 is authorized for A.cs only; an edit to B.cs must be refused at the editor boundary.
+        var chat = new ScriptedChatClient(
+            ScriptedChatClient.FunctionCalls(("EditFile", new Dictionary<string, object?>
+            {
+                ["path"] = "B.cs",
+                ["edits"] = new[] { new LineEdit(HashLine.Of("bravo"), null, null, null, "bravo-changed") },
+            })),
+            ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> { ["reviewSummary"] = "done" })));
+        var ctx = Context();
+        ctx.Resolve!.ResolvePlan = new ResolvePlan(
+            [new PlannedFix(1, new ThreadAnchor("A.cs", 1, 1), "fix", "A.cs:1", ["A.cs"])],
+            new HashSet<string> { "A.cs" }, []);
+
+        await new ApplyFixesStage(new NativeReviewAgent(new FakeChatClientFactory(chat)), 5)
+            .ExecuteAsync(ctx, CancellationToken.None);
+
+        Assert.Equal("bravo\n", File.ReadAllText(bPath)); // out-of-set edit refused, no disk write
+        Assert.Equal("alpha\n", File.ReadAllText(aPath));
+        Assert.Empty(ctx.Resolve!.AppliedResolutions);
     }
 
     [Fact]

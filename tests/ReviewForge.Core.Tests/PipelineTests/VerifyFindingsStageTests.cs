@@ -106,12 +106,14 @@ public sealed class VerifyFindingsStageTests : IDisposable
         response.Messages.Add(null!); // Invalid provider history in the returned message set.
         using var ctx = Ctx(Finding("k1"));
         ctx.RunKind = RunKind.ReviewDraft;
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        // The null history entry faults verdict parsing; a strict draft surfaces that as a failure.
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             Stage(new ScriptedChatClient(response)).ExecuteAsync(ctx, TestContext.Current.CancellationToken));
+        Assert.IsType<NullReferenceException>(error.InnerException);
     }
 
     [Fact]
-    public async Task Malformed_response_repair_reuses_one_session_and_shared_usage()
+    public async Task Malformed_response_repair_reuses_one_session()
     {
         var first = ScriptedChatClient.Text("malformed");
         first.Usage = new() { InputTokenCount = 100, OutputTokenCount = 20, TotalTokenCount = 120 };

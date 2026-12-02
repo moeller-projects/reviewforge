@@ -1,5 +1,6 @@
 using Microsoft.Extensions.AI;
 using ReviewForge.Core.Domain;
+using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Reasoning;
 using ReviewForge.Testing;
 using Xunit;
@@ -22,7 +23,7 @@ public sealed class TokenUsageDiagnosticTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Session_sums_real_tool_loop_calls_without_counting_the_synthetic_guard(bool missingUsage)
+    public async Task Stage_usage_sums_real_tool_loop_calls_without_counting_the_synthetic_guard(bool missingUsage)
     {
         var read = ScriptedChatClient.FunctionCalls(("ReadFile", new Dictionary<string, object?> { ["path"] = "missing.cs" }));
         read.Usage = new() { InputTokenCount = 100, OutputTokenCount = 20, TotalTokenCount = 120 };
@@ -30,12 +31,13 @@ public sealed class TokenUsageDiagnosticTests
         done.Usage = missingUsage ? null : new() { InputTokenCount = 200, OutputTokenCount = 30, TotalTokenCount = 230 };
         var script = new ScriptedChatClient(read, done);
         var agent = new NativeReviewAgent(new FakeChatClientFactory(script));
-        var observations = new List<TokenUsageDiagnostic>();
+        var ctx = new ReviewContext(new("o", "p", "r", 1), DateTimeOffset.UtcNow);
         await agent.RunAsync(new("review", new(), new(), Path.GetTempPath(), ToolProfile.Review,
-            UsageRecorded: observations.Add), TestContext.Current.CancellationToken);
+            UsageRecorded: usage => ctx.RecordUsage("ExecuteReasoning", usage)), TestContext.Current.CancellationToken);
+        ctx.StageExecutions.Add(new("ExecuteReasoning", DateTimeOffset.UtcNow, null, null, "completed", null));
         Assert.Equal(2, script.Calls);
-        Assert.Equal(2, observations.Count);
-        Assert.Equal(missingUsage ? new(null, null, null) : new TokenUsageDiagnostic(300, 50, 350), observations.Aggregate((a, b) => a.Add(b)));
+        Assert.Equal(missingUsage ? new(null, null, null) : new TokenUsageDiagnostic(300, 50, 350),
+            Assert.Single(ctx.SnapshotDiagnostics().Stages).Usage);
     }
 
     [Theory]
