@@ -4,11 +4,6 @@ Automated PR review as a service: fetches pull-request context from Azure DevOps
 the change with an agent (Microsoft Agent Framework), verifies linked work-item acceptance
 criteria, triages existing threads, posts findings, and sets the reviewer vote.
 
-[Session transcripts](docs/session-transcripts.md) show messages, tool calls/results and
-available provider-exposed reasoning after a run ends. Content capture is on by default, with
-seven-day retention. Set `SessionTranscripts__Enabled=false` where retaining repository/PR
-content is not authorized. Private model thoughts are not exposed.
-
 ## Architecture
 
 ```
@@ -19,14 +14,12 @@ src/
                               homoglyph analyzer, LineEditEngine, PathSafety
     Reasoning/                NativeReviewAgent, RepoReadTools, prompt preparation, RuleBook
     Templates/                shared embedded Scriban prompts and PR comments, ITextTemplateRenderer
-    Transcripts/              bounded typed session-history projection, separate from legacy profile metadata
     AutoFix/                  fixer registry + deterministic fixers, fix-pass prompt, applied-fix rows
     Workspaces/               RepoCheckoutPool facade with MirrorManager, CheckoutLeaseStore,
                               CheckoutSizeCache, CheckoutEvictionPolicy, and eviction executor
     Pipeline/                 ReviewPipeline + stages, CommentFormatter, telemetry
     Ports/                    IPullRequestSource, IFindingStore, IGitOps, IChatClientFactory,
-                              IContextEnricher, IReviewQueue, IWorkspaceFs, ISessionTranscriptStore,
-                              IRunExecutionStore
+                              IContextEnricher, IReviewQueue, IWorkspaceFs, IRunExecutionStore
   ReviewForge.Infrastructure/ adapters: Ado/ (ADO SDK + retry policy), Git/ (LibGit2Sharp + operation
                               scheduler), Codex/ (OAuth file, streaming client), Chat/ (OpenAI/Codex
                               clients + LLM governor), Persistence/ (SQLite via EF Core), Filesystem/
@@ -436,7 +429,7 @@ Codex's existing one-time credential refresh/resend after HTTP 401 is preserved:
 an HTTP attempt inside one chat invocation, but does not repeat an authenticated generation.
 The configured character budget bounds starting finding context; fixed instructions and tool
 schemas are additional. Repository reads retain the existing line caps and secret/path guards.
-Transcripts retain framework-observed tool exchanges in a separate `Verification` session.
+Stage diagnostics expose per-stage outcomes, timings and provider-reported token usage.
 
 ```json
 "VerifyFindings": {

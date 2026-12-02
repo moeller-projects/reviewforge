@@ -1,6 +1,6 @@
 namespace ReviewForge.Core.Profiling;
 
-// Historical metadata DTOs only. New executions use session transcripts and independent completion markers.
+// Historical metadata DTOs only. New executions record no conversation transcript; lifecycle uses independent completion markers.
 public enum ModelCallProfile { Unspecified, Review, Triage, Fix, Verifier }
 
 /// <summary>Legacy closed metadata contract; never add source content or raw provider bags.</summary>
