@@ -2,8 +2,8 @@ using System.ClientModel;
 using System.Net;
 using System.Text;
 using Microsoft.Extensions.AI;
-using ReviewForge.Infrastructure.Chat;
 using ReviewForge.Core.Ports;
+using ReviewForge.Infrastructure.Chat;
 using Xunit;
 
 namespace ReviewForge.Infrastructure.Tests;

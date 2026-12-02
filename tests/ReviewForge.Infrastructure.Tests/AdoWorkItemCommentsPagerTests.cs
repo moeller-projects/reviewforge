@@ -32,11 +32,11 @@ public sealed class AdoWorkItemCommentsPagerTests
             return Task.FromResult(token is null ? first : second);
         }, CancellationToken.None);
 
-        Assert.Equal(new string?[] {null, "next"}, calls);
+        Assert.Equal(new[] {null, "next"}, calls);
         Assert.Equal(new[] {"first", "second"}, comments.Select(comment => comment.Text));
         Assert.Equal("Unknown", comments[0].Author);
-        Assert.Equal<DateTimeOffset?>(new DateTimeOffset(created), comments[0].CreatedDate);
-        Assert.Equal<DateTimeOffset?>(new DateTimeOffset(modified), comments[0].ModifiedDate);
+        Assert.Equal(new DateTimeOffset(created), comments[0].CreatedDate);
+        Assert.Equal(new DateTimeOffset(modified), comments[0].ModifiedDate);
     }
 
     [Fact]

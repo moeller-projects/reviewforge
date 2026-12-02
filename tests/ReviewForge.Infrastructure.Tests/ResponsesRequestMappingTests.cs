@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
+using OpenAI.Responses;
 using ReviewForge.Core.Ports;
 using ReviewForge.Infrastructure.Chat;
 using Xunit;
@@ -51,7 +52,7 @@ public sealed class ResponsesRequestMappingTests
         foreach (var id in new[] { "conv_session", "resp_previous" })
             await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(transport,
                 [new(ChatRole.User, "continue")], new ChatOptions { ConversationId = id }));
-        foreach (var raw in new OpenAI.Responses.CreateResponseOptions[]
+        foreach (var raw in new CreateResponseOptions[]
         {
             new() { PreviousResponseId = "resp_previous" },
             new() { ConversationOptions = new("conv_session") },

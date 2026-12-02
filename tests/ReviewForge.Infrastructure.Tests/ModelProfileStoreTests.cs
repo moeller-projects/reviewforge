@@ -1,7 +1,13 @@
-using Xunit;
-using ReviewForge.Core.Profiling;
+using System.Diagnostics;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+using ReviewForge.Core.Domain;
+using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
+using ReviewForge.Core.Profiling;
 using ReviewForge.Infrastructure.Persistence;
+using Xunit;
 
 namespace ReviewForge.Infrastructure.Tests;
 
@@ -39,15 +45,15 @@ public class ModelProfileStoreTests(ITestOutputHelper output)
             Assert.Equal(1, page.Aggregate.Usage!.CachedInputTokens.Tokens);
             Assert.Equal("partial", page.Aggregate.Usage.InputTokens.Coverage);
             Assert.Null(page.Aggregate.Usage.ReasoningTokens.Tokens);
-            var summary = System.Text.Json.JsonSerializer.Serialize(page.Aggregate);
+            var summary = JsonSerializer.Serialize(page.Aggregate);
             Assert.Equal(1, await store.ExpireModelProfilesAsync(now.AddDays(1), 1, ct));
             page = await store.ReadModelProfileAsync(snapshot.RunId, 0, 100, now.AddDays(1), ct);
             Assert.Equal("expired", page.State);
             Assert.True(page.Finalized);
             Assert.Empty(page.Calls);
-            Assert.Equal(summary, System.Text.Json.JsonSerializer.Serialize(page.Aggregate));
+            Assert.Equal(summary, JsonSerializer.Serialize(page.Aggregate));
             // Original T10's run-only summary JSON remains readable. Do not infer missing stage/usage facts.
-            await using var connection = new Microsoft.Data.Sqlite.SqliteConnection(connectionString);
+            await using var connection = new SqliteConnection(connectionString);
             await connection.OpenAsync(ct);
             await using var command = connection.CreateCommand();
             command.CommandText = "UPDATE ModelProfiles SET SummaryJson=$summary WHERE RunId=$run";
@@ -77,11 +83,11 @@ public class ModelProfileStoreTests(ITestOutputHelper output)
             var snapshot = collector.Snapshot();
             var now = DateTimeOffset.UtcNow;
             await new SqliteFindingStore(cs).FinalizeModelProfileAsync(snapshot, now, now.AddDays(30), false, ct);
-            var legacy = System.Text.Json.Nodes.JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(snapshot.Calls[0]))!.AsObject();
+            var legacy = JsonNode.Parse(JsonSerializer.Serialize(snapshot.Calls[0]))!.AsObject();
             legacy.Remove("LogicalCallId");
             legacy.Remove("AttemptId");
             legacy["SchemaVersion"] = 1;
-            await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection(cs))
+            await using (var connection = new SqliteConnection(cs))
             {
                 await connection.OpenAsync(ct);
                 await using var command = connection.CreateCommand();
@@ -147,7 +153,7 @@ public class ModelProfileStoreTests(ITestOutputHelper output)
             var store = new SqliteFindingStore($"Data Source={path};Pooling=False");
             await store.FinalizeModelProfileAsync(collector.Snapshot(), now, now.AddDays(30), false, ct);
             var page = await store.ReadModelProfileAsync(collector.Snapshot().RunId, 0, 1, now, ct);
-            var json = System.Text.Json.JsonSerializer.SerializeToElement(page);
+            var json = JsonSerializer.SerializeToElement(page);
             Assert.True(json.TryGetProperty("Activities", out var rows), "T11 mixed metadata must survive SQLite");
             Assert.Equal(1, rows.GetArrayLength());
             Assert.Empty(page.Calls);
@@ -159,14 +165,14 @@ public class ModelProfileStoreTests(ITestOutputHelper output)
             Assert.Equal(2, page.NextSequence);
             page = await store.ReadModelProfileAsync(page.RunId, 2, 1, now, ct);
             Assert.Null(page.NextSequence);
-            Assert.Equal("failed", System.Text.Json.JsonSerializer.SerializeToElement(page).GetProperty("Activities")[0].GetProperty("Outcome").GetString());
+            Assert.Equal("failed", JsonSerializer.SerializeToElement(page).GetProperty("Activities")[0].GetProperty("Outcome").GetString());
             Assert.Equal(1, await store.ExpireModelProfilesAsync(now.AddDays(30), 1, ct));
             page = await new SqliteFindingStore($"Data Source={path};Pooling=False").ReadModelProfileAsync(page.RunId, 0, 10, now.AddDays(30), ct);
             Assert.Equal("expired", page.State);
             Assert.Empty(page.Calls);
-            Assert.Equal(0, System.Text.Json.JsonSerializer.SerializeToElement(page).GetProperty("Activities").GetArrayLength());
+            Assert.Equal(0, JsonSerializer.SerializeToElement(page).GetProperty("Activities").GetArrayLength());
             Assert.Equal(2, page.Aggregate!.Activities!["tool"].Observed);
-            Assert.DoesNotContain("secret", System.Text.Json.JsonSerializer.Serialize(page));
+            Assert.DoesNotContain("secret", JsonSerializer.Serialize(page));
         }
         finally { File.Delete(path); }
     }
@@ -184,18 +190,18 @@ public class ModelProfileStoreTests(ITestOutputHelper output)
                 collector.Begin("ExecuteReasoning", ModelCallProfile.Review, "openai", "gpt-5").Complete("completed", null);
             var snapshot = collector.Snapshot();
             var now = DateTimeOffset.UtcNow;
-            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            var started = Stopwatch.GetTimestamp();
             await store.FinalizeModelProfileAsync(snapshot, now, now.AddDays(30), false, ct);
-            var write = System.Diagnostics.Stopwatch.GetElapsedTime(started);
+            var write = Stopwatch.GetElapsedTime(started);
             var page = await store.ReadModelProfileAsync(snapshot.RunId, 0, 100, now, ct);
             Assert.Equal(100, page.Calls.Count);
             Assert.Equal(100, page.NextSequence);
             Assert.Equal(10_001, page.ObservedCalls);
             Assert.True(page.Truncated);
-            var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(page).Length;
-            started = System.Diagnostics.Stopwatch.GetTimestamp();
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(page).Length;
+            started = Stopwatch.GetTimestamp();
             Assert.Equal(1, await store.ExpireModelProfilesAsync(now.AddDays(30), 1, ct));
-            var cleanup = System.Diagnostics.Stopwatch.GetElapsedTime(started);
+            var cleanup = Stopwatch.GetElapsedTime(started);
             output.WriteLine($"T10 disposable SQLite 10000 rows: finalize {write.TotalMilliseconds:F3} ms; 100-row page {bytes} bytes; expire one profile {cleanup.TotalMilliseconds:F3} ms. Local synthetic fixture, not a production load benchmark.");
         }
         finally { File.Delete(path); }
@@ -211,16 +217,16 @@ public class ModelProfileStoreTests(ITestOutputHelper output)
             var store = new SqliteFindingStore(connectionString);
             var now = DateTimeOffset.UtcNow;
             var id = Guid.NewGuid();
-            var key = new ReviewForge.Core.Domain.PrKey("o", "p", "r", 1);
-            using var context = new ReviewForge.Core.Pipeline.ReviewContext(key, now, id);
-            var run = new ReviewForge.Core.Domain.ReviewRun(id, key, "head", ReviewForge.Core.Domain.ReviewKind.Full,
+            var key = new PrKey("o", "p", "r", 1);
+            using var context = new ReviewContext(key, now, id);
+            var run = new ReviewRun(id, key, "head", ReviewKind.Full,
                 now, now, true, [new("finding", "rule", "low", "title", null, null, 42, Published: true)],
                 Diagnostics: context.SnapshotDiagnostics());
             await store.SaveRunAsync(run, ct);
-            await store.TryAppendFindingDecisionAsync(ReviewForge.Core.Domain.FindingDecision.Record(id, "finding", "head", ReviewForge.Core.Domain.FindingDecisionState.Approved,
+            await store.TryAppendFindingDecisionAsync(FindingDecision.Record(id, "finding", "head", FindingDecisionState.Approved,
                 null, "header-key", now, 1), 0, ct);
             // Disposable fixture represents the immediately preceding schema: no profiling tables.
-            await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection(connectionString))
+            await using (var connection = new SqliteConnection(connectionString))
             {
                 await connection.OpenAsync(ct);
                 await using var command = connection.CreateCommand();
@@ -246,7 +252,7 @@ public class ModelProfileStoreTests(ITestOutputHelper output)
             Assert.Equal(interruptedProfileId, Assert.Single(resumed.Calls).ProfileId);
             await store.ExpireModelProfilesAsync(now.AddDays(30), 10, ct);
             var retained = await store.GetRunAsync(id, ct);
-            Assert.Equal(System.Text.Json.JsonSerializer.Serialize(run.Diagnostics), System.Text.Json.JsonSerializer.Serialize(retained!.Diagnostics));
+            Assert.Equal(JsonSerializer.Serialize(run.Diagnostics), JsonSerializer.Serialize(retained!.Diagnostics));
             Assert.Equal(42, Assert.Single(retained.Findings).ThreadId);
             Assert.True(retained.Findings[0].Published);
             Assert.Single(await store.GetFindingDecisionHistoryAsync(id, "finding", 10, ct));

@@ -1,8 +1,10 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using ReviewForge.Core.Domain;
+using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
 using ReviewForge.Infrastructure.Persistence;
+using ReviewForge.Testing;
 using Xunit;
 
 namespace ReviewForge.Infrastructure.Tests;
@@ -60,7 +62,7 @@ public class SqliteFindingStoreTests : IDisposable
         var run = Run("head", DateTimeOffset.UtcNow, true, "key") with { FindingObservations = [observation] };
         await _Store.SaveRunAsync(run, TestContext.Current.CancellationToken);
         Assert.Null((await _Store.GetRunAsync(run.Id, TestContext.Current.CancellationToken))!.Diagnostics);
-        using var ctx = new ReviewForge.Core.Pipeline.ReviewContext(Key, run.StartedAt, run.Id);
+        using var ctx = new ReviewContext(Key, run.StartedAt, run.Id);
         var snapshot = ctx.SnapshotDiagnostics();
         await _Store.RecordFindingPublicationAsync(run.Id, "key", 42, true, TestContext.Current.CancellationToken);
         await _Store.UpdateRunDiagnosticsAsync(Guid.NewGuid(), snapshot, TestContext.Current.CancellationToken);
@@ -94,7 +96,7 @@ public class SqliteFindingStoreTests : IDisposable
     [InlineData(true)]
     public async Task Candidate_snapshots_finalize_independently_of_identity_rows_and_survive_reopen(bool sqlite)
     {
-        IFindingStore store = sqlite ? _Store : new ReviewForge.Testing.FakeFindingStore();
+        IFindingStore store = sqlite ? _Store : new FakeFindingStore();
         var ct = TestContext.Current.CancellationToken;
         var run = Run("head", DateTimeOffset.UtcNow, true, "carried") with { FindingObservations = [] };
         await store.SaveRunAsync(run with { CompletedAt = null, Success = false }, ct);
@@ -201,7 +203,7 @@ public class SqliteFindingStoreTests : IDisposable
     [Fact]
     public async Task Fake_dashboard_summaries_bound_deep_history_like_the_sql_adapter()
     {
-        var store = new ReviewForge.Testing.FakeFindingStore();
+        var store = new FakeFindingStore();
         var start = DateTimeOffset.UtcNow;
         for (var i = 0; i < 1000; i++) store.Runs.Add(Run("head", start.AddMinutes(i)));
         var summaries = await store.GetRunSummariesAsync([new(Key, "head")], [], [], TestContext.Current.CancellationToken);
@@ -213,7 +215,7 @@ public class SqliteFindingStoreTests : IDisposable
     [InlineData(true)]
     public async Task Observations_are_excluded_from_ranking_but_only_selected_details_are_counted(bool sqlite)
     {
-        IFindingStore store = sqlite ? _Store : new ReviewForge.Testing.FakeFindingStore();
+        IFindingStore store = sqlite ? _Store : new FakeFindingStore();
         var ct = TestContext.Current.CancellationToken;
         var start = DateTimeOffset.UtcNow;
         var realSuccess = Run("head", start, true, "real");

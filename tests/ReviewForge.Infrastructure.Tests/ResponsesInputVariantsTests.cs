@@ -2,9 +2,9 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
+using OpenAI.Responses;
 using ReviewForge.Core.Ports;
 using ReviewForge.Infrastructure.Chat;
-using OpenAI.Responses;
 using Xunit;
 
 namespace ReviewForge.Infrastructure.Tests;

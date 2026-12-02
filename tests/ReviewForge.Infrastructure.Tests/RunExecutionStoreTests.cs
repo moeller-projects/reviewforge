@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Profiling;
 using ReviewForge.Infrastructure.Persistence;
@@ -47,7 +48,7 @@ public sealed class RunExecutionStoreTests : IDisposable
         var first = DateTimeOffset.UtcNow;
         await store.FinalizeExecutionAsync(id, first, ct);
         await store.FinalizeExecutionAsync(id, first.AddDays(1), ct);
-        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection(ConnectionString);
+        await using var connection = new SqliteConnection(ConnectionString);
         await connection.OpenAsync(ct);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT CompletedTicks FROM RunExecutions WHERE RunId=$run";

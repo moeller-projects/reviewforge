@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
 using ReviewForge.Infrastructure.Persistence;
@@ -69,7 +70,7 @@ public sealed class RunHistoryStoreTests : IDisposable
         var newer = Run(0) with { Id = Guid.Parse("00000000-0000-0000-0000-000000000001"), StartedAt = at.AddTicks(2).ToOffset(TimeSpan.FromHours(-3)) };
         await store.SaveRunAsync(older, ct);
         await store.SaveRunAsync(newer, ct);
-        await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_Path};Pooling=False"))
+        await using (var connection = new SqliteConnection($"Data Source={_Path};Pooling=False"))
         {
             await connection.OpenAsync(ct);
             await using var command = connection.CreateCommand();
@@ -154,7 +155,7 @@ public sealed class RunHistoryStoreTests : IDisposable
         await store.SaveRunAsync(Run(2), ct); // Valid scalar lookahead, older corrupt row is outside the bound.
         var latest = Run(3) with { FindingObservations = [observed], Findings = [Row("key") with { FindingJson = "not-json" }] };
         await store.SaveRunAsync(latest, ct);
-        await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_Path};Pooling=False"))
+        await using (var connection = new SqliteConnection($"Data Source={_Path};Pooling=False"))
         {
             await connection.OpenAsync(ct);
             await using var cmd = connection.CreateCommand();

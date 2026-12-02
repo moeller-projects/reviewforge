@@ -1,15 +1,15 @@
-using System.Net;
-using System.ComponentModel.DataAnnotations;
 using System.ClientModel;
 using System.ClientModel.Primitives;
+using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
+using System.Net;
 using System.Text;
 using System.Text.Json;
-using ReviewForge.Core.Ports;
-using ReviewForge.Infrastructure.Chat;
 using Microsoft.Extensions.AI;
 using OpenAI;
 using OpenAI.Responses;
+using ReviewForge.Core.Ports;
+using ReviewForge.Infrastructure.Chat;
 using Xunit;
 
 namespace ReviewForge.Infrastructure.Tests;
@@ -177,7 +177,7 @@ public sealed class OpenAIAdapterHelperTests
         using var listener = new ActivityListener
         {
             ShouldListenTo = _ => true,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            Sample = (ref _) => ActivitySamplingResult.AllData,
         };
         ActivitySource.AddActivityListener(listener);
         using var source = new ActivitySource("test");

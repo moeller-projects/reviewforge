@@ -40,7 +40,7 @@ public sealed class AdoInventoryReaderTests
         var row = Assert.Single(inventory.Candidates);
         Assert.True(inventory.IsComplete);
         Assert.Equal(1, reads);
-        Assert.Equal(fail ? null : (int?)0, row.LinkedWorkItemCount);
+        Assert.Equal(fail ? null : 0, row.LinkedWorkItemCount);
         Assert.Equal(fail ? 1 : 0, row.MetadataWarnings.Count);
         Assert.DoesNotContain("secret", string.Join(" ", row.MetadataWarnings));
     }
@@ -77,7 +77,7 @@ public sealed class AdoInventoryReaderTests
         var result = await reader.ReadAsync(TestContext.Current.CancellationToken);
         Assert.True(result.IsComplete);
         Assert.Empty(result.SourceWarnings);
-        Assert.Equal(new string?[] {null, "next"}, projectTokens);
+        Assert.Equal(new[] {null, "next"}, projectTokens);
         Assert.Equal(new[] {0, 1, 3, 0, 1, 3}, prSkips);
         Assert.Equal(4, result.Candidates.Count);
         var row = result.Candidates[0];

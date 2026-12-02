@@ -1,6 +1,11 @@
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.AI;
+using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Transcripts;
 using ReviewForge.Infrastructure.Persistence;
+using ReviewForge.Testing;
 using Xunit;
 
 namespace ReviewForge.Infrastructure.Tests;
@@ -18,23 +23,23 @@ public class SessionTranscriptStoreTests
         var ct = TestContext.Current.CancellationToken;
         try
         {
-            ISessionTranscriptStore store = sqlite ? new SqliteFindingStore($"Data Source={path};Pooling=False") : new ReviewForge.Testing.FakeFindingStore();
+            ISessionTranscriptStore store = sqlite ? new SqliteFindingStore($"Data Source={path};Pooling=False") : new FakeFindingStore();
             Assert.Equal("legacy-not-recorded", (await store.ReadTranscriptAsync(id, 0, 1, now, ct)).State);
             await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => store.ReadTranscriptAsync(id, -1, 1, now, ct));
             await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => store.ExpireTranscriptsAsync(now, 0, ct));
             var collector = new RunTranscriptCollector(id, new TranscriptLimits());
             collector.Retain("ExecuteReasoning", "Review", "main", now, now, false,
-                Enumerable.Range(0, 10).Select(_ => new Microsoft.Extensions.AI.ChatMessage(Microsoft.Extensions.AI.ChatRole.User, new string('\0', 512 * 1024))), new(100, 20, 120));
+                Enumerable.Range(0, 10).Select(_ => new ChatMessage(ChatRole.User, new string('\0', 512 * 1024))), new(100, 20, 120));
             var snapshot = collector.Snapshot(now, now.AddDays(7));
-            Assert.True(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(snapshot).Length <= 10 * 1024 * 1024);
+            Assert.True(JsonSerializer.SerializeToUtf8Bytes(snapshot).Length <= 10 * 1024 * 1024);
             await store.FinalizeTranscriptAsync(snapshot, ct);
             long after = 0;
             var observed = new List<long>();
             do
             {
                 var page = await store.ReadTranscriptAsync(id, after, 100, now, ct);
-                Assert.True(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(page).Length <= TranscriptPages.MaxPageBytes);
-                Assert.Equal(new ReviewForge.Core.Domain.TokenUsageDiagnostic(100, 20, 120), Assert.Single(page.Sessions).Usage);
+                Assert.True(JsonSerializer.SerializeToUtf8Bytes(page).Length <= TranscriptPages.MaxPageBytes);
+                Assert.Equal(new TokenUsageDiagnostic(100, 20, 120), Assert.Single(page.Sessions).Usage);
                 observed.AddRange(page.Messages.Select(m => m.Sequence));
                 if (page.NextSequence is not { } next) break;
                 Assert.True(next > after);
@@ -44,7 +49,7 @@ public class SessionTranscriptStoreTests
             Assert.Equal(1, await store.ExpireTranscriptsAsync(now.AddDays(8), 10, ct));
             Assert.Equal("expired", (await store.ReadTranscriptAsync(id, 0, 1, now.AddDays(8), ct)).State);
             Assert.Equal(0, await store.ExpireTranscriptsAsync(now.AddDays(8), 10, ct));
-            if (store is ReviewForge.Testing.FakeFindingStore fake)
+            if (store is FakeFindingStore fake)
             {
                 fake.ThrowOnTranscriptRead = true;
                 await Assert.ThrowsAsync<InvalidOperationException>(() => fake.ReadTranscriptAsync(id, 0, 1, now, ct));
@@ -52,7 +57,7 @@ public class SessionTranscriptStoreTests
                 await Assert.ThrowsAsync<InvalidOperationException>(() => fake.FinalizeTranscriptAsync(snapshot, ct));
             }
         }
-        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); File.Delete(path); }
+        finally { SqliteConnection.ClearAllPools(); File.Delete(path); }
     }
 
     [Theory]
@@ -65,11 +70,11 @@ public class SessionTranscriptStoreTests
         var ct = TestContext.Current.CancellationToken;
         try
         {
-            ISessionTranscriptStore store = sqlite ? new SqliteFindingStore($"Data Source={path};Pooling=False") : new ReviewForge.Testing.FakeFindingStore();
+            ISessionTranscriptStore store = sqlite ? new SqliteFindingStore($"Data Source={path};Pooling=False") : new FakeFindingStore();
             var snapshots = Enumerable.Range(0, 3).Select(_ =>
             {
                 var collector = new RunTranscriptCollector(Guid.NewGuid(), new());
-                collector.Retain("s", "p", "1", now, now, false, [new(Microsoft.Extensions.AI.ChatRole.User, "expired-private")]);
+                collector.Retain("s", "p", "1", now, now, false, [new(ChatRole.User, "expired-private")]);
                 return collector.Snapshot(now.AddDays(-8), now.AddDays(-1));
             }).ToArray();
             foreach (var snapshot in snapshots) await store.FinalizeTranscriptAsync(snapshot, ct);
@@ -88,7 +93,7 @@ public class SessionTranscriptStoreTests
             cancelled.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.ExpireTranscriptsAsync(now, 2, cancelled.Token));
         }
-        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); File.Delete(path); }
+        finally { SqliteConnection.ClearAllPools(); File.Delete(path); }
     }
 
     [Fact]
@@ -102,9 +107,9 @@ public class SessionTranscriptStoreTests
             var now = DateTimeOffset.UtcNow;
             var collector = new RunTranscriptCollector(id, new TranscriptLimits());
             collector.Retain("ExecuteReasoning", "Review", "main", now, now, false,
-                [new(Microsoft.Extensions.AI.ChatRole.User, "first"), new(Microsoft.Extensions.AI.ChatRole.Assistant, "second")]);
+                [new(ChatRole.User, "first"), new(ChatRole.Assistant, "second")]);
             var snapshot = collector.Snapshot(now, now.AddDays(7));
-            await ((ISessionTranscriptStore)store).FinalizeTranscriptAsync(snapshot, TestContext.Current.CancellationToken);
+            await store.FinalizeTranscriptAsync(snapshot, TestContext.Current.CancellationToken);
             // An additive upgrade/reopen preserves immutable terminal content.
             var reopened = (ISessionTranscriptStore)new SqliteFindingStore($"Data Source={path}");
             await reopened.FinalizeTranscriptAsync(snapshot with { Messages = [] }, TestContext.Current.CancellationToken);
@@ -119,6 +124,6 @@ public class SessionTranscriptStoreTests
             Assert.Empty(page.Messages);
             Assert.Equal(1, await reopened.ExpireTranscriptsAsync(now.AddDays(8), 10, TestContext.Current.CancellationToken));
         }
-        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); File.Delete(path); }
+        finally { SqliteConnection.ClearAllPools(); File.Delete(path); }
     }
 }

@@ -1,8 +1,8 @@
 using System.Net;
 using System.Text;
 using Microsoft.Extensions.AI;
-using ReviewForge.Core.Ports;
 using OpenAI.Responses;
+using ReviewForge.Core.Ports;
 using ReviewForge.Infrastructure.Chat;
 using Xunit;
 
