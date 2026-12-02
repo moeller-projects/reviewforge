@@ -426,7 +426,7 @@ are not a production load benchmark or proof of the complete windowed SQL query'
 ## Retired session-transcript data
 
 The `/reviews/{runId}/transcript` and `/reviews/{runId}/transcript/download` routes were removed;
-they are now ordinary missing routes. Uploaded transcript content is not dropped by service
+they are now ordinary missing routes. Retained transcript content is not dropped by service
 startup: the schema-creation and access code is gone, but old `SessionTranscripts` and
 `SessionTranscriptMessages` tables remain until an operator removes them. Their data no longer
 receives application cleanup.
