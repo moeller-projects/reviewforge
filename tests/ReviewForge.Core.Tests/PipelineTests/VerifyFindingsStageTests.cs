@@ -106,10 +106,11 @@ public sealed class VerifyFindingsStageTests : IDisposable
         response.Messages.Add(null!); // Invalid provider history in the returned message set.
         using var ctx = Ctx(Finding("k1"));
         ctx.RunKind = RunKind.ReviewDraft;
-        // The null history entry faults verdict parsing; a strict draft surfaces that as a failure.
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
             Stage(new ScriptedChatClient(response)).ExecuteAsync(ctx, TestContext.Current.CancellationToken));
-        Assert.IsType<NullReferenceException>(error.InnerException);
+        var observation = Assert.Single(ctx.SnapshotFindingObservations());
+        Assert.Equal(FindingVerificationStatus.Failed, observation.Verification);
+        Assert.Equal("verifier-request-failed", observation.VerificationReason);
     }
 
     [Fact]

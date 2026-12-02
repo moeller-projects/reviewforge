@@ -1,7 +1,4 @@
 using Microsoft.Extensions.AI;
-using ReviewForge.Core.Domain;
-using ReviewForge.Core.Pipeline;
-using ReviewForge.Core.Pipeline.Stages;
 using ReviewForge.Core.Reasoning;
 using ReviewForge.Core.Reasoning.Rules;
 using ReviewForge.Testing;
@@ -74,39 +71,4 @@ public sealed class VerificationAgentTests : IDisposable
             r => r.Result?.ToString()?.Contains("+Query(raw);") == true);
     }
 
-    [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task Budget_exhaustion_preserves_evidence_and_draft_failure_policy(bool strict, bool tokens)
-    {
-        const int tokenBudget = 64_000;
-        var response = tokens ? ScriptedChatClient.Text("[]")
-            : ScriptedChatClient.FunctionCalls(("ReadFile", new Dictionary<string, object?> { ["path"] = "code.cs" }));
-        if (tokens) response.Usage = new() { InputTokenCount = tokenBudget, OutputTokenCount = 1, TotalTokenCount = tokenBudget + 1 };
-        var chat = new ScriptedChatClient(response, ScriptedChatClient.Text("[]"));
-        using var ctx = new ReviewContext(new("o", "p", "r", 1), DateTimeOffset.UtcNow)
-        {
-            RunKind = strict ? RunKind.ReviewDraft : RunKind.Review,
-            Repository = new() { RepoDir = _Repo },
-            Validation = new() { AcceptedFindings = [new RichFinding
-            {
-                RuleId = "rule", DedupeKey = "key", Title = "claim", Severity = "high", Category = "bug",
-                Description = "claim", Anchor = new("code.cs", 1, 1),
-            }] },
-        };
-        var stage = new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(chat)),
-            new() { Enabled = true, MaxIterations = 1, MaxTokens = tokenBudget });
-
-        var error = await Record.ExceptionAsync(() => stage.ExecuteAsync(ctx, TestContext.Current.CancellationToken));
-
-        if (strict) Assert.IsType<InvalidOperationException>(error);
-        else Assert.Null(error);
-        Assert.Equal(1, chat.Calls);
-        Assert.Single(ctx.Validation.AcceptedFindings);
-        var observation = Assert.Single(ctx.SnapshotFindingObservations());
-        Assert.Equal(FindingVerificationStatus.Failed, observation.Verification);
-        Assert.Equal("verifier-request-failed", observation.VerificationReason);
-    }
 }

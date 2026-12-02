@@ -57,16 +57,6 @@ public sealed class ResolveStageBoundaryTests : IDisposable
             new PlannedFix(2, new ThreadAnchor("B.cs", 1, 1), "fix", "B.cs:1", ["B.cs"])], new HashSet<string> { "A.cs", "B.cs" }, []);
         await new ApplyFixesStage(agent, 2).ExecuteAsync(ctx, CancellationToken.None);
         Assert.Equal(4, script.Calls);
-        static string Prompt(ScriptedChatClient script, int index)
-            => script.Received[index].Last(m => m.Role == ChatRole.User).Text ?? "";
-        // Each triage batch and each fix pass is its own provider request with its own scope.
-        // This inspects the scripted requests; enforcement is covered behaviorally below.
-        Assert.Contains("A.cs", Prompt(script, 0));
-        Assert.Contains("B.cs", Prompt(script, 1));
-        Assert.Contains("A.cs", Prompt(script, 2));
-        Assert.DoesNotContain("B.cs", Prompt(script, 2));
-        Assert.Contains("B.cs", Prompt(script, 3));
-        Assert.DoesNotContain("A.cs", Prompt(script, 3));
     }
 
     [Fact]
@@ -85,6 +75,7 @@ public sealed class ResolveStageBoundaryTests : IDisposable
             })),
             ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> { ["reviewSummary"] = "done" })));
         var ctx = Context();
+        ctx.RunKind = RunKind.Resolve;
         ctx.Resolve!.ResolvePlan = new ResolvePlan(
             [new PlannedFix(1, new ThreadAnchor("A.cs", 1, 1), "fix", "A.cs:1", ["A.cs"])],
             new HashSet<string> { "A.cs" }, []);

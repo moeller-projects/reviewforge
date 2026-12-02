@@ -31,7 +31,7 @@ public sealed class TokenUsageDiagnosticTests
         done.Usage = missingUsage ? null : new() { InputTokenCount = 200, OutputTokenCount = 30, TotalTokenCount = 230 };
         var script = new ScriptedChatClient(read, done);
         var agent = new NativeReviewAgent(new FakeChatClientFactory(script));
-        var ctx = new ReviewContext(new("o", "p", "r", 1), DateTimeOffset.UtcNow);
+        using var ctx = new ReviewContext(new("o", "p", "r", 1), DateTimeOffset.UtcNow);
         await agent.RunAsync(new("review", new(), new(), Path.GetTempPath(), ToolProfile.Review,
             UsageRecorded: usage => ctx.RecordUsage("ExecuteReasoning", usage)), TestContext.Current.CancellationToken);
         ctx.StageExecutions.Add(new("ExecuteReasoning", DateTimeOffset.UtcNow, null, null, "completed", null));
