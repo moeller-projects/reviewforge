@@ -2,10 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System.ClientModel.Primitives;
-using System.Collections.Generic;
 using System.Reflection;
-using System.Threading;
-using System.Threading.Tasks;
 using Microsoft.Extensions.AI;
 
 #pragma warning disable CA1307 // Specify StringComparison
@@ -17,8 +14,7 @@ namespace ReviewForge.Infrastructure.Chat;
 internal static class RequestOptionsExtensions
 {
     /// <summary>Creates a <see cref="RequestOptions"/> configured for use with OpenAI.</summary>
-    public static RequestOptions ToRequestOptions(this CancellationToken cancellationToken, bool streaming) =>
-        ToRequestOptions(cancellationToken, streaming, policies: null);
+    public static RequestOptions ToRequestOptions(this CancellationToken cancellationToken, bool streaming) => cancellationToken.ToRequestOptions(streaming, policies: null);
 
     /// <summary>
     /// Creates a <see cref="RequestOptions"/> configured for use with OpenAI, applying any

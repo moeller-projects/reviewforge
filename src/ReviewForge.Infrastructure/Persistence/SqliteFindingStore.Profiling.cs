@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Profiling;
@@ -111,7 +112,7 @@ public sealed partial class SqliteFindingStore : IModelProfileStore
         await db.Database.OpenConnectionAsync(ct).ConfigureAwait(false);
         var connection = db.Database.GetDbConnection();
         // Read snapshot keeps summary and page consistent with concurrent expiry without reserving the writer lock.
-        await using var transaction = ((Microsoft.Data.Sqlite.SqliteConnection)connection).BeginTransaction(deferred: true);
+        await using var transaction = ((SqliteConnection)connection).BeginTransaction(deferred: true);
         await using var command = ProfileCommand(connection, transaction, """
             SELECT ProfileId,ObservedCalls,Truncated,Incomplete,Finalized,ExpiresTicks,Expired,SummaryJson,SchemaVersion FROM ModelProfiles WHERE RunId=$run
             """, ("$run", runId.ToString("D")));

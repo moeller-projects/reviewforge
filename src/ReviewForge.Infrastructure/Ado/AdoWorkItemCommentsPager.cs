@@ -25,7 +25,7 @@ internal static class AdoWorkItemCommentsPager
 
             continuationToken = nextToken;
             var comments = page.Comments?
-                .Where(comment => comment.IsDeleted != true)
+                .Where(comment => !comment.IsDeleted)
                 .Select(comment => new WorkItemComment(
                     comment.CreatedBy?.DisplayName ?? "Unknown",
                     comment.Text ?? string.Empty,

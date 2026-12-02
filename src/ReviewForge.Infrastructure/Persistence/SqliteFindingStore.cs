@@ -1,7 +1,7 @@
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
-using ReviewForge.Core.AutoFix;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
 
@@ -239,11 +239,11 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
             }
             var live = cmd.CreateParameter();
             live.ParameterName = "$live";
-            live.Value = System.Text.Json.JsonSerializer.Serialize(observedRunIds.Select(id => id.ToString().ToUpperInvariant()));
+            live.Value = JsonSerializer.Serialize(observedRunIds.Select(id => id.ToString().ToUpperInvariant()));
             cmd.Parameters.Add(live);
             var details = cmd.CreateParameter();
             details.ParameterName = "$details";
-            details.Value = System.Text.Json.JsonSerializer.Serialize(detailRunIds.Select(id => id.ToString().ToUpperInvariant()));
+            details.Value = JsonSerializer.Serialize(detailRunIds.Select(id => id.ToString().ToUpperInvariant()));
             cmd.Parameters.Add(details);
             var prefix = cmd.CreateParameter();
             prefix.ParameterName = "$prefix";
@@ -287,8 +287,8 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
                 result.Add(new(Guid.Parse(reader.GetString(0)),
                     new(reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetInt32(4)),
                     reader.GetString(5), reader.GetString(6),
-                    DateTimeOffset.Parse(reader.GetString(7), System.Globalization.CultureInfo.InvariantCulture),
-                    reader.IsDBNull(8) ? null : DateTimeOffset.Parse(reader.GetString(8), System.Globalization.CultureInfo.InvariantCulture),
+                    DateTimeOffset.Parse(reader.GetString(7), CultureInfo.InvariantCulture),
+                    reader.IsDBNull(8) ? null : DateTimeOffset.Parse(reader.GetString(8), CultureInfo.InvariantCulture),
                     reader.GetBoolean(9), reader.GetInt32(10)));
         }
         return result;

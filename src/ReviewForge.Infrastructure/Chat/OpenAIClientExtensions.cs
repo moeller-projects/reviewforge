@@ -1,19 +1,15 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using System;
 using System.ClientModel.Primitives;
-using System.Collections.Generic;
 using System.Diagnostics;
-using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
-using Microsoft.Extensions.AI;
 using OpenAI;
-using ReviewForge.Infrastructure.Chat;
 using OpenAI.Responses;
+using ReviewForge.Infrastructure.Chat;
 
 #pragma warning disable MEAI001 // Type is for evaluation purposes only and is subject to change or removal in future updates.
 #pragma warning disable SA1515 // Single-line comment should be preceded by blank line
@@ -129,7 +125,7 @@ public static class OpenAIClientExtensions
         // Roundtrip the schema through the ToolJson model type to force missing properties
         // into existence, then return the serialized UTF8 bytes as BinaryData.
 #pragma warning disable OPENAI001 // OpenAIJsonContext is marked as experimental since it relies on source-generated serializers
-        var tool = JsonSerializer.Deserialize(jsonSchema, OpenAIJsonContext.Default.ToolJson)!;
+        var tool = jsonSchema.Deserialize(OpenAIJsonContext.Default.ToolJson)!;
         var functionParameters = BinaryData.FromBytes(JsonSerializer.SerializeToUtf8Bytes(tool, OpenAIJsonContext.Default.ToolJson));
 #pragma warning restore OPENAI001
 
@@ -164,7 +160,7 @@ public static class OpenAIClientExtensions
 
     /// <summary>Gets a media type for an image based on the file extension in the provided URI.</summary>
     internal static string ImageUriToMediaType(Uri uri) =>
-        System.IO.Path.GetExtension(uri.AbsolutePath).ToLowerInvariant() switch
+        Path.GetExtension(uri.AbsolutePath).ToLowerInvariant() switch
         {
             ".png" => "image/png",
             ".jpg" or ".jpeg" => "image/jpeg",

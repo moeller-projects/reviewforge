@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using ReviewForge.Core.Domain;
@@ -67,7 +68,7 @@ public sealed partial class SqliteFindingStore
         cmd.Parameters.AddWithValue("$project", (object?)pr?.Project ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$repo", (object?)pr?.RepositoryId ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$pr", (object?)pr?.PrId ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$reconcile", System.Text.Json.JsonSerializer.Serialize(
+        cmd.Parameters.AddWithValue("$reconcile", JsonSerializer.Serialize(
             (reconcileRunIds ?? []).Select(id => id.ToString().ToUpperInvariant())));
         cmd.Parameters.AddWithValue("$attention", attentionOnly);
         cmd.Parameters.AddWithValue("$offset", offset);

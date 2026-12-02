@@ -1,6 +1,6 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
-using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Telemetry;
 
 namespace ReviewForge.Infrastructure.Chat;
@@ -31,7 +31,7 @@ public sealed class GovernedChatClient(
     public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
         IEnumerable<ChatMessage> messages,
         ChatOptions? options = null,
-        [System.Runtime.CompilerServices.EnumeratorCancellation]
+        [EnumeratorCancellation]
         CancellationToken cancellationToken = default)
     {
         // The slot is held for the whole enumeration — a streamed response is one
