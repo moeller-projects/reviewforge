@@ -431,10 +431,13 @@ startup: the schema-creation and access code is gone, but old `SessionTranscript
 `SessionTranscriptMessages` tables remain until an operator removes them. Their data no longer
 receives application cleanup.
 
-Operator runbook — requires explicit operator approval and a consistent backup first:
+Operator runbook — requires explicit operator approval and a consistent backup first.
+Complete any required export before deploying this release: the new binary removes both
+export/read routes. If already deployed, stop here and agree an approved recovery/export
+procedure before disposing of any retained data.
 
 1. Inventory clients of the two removed routes and notify their owners. Export any retained
-transcripts that must be preserved using the old authenticated endpoints before removal.
+   transcripts that must be preserved using the old authenticated endpoints before deployment.
 2. Stop every service instance sharing the database. Do not run old and new binaries concurrently.
 3. Confirm the exact database path/volume and take a consistent backup. Backups themselves hold
    source-bearing data and need a retention/disposal decision.
@@ -449,7 +452,7 @@ transcripts that must be preserved using the old authenticated endpoints before 
 
 5. Never drop `Runs`, findings, decisions, publication journals, queue tables, `RunExecutions`,
    `ModelProfiles`, `ModelCalls` or `ExecutionActivities`.
-6. Start the refactored service and confirm health, old-run visibility and execution-marker
+6. Deploy and start the refactored service and confirm health, old-run visibility and execution-marker
    recovery. Startup must not recreate the transcript tables.
 7. Remove transcript settings from deployment configuration outside this repository.
 8. Dropping tables is logical deletion, not secure erasure: free pages, WAL files, snapshots,
