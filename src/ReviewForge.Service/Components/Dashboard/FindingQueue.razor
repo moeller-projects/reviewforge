@@ -98,7 +98,8 @@
             <RunFindingCard @key="focused.FindingId" Finding="focused" HeadSha="@HeadSha" Disabled="Disabled" BrowserUrl="@BrowserUrl"
                 PublicationUnknown="Unknown.Contains(focused.FindingId)" CurrentHeadSha="@CurrentHeadSha" Drafts="State.Drafts" OnSave="SaveGuarded" OnHistory="OnHistory" OnChanged="OnChanged"
                 History="@(HistoryFindingId == focused.FindingId ? History : null)" HistoryLoading="@(HistoryFindingId == focused.FindingId && HistoryLoading)"
-                OnCommand="command => ExecuteCommand(command)" CommandBlockReason="Unavailable" />
+                OnCommand="command => ExecuteCommand(command)" CommandBlockReason="Unavailable"
+                OnDuplicateOverride="OnDuplicateOverride" DuplicateActionsDisabled="DuplicateActionsDisabled" />
         }
         else { <h2 tabindex="-1" data-inspector-focus>Finding evidence</h2><p>Select a finding to inspect its evidence.</p> }
     </section>
@@ -118,6 +119,8 @@
     [Parameter] public EventCallback<SetFindingDecisionRequest> OnSave { get; set; }
     [Parameter] public EventCallback<BatchFindingDecisionRequest> OnBatch { get; set; }
     [Parameter] public EventCallback<string> OnHistory { get; set; }
+    [Parameter] public EventCallback<string> OnDuplicateOverride { get; set; }
+    [Parameter] public bool DuplicateActionsDisabled { get; set; }
     [Parameter] public string? HistoryFindingId { get; set; }
     [Parameter] public FindingDecisionHistoryResponse? History { get; set; }
     [Parameter] public bool HistoryLoading { get; set; }

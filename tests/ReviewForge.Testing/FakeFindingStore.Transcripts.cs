@@ -22,6 +22,18 @@ public partial class FakeFindingStore : ISessionTranscriptStore
         _Transcripts.TryAdd(transcript.RunId, transcript);
         return Task.CompletedTask;
     }
+    public async Task AppendTranscriptAsync(TranscriptSnapshot snapshot, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (ThrowOnTranscriptWrite) throw new InvalidOperationException("transcript write failure");
+        if (!await IsExecutionFinalizedAsync(snapshot.RunId, ct) && (await GetRunAsync(snapshot.RunId, ct))?.CompletedAt is null)
+            throw new InvalidOperationException("Transcript actions require a completed execution.");
+        var now = DateTimeOffset.UtcNow;
+        if (!TranscriptAppend.CanAppend(snapshot, now)) return;
+        _Transcripts.AddOrUpdate(snapshot.RunId,
+            _ => TranscriptAppend.Merge(snapshot with { State = "no-agent-session", Sessions = [], Messages = [], Truncated = false, Incomplete = false }, snapshot, now),
+            (_, original) => TranscriptAppend.Merge(original, snapshot, now));
+    }
     public Task<TranscriptPage> ReadTranscriptAsync(Guid runId, long afterSequence, int count, DateTimeOffset now, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();

@@ -60,6 +60,9 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton<IFindingDecisionStore>(sp =>
             sp.GetRequiredService<IFindingStore>() as IFindingDecisionStore
             ?? throw new InvalidOperationException("The registered finding store must support human decisions."));
+        services.AddSingleton<IFindingDuplicateStore>(sp =>
+            sp.GetRequiredService<IFindingStore>() as IFindingDuplicateStore
+            ?? throw new InvalidOperationException("The registered finding store must support duplicate assessments."));
         services.AddSingleton<ISessionTranscriptStore>(sp =>
             sp.GetRequiredService<IFindingStore>() as ISessionTranscriptStore
             ?? throw new InvalidOperationException("The finding store must support session transcripts."));
@@ -74,6 +77,7 @@ public static partial class ServiceCollectionExtensions
             ?? throw new InvalidOperationException("The registered finding store must support run history."));
         services.AddSingleton<RunWorklistQueryService>();
         services.AddSingleton<FindingDecisionService>();
+        services.AddSingleton<FindingDuplicateService>();
         services.AddSingleton<RunSourceMetadataService>();
         services.AddSingleton<RunDetailsService>();
         return services;

@@ -96,6 +96,77 @@ public class SessionTranscriptStoreTests
         finally { SqliteConnection.ClearAllPools(); File.Delete(path); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Append_preserves_terminal_history_and_rebases_sequences(bool sqlite)
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".db");
+        var now = DateTimeOffset.UtcNow;
+        var ct = TestContext.Current.CancellationToken;
+        try
+        {
+            ISessionTranscriptStore store = sqlite ? new SqliteFindingStore($"Data Source={path};Pooling=False") : new FakeFindingStore();
+            var id = Guid.NewGuid();
+            TranscriptSnapshot Capture(string text)
+            {
+                var collector = new RunTranscriptCollector(id, new(MaxMessages: 3));
+                collector.Retain("compare", "Review", "main", now, now, false, [new(ChatRole.User, text)]);
+                return collector.Snapshot(now, now.AddDays(7));
+            }
+            var original = Capture("original");
+            await store.FinalizeTranscriptAsync(original, ct);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => store.AppendTranscriptAsync(Capture("not terminal"), ct));
+            await ((IRunExecutionStore)store).FinalizeExecutionAsync(id, now, ct);
+            await store.AppendTranscriptAsync(Capture("second") with { ExpiresAt = now.AddDays(30) }, ct);
+            await store.AppendTranscriptAsync(Capture("third"), ct);
+            await store.AppendTranscriptAsync(Capture("over limit"), ct);
+            var page = await store.ReadTranscriptAsync(id, 0, 100, now, ct);
+            Assert.Equal(new[] { "original", "second", "third" }, page.Messages.Select(m => m.Text));
+            Assert.Equal(new long[] { 1, 2, 3 }, page.Messages.Select(m => m.Sequence));
+            Assert.Equal(original.Sessions[0], page.Sessions[0]);
+            Assert.True(page.Truncated);
+            Assert.True(await ((IRunExecutionStore)store).IsExecutionFinalizedAsync(id, ct));
+            Assert.Equal("expired", (await store.ReadTranscriptAsync(id, 0, 100, now.AddDays(8), ct)).State);
+        }
+        finally { SqliteConnection.ClearAllPools(); File.Delete(path); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Append_does_not_resurrect_disabled_or_expired_and_can_create_for_completed_legacy(bool sqlite)
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".db");
+        var now = DateTimeOffset.UtcNow;
+        var ct = TestContext.Current.CancellationToken;
+        try
+        {
+            ISessionTranscriptStore store = sqlite ? new SqliteFindingStore($"Data Source={path};Pooling=False") : new FakeFindingStore();
+            foreach (var state in new[] { "disabled", "expired", "available", "legacy" })
+            {
+                var id = Guid.NewGuid();
+                var collector = new RunTranscriptCollector(id, new());
+                collector.Retain("compare", "Review", "main", now, now, true, [new(ChatRole.User, "new")]);
+                var addition = collector.Snapshot(now, now.AddDays(7));
+                await ((IFindingStore)store).SaveRunAsync(new ReviewRun(id, new("org", "project", "repo", 1), "head", ReviewKind.Full,
+                    now, now, true, []), ct);
+                Assert.False(await ((IRunExecutionStore)store).IsExecutionFinalizedAsync(id, ct));
+                if (state != "legacy")
+                    await store.FinalizeTranscriptAsync(addition with { State = state, ExpiresAt = state == "disabled" ? now.AddDays(7) : now.AddDays(-1) }, ct);
+                await store.AppendTranscriptAsync(addition, ct);
+                var page = await store.ReadTranscriptAsync(id, 0, 100, now, ct);
+                Assert.Equal(state == "legacy" ? "partial" : state == "disabled" ? "disabled" : "expired", page.State);
+                if (state == "legacy") Assert.Single(page.Messages); else Assert.Empty(page.Messages);
+                await store.ExpireTranscriptsAsync(now, 10, ct);
+                await store.AppendTranscriptAsync(addition, ct);
+                Assert.Equal(page.State, (await store.ReadTranscriptAsync(id, 0, 100, now, ct)).State);
+                Assert.False(await ((IRunExecutionStore)store).IsExecutionFinalizedAsync(id, ct));
+            }
+        }
+        finally { SqliteConnection.ClearAllPools(); File.Delete(path); }
+    }
+
     [Fact]
     public async Task Additive_store_finalizes_once_pages_and_expires_content()
     {

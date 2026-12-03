@@ -2,6 +2,7 @@
 @attribute [Authorize]
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.JSInterop
+@using ReviewForge.Core.Domain
 @implements IAsyncDisposable
 @inject DashboardBrowserClient Browser
 @inject TimeProvider Clock
@@ -41,6 +42,11 @@
         @if (_Details is not null)
         {
             <div class="run-publication" hidden="@(_Section != "Findings")">
+                @if (_Details.Status.Kind == RunKind.ReviewDraft && _Details.Status.State == RunState.Completed)
+                {
+                    <button type="button" class="compact-action" data-check-duplicates disabled="@(!CanCheckDuplicates)" @onclick="CheckDuplicatesAsync">Check against PR comments</button>
+                    <small>Checks all unpublished findings, regardless of selection or approval. Duplicates are suppressed unless explicitly overridden.</small>
+                }
                 <span id="publication-action" class="publication-action" tabindex="-1" aria-label="Publication actions">
                     <button type="button" class="primary-action compact-action post-selected" aria-describedby="publication-selection-summary" disabled="@(Busy || EligibleSelected == 0 || HeadChanged || _Stale || _AuthenticationExpired)" @onclick="PreparePublication">Review publication (@EligibleSelected)</button>
                 </span>
@@ -121,6 +127,7 @@
             <FindingQueue @key="RunId" State="_Workspace" Findings="details.Findings" HeadSha="@(details.ReviewedHeadSha ?? "")"
                 Disabled="@(Busy || _Stale || _AuthenticationExpired)" Submitting="_Saving" Hidden="@(_Section != "Findings")" Unknown="_Unknown" BrowserUrl="@(details.Source?.BrowserUrl)" CurrentHeadSha="@(details.Source?.CurrentHeadSha)"
                 OnChanged="StateHasChanged" OnSave="SaveAsync" OnBatch="SaveBatchAsync" OnHistory="HistoryAsync"
+                OnDuplicateOverride="OverrideDuplicateAsync" DuplicateActionsDisabled="@(!CanCheckDuplicates)"
                 HistoryFindingId="@_HistoryId" History="@_History" HistoryLoading="@_HistoryLoading" />
         </div>
         <div hidden="@(_Section != "Execution")">

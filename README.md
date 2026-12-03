@@ -45,7 +45,7 @@ tests/
 
 ## The review pipeline
 
-13 stages run in the injected list order; stage numbering is rebased to clean integers
+14 stages run in the injected list order; stage numbering is rebased to clean integers
 (fractional numbers retired). Every stage is a class in `Core/Pipeline/Stages/` and a
 failed stage fails the run.
 
@@ -58,19 +58,23 @@ failed stage fails the run.
 | 5  | enrich-context     | optional code-review-graph payload into the context store (fail-safe)                                                                                                                                                                       |
 | 6  | execute-reasoning  | agent loop: repo read tools + record_finding/record_uncertainty/task_done, sliding-window compaction, iteration cap, findings streamed to per-run `findings/{runId}.jsonl` files                                                            |
 | 7  | validate-findings  | re-anchors via snippet (AnchorResolver); rejects missing anchors and findings outside changed lines; weak snippets are downgraded to general comments                                                                                       |
-| 8  | auto-fix-findings  | fixes (off by default): deterministic rule fixers + author-commanded `/fixit` passes; published as suggestions (default) or committed by stage 10 (`AutoFix:PublishMode=CommitOnHead`)                                                     |
+| 8  | auto-fix-findings  | fixes (off by default): deterministic rule fixers + author-commanded `/fixit` passes; published as suggestions (default) or committed by stage 11 (`AutoFix:PublishMode=CommitOnHead`)                                                     |
 | 9  | begin-run          | persists the in-flight run shell (run row + finding keys, `Success=false`) so an interrupted run stays visible and later stages backfill durable rows; finalized by PersistRunStage or the startup ShellReaperService                       |
-| 10 | commit-fixes       | CommitOnHead only (no-op otherwise): commits the materialized fixes in the run's private checkout, pushes fast-forward-only to the PR source branch (claim check + head pin + server-side CAS), persists pushed_fixes rows before any reply |
-| 11 | triage-threads     | answers/resolves/reopens threads per agent decision, auto-resolves vanished findings, flags unanswered threads                                                                                                                              |
-| 12 | publish-findings   | inline or general comments, summary comment with AC verdicts, reviewer vote **-5 (waiting for author)** when findings/AC-unmet/unanswered exist; clean runs get `Review:CleanRunVote` (default NoResponse)                                  |
-| 13 | persist-run        | finalizes the run row (Success, CompletedAt); skipped runs are never persisted                                                                                                                                                              |
+| 10 | compare-findings   | direct fast-tier chat compares findings with fresh Active/Pending PR discussions from any reviewer; clear duplicates are suppressed, uncertain matches remain; failure stops publication |
+| 11 | commit-fixes       | CommitOnHead only (no-op otherwise): commits the materialized fixes in the run's private checkout, pushes fast-forward-only to the PR source branch (claim check + head pin + server-side CAS), persists pushed_fixes rows before any reply |
+| 12 | triage-threads     | answers/resolves/reopens threads per agent decision, auto-resolves vanished findings, flags unanswered threads                                                                                                                              |
+| 13 | publish-findings   | inline or general comments, summary comment with AC verdicts, reviewer vote **-5 (waiting for author)** when findings/AC-unmet/unanswered exist; clean runs get `Review:CleanRunVote` (default NoResponse)                                  |
+| 14 | persist-run        | finalizes the run row (Success, CompletedAt); skipped runs are never persisted                                                                                                                                                              |
 
 `ReviewContext` stores stage outputs in typed groups: `Fetch`, `Repository`, `Classification`, `Reasoning`, `Validation`, `AutoFix`, `Triage`, and `Published`. Resolve runs additionally initialize `Resolve`; review runs leave it null. Repository preparation owns its overlapping thread-refresh and enrichment work, canceling and observing those tasks when the context is disposed.
 
 `enqueue_review_draft` runs the review stages through validation and required finding verification, then persists only findings from that draft. It omits autofix, commit, triage, and publication. Draft findings remain separate from ordinary review
 dedupe history. Verification must be enabled with `VerifyFindings:Enabled=true`; draft runs fail if the configured finding cap, prompt budget, unavailable evidence, verifier failure, abstention, or missing verdict prevents complete verification. Ordinary review retains the verifier's
 fail-open behavior. Use `get_review_findings(runId)` to inspect results and `publish_review_findings(runId, findingIds?)` to explicitly post all or selected findings. Publication is rejected if the PR head differs from the reviewed head; retries
-reconcile findings already posted.
+reconcile findings already posted. Both UI and MCP draft publication run the shared comparison stage before posting.
+The dashboard also offers **Check against PR comments** for all unpublished findings. Duplicate assessments stay
+separate from human approval; **Publish despite duplicate** records a finding-specific override valid at the reviewed
+head, including against later discussions. Comparisons use finding/discussion text only, not repository tools.
 
 ## Run it
 
@@ -349,7 +353,7 @@ In the default **Suggestion** mode every fix ReviewForge produces is an ADO ` ``
 block the PR author applies with one click; the pipeline performs zero checkout writes and
 the PAT keeps comment-only permissions. In **CommitOnHead** mode
 (`AutoFix:PublishMode=CommitOnHead`) accepted fixes are committed in a run-scoped private
-checkout and pushed fast-forward-only to the PR source branch (stage 10: claim re-check
+checkout and pushed fast-forward-only to the PR source branch (stage 11: claim re-check
 immediately before push, remote-tip pin, server-side compare-and-swap — never a force-push).
 CommitOnHead additionally requires the PAT to have **Contribute** on the target repos, and a
 branch-policy rejection fails the run visibly (a configuration fact, not a transient error).

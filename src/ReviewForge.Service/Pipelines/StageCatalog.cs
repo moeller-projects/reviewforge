@@ -38,6 +38,7 @@ public sealed class StageCatalog
     private readonly PushCredentials _PushCredentials;
     private readonly DiffBudget _DiffBudget;
     private readonly string _FindingsDir;
+    private readonly CompareFindingsStage _Comparison;
 
     public StageCatalog(
         IPullRequestSource source,
@@ -54,9 +55,11 @@ public sealed class StageCatalog
         IEnumerable<IFindingFixer> findingFixers,
         IGitOps? gitOps,
         IProcessRunner processRunner,
-        PushCredentials pushCredentials)
+        PushCredentials pushCredentials,
+        CompareFindingsStage comparison)
     {
         _Source = source;
+        _Comparison = comparison;
         _Store = store;
         _CheckoutPool = checkoutPool;
         _Enricher = enricher;
@@ -136,6 +139,7 @@ public sealed class StageCatalog
                 _AutoFixOptions,
                 _LoggerFactory.CreateLogger<AutoFixFindingsStage>(),
                 store: _Store),
+            StageId.CompareFindings => _Comparison,
             StageId.BeginRun => new BeginRunStage(
                 _Store, _LoggerFactory.CreateLogger<BeginRunStage>()),
             StageId.CommitFixes => new CommitFixesStage(

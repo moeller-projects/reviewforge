@@ -24,7 +24,7 @@ public sealed class ReviewForgeMcpToolsTests
             NullLogger<RunSubmissionService>.Instance);
         return new ReviewForgeMcpTools(runs, _Source, Options.Create(new ResolveOptions()),
             Options.Create(new VerifyFindingsOptions {Enabled = verifyEnabled}),
-            new DraftReviewService(_Store, _Source, _Claims, runs, _Store, Options.Create(new ReviewOptions())));
+            new DraftReviewService(_Store, _Source, _Claims, runs, _Store, Options.Create(new ReviewOptions()), PublicationTestFactory.Create(_Source, _Store), _Store));
     }
 
     [Fact]
@@ -71,7 +71,8 @@ public sealed class ReviewForgeMcpToolsTests
         var result = await CreateTools().GetReviewFindings(id, ct);
 
         Assert.True(result.Success);
-        Assert.Equal(findings.Select(f => f.DedupeKey), result.Findings.Select(f => f.FindingId));
+        Assert.Equal(captured ? observations.Select(o => o.Id.ToString("N")) : findings.Select(f => f.DedupeKey),
+            result.Findings.Select(f => f.FindingId));
         if (captured)
         {
             Assert.Equal(statuses.Select(s => (FindingVerificationStatus?)s), result.Findings.Select(f => f.Verification));

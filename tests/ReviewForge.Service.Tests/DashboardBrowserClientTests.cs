@@ -96,6 +96,30 @@ public class DashboardBrowserClientTests
         Assert.Equal($"/reviews/{id:D}/decisions/batch", call.Arguments[2]); Assert.Same(request, call.Arguments[3]);
     }
 
+    [Theory]
+    [InlineData(200, BrowserOutcome.Ok)]
+    [InlineData(409, BrowserOutcome.Conflict)]
+    [InlineData(400, BrowserOutcome.Invalid)]
+    public async Task Duplicate_methods_use_exact_paths_and_head_bound_bodies(int status, BrowserOutcome outcome)
+    {
+        await using var context = new BunitContext();
+        var module = context.JSInterop.SetupModule("./dashboard-http.js");
+        module.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", _ => true)
+            .SetResult(new(status, JsonSerializer.SerializeToElement(new DuplicateActionResult(status == 200, status == 200 ? null : "head-changed"))));
+        await using var client = new DashboardBrowserClient(context.JSInterop.JSRuntime);
+        var id = Guid.NewGuid();
+        var check = new DuplicateCheckRequest("reviewed-head");
+        var over = new DuplicateOverrideRequest("finding/../other", "reviewed-head");
+        var first = await client.CheckFindingDuplicatesAsync(id, check, TestContext.Current.CancellationToken);
+        var second = await client.OverrideFindingDuplicateAsync(id, over, TestContext.Current.CancellationToken);
+        Assert.Equal(outcome, first.Outcome); Assert.Equal(outcome, second.Outcome);
+        Assert.Equal(status == 200, first.Value!.Accepted); Assert.Equal(first.Value, second.Value);
+        var calls = module.Invocations["send"].ToArray();
+        Assert.Equal($"/reviews/{id:D}/duplicates/check", calls[0].Arguments[2]); Assert.Same(check, calls[0].Arguments[3]);
+        Assert.Equal($"/reviews/{id:D}/duplicates/override", calls[1].Arguments[2]); Assert.Same(over, calls[1].Arguments[3]);
+        Assert.All(calls, call => Assert.Equal("POST", call.Arguments[1]));
+    }
+
     [Fact]
     public async Task Publication_method_keeps_selection_in_body_and_reads_safe_partial_outcomes()
     {

@@ -81,7 +81,13 @@ public sealed class PublishFindingsStage(
                         && t.Status is ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed)
             .ToDictionary(t => t.DedupeKey!, t => t.Id, StringComparer.Ordinal);
 
+        var duplicateIds = ctx.DuplicateAssessments
+            .Where(a => a.HeadSha == ctx.RequirePullRequest().SourceCommitSha && a.Status == FindingDuplicateStatus.Duplicate)
+            .Select(a => a.FindingId).ToHashSet(StringComparer.Ordinal);
+        var suppressedKeys = (ctx.DuplicateCandidates ?? [])
+            .Where(c => duplicateIds.Contains(c.FindingId)).Select(c => c.Finding.DedupeKey).ToHashSet(StringComparer.Ordinal);
         var toPost = ctx.Validation.AcceptedFindings
+            .Where(f => !suppressedKeys.Contains(f.DedupeKey))
             .Where(f => f.DedupeKey is null
                         || (!liveThreadKeys.Contains(f.DedupeKey) && !regressedThreadIds.ContainsKey(f.DedupeKey)))
             .ToList();

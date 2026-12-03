@@ -40,10 +40,24 @@
     <aside class="finding-status" aria-label="Finding review status">
         <p class="finding-signal"><span class="finding-status-label">Verification: </span><strong data-verification-status class="verification-@Finding.Evidence?.Verification">@(Finding.Evidence?.Verification.ToString() ?? "Unavailable")</strong></p>
         <p class="finding-signal"><span class="finding-status-label">Human decision: </span><strong data-decision-status class="decision-@(Finding.Decision?.State ?? ReviewForge.Core.Domain.FindingDecisionState.Pending)">@(Finding.Decision?.State.ToString() ?? "Pending")</strong></p>
-        <p class="finding-signal"><span class="finding-status-label">Publication: </span><strong data-publication-status>@((PublicationUnknown || Finding.PublicationUnknown) ? "Unknown — reconcile before any retry" : Finding.Published switch { true => "Posted", false => "Unpublished", null => "Unknown / legacy" })</strong>
+        <p class="finding-signal"><span class="finding-status-label">Publication: </span><strong data-publication-status>@((PublicationUnknown || Finding.PublicationUnknown) ? "Unknown — reconcile before any retry" : Finding.Published switch { true => "Posted", false when Finding.DuplicateAssessment?.Status == ReviewForge.Core.Domain.FindingDuplicateStatus.Duplicate && !Finding.DuplicateOverride => "Unpublished — duplicate suppressed unless overridden", false => "Unpublished", null => "Unknown / legacy" })</strong>
             @if (ThreadUrl is { } link) { <a href="@link" target="_blank" rel="noopener noreferrer">Open thread</a> }
             @if (Finding.PreviouslyKnown) { <span> · Previously known</span> }
         </p>
+        @if (Finding.DuplicateAssessment is { } assessment)
+        {
+            <section class="finding-duplicate" aria-label="PR comment duplicate assessment">
+                <p>PR comments: <strong data-duplicate-status>@assessment.Status</strong> · Checked @assessment.CheckedAt.ToString("u")</p>
+                <p>@assessment.Reason</p>
+                @if (assessment.ThreadIds.Count > 0) { <p>Matching thread IDs: @string.Join(", ", assessment.ThreadIds)</p> }
+                @if (Finding.DuplicateOverride) { <p>Publish despite duplicate: explicitly allowed for this finding at the reviewed head. Approval is still required.</p> }
+                else if (assessment.Status == ReviewForge.Core.Domain.FindingDuplicateStatus.Duplicate && Finding.Published == false)
+                {
+                    <p>This duplicate will be suppressed unless you explicitly override it. Normal approval does not override duplicates.</p>
+                    <button type="button" class="compact-action" data-override-duplicate disabled="@(Disabled || DuplicateActionsDisabled)" @onclick="() => OnDuplicateOverride.InvokeAsync(Finding.FindingId)">Publish despite duplicate</button>
+                }
+            </section>
+        }
         <details class="finding-status-details"><summary>Eligibility &amp; revision</summary>
             <p class="finding-eligibility">@(Finding.PublicationEligible ? "Technically eligible" : "Not technically eligible") · Approval and current-head checks remain separate.</p>
             <p>Reviewed head: <code>@(string.IsNullOrWhiteSpace(HeadSha) ? "unavailable" : HeadSha)</code></p>
@@ -66,6 +80,8 @@
     [Parameter] public EventCallback<string> OnCommand { get; set; }
     [Parameter] public Func<string, string?>? CommandBlockReason { get; set; }
     [Parameter] public EventCallback<string> OnHistory { get; set; }
+    [Parameter] public EventCallback<string> OnDuplicateOverride { get; set; }
+    [Parameter] public bool DuplicateActionsDisabled { get; set; }
     [Parameter] public FindingDecisionHistoryResponse? History { get; set; }
     [Parameter] public bool HistoryLoading { get; set; }
     private readonly string _HistoryRegionId = "finding-history-" + Guid.NewGuid().ToString("N");

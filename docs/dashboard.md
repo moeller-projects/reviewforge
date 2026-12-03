@@ -143,7 +143,9 @@ is an alternative **only** for these API endpoints:
 | `POST /reviews/{runId}/decisions` | Save a revision-scoped decision using its expected version. |
 | `POST /reviews/{runId}/decisions/batch` | Save 1–500 explicit unique findings with per-item versions and outcomes under one PR claim. |
 | `GET /reviews/{runId}/decisions/history?findingId=…` | Latest 100 immutable decisions for one run-local finding, loaded on demand. |
-| `POST /reviews/{runId}/publish` | Explicit nonempty selected approved findings and expected approval versions. |
+| `POST /reviews/{runId}/publish` | Explicit nonempty selected approved findings and expected approval versions; fresh duplicate comparison before posting. |
+| `POST /reviews/{runId}/duplicates/check` | Compare all unpublished findings against fresh Active/Pending PR discussions; body `{headSha}`. |
+| `POST /reviews/{runId}/duplicates/override` | Explicit finding-specific duplicate override at the reviewed head; body `{findingId, headSha}`. |
 | `POST /reviews/{runId}/reconcile` | Explicitly inspect existing threads and repair publication audit; never posts findings. |
 | `POST /reviews` | Advanced ordinary review, which may publish and apply configured authorized fixes. |
 
@@ -203,6 +205,27 @@ documents the browser cookie/antiforgery boundary.
    titles/locations, reviewed head, approval versions and per-finding exclusions before confirming.
    The server checks approval versions, the PR claim, and the current head again. If the head changed,
    start a new draft. Empty selection is never interpreted as publish all in the technician API.
+
+### Finding identifiers
+
+UI and MCP queries, decisions, comparisons, overrides and publication use the same run-local `findingId`:
+the observation ID for captured runs, or the accepted-row dedupe key for legacy runs without observations.
+Use the ID returned by the query; do not substitute a `DedupeKey` or PR `ThreadId`.
+Dedupe keys remain separate cross-run identities, and thread IDs identify actual posted comments.
+
+### Check for duplicate comments
+
+Use **Check against PR comments** to compare all unpublished findings, regardless of selection or approval.
+Each assessment shows **Duplicate**, **Uncertain**, or **NoMatch**, matching thread IDs and a reason.
+A duplicate means the same underlying defect without materially new evidence or impact—not merely the same file.
+Only Active/Pending discussions can suppress a finding; Fixed/Closed threads do not.
+
+Publication repeats this check with fresh discussions. Clear duplicates are suppressed without marking them posted;
+uncertain findings remain publishable. **Publish despite duplicate** records a separate override for that finding at
+its reviewed head, even if new matching discussions appear. Normal approval is still required.
+No check or override replies to or changes a colleague's thread. Comparison errors stop the action before posting.
+The comparison uses a direct fast-tier chat client with no repository tools. Inputs exceeding 100 findings or
+64,000 characters per prompt fail visibly rather than omitting discussions; comparison has a 120-second deadline.
 
 ### Review workspace
 

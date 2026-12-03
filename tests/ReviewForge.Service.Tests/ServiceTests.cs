@@ -631,10 +631,9 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
             }
 
             // The successfully-posted thread survives the failed run (ADO is the source of truth).
-            _Factory.Source.Threads.Add(new ReviewThread(postedThreadId, postedKey, ReviewThreadStatus.Active,
-                [new ThreadComment("bot", "bot", true, "finding", DateTimeOffset.UtcNow)]));
+            _Factory.Source.Threads.Add(new ReviewThread(postedThreadId, postedKey, ReviewThreadStatus.Active, []));
 
-            // Run 2: same two findings; the already-posted one is suppressed, only the other posts.
+            // Exact-key reconciliation does not need discussion text or a model comparison.
             _Factory.Source.ThrowOnNthPost = null;
             _Factory.Chat.Reset(
                 ScriptedChatClient.FunctionCalls(("GetRulebook", new Dictionary<string, object?> { ["pack"] = "general" })),

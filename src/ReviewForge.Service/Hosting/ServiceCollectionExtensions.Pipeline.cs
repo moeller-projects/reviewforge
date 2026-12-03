@@ -2,6 +2,7 @@ using Microsoft.Extensions.Options;
 using ReviewForge.Core.AutoFix;
 using ReviewForge.Core.AutoFix.Fixers;
 using ReviewForge.Core.Pipeline;
+using ReviewForge.Core.Pipeline.Stages;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Reasoning;
 using ReviewForge.Core.Workspaces;
@@ -41,6 +42,10 @@ public static partial class ServiceCollectionExtensions
             return new PushCredentials(ado.Pat, autoFix.CommitAuthorName, autoFix.CommitAuthorEmail);
         });
         services.AddSingleton<AgentFactory>();
+        services.AddSingleton<CompareFindingsStage>(sp => new(
+            sp.GetRequiredService<IPullRequestSource>(), sp.GetRequiredService<IChatClientFactory>(),
+            ReviewForge.Core.Templates.ScribanTextTemplateRenderer.Default, sp.GetRequiredService<IFindingDuplicateStore>()));
+        services.AddSingleton<PublishPipeline>();
         services.AddSingleton<StageCatalog>(sp => new StageCatalog(
             sp.GetRequiredService<IPullRequestSource>(),
             sp.GetRequiredService<IFindingStore>(),
@@ -56,7 +61,8 @@ public static partial class ServiceCollectionExtensions
             sp.GetServices<IFindingFixer>(),
             sp.GetRequiredService<IGitOps>(),
             sp.GetRequiredService<IProcessRunner>(),
-            sp.GetRequiredService<PushCredentials>()));
+            sp.GetRequiredService<PushCredentials>(),
+            sp.GetRequiredService<CompareFindingsStage>()));
         services.AddSingleton<ResolveContextInitializer>();
         services.AddSingleton<IPipelineBuilder, ReviewPipelineBuilder>();
 

@@ -132,6 +132,24 @@ public static class Endpoints
             .Produces<BatchFindingDecisionResponse>(404)
             .Produces<BatchFindingDecisionResponse>(409);
 
+        reviews.MapPost("/{runId:guid}/duplicates/check", CheckFindingDuplicates)
+            .WithMetadata(new DashboardSessionAccess())
+            .RequireRateLimiting(ApiKeyOptions.SubmitPolicy)
+            .Produces<DuplicateActionResult>()
+            .Produces<DuplicateActionResult>(400)
+            .Produces<DuplicateActionResult>(404)
+            .Produces<DuplicateActionResult>(409)
+            .Produces<DuplicateActionResult>(503);
+
+        reviews.MapPost("/{runId:guid}/duplicates/override", OverrideFindingDuplicate)
+            .WithMetadata(new DashboardSessionAccess())
+            .RequireRateLimiting(ApiKeyOptions.SubmitPolicy)
+            .Produces<DuplicateActionResult>()
+            .Produces<DuplicateActionResult>(400)
+            .Produces<DuplicateActionResult>(404)
+            .Produces<DuplicateActionResult>(409)
+            .Produces<DuplicateActionResult>(503);
+
         reviews.MapPost("/{runId:guid}/reconcile", ReconcileSelectedDraft)
             .WithMetadata(new DashboardSessionAccess())
             .RequireRateLimiting(ApiKeyOptions.SubmitPolicy)
@@ -304,6 +322,29 @@ public static class Endpoints
             _ => 200,
         });
     }
+
+    private static async Task<IResult> CheckFindingDuplicates(Guid runId, DuplicateCheckRequest request,
+        FindingDuplicateService duplicates, CancellationToken ct)
+        => DuplicateActionResponse(await duplicates.CheckAsync(runId, request, ct));
+
+    private static async Task<IResult> OverrideFindingDuplicate(Guid runId, DuplicateOverrideRequest request,
+        HttpContext http, FindingDuplicateService duplicates, CancellationToken ct)
+    {
+        var actor = !http.Request.Headers.ContainsKey(ApiKeyOptions.HeaderName)
+            && http.RequestServices.GetRequiredService<DashboardSessions>().IsValid(http.User)
+            ? "dashboard-session" : "header-key";
+        return DuplicateActionResponse(await duplicates.OverrideAsync(runId, request, actor, ct));
+    }
+
+    private static IResult DuplicateActionResponse(DuplicateActionResult result)
+        => TypedResults.Json(result, statusCode: result.ErrorCode switch
+        {
+            null => 200,
+            "run-not-found" or "finding-not-found" => 404,
+            "busy" or "head-changed" => 409,
+            "comparison-unavailable" => 503,
+            _ => 400,
+        });
 
     private static async Task<IResult> PublishSelectedDraft(Guid runId, PublishSelectedDraftRequest request,
         DraftReviewService drafts, CancellationToken ct)

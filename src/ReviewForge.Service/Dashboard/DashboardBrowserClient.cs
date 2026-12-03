@@ -92,6 +92,12 @@ public sealed class DashboardBrowserClient(IJSRuntime js) : IAsyncDisposable
     public Task<BrowserResult<PublishSelectedDraftResult>> PublishSelectedDraftAsync(Guid runId, PublishSelectedDraftRequest request, CancellationToken ct = default)
         => SendAsync<PublishSelectedDraftResult>("POST", $"/reviews/{runId:D}/publish", request, ct, readDecisionError: true);
 
+    public Task<BrowserResult<DuplicateActionResult>> CheckFindingDuplicatesAsync(Guid runId, DuplicateCheckRequest request, CancellationToken ct = default)
+        => SendAsync<DuplicateActionResult>("POST", $"/reviews/{runId:D}/duplicates/check", request, ct, readDecisionError: true);
+
+    public Task<BrowserResult<DuplicateActionResult>> OverrideFindingDuplicateAsync(Guid runId, DuplicateOverrideRequest request, CancellationToken ct = default)
+        => SendAsync<DuplicateActionResult>("POST", $"/reviews/{runId:D}/duplicates/override", request, ct, readDecisionError: true);
+
     public Task<BrowserResult<PublishSelectedDraftResult>> ReconcileDraftAsync(Guid runId, ReconcileDraftRequest request, CancellationToken ct = default)
         => SendAsync<PublishSelectedDraftResult>("POST", $"/reviews/{runId:D}/reconcile", request, ct, readDecisionError: true);
 

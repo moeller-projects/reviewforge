@@ -16,10 +16,10 @@ public sealed record TranscriptMessage(long Sequence, Guid SessionId, string Rol
     string? CallId = null, string? ToolName = null, string Origin = "framework-history", bool Truncated = false);
 public sealed record TranscriptSnapshot(Guid RunId, string State, DateTimeOffset CompletedAt, DateTimeOffset ExpiresAt,
     IReadOnlyList<TranscriptSession> Sessions, IReadOnlyList<TranscriptMessage> Messages, bool Truncated, bool Incomplete,
-    int SchemaVersion = 1);
+    int SchemaVersion = 1, TranscriptLimits? CaptureLimits = null);
 public sealed record TranscriptPage(string State, Guid RunId, IReadOnlyList<TranscriptSession> Sessions,
     IReadOnlyList<TranscriptMessage> Messages, long? NextSequence = null, bool Truncated = false, bool Incomplete = false,
-    int SchemaVersion = 1, string Coverage = "native review, author-commanded fix, resolve triage and fix sessions; read-only finding verification sessions; historical direct finding-verifier exchanges; framework-observed history; compaction and failures may omit content; chat-option instructions excluded");
+    int SchemaVersion = 1, string Coverage = "native review, author-commanded fix, resolve triage and fix sessions; read-only finding verification sessions; direct finding-to-thread comparison sessions including terminal UI actions; historical direct finding-verifier exchanges; framework-observed history; compaction and failures may omit content; chat-option instructions excluded");
 
 /// <summary>Run-owned, content-free when disabled. Projects immediately; never keeps SDK/raw objects.</summary>
 public sealed class RunTranscriptCollector(Guid runId, TranscriptLimits? limits)
@@ -89,7 +89,7 @@ public sealed class RunTranscriptCollector(Guid runId, TranscriptLimits? limits)
     {
         lock (_Gate) return new(runId, !Enabled ? "disabled" : _Truncated ? "truncated" : _Incomplete ? "partial" :
             _Sessions.Count == 0 ? "no-agent-session" : _Messages.Count == 0 ? "empty" : "available",
-            completedAt, expiresAt, _Sessions.ToArray(), _Messages.ToArray(), _Truncated, _Incomplete);
+            completedAt, expiresAt, _Sessions.ToArray(), _Messages.ToArray(), _Truncated, _Incomplete, CaptureLimits: limits);
     }
 }
 

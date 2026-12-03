@@ -22,7 +22,7 @@ public sealed class DraftReviewServiceTests
     {
         var runs = new RunSubmissionService(_Queue, _Tracker, _Claims, _Store,
             TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
-        _Service = new DraftReviewService(_Store, _Source, _Claims, runs, _Store, Options.Create(new ReviewOptions()));
+        _Service = new DraftReviewService(_Store, _Source, _Claims, runs, _Store, Options.Create(new ReviewOptions()), PublicationTestFactory.Create(_Source, _Store), _Store);
     }
 
     [Fact]
@@ -228,7 +228,7 @@ public sealed class DraftReviewServiceTests
 
         var selected = await _Service.PublishSelectedAsync(run.Id, new("head-sha", [new(id, 1)]), CancellationToken.None);
         Assert.Equal("ineligible-finding", selected.ErrorCode);
-        Assert.False((await _Service.PublishAsync(run.Id, ["one"], CancellationToken.None)).Accepted);
+        Assert.False((await _Service.PublishAsync(run.Id, [id], CancellationToken.None)).Accepted);
         var all = await _Service.PublishAsync(run.Id, null, CancellationToken.None);
         Assert.True(all.Accepted);
         Assert.Equal(0, all.PublishedCount);
@@ -250,7 +250,7 @@ public sealed class DraftReviewServiceTests
         var id = observation.Id.ToString("N");
 
         async Task<bool> Publish() => legacy
-            ? (await _Service.PublishAsync(run.Id, ["one"], CancellationToken.None)).Accepted
+            ? (await _Service.PublishAsync(run.Id, [id], CancellationToken.None)).Accepted
             : (await _Service.PublishSelectedAsync(run.Id, new("head-sha", [new(id, 1)]), CancellationToken.None)).Accepted;
 
         Assert.False(await Publish());
@@ -276,7 +276,7 @@ public sealed class DraftReviewServiceTests
             head, state, "reason", "dashboard-session", DateTimeOffset.UtcNow, 1), 0, CancellationToken.None));
         _Store.Runs[0] = run with { HeadSha = "head-sha" };
 
-        Assert.False((await _Service.PublishAsync(run.Id, ["one"], CancellationToken.None)).Accepted);
+        Assert.False((await _Service.PublishAsync(run.Id, [observation.Id.ToString("N")], CancellationToken.None)).Accepted);
         Assert.Equal(0, (await _Service.PublishAsync(run.Id, null, CancellationToken.None)).PublishedCount);
         Assert.Empty(_Source.PostedFindings);
     }
@@ -295,7 +295,7 @@ public sealed class DraftReviewServiceTests
 
         var query = await _Service.GetFindingsAsync(run.Id, CancellationToken.None);
         Assert.True(query.Success);
-        Assert.Equal(["confirmed", "abstained"], query.Findings.Select(f => f.FindingId));
+        Assert.Equal(observations.Select(o => o.Id.ToString("N")), query.Findings.Select(f => f.FindingId));
         var result = await _Service.PublishAsync(run.Id, null, CancellationToken.None);
 
         Assert.True(result.Accepted);

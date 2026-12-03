@@ -33,6 +33,133 @@ public sealed class RunDetailPageTests
         return c;
     }
     [Fact]
+    public async Task Duplicate_check_is_independent_of_selection_and_approval_and_refreshes_without_posting()
+    {
+        await using var c = Context(Details(Finding("pending", FindingDecisionState.Pending), Finding("rejected", FindingDecisionState.Rejected)));
+        var http = c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!;
+        http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/duplicates/check"))
+            .SetResult(new(200, JsonSerializer.SerializeToElement(new { Accepted = true, ErrorCode = (string?)null })));
+        var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
+        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".finding-row").Count));
+        Assert.False(page.Find("[data-check-duplicates]").HasAttribute("disabled"));
+        page.Find("[data-check-duplicates]").Click();
+        page.WaitForAssertion(() => Assert.Contains("Duplicate check completed", page.Markup));
+        var call = Assert.Single(http.Invocations["send"], i => Equals(i.Arguments[2], $"/reviews/{Id:D}/duplicates/check"));
+        Assert.Equal("POST", call.Arguments[1]);
+        Assert.Equal("head", JsonSerializer.SerializeToElement(call.Arguments[3]).GetProperty("HeadSha").GetString());
+        Assert.Equal(2, http.Invocations["send"].Count(i => Equals(i.Arguments[2], $"/reviews/{Id:D}/details")));
+        Assert.DoesNotContain(http.Invocations["send"], i => ((string)i.Arguments[2]!).EndsWith("/publish") || ((string)i.Arguments[2]!).EndsWith("/decisions"));
+    }
+
+    [Theory]
+    [InlineData(409)]
+    [InlineData(500)]
+    [InlineData(401)]
+    public async Task Duplicate_check_failure_is_visible_and_never_retried(int status)
+    {
+        await using var c = Context(Details(Finding()));
+        var http = c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!;
+        http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/duplicates/check"))
+            .SetResult(new(status, null));
+        var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
+        page.Find("[data-check-duplicates]").Click();
+        page.WaitForAssertion(() => Assert.Contains(status == 401 ? "Session expired" : "Duplicate check was not confirmed", page.Markup));
+        Assert.Single(http.Invocations["send"], i => Equals(i.Arguments[2], $"/reviews/{Id:D}/duplicates/check"));
+        Assert.True(page.Find("[data-check-duplicates]").HasAttribute("disabled"));
+    }
+
+    [Theory]
+    [InlineData(200)]
+    [InlineData(409)]
+    [InlineData(401)]
+    public async Task Duplicate_override_failure_does_not_change_approval_or_retry(int status)
+    {
+        var finding = Finding(state: FindingDecisionState.Pending) with { DuplicateAssessment = new(Id, "finding", "head", FindingDuplicateStatus.Duplicate, [42], "Matching issue", DateTimeOffset.UtcNow) };
+        await using var c = Context(Details(finding));
+        var http = c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!;
+        http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/duplicates/override"))
+            .SetResult(new(status, JsonSerializer.SerializeToElement(new DuplicateActionResult(false, "busy"))));
+        var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
+        page.Find(".finding-row button").Click();
+        page.Find("[data-override-duplicate]").Click();
+        page.WaitForAssertion(() => Assert.Contains(status == 401 ? "Session expired" : "Duplicate override was not confirmed", page.Markup));
+        Assert.Equal("Pending", page.Find("[data-decision-status]").TextContent);
+        Assert.True(page.Find("[data-override-duplicate]").HasAttribute("disabled"));
+        Assert.Single(http.Invocations["send"], i => Equals(i.Arguments[2], $"/reviews/{Id:D}/duplicates/override"));
+    }
+
+    [Fact]
+    public async Task Duplicate_check_busy_route_change_cancels_and_ignores_old_response()
+    {
+        await using var c = Context(Details(Finding()));
+        var http = c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!;
+        var pending = http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/duplicates/check"));
+        var next = Guid.NewGuid();
+        http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{next:D}/details"))
+            .SetResult(new(200, JsonSerializer.SerializeToElement(Details(Finding("next-route")) with { Status = Details().Status with { RunId = next } })));
+        var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
+        page.Find("[data-check-duplicates]").Click();
+        Assert.True(page.Find("[data-refresh-run]").HasAttribute("disabled"));
+        Assert.True(page.Find("[data-check-duplicates]").HasAttribute("disabled"));
+        page.Render(p => p.Add(x => x.RunId, next));
+        page.WaitForAssertion(() => Assert.Contains("next-route", page.Markup));
+        pending.SetResult(new(200, JsonSerializer.SerializeToElement(new DuplicateActionResult(true, null))));
+        await page.InvokeAsync(() => Task.CompletedTask);
+        Assert.DoesNotContain("Duplicate check completed", page.Markup);
+        Assert.Single(http.Invocations["send"], i => Equals(i.Arguments[2], $"/reviews/{Id:D}/details"));
+        Assert.False(page.Find("[data-check-duplicates]").HasAttribute("disabled"));
+    }
+
+    [Theory]
+    [InlineData(FindingDuplicateStatus.Duplicate)]
+    [InlineData(FindingDuplicateStatus.Uncertain)]
+    [InlineData(FindingDuplicateStatus.NoMatch)]
+    public async Task Duplicate_assessment_displays_reason_threads_and_separate_explicit_override(FindingDuplicateStatus status)
+    {
+        var finding = Finding() with { DuplicateAssessment = new(Id, "finding", "head", status, [42, 71], "Same underlying issue", DateTimeOffset.UtcNow) };
+        await using var c = Context(Details(finding));
+        var http = c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!;
+        var reads = http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/details"));
+        reads.SetResult(new(200, JsonSerializer.SerializeToElement(Details(finding))));
+        http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/duplicates/override"))
+            .SetResult(new(200, JsonSerializer.SerializeToElement(new DuplicateActionResult(true, null))));
+        var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
+        page.Find(".finding-row button").Click();
+        Assert.Equal(status.ToString(), page.Find("[data-duplicate-status]").TextContent);
+        Assert.Contains("42, 71", page.Find(".finding-duplicate").TextContent);
+        Assert.Contains("Same underlying issue", page.Find(".finding-duplicate").TextContent);
+        if (status != FindingDuplicateStatus.Duplicate) { Assert.Empty(page.FindAll("[data-override-duplicate]")); return; }
+        reads.SetResult(new(200, JsonSerializer.SerializeToElement(Details(finding with { DuplicateOverride = true, DuplicateAssessment = finding.DuplicateAssessment! with { ThreadIds = [99], Reason = "New match after explicit override" } }))));
+        page.Find("[data-override-duplicate]").Click();
+        page.WaitForAssertion(() => Assert.Contains("explicitly allowed", page.Markup));
+        var call = Assert.Single(http.Invocations["send"], i => Equals(i.Arguments[2], $"/reviews/{Id:D}/duplicates/override"));
+        Assert.Equal(new DuplicateOverrideRequest("finding", "head"), call.Arguments[3]);
+        Assert.Empty(page.FindAll("[data-override-duplicate]"));
+        Assert.Contains("99", page.Find(".finding-duplicate").TextContent);
+        Assert.DoesNotContain(http.Invocations["send"], i => ((string)i.Arguments[2]!).EndsWith("/publish") || ((string)i.Arguments[2]!).EndsWith("/decisions"));
+    }
+
+    [Theory]
+    [InlineData("head", "other", false, RunKind.ReviewDraft, RunState.Completed)]
+    [InlineData("", "head", false, RunKind.ReviewDraft, RunState.Completed)]
+    [InlineData("head", "head", true, RunKind.ReviewDraft, RunState.Completed)]
+    [InlineData("head", "head", false, RunKind.Review, RunState.Completed)]
+    [InlineData("head", "head", false, RunKind.ReviewDraft, RunState.Running)]
+    public async Task Duplicate_check_respects_revision_publication_and_run_guards(string head, string current, bool published, RunKind kind, RunState state)
+    {
+        var details = Details(Finding(published: published));
+        details = details with { ReviewedHeadSha = head, Status = details.Status with { Kind = kind, State = state }, Source = details.Source! with { CurrentHeadSha = current } };
+        await using var c = Context(details);
+        var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
+        Assert.All(page.FindAll("[data-check-duplicates]"), button => Assert.True(button.HasAttribute("disabled")));
+    }
+
+    [Fact]
     public async Task Compact_filters_disclose_advanced_state_and_bulk_actions_follow_selection()
     {
         await using var c = Context(Details(Finding("a"), Finding("b")));
@@ -958,6 +1085,7 @@ public sealed class RunDetailPageTests
     [InlineData(PublishFindingStatus.AlreadyPosted)]
     [InlineData(PublishFindingStatus.Failed)]
     [InlineData(PublishFindingStatus.NotAttempted)]
+    [InlineData(PublishFindingStatus.SuppressedDuplicate)]
     public async Task Typed_publication_outcomes_do_not_trigger_automatic_retry(PublishFindingStatus outcome)
     {
         await using var c = Context(Details(Finding()));

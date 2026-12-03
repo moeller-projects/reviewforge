@@ -23,7 +23,7 @@ public sealed class PipelineDefinitionTests
             [
                 StageId.FetchPrContext, StageId.ReviewGate, StageId.PrepareRepository, StageId.ClassifyRun,
                 StageId.EnrichContext, StageId.ExecuteReasoning, StageId.ValidateFindings,
-                StageId.AutoFixFindings, StageId.BeginRun, StageId.CommitFixes, StageId.TriageThreads,
+                StageId.AutoFixFindings, StageId.BeginRun, StageId.CompareFindings, StageId.CommitFixes, StageId.TriageThreads,
                 StageId.PublishFindings, StageId.PersistRun,
             ],
             standard.Stages);
@@ -31,7 +31,7 @@ public sealed class PipelineDefinitionTests
             [
                 StageId.FetchPrContext, StageId.ReviewGate, StageId.PrepareRepository, StageId.ClassifyRun,
                 StageId.EnrichContext, StageId.ExecuteReasoning, StageId.ValidateFindings, StageId.VerifyFindings,
-                StageId.AutoFixFindings, StageId.BeginRun, StageId.CommitFixes, StageId.TriageThreads,
+                StageId.AutoFixFindings, StageId.BeginRun, StageId.CompareFindings, StageId.CommitFixes, StageId.TriageThreads,
                 StageId.PublishFindings, StageId.PersistRun,
             ],
             verified.Stages);

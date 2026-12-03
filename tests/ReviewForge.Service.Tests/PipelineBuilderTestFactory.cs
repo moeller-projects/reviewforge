@@ -48,7 +48,8 @@ internal static class PipelineBuilderTestFactory
             findingFixers ?? [],
             git,
             new UnusedProcessRunner(),
-            credentials);
+            credentials,
+            PublicationTestFactory.Comparison(source, store, chatClientFactory));
         var agentFactory = new AgentFactory(chatClientFactory, reviewOptions, loggerFactory);
         return new ReviewPipelineBuilder(
             reviewOptions,

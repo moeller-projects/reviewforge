@@ -21,6 +21,8 @@ public sealed record RunFindingDto(string FindingId, FindingPayloadDto? Candidat
     bool? Published, int? ThreadId, bool PublicationEligible, bool CanDecide)
 {
     public bool PublicationUnknown { get; init; }
+    public FindingDuplicateAssessment? DuplicateAssessment { get; init; }
+    public bool DuplicateOverride { get; init; }
 }
 public sealed record RunDetailsResponse(RunStatus Status, string? ReviewedHeadSha, bool ObservationsAvailable,
     FindingObservationCounts? Counts, IReadOnlyList<RunFindingDto> Findings)
@@ -31,7 +33,7 @@ public sealed record RunDetailsResponse(RunStatus Status, string? ReviewedHeadSh
 
 /// <summary>Explicit safe projection; no exception detail, raw persisted JSON or adapter entities cross the browser boundary.</summary>
 public sealed class RunDetailsService(RunSubmissionService runs, IFindingStore store, IFindingDecisionStore decisions,
-    RunSourceMetadataService? source = null)
+    RunSourceMetadataService? source = null, IFindingDuplicateStore? duplicates = null)
 {
     public async Task<RunDetailsResponse?> GetAsync(Guid runId, CancellationToken ct)
     {
@@ -41,6 +43,8 @@ public sealed class RunDetailsService(RunSubmissionService runs, IFindingStore s
         var metadata = source is null ? null : await source.GetAsync(status.Pr, ct).ConfigureAwait(false);
         if (run is null) return new(SafeStatus(status), status.HeadSha, false, null, []) { Source = metadata };
         var latest = await decisions.GetFindingDecisionsAsync(runId, ct).ConfigureAwait(false);
+        var assessments = duplicates is null ? [] : await duplicates.GetAssessmentsAsync(runId, ct).ConfigureAwait(false);
+        var overrides = duplicates is null ? [] : await duplicates.GetOverridesAsync(runId, ct).ConfigureAwait(false);
         var editable = status.State == RunState.Completed && run.Success && run.CompletedAt is not null && status.Kind == RunKind.ReviewDraft;
         var findings = new List<RunFindingDto>();
         foreach (var f in FindingDecisionService.ResolveFindings(run))
@@ -56,7 +60,12 @@ public sealed class RunDetailsService(RunSubmissionService runs, IFindingStore s
             findings.Add(new(f.Id, Payload(o?.FindingJson), Payload(row?.FindingJson),
                 o is null ? null : new(o.Validation, o.ValidationReason, o.ValidationProvenance, o.Verification, o.VerificationReason, o.VerificationExplanation, o.VerificationProvenance),
                 o?.PreviouslyKnown ?? false, decision is null ? null : FindingDecisionDto.From(decision), decision?.Version ?? 0,
-                published, row?.ThreadId, f.PublicationEligible, editable) { PublicationUnknown = publicationUnknown });
+                published, row?.ThreadId, f.PublicationEligible, editable)
+            {
+                PublicationUnknown = publicationUnknown,
+                DuplicateAssessment = assessments.FirstOrDefault(a => a.HeadSha == run.HeadSha && a.FindingId == f.Id),
+                DuplicateOverride = overrides.Any(o => o.FindingId == f.Id && o.HeadSha == run.HeadSha),
+            });
         }
         if (run.FindingObservations is null)
             foreach (var row in run.Findings.Where(f => f.FindingJson is null && !f.DedupeKey.StartsWith("thread-", StringComparison.Ordinal)))

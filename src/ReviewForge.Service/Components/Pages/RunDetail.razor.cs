@@ -30,11 +30,14 @@ public partial class RunDetail
     private void SelectProfileStage(string stage) { _ProfileStage = stage; _ProfileStageVersion++; }
     private Guid? _LoadedId;
     private long _Generation;
-    private bool _PendingRoute, _Disposed, _Loading, _Saving, _Posting, _HistoryLoading, _Reconciling, _Stale, _AuthenticationExpired, _RefreshRequested;
-    private bool Busy => _Loading || _Saving || _Posting || _HistoryLoading || _Reconciling || _Confirmation is not null;
+    private bool _PendingRoute, _Disposed, _Loading, _Saving, _Posting, _HistoryLoading, _Reconciling, _Stale, _AuthenticationExpired, _RefreshRequested, _CheckingDuplicates;
+    private bool Busy => _CheckingDuplicates || _Loading || _Saving || _Posting || _HistoryLoading || _Reconciling || _Confirmation is not null;
     private bool HeadChanged => !string.IsNullOrWhiteSpace(_Details?.ReviewedHeadSha)
         && !string.IsNullOrWhiteSpace(_Details?.Source?.CurrentHeadSha)
         && !string.Equals(_Details.ReviewedHeadSha, _Details.Source.CurrentHeadSha, StringComparison.OrdinalIgnoreCase);
+    private bool CanCheckDuplicates => !Busy && !_Stale && !_AuthenticationExpired && !HeadChanged
+        && _Details is { Status.Kind: RunKind.ReviewDraft, Status.State: RunState.Completed }
+        && !string.IsNullOrWhiteSpace(_Details.ReviewedHeadSha) && _Details.Findings.Any(f => f.Published == false);
     private int EligibleSelected => _Details?.Findings.Count(f => _Selected.Contains(f.FindingId) && CanSelect(f)) ?? 0;
     private bool CanSelect(RunFindingDto f) => PublicationExclusion(f) is null;
     private string? PublicationExclusion(RunFindingDto f) => HeadChanged ? "Reviewed head changed"
@@ -65,7 +68,7 @@ public partial class RunDetail
         _Section = string.Equals(InitialSection, "execution", StringComparison.OrdinalIgnoreCase) ? "Execution" : "Findings";
         _Workspace = new();
         _Loading = true;
-        _Saving = _Posting = _HistoryLoading = _Reconciling = _Stale = _AuthenticationExpired = false;
+        _Saving = _Posting = _HistoryLoading = _Reconciling = _Stale = _AuthenticationExpired = _CheckingDuplicates = false;
         _PendingRoute = true;
     }
     protected override Task OnAfterRenderAsync(bool firstRender)
@@ -83,7 +86,7 @@ public partial class RunDetail
     private bool Current(long generation) => !_Disposed && generation == _Generation;
     private async Task LoadAsync(Guid id, long generation, CancellationToken ct)
     {
-        if (!Current(generation) || _AuthenticationExpired || _Saving || _Posting || _HistoryLoading || _Reconciling || _Confirmation is not null) return;
+        if (!Current(generation) || _CheckingDuplicates || _AuthenticationExpired || _Saving || _Posting || _HistoryLoading || _Reconciling || _Confirmation is not null) return;
         if (!_RefreshRequested && _Details?.Status.State is not (RunState.Queued or RunState.Running)) return;
         _RefreshRequested = false;
         _Loading = true;
@@ -112,6 +115,35 @@ public partial class RunDetail
         if (_Disposed || _AuthenticationExpired) return Task.CompletedTask;
         _RefreshRequested = true;
         return _Refresh?.RequestAsync() ?? Task.CompletedTask;
+    }
+    private Task CheckDuplicatesAsync() => DuplicateActionAsync(null);
+    private Task OverrideDuplicateAsync(string findingId) => DuplicateActionAsync(findingId);
+    private async Task DuplicateActionAsync(string? findingId)
+    {
+        if (!CanCheckDuplicates || _Route is null || _Details is null) return;
+        if (findingId is not null && !_Details.Findings.Any(f => f.FindingId == findingId && f.Published == false
+            && !f.DuplicateOverride && f.DuplicateAssessment?.Status == FindingDuplicateStatus.Duplicate)) return;
+        var generation = _Generation;
+        var head = _Details.ReviewedHeadSha!;
+        _CheckingDuplicates = true;
+        var result = findingId is null
+            ? await Browser.CheckFindingDuplicatesAsync(RunId, new(head), _Route.Token)
+            : await Browser.OverrideFindingDuplicateAsync(RunId, new(findingId, head), _Route.Token);
+        if (!Current(generation)) return;
+        _CheckingDuplicates = false;
+        var action = findingId is null ? "Duplicate check" : "Duplicate override";
+        if (result.Outcome == BrowserOutcome.Ok && result.Value?.Accepted == true)
+        {
+            await RefreshAsync();
+            if (!Current(generation)) return;
+            _Message = _Stale ? $"{action} saved, but refresh failed. Refresh before continuing. Nothing was posted."
+                : $"{action} completed. Nothing was approved or posted. Approval and publication remain separate.";
+        }
+        else
+        {
+            _Stale = true;
+            Fail(result.Outcome, $"{action} was not confirmed. Refresh authoritative data before continuing. Nothing is retried or posted automatically.");
+        }
     }
     private void PreparePublication()
     {

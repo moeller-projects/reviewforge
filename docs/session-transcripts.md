@@ -1,6 +1,9 @@
 # Session transcripts
 
-Session transcripts show framework-observed agent conversations, including read-only finding verification, and historical direct finding-verifier exchanges after a run ends: user and assistant messages, tool requests/results, and readable provider-exposed reasoning when supplied. They replace detailed call profiling for new runs; they are not a physical request audit or a resumable checkpoint.
+Session transcripts show framework-observed agent conversations, including read-only finding verification, finding-to-thread comparison, and historical direct finding-verifier exchanges after a run ends: user and assistant messages, tool requests/results, and readable provider-exposed reasoning when supplied. They replace detailed call profiling for new runs; they are not a physical request audit or a resumable checkpoint.
+Terminal dashboard checks and prepublication comparisons append independent sessions without replacing the original
+review transcript, extending its expiry, or changing execution completion markers. Disabled or expired capture is not
+resurrected. No diagnostic transcript is restored as model context.
 
 ## Capture policy
 

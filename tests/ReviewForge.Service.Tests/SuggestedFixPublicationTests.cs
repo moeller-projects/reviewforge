@@ -35,7 +35,8 @@ public sealed class SuggestedFixPublicationTests
             TimeProvider.System, NullLoggerFactory.Instance, Options.Create(review), Options.Create(new ResolveOptions()),
             Options.Create(new WorkspaceOptions { WorkDir = workDir }), Options.Create(autoFix),
             Options.Create(new VerifyFindingsOptions()), [], null, new PipelineBuilderTestFactory.UnusedProcessRunner(),
-            new PushCredentials("fixture-pat", "ReviewForge", "bot@example.test"));
+            new PushCredentials("fixture-pat", "ReviewForge", "bot@example.test"),
+            PublicationTestFactory.Comparison(source, store, chat));
         var request = new ReviewRequest(Guid.NewGuid(), Key, DateTimeOffset.UtcNow);
         var definition = Pipelines.Review(review, autoFix, new VerifyFindingsOptions(), hasGitOps: false);
         var stage = catalog.Create(StageId.PublishFindings,
@@ -70,6 +71,7 @@ public sealed class SuggestedFixPublicationTests
             TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
         using var provider = new ServiceCollection()
             .AddSingleton<IFindingStore>(store).AddSingleton<IFindingDecisionStore>(store)
+            .AddSingleton<IFindingDuplicateStore>(store).AddSingleton(PublicationTestFactory.Create(source, store))
             .AddSingleton<IPullRequestSource>(source).AddSingleton(claims).AddSingleton(runs)
             .AddSingleton<IOptions<ReviewOptions>>(Options.Create(ReviewConfiguration(include)))
             .AddSingleton<DraftReviewService>().BuildServiceProvider();

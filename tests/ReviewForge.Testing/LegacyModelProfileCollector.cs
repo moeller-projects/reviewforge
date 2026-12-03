@@ -59,7 +59,7 @@ public sealed partial class ModelProfileCollector(Guid runId, int limit = 10_000
     public static string SafeStage(string stage) => stage is
         "FetchPrContext" or "ReviewGate" or "BeginDraftRun" or "ResolveGate" or "PrepareRepository" or
         "ClassifyRun" or "EnrichContext" or "ExecuteReasoning" or "ValidateFindings" or "VerifyFindings" or
-        "AutoFixFindings" or "BeginRun" or "CommitFixes" or "TriageThreads" or "PublishFindings" or
+        "AutoFixFindings" or "BeginRun" or "CompareFindings" or "CommitFixes" or "TriageThreads" or "PublishFindings" or
         "CollectComments" or "TriageComments" or "PlanFixes" or "ApplyFixes" or "VerifyBuild" or
         "PersistDraftRun" or "ResolveCommitPush" or "ReplyComments" or "PersistRun" ? stage : "unavailable";
 

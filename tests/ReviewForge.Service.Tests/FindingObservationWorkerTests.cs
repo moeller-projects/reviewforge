@@ -63,7 +63,7 @@ public sealed class FindingObservationWorkerTests
                     "dashboard-session", 0, timeout.Token);
             Assert.Equal(FindingDecisionStatus.RunNotEditable, decision.Status);
             var source = new FakePullRequestSource();
-            var drafts = new DraftReviewService(store, source, claims, runs, store, Options.Create(new ReviewOptions()));
+            var drafts = new DraftReviewService(store, source, claims, runs, store, Options.Create(new ReviewOptions()), PublicationTestFactory.Create(source, store), store);
             var published = await drafts.PublishSelectedAsync(run.Id,
                 new(run.HeadSha, [new(projected.FindingId, 1)]), timeout.Token);
             Assert.False(published.Accepted);
