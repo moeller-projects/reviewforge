@@ -116,16 +116,11 @@ with their existing implementations.
    filtering, rejects drafts, and shares the PR claim. Resolve outcomes are persisted before replies so a retry can reconcile them.
    Bot replies never close human threads by default. Never resolve another person's thread.
    Never leave a pooled checkout dirty.
-9. **Session transcripts.** Source-bearing capture is enabled by default
-   (`SessionTranscripts:Enabled=true`); disable it where retaining repository/PR content is not
-   authorized. Capture is terminal-only and isolated from ordinary status, logs and telemetry.
-   Use framework history with a separate session per pass; never restore a diagnostic transcript
-   as agent context. Project only approved typed text/tool content and readable provider-exposed
-   reasoning; omit protected reasoning, raw SDK bags and arbitrary exceptions. Redaction does not
-   guarantee source text is secret-free. Keep content behind `ISessionTranscriptStore` with
-   retention/size limits and existing authentication.
-   `IRunExecutionStore` completion markers must remain independent of capture/expiry;
-   transcript persistence precedes execution finalization. See `docs/session-transcripts.md`.
+9. **No conversation transcripts.** New executions record no agent conversation transcript and
+   have no transcript store, endpoints or retention settings. Preserve the independent durable
+   completion rule: `IRunExecutionStore` completion markers must remain independent of any
+   diagnostic payload, expiry or execution content, and execution finalization must not depend on
+   diagnostic persistence. See `docs/model-profiling.md` for historical metadata profiles.
 
 ## Conventions
 
@@ -133,8 +128,7 @@ with their existing implementations.
   Experimental APIs suppressed centrally (`MAAI001`, `OPENAI001`, `MEAI001`).
 - Options are typed records/classes with DataAnnotations, validated fail-fast at startup.
   Config sections: `Ado`, `Reasoning`, `Review`, `Workspace`, `Persistence`, `Git`, `Host`, `Api`,
-  `ApiDocs`, `AutoFix`, `Resolve`, `VerifyFindings`, `Enrichment`, `Discovery`, `RepoReadTools`,
-  `SessionTranscripts`.
+  `ApiDocs`, `AutoFix`, `Resolve`, `VerifyFindings`, `Enrichment`, `Discovery`, `RepoReadTools`.
   Environment overrides use double underscore, e.g. `Review__MaxIterations=50`.
 - Tests: xUnit, no mocking framework — hand-written fakes live in `ReviewForge.Testing`.
   Service tests run the real host in-process via `WebApplicationFactory<Program>` with

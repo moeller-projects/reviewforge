@@ -1,11 +1,10 @@
 # Model-call profiling (legacy)
 
-New runs use [session transcripts](session-transcripts.md), with content capture enabled by default,
-instead of detailed call profiling.
+New runs record neither detailed call profiling nor a conversation transcript.
 The model-calls API and additive metadata tables remain for historical reads and legacy recovery;
-transcript-era runs report profiling unavailable rather than fabricated zero-call summaries.
-Operational telemetry and stage diagnostics remain separate. The description below records the
-legacy capture/storage contract and does not enable new profiling capture.
+runs without a stored metadata profile report profiling unavailable rather than a fabricated
+zero-call summary. Operational telemetry and stage diagnostics remain separate. The description
+below records the legacy capture/storage contract and does not enable new profiling capture.
 
 ## Capture and privacy
 
@@ -50,7 +49,7 @@ Only cleanup options remain and validate at startup. `ModelProfiling:RetentionDa
 `ModelProfiling:DetailLimit` were removed with new-run profiling. Existing rows retain their
 original expiration timestamps. Cleanup runs at startup and periodically, deletes a bounded batch
 of expired detail rows, and preserves historical summaries and unrelated audits. Reads enforce
-expiry before physical cleanup. New transcript retention is configured under `SessionTranscripts`.
+expiry before physical cleanup.
 
 ## Terminal reads
 
@@ -58,19 +57,19 @@ expiry before physical cleanup. New transcript retention is configured under `Se
 existing API-key or dashboard-session authentication and the status rate limit. `after` is a
 nonnegative sequence cursor; `count` is 1–100. Follow `nextSequence` for another page. Reads do not
 mutate decisions or publish findings. The dashboard browser adapter no longer loads these pages;
-its post-run view uses the separate transcript endpoint.
+its post-run view shows stage/execution diagnostics instead.
 
-Transcript-era executions return **`profiling-unavailable`**, even when transcript capture was
-disabled, empty, expired, or truncated. This is not an observed zero-call result. Historical states
-remain active/not-yet-available, skipped-not-recorded, legacy-unavailable, expired, truncated,
-incomplete and observed-empty. Active reads never query detail storage. Historical metadata retains
-its original content-free schema, nullable usage/coverage and terminal-only access; no transcript
-text is placed into old profile DTOs or tables.
+Executions without a stored metadata profile return **`profiling-unavailable`**. This is not an
+observed zero-call result. Historical states remain not-yet-available, skipped-not-recorded,
+legacy-unavailable, expired, truncated, incomplete and observed-empty. Active reads never query
+detail storage. Historical metadata retains its original content-free schema, nullable
+usage/coverage and terminal-only access. Existing profiles remain readable, including expired and
+incomplete ones; new executions have no conversation transcript and no restored detailed profile.
 
 ### Historical post-run explorer (removed)
 
 The following describes the retired UI, not an available dashboard action. Use the legacy API for
-historical metadata and the new session viewer for transcript-era runs.
+historical metadata; new runs have no conversation transcript to view.
 
 In the former **Execution** explorer, loading model calls opened a chronological timeline or a semantic table ordered chronologically or by observed duration. Type, outcome, model, tool, stage and duration filters, plus safe-metadata text search, apply **only to the current loaded page**. The browser requests at most 50 mixed provider/logical/attempt/tool records using the existing shared sequence cursor. Next/previous navigation replaces that page; it does not accumulate all details. The backend's shared 10,000-record cap and 1–100 endpoint page limit are unchanged. No filter claims server-wide or unloaded-page coverage.
 

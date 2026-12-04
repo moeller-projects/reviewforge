@@ -95,24 +95,11 @@ public sealed class CompareFindingsStage(IPullRequestSource source, IChatClientF
             for (var i = 0; i < modelCandidates.Count; i++)
             {
                 timeout.Token.ThrowIfCancellationRequested();
-                List<ChatMessage> history = [new(ChatRole.User, prompts[i])];
-                var startedAt = DateTimeOffset.UtcNow;
-                var incomplete = true;
-                TokenUsageDiagnostic? usage = null;
-                try
-                {
-                    var response = await client.GetResponseAsync(history, options, timeout.Token).WaitAsync(timeout.Token).ConfigureAwait(false);
-                    history.AddRange(response.Messages);
-                    usage = TokenUsageDiagnostic.From(response.Usage);
-                    if (usage is not null) ctx.RecordUsage("CompareFindings", usage);
-                    results.Add(Parse(response.Text, modelCandidates[i].FindingId, threadIds, ctx.RunId, head));
-                    incomplete = false;
-                }
-                finally
-                {
-                    ctx.Transcript?.Retain("CompareFindings", "fast", $"batch-{i + 1}", startedAt,
-                        DateTimeOffset.UtcNow, incomplete, history, usage, directChat: true);
-                }
+                ChatMessage[] messages = [new(ChatRole.User, prompts[i])];
+                var response = await client.GetResponseAsync(messages, options, timeout.Token).WaitAsync(timeout.Token).ConfigureAwait(false);
+                var usage = TokenUsageDiagnostic.From(response.Usage);
+                if (usage is not null) ctx.RecordUsage("CompareFindings", usage);
+                results.Add(Parse(response.Text, modelCandidates[i].FindingId, threadIds, ctx.RunId, head));
             }
         }
         timeout.Token.ThrowIfCancellationRequested();

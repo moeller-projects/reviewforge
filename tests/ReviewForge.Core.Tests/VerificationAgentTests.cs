@@ -4,7 +4,6 @@ using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Pipeline.Stages;
 using ReviewForge.Core.Reasoning;
 using ReviewForge.Core.Reasoning.Rules;
-using ReviewForge.Core.Transcripts;
 using ReviewForge.Testing;
 using Xunit;
 
@@ -84,10 +83,9 @@ public sealed class VerificationAgentTests : IDisposable
             ScriptedChatClient.FunctionCalls(("ReadFile", new Dictionary<string, object?> { ["path"] = "code.cs" })),
             ScriptedChatClient.Text("malformed"),
             ScriptedChatClient.Text("still malformed"));
-        var capture = new RunTranscriptCollector(Guid.NewGuid(), new());
         using var ctx = new ReviewContext(new("o", "p", "r", 1), DateTimeOffset.UtcNow)
         {
-            RunKind = strict ? RunKind.ReviewDraft : RunKind.Review, Transcript = capture,
+            RunKind = strict ? RunKind.ReviewDraft : RunKind.Review,
             Repository = new() { RepoDir = _Repo },
             Validation = new() { AcceptedFindings = [new RichFinding
             {
@@ -111,8 +109,6 @@ public sealed class VerificationAgentTests : IDisposable
         var observation = Assert.Single(ctx.SnapshotFindingObservations());
         Assert.Equal(FindingVerificationStatus.Failed, observation.Verification);
         Assert.Equal("malformed-response", observation.VerificationReason);
-        var transcript = capture.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
-        Assert.True(Assert.Single(transcript.Sessions).Incomplete);
     }
 
     [Theory]
@@ -124,10 +120,9 @@ public sealed class VerificationAgentTests : IDisposable
         var response = ScriptedChatClient.Text("""[{"key":"key","verdict":"confirmed","reason":"code.cs:1 violates the requirement."}]""");
         response.Usage = new() { InputTokenCount = tokenThreshold, OutputTokenCount = 1, TotalTokenCount = tokenThreshold + 1 };
         var chat = new ScriptedChatClient(response);
-        var capture = new RunTranscriptCollector(Guid.NewGuid(), new());
         using var ctx = new ReviewContext(new("o", "p", "r", 1), DateTimeOffset.UtcNow)
         {
-            RunKind = strict ? RunKind.ReviewDraft : RunKind.Review, Transcript = capture,
+            RunKind = strict ? RunKind.ReviewDraft : RunKind.Review,
             Repository = new() { RepoDir = _Repo },
             Validation = new() { AcceptedFindings = [new RichFinding
             {
@@ -143,9 +138,5 @@ public sealed class VerificationAgentTests : IDisposable
         Assert.Equal(1, chat.Calls);
         Assert.Single(ctx.Validation.AcceptedFindings);
         Assert.Equal(FindingVerificationStatus.Confirmed, Assert.Single(ctx.SnapshotFindingObservations()).Verification);
-        var transcript = capture.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
-        var session = Assert.Single(transcript.Sessions);
-        Assert.False(session.Incomplete);
-        Assert.Equal(tokenThreshold + 1L, session.Usage!.TotalTokens);
     }
 }

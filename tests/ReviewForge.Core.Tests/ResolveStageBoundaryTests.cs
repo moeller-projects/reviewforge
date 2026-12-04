@@ -26,7 +26,6 @@ public sealed class ResolveStageBoundaryTests : IDisposable
         runId ??= Guid.NewGuid();
         var ctx = new ReviewContext(Key, DateTimeOffset.UtcNow, runId)
         {
-            Transcript = new(runId.Value, new()),
             Repository = new RepoPreparation {RepoDir = _Root},
             Fetch = new FetchOutcome
             {
@@ -41,29 +40,52 @@ public sealed class ResolveStageBoundaryTests : IDisposable
         => new(id, anchor ?? new ThreadAnchor("src/A.cs", 1, 1), "human", "Human", [], "please fix", allowed);
 
     [Fact]
-    public async Task Transcript_separates_triage_batches_and_each_fix_writable_set()
+    public async Task Triage_batches_and_fix_passes_run_as_independent_agent_calls()
     {
         // Framework persistence annotates responses with local conversation state. Each
         // scripted provider turn needs a fresh response, as a real transport would return.
         static ChatResponse Done(string parameter) => ScriptedChatClient.FunctionCalls(
             ("TaskDone", new Dictionary<string, object?> { [parameter] = "done" }));
-        var agent = new NativeReviewAgent(new FakeChatClientFactory(new ScriptedChatClient(
-            Done("summary"), Done("summary"), Done("reviewSummary"), Done("reviewSummary"))));
+        var script = new ScriptedChatClient(
+            Done("summary"), Done("summary"), Done("reviewSummary"), Done("reviewSummary"));
+        var agent = new NativeReviewAgent(new FakeChatClientFactory(script));
         var ctx = Context();
-        ctx.Resolve!.ResolvableComments = [Comment(1), Comment(2)];
+        ctx.Resolve!.ResolvableComments = [Comment(1, true, new ThreadAnchor("src/A.cs", 1, 1)), Comment(2, true, new ThreadAnchor("src/B.cs", 1, 1))];
         await new TriageCommentsStage(agent, batchSize: 1).ExecuteAsync(ctx, CancellationToken.None);
         ctx.Resolve.ResolvePlan = new ResolvePlan([
             new PlannedFix(1, new ThreadAnchor("A.cs", 1, 1), "fix", "A.cs:1", ["A.cs"]),
             new PlannedFix(2, new ThreadAnchor("B.cs", 1, 1), "fix", "B.cs:1", ["B.cs"])], new HashSet<string> { "A.cs", "B.cs" }, []);
         await new ApplyFixesStage(agent, 2).ExecuteAsync(ctx, CancellationToken.None);
-        var snapshot = ctx.Transcript!.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
-        Assert.Equal(4, snapshot.Sessions.Count);
-        Assert.Equal(4, snapshot.Sessions.Select(s => s.SessionId).Distinct().Count());
-        Assert.Equal(new[] { "batch-1", "batch-2", "fix-1", "fix-2" }, snapshot.Sessions.Select(s => s.Pass));
-        Assert.Equal(new[] { "Triage", "Triage", "Fix", "Fix" }, snapshot.Sessions.Select(s => s.Profile));
-        Assert.All(snapshot.Sessions, s => Assert.DoesNotContain(".cs", s.Pass));
-        Assert.Contains(snapshot.Messages, m => m.SessionId == snapshot.Sessions[0].SessionId);
-        Assert.Contains(snapshot.Messages, m => m.SessionId == snapshot.Sessions[3].SessionId);
+        Assert.Equal(4, script.Calls);
+    }
+
+    [Fact]
+    public async Task Fix_pass_cannot_edit_a_file_outside_its_planned_writable_set()
+    {
+        var aPath = Path.Combine(_Root, "A.cs");
+        var bPath = Path.Combine(_Root, "B.cs");
+        File.WriteAllText(aPath, "alpha\n");
+        File.WriteAllText(bPath, "bravo\n");
+        // Fix 1 is authorized for A.cs only; an edit to B.cs must be refused at the editor boundary.
+        var chat = new ScriptedChatClient(
+            ScriptedChatClient.FunctionCalls(("EditFile", new Dictionary<string, object?>
+            {
+                ["path"] = "B.cs",
+                ["edits"] = new[] { new LineEdit(HashLine.Of("bravo"), null, null, null, "bravo-changed") },
+            })),
+            ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> { ["reviewSummary"] = "done" })));
+        var ctx = Context();
+        ctx.RunKind = RunKind.Resolve;
+        ctx.Resolve!.ResolvePlan = new ResolvePlan(
+            [new PlannedFix(1, new ThreadAnchor("A.cs", 1, 1), "fix", "A.cs:1", ["A.cs"])],
+            new HashSet<string> { "A.cs" }, []);
+
+        await new ApplyFixesStage(new NativeReviewAgent(new FakeChatClientFactory(chat)), 5)
+            .ExecuteAsync(ctx, CancellationToken.None);
+
+        Assert.Equal("bravo\n", File.ReadAllText(bPath)); // out-of-set edit refused, no disk write
+        Assert.Equal("alpha\n", File.ReadAllText(aPath));
+        Assert.Empty(ctx.Resolve!.AppliedResolutions);
     }
 
     [Fact]

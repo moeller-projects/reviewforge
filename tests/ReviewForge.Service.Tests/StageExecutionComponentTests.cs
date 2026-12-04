@@ -96,6 +96,7 @@ public sealed class StageExecutionComponentTests
         Assert.Contains("Input tokens1,200 tokens", inspector);
         Assert.Contains("Output tokens300 tokens", inspector);
         Assert.Contains("Total tokens1,500 tokens", inspector);
+        Assert.Empty(page.FindAll("[aria-label='Stage inspector'] [title]"));
         page.Find("button[aria-label='Show duration table']").Click();
         Assert.Contains("Total tokens", page.Find("thead").TextContent);
         Assert.Contains("1.5K tokens", page.FindAll("tbody tr")[1].TextContent);

@@ -17,7 +17,7 @@ public sealed class ExecutionReclaimTests
     [InlineData(false, false, true)]
     [InlineData(true, true, true)]
     [InlineData(true, false, false)]
-    public async Task Finalized_execution_is_acknowledged_without_profile_or_transcript(bool sqlite, bool success, bool competingClaim)
+    public async Task Finalized_execution_is_acknowledged_without_profile(bool sqlite, bool success, bool competingClaim)
     {
         var path = Path.Combine(Path.GetTempPath(), $"execution-reclaim-{Guid.NewGuid():N}.db");
         var connection = $"Data Source={path};Pooling=False";

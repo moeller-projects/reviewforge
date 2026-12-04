@@ -132,11 +132,9 @@ public sealed class VerifyFindingsStage(
         {
             verdicts = await agent.RunVerificationAsync(prompt, ctx.Reasoning.ContextStore, repoDir, options,
                 ctx.Fetch.ChangedFiles.ToHashSet(RepoPath.PathComparer), ctx.Repository.Diff, ctx.Repository.DiffText, timeout.Token,
-                ctx.Transcript is { } transcript ? new(transcript, "VerifyFindings", "main") : null,
                 usage => ctx.RecordUsage("VerifyFindings", usage)).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ctx.Transcript?.CaptureFailed != true &&
-            (ex is not OperationCanceledException || !ct.IsCancellationRequested))
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             FindingsTelemetry.FindingsVerifierFailures.Add(
                 1, new TagList {{ReviewForgeTelemetry.TagReason, ex.GetType().Name}});

@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Text.Json;
 using Microsoft.JSInterop;
 using ReviewForge.Core.Domain;
-using ReviewForge.Core.Transcripts;
 
 namespace ReviewForge.Service;
 
@@ -43,36 +42,6 @@ public sealed class DashboardBrowserClient(IJSRuntime js) : IAsyncDisposable
 
     public Task<BrowserResult<RunStatus>> GetRunStatusAsync(Guid runId, CancellationToken ct = default)
         => SendAsync<RunStatus>("GET", $"/reviews/{runId:D}", null, ct);
-
-    public async Task<BrowserResult<TranscriptPage>> GetTranscriptAsync(Guid runId,
-        long after = 0, int count = 50, CancellationToken ct = default)
-    {
-        if (runId == Guid.Empty) throw new ArgumentException("Run ID required.", nameof(runId));
-        if (after < 0) throw new ArgumentOutOfRangeException(nameof(after));
-        if (count is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(count));
-        var result = await SendAsync<TranscriptPage>("GET",
-            FormattableString.Invariant($"/reviews/{runId:D}/transcript?after={after}&count={count}"), null, ct);
-        if (result.Outcome != BrowserOutcome.Ok) return result;
-        var page = result.Value;
-        if (page is null || page.RunId != runId || page.SchemaVersion != 1 || string.IsNullOrWhiteSpace(page.State)
-            || page.Sessions is null || page.Messages is null || page.Sessions.Count > 100 || page.Messages.Count > count
-            || page.NextSequence is { } next && next <= after)
-            return new(BrowserOutcome.NetworkError);
-        var sessions = new HashSet<Guid>();
-        foreach (var session in page.Sessions)
-            if (session is null || session.SessionId == Guid.Empty || !sessions.Add(session.SessionId))
-                return new(BrowserOutcome.NetworkError);
-        var sequence = after;
-        foreach (var message in page.Messages)
-        {
-            if (message is null || message.Sequence <= sequence || !sessions.Contains(message.SessionId))
-                return new(BrowserOutcome.NetworkError);
-            sequence = message.Sequence;
-        }
-        if (page.NextSequence is { } cursor && (page.Messages.Count == 0 || cursor != sequence))
-            return new(BrowserOutcome.NetworkError);
-        return result;
-    }
 
     public Task<BrowserResult<RunDetailsResponse>> GetRunDetailsAsync(Guid runId, CancellationToken ct = default)
         => SendAsync<RunDetailsResponse>("GET", $"/reviews/{runId:D}/details", null, ct);

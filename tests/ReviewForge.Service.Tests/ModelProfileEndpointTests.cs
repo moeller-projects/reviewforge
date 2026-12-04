@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
@@ -12,20 +13,31 @@ namespace ReviewForge.Service.Tests;
 public class ModelProfileEndpointTests
 {
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task Transcript_era_run_reports_profiling_unavailable_without_reading_legacy_details(bool enabled, bool expired)
+    [InlineData(false, "available")]
+    [InlineData(true, "expired")]
+    public async Task Terminal_run_returns_historical_profile_unchanged(bool expired, string expectedState)
     {
         await using var factory = new ReviewForgeFactory();
         using var client = factory.CreateClient();
         var id = Guid.NewGuid();
         var now = DateTimeOffset.UtcNow;
         factory.Services.GetRequiredService<RunTracker>().Set(id, new("o", "p", "r", 1), RunState.Completed);
-        await factory.Services.GetRequiredService<ISessionTranscriptStore>().FinalizeTranscriptAsync(
-            new ReviewForge.Core.Transcripts.RunTranscriptCollector(id, enabled ? new() : null).Snapshot(now, now.AddDays(expired ? -1 : 7)),
-            TestContext.Current.CancellationToken);
-        factory.Store.ThrowOnModelProfileRead = true;
+        var collector = new ModelProfileCollector(id);
+        collector.Begin("Triage", ModelCallProfile.Triage, "openai", "gpt-5").Complete("completed", null);
+        await factory.Services.GetRequiredService<IModelProfileStore>().FinalizeModelProfileAsync(collector.Snapshot(),
+            now, now.AddDays(expired ? -1 : 30), false, TestContext.Current.CancellationToken);
+        var page = await client.GetFromJsonAsync<ModelProfilePage>($"/reviews/{id}/model-calls", TestContext.Current.CancellationToken);
+        Assert.Equal(expectedState, page!.State);
+        Assert.Equal(expired ? 0 : 1, page.Calls.Count);
+    }
+
+    [Fact]
+    public async Task Terminal_run_without_profile_reports_profiling_unavailable()
+    {
+        await using var factory = new ReviewForgeFactory();
+        using var client = factory.CreateClient();
+        var id = Guid.NewGuid();
+        factory.Services.GetRequiredService<RunTracker>().Set(id, new("o", "p", "r", 1), RunState.Completed);
         var page = await client.GetFromJsonAsync<ModelProfilePage>($"/reviews/{id}/model-calls", TestContext.Current.CancellationToken);
         Assert.Equal("profiling-unavailable", page!.State);
         Assert.Null(page.ProfileId);
@@ -73,5 +85,18 @@ public class ModelProfileEndpointTests
         Assert.Equal("skipped-not-recorded", (await client.GetFromJsonAsync<ModelProfilePage>($"/reviews/{skipped}/model-calls", TestContext.Current.CancellationToken))!.State);
         client.DefaultRequestHeaders.Clear();
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(path, TestContext.Current.CancellationToken)).StatusCode);
+    }
+
+    [Fact]
+    public void Removed_transcript_routes_are_not_mapped()
+    {
+        using var factory = new ReviewForgeFactory();
+        var routes = factory.Services.GetRequiredService<EndpointDataSource>().Endpoints
+            .OfType<RouteEndpoint>()
+            .Select(endpoint => endpoint.RoutePattern.RawText ?? string.Empty)
+            .ToArray();
+        // Positive anchor: proves the route table was actually built before asserting absence.
+        Assert.Contains(routes, route => route.Contains("/model-calls", StringComparison.Ordinal));
+        Assert.DoesNotContain(routes, route => route.Contains("/transcript", StringComparison.OrdinalIgnoreCase));
     }
 }

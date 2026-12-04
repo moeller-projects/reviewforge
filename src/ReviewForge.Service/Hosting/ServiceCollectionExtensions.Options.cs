@@ -48,7 +48,6 @@ public static partial class ServiceCollectionExtensions
             })
             .ValidateDataAnnotations()
             .ValidateOnStart();
-        AddValidatedOptions<SessionTranscriptOptions>(services, configuration, SessionTranscriptOptions.SectionName);
         AddValidatedOptions<ModelProfilingOptions>(services, configuration, ModelProfilingOptions.SectionName);
         AddValidatedOptions<WorkspaceOptions>(services, configuration, WorkspaceOptions.SectionName);
         var persistenceConfiguration = NormalizeEnumConfiguration<QueueMode>(

@@ -28,8 +28,7 @@ public sealed class DuplicatePublicationTests
         _Runs = new(new ReviewQueue(), new RunTracker(), _Claims, _Store, TimeProvider.System,
             NullLogger<RunSubmissionService>.Instance);
         _Pipeline = new(new CompareFindingsStage(_Source, new FakeChatClientFactory(_Chat),
-            ScribanTextTemplateRenderer.Default, _Duplicates), NullLogger<ReviewPipeline>.Instance,
-            _Store, Options.Create(new SessionTranscriptOptions()), TimeProvider.System);
+            ScribanTextTemplateRenderer.Default, _Duplicates), NullLogger<ReviewPipeline>.Instance);
         _Drafts = new(_Store, _Source, _Claims, _Runs, _Store, Options.Create(new ReviewOptions()), _Pipeline, _Duplicates);
         _Service = new(_Store, _Duplicates, _Source, _Claims, _Pipeline, TimeProvider.System);
     }
@@ -132,22 +131,21 @@ public sealed class DuplicatePublicationTests
     }
 
     [Fact]
-    public async Task Terminal_comparison_capture_is_appended_without_replacing_prior_sessions()
+    public async Task Rechecking_updates_assessment_without_changing_approval_or_publication()
     {
         var run = await Draft();
         Discussion();
         Verdict("Duplicate");
         Assert.True((await _Service.CheckAsync(run.Id, new(run.HeadSha), TestContext.Current.CancellationToken)).Accepted);
-        var first = _Store.Transcripts[run.Id];
-        Assert.Single(first.Sessions);
-        Assert.All(first.Messages, m => Assert.Equal("direct-chat-exchange", m.Origin));
+        var first = Assert.Single(await _Duplicates.GetAssessmentsAsync(run.Id, TestContext.Current.CancellationToken));
+        Assert.Equal(FindingDuplicateStatus.Duplicate, first.Status);
         Verdict("Uncertain");
         Assert.True((await _Service.CheckAsync(run.Id, new(run.HeadSha), TestContext.Current.CancellationToken)).Accepted);
-        var appended = _Store.Transcripts[run.Id];
-        Assert.Equal(2, appended.Sessions.Count);
-        Assert.Equal(first.Sessions[0], appended.Sessions[0]);
-        Assert.Equal(first.ExpiresAt, appended.ExpiresAt);
-        Assert.Equal(appended.Messages.Count, appended.Messages.Select(m => m.Sequence).Distinct().Count());
+        var updated = Assert.Single(await _Duplicates.GetAssessmentsAsync(run.Id, TestContext.Current.CancellationToken));
+        Assert.Equal(first.FindingId, updated.FindingId);
+        Assert.Equal(FindingDuplicateStatus.Uncertain, updated.Status);
+        Assert.Equal(FindingDecisionState.Approved, Assert.Single(await _Store.GetFindingDecisionsAsync(run.Id, TestContext.Current.CancellationToken)).State);
+        Assert.Empty(_Source.PostedFindings);
     }
 
     [Theory]
@@ -194,10 +192,10 @@ public sealed class DuplicatePublicationTests
     }
 
     [Fact]
-    public async Task Transcript_persistence_failure_prevents_publication()
+    public async Task Assessment_persistence_failure_prevents_publication()
     {
         var run = await Draft();
-        _Store.ThrowOnTranscriptWrite = true;
+        _Duplicates.ThrowOnSave = true;
         var result = await _Drafts.PublishSelectedAsync(run.Id, new(run.HeadSha, [new("one", 1)]), TestContext.Current.CancellationToken);
         Assert.False(result.Accepted);
         Assert.Equal("comparison-unavailable", result.ErrorCode);

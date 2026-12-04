@@ -5,7 +5,6 @@ using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Pipeline.Stages;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Templates;
-using ReviewForge.Core.Transcripts;
 using ReviewForge.Testing;
 using Xunit;
 
@@ -122,22 +121,15 @@ public sealed class CompareFindingsStageTests
     }
 
     [Fact]
-    public async Task Later_batch_failure_never_persists_partial_assessments_and_captures_exchange()
+    public async Task Later_batch_failure_never_persists_partial_assessments()
     {
         using var ctx = Context("a", "b");
-        var transcript = new RunTranscriptCollector(ctx.RunId, new());
-        using var captured = new ReviewContext(ctx.Pr, ctx.StartedAt) { Fetch = ctx.Fetch, Validation = ctx.Validation,
-            DuplicateCandidates = ctx.DuplicateCandidates, Transcript = transcript };
         var client = new ScriptedChatClient(Verdict("a")) { ThrowOnResponse = new TimeoutException(), ThrowOnResponseAfterCalls = 1 };
         var store = new ComparisonStore();
         await Assert.ThrowsAsync<TimeoutException>(() => new CompareFindingsStage(new FakePullRequestSource { Threads = [Thread()] },
-            new FakeChatClientFactory(client), ScribanTextTemplateRenderer.Default, store).ExecuteAsync(captured, TestContext.Current.CancellationToken));
-        Assert.Empty(captured.DuplicateAssessments);
+            new FakeChatClientFactory(client), ScribanTextTemplateRenderer.Default, store).ExecuteAsync(ctx, TestContext.Current.CancellationToken));
+        Assert.Empty(ctx.DuplicateAssessments);
         Assert.Equal(0, store.Saves);
-        var snapshot = transcript.Snapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
-        Assert.Equal(2, snapshot.Sessions.Count);
-        Assert.True(snapshot.Incomplete);
-        Assert.Contains(snapshot.Messages, m => m.Origin == "direct-chat-exchange" && m.Role == "assistant");
     }
 
     [Fact]

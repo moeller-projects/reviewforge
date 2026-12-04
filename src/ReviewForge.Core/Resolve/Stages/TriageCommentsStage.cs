@@ -26,7 +26,6 @@ public sealed class TriageCommentsStage(NativeReviewAgent agent, int batchSize =
         }
 
         var all = new List<ThreadVerdict>();
-        var batchNumber = 0;
         foreach (var batch in comments.Chunk(batchSize))
         {
             var batchIds = batch.Select(c => (long) c.ThreadId).ToHashSet();
@@ -37,7 +36,6 @@ public sealed class TriageCommentsStage(NativeReviewAgent agent, int batchSize =
                 ctx.Reasoning.Collector, ctx.Reasoning.ContextStore,
                 ctx.RequireRepoDir(), ctx.Fetch.ChangedFiles.ToHashSet(RepoPath.PathComparer),
                 ctx.Repository.Diff, ctx.Repository.DiffText, batchIds, ct,
-                ctx.Transcript is { } transcript ? new(transcript, Name, $"batch-{++batchNumber}") : null,
                 usage => ctx.RecordUsage("TriageComments", usage)).ConfigureAwait(false);
             if (logger?.IsEnabled(LogLevel.Debug) == true)
                 logger.LogDebug("triage batch result: returned={ReturnedCount}, acceptedInBatch={AcceptedCount}",

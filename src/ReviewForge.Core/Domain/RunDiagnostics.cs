@@ -7,7 +7,7 @@ public sealed record RunDiagnostics(Guid RunId, string? TraceId, IReadOnlyList<s
 public sealed record StageExecutionDiagnostic(string Stage, DateTimeOffset StartedAt, DateTimeOffset? CompletedAt,
     double? DurationMilliseconds, string Outcome, string? FailureCode, TokenUsageDiagnostic? Usage = null);
 
-/// <summary>Explicit provenance whitelist, never configuration objects, prompts or tool transcripts.</summary>
+/// <summary>Explicit provenance whitelist, never configuration objects, prompts or conversation content.</summary>
 public sealed record RunContextDiagnostic(string? RuleBookVersion, string? ReviewDepth, string ModelProvenance,
     string? SourceRevision, string? TargetRevision, int? ChangedFileCount, string? ReviewSummary,
     string? VerificationSummary, string? PrSummary, IReadOnlyList<ReviewUncertainty> Uncertainties,

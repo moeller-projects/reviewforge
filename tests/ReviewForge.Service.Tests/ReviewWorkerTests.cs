@@ -34,7 +34,6 @@ public class ReviewWorkerTests
             string cleanVote = "Approved",
             int workerCount = 1,
             ResolveOptions? resolveOptions = null,
-            SessionTranscriptOptions? transcriptOptions = null,
             ScriptedChatClient? chat = null)
         {
             _WorkDir = Path.Combine(Path.GetTempPath(), "reviewforge-worker-" + Guid.NewGuid().ToString("N"));
@@ -61,8 +60,7 @@ public class ReviewWorkerTests
                 Claims,
                 Store,
                 NullLogger<ReviewWorker>.Instance,
-                Clock,
-                transcriptOptions: Options.Create(transcriptOptions ?? new SessionTranscriptOptions()));
+                Clock);
         }
 
 
@@ -81,44 +79,30 @@ public class ReviewWorkerTests
         }
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Transcript_terminal_write_precedes_every_execution_marker(bool writeFails)
+    [Fact]
+    public async Task Successful_run_writes_independent_execution_marker()
     {
-        using var h = new Harness(store: new FakeFindingStore { ThrowOnTranscriptWrite = writeFails },
+        using var h = new Harness(
             source: new FakePullRequestSource { ChangedFiles = [new("A.cs", ChangedFileType.Edit)] },
-            git: new FakeGitOps { Diff = "diff --git a/A.cs b/A.cs\n--- a/A.cs\n+++ b/A.cs\n@@ -1 +1 @@\n-class A {}\n+class A { int Value; }\n" },
-            transcriptOptions: new SessionTranscriptOptions { Enabled = true });
+            git: new FakeGitOps { Diff = "diff --git a/A.cs b/A.cs\n--- a/A.cs\n+++ b/A.cs\n@@ -1 +1 @@\n-class A {}\n+class A { int Value; }\n" });
         var id = Guid.NewGuid();
         h.Queue.TryEnqueue(new ReviewRequest(id, Key, h.Clock.GetUtcNow()));
         await h.Worker.StartAsync(TestContext.Current.CancellationToken);
         for (var i = 0; i < 200 && h.Tracker.Get(id)?.State is not (RunState.Completed or RunState.Failed); i++)
             await Task.Delay(10, TestContext.Current.CancellationToken);
         await h.Worker.StopAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(writeFails ? RunState.Failed : RunState.Completed, h.Tracker.Get(id)!.State);
-        Assert.Equal(!writeFails, await h.Store.IsExecutionFinalizedAsync(id, TestContext.Current.CancellationToken));
-        if (writeFails)
-        {
-            Assert.Empty(h.Store.Transcripts);
-            Assert.False((await h.Store.ReadModelProfileAsync(id, 0, 10, h.Clock.GetUtcNow(), TestContext.Current.CancellationToken)).Finalized);
-        }
-        else
-        {
-            var transcript = h.Store.Transcripts[id];
-            Assert.Equal("main", Assert.Single(transcript.Sessions).Pass);
-            Assert.Contains(transcript.Messages, m => m.Kind == "tool-call");
-        }
+        Assert.Equal(RunState.Completed, h.Tracker.Get(id)!.State);
+        Assert.True(await h.Store.IsExecutionFinalizedAsync(id, TestContext.Current.CancellationToken));
     }
 
     [Fact]
-    public async Task Trivial_success_is_no_agent_session_not_fabricated_complete_conversation()
+    public async Task Trivial_success_makes_no_model_call_without_inventing_an_agent_session()
     {
         var chat = new ScriptedChatClient { ThrowOnResponse = new InvalidOperationException("must not invoke agent") };
         using var h = new Harness(
             source: new FakePullRequestSource { ChangedFiles = [new("A.cs", ChangedFileType.Edit)] },
             git: new FakeGitOps { Diff = "diff --git a/A.cs b/A.cs\n--- a/A.cs\n+++ b/A.cs\n@@ -1,2 +1 @@\n class A {}\n-// removed\n" },
-            transcriptOptions: new SessionTranscriptOptions { Enabled = true }, chat: chat);
+            chat: chat);
         var id = Guid.NewGuid();
         h.Queue.TryEnqueue(new ReviewRequest(id, Key, h.Clock.GetUtcNow()));
         await h.Worker.StartAsync(TestContext.Current.CancellationToken);
@@ -127,27 +111,25 @@ public class ReviewWorkerTests
         await h.Worker.StopAsync(TestContext.Current.CancellationToken);
         Assert.Equal(RunState.Completed, h.Tracker.Get(id)!.State);
         Assert.Equal(0, chat.Calls);
-        var transcript = h.Store.Transcripts[id];
-        Assert.Equal("no-agent-session", transcript.State);
-        Assert.Empty(transcript.Sessions);
-        Assert.Empty(transcript.Messages);
+        Assert.True(await h.Store.IsExecutionFinalizedAsync(id, TestContext.Current.CancellationToken));
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public async Task Failed_agent_pass_finalizes_partial_history_independently_of_run_cancellation(bool cancel, bool storageFails)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Provider_failure_and_provider_cancellation_are_both_recorded_as_failures(bool providerCancelled)
     {
+        // Neither exception is the worker's stopping token, so both must be recorded as failures
+        // rather than mistaken for host-shutdown cancellation.
         var chat = new ScriptedChatClient(ScriptedChatClient.FunctionCalls(("ReadFile", new Dictionary<string, object?> { ["path"] = "A.cs" })))
         {
-            ThrowOnResponse = cancel ? new OperationCanceledException() : new InvalidOperationException("fixture failure"),
+            ThrowOnResponse = providerCancelled ? new OperationCanceledException() : new InvalidOperationException("fixture failure"),
             ThrowOnResponseAfterCalls = 1,
         };
-        using var h = new Harness(store: new FakeFindingStore { ThrowOnTranscriptWrite = storageFails },
+        using var h = new Harness(
             source: new FakePullRequestSource { ChangedFiles = [new("A.cs", ChangedFileType.Edit)] },
             git: new FakeGitOps { Diff = "diff --git a/A.cs b/A.cs\n--- a/A.cs\n+++ b/A.cs\n@@ -1 +1 @@\n-old\n+new\n" },
-            transcriptOptions: new SessionTranscriptOptions { Enabled = true }, chat: chat);
+            chat: chat);
         var id = Guid.NewGuid();
         h.Queue.TryEnqueue(new ReviewRequest(id, Key, h.Clock.GetUtcNow()));
         await h.Worker.StartAsync(TestContext.Current.CancellationToken);
@@ -155,14 +137,7 @@ public class ReviewWorkerTests
             await Task.Delay(10, TestContext.Current.CancellationToken);
         await h.Worker.StopAsync(TestContext.Current.CancellationToken);
         Assert.Equal(RunState.Failed, h.Tracker.Get(id)!.State);
-        if (storageFails) Assert.Empty(h.Store.Transcripts);
-        else
-        {
-            var snapshot = h.Store.Transcripts[id];
-            Assert.Equal("partial", snapshot.State);
-            Assert.True(Assert.Single(snapshot.Sessions).Incomplete);
-            Assert.Contains(snapshot.Messages, m => m.Kind == "tool-call");
-        }
+        Assert.False(Assert.Single(h.Store.Runs, r => r.Id == id).Success);
     }
 
     [Fact]
@@ -195,7 +170,7 @@ public class ReviewWorkerTests
     }
 
     [Fact]
-    public async Task New_execution_does_not_write_legacy_profiles_and_uses_default_transcript_capture()
+    public async Task New_execution_does_not_write_legacy_profiles()
     {
         using var h = new Harness(store: new FakeFindingStore
             { ThrowOnModelProfileWrite = true, ThrowOnModelProfileFinalize = true },
@@ -211,25 +186,6 @@ public class ReviewWorkerTests
         Assert.True(await h.Store.IsExecutionFinalizedAsync(id, TestContext.Current.CancellationToken));
         Assert.Equal("legacy-unavailable", (await h.Store.ReadModelProfileAsync(id, 0, 10,
             h.Clock.GetUtcNow(), TestContext.Current.CancellationToken)).State);
-        Assert.Equal("available", h.Store.Transcripts[id].State);
-        Assert.Equal("main", Assert.Single(h.Store.Transcripts[id].Sessions).Pass);
-        Assert.Contains(h.Store.Transcripts[id].Messages, m => m.Kind == "tool-call");
-    }
-
-    [Fact]
-    public async Task Terminal_transcript_storage_failure_turns_success_into_visible_failed_run_without_background_write()
-    {
-        using var h = new Harness(store: new FakeFindingStore { ThrowOnTranscriptWrite = true });
-        var id = Guid.NewGuid();
-        h.Queue.TryEnqueue(new ReviewRequest(id, Key, h.Clock.GetUtcNow()));
-        await h.Worker.StartAsync(TestContext.Current.CancellationToken);
-        for (var i = 0; i < 200 && h.Tracker.Get(id)?.State != RunState.Failed; i++)
-            await Task.Delay(10, TestContext.Current.CancellationToken);
-        await h.Worker.StopAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(RunState.Failed, h.Tracker.Get(id)!.State);
-        Assert.False(Assert.Single(h.Store.Runs).Success);
-        Assert.False(await h.Store.IsExecutionFinalizedAsync(id, TestContext.Current.CancellationToken));
-        Assert.False(h.Claims.IsHeldBy(Key, id));
     }
 
     [Theory]
@@ -576,8 +532,7 @@ public class ReviewWorkerTests
     [Fact]
     public async Task Worker_returns_cleanly_when_host_cancels_mid_run()
     {
-        using var h = new Harness(source: new StallingSource(),
-            transcriptOptions: new SessionTranscriptOptions { Enabled = false });
+        using var h = new Harness(source: new StallingSource());
         var runId = Guid.NewGuid();
         Assert.True(h.Claims.TryClaim(Key, runId, out _));
         Assert.True(h.Queue.TryEnqueue(new ReviewRequest(runId, Key, h.Clock.GetUtcNow())).Accepted);
@@ -605,7 +560,6 @@ public class ReviewWorkerTests
         Assert.Equal("cancelled", record.Diagnostics.Stages.Last().Outcome);
         Assert.Equal("cancelled", record.Diagnostics.Stages.Last().FailureCode);
         Assert.True(await h.Store.IsExecutionFinalizedAsync(runId, TestContext.Current.CancellationToken));
-        Assert.Equal("disabled", h.Store.Transcripts[runId].State);
     }
 
     [Fact]
