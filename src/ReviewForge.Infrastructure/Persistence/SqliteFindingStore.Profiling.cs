@@ -123,7 +123,7 @@ public sealed partial class SqliteFindingStore : IModelProfileStore
         int schema;
         await using (var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
         {
-            if (!await reader.ReadAsync(ct).ConfigureAwait(false)) return new("legacy-unavailable", runId, null, 0, false, false, [], null);
+            if (!await reader.ReadAsync(ct).ConfigureAwait(false)) return new(ModelProfilePage.LegacyUnavailable, runId, null, 0, false, false, [], null);
             profileId = Guid.Parse(reader.GetString(0));
             observed = reader.GetInt64(1);
             truncated = reader.GetBoolean(2);

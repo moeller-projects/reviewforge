@@ -21,7 +21,6 @@ public sealed class ApplyFixesStage(NativeReviewAgent agent, int maxIterations, 
         var editors = new Dictionary<int, HashLineEditor>();
         logger?.LogDebug("applying fixes: plannedFixes={FixCount}, maxIterations={MaxIterations}",
             resolve.ResolvePlan?.Fixes.Count ?? 0, maxIterations);
-        var passNumber = 0;
         foreach (var fix in resolve.ResolvePlan?.Fixes ?? [])
         {
             ct.ThrowIfCancellationRequested();
@@ -34,7 +33,7 @@ public sealed class ApplyFixesStage(NativeReviewAgent agent, int maxIterations, 
                 ctx.RequireRepoDir(),
                 fix.CandidateFiles.ToHashSet(RepoPath.PathComparer),
                 maxIterations,
-                ct, ctx.Transcript is { } transcript ? new(transcript, Name, $"fix-{++passNumber}") : null,
+                ct,
                 usage => ctx.RecordUsage("ApplyFixes", usage)).ConfigureAwait(false);
             var files = fix.CandidateFiles.Where(path => pass.Editor.GetSessionChange(path) is not null).ToArray();
             logger?.LogDebug("fix agent result: threadCount={ThreadCount}, completed={Completed}, changedFileCount={ChangedFileCount}",

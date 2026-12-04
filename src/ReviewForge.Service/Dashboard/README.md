@@ -29,8 +29,7 @@ or queue services. It provides:
 
 - `GetDashboardAsync` for PR selection and `GetRunWorklistAsync` for bounded global history.
 - `GetDraftCapabilityAsync` and `SubmitDraftAsync` for the default read-only workflow.
-- `GetRunStatusAsync` / `GetRunDetailsAsync` for run inspection and `GetTranscriptAsync` for
-  explicit terminal-only session-content pages. JSON download uses a native authenticated anchor.
+- `GetRunStatusAsync` / `GetRunDetailsAsync` for run inspection.
 - `SetFindingDecisionAsync` / `SetBatchFindingDecisionsAsync` for versioned individual/batch
   human decisions and `GetFindingDecisionHistoryAsync`
   for one finding's bounded history on demand.
@@ -91,16 +90,16 @@ then confirmed. Unknown publication needs explicit read-and-audit reconciliation
 Shift+Up/Down, Escape, `/` and Ctrl/Cmd+K; J/K, A/R/D and ? are opt-in. Worklist controls use
 Up/Down, Home/End and Left/Right expansion with native activation. Typing, composition, unrelated
 native controls and open dialogs keep their keys. Command availability is shared with buttons;
-listeners and late callbacks are retired on disposal/hidden-section transitions. The transcript uses
-native controls; the stage inspector has its own focus scope, not global finding shortcuts.
+listeners and late callbacks are retired on disposal/hidden-section transitions. The stage
+inspector has its own focus scope, not global finding shortcuts.
 
 Advance after a confirmed individual save and successful refresh defaults on; stay is optional.
 The deterministic filtered pending order is not silently broadened on completion. Bulk actions
 never advance. Theme, queue width and shortcut/advance choices are the only persistent browser
-preferences. Finding payloads, drafts, reasons, selections and transcript content stay out of storage.
+preferences. Finding payloads, drafts, reasons and selections stay out of storage.
 Run sections retain mounted findings/execution state in circuit memory; leaving the run retires it.
 Worklist search/expansion/window/scroll survive return within the circuit, not a new circuit.
-Dashboard search covers loaded history; transcript stage filtering covers only its current page.
+Dashboard search covers loaded history.
 
 ## Execution inspection
 
@@ -115,33 +114,15 @@ Select a stage button with Up/Down or Home/End, or use the previous/next failed-
 Explicit Copy run ID / Copy trace ID buttons announce success or offer manual copy if browser
 clipboard access fails. This surface never includes raw run errors or configuration.
 
-### Post-run session transcripts
-
-The run-detail transcript panel loads content only after termination. Separate sessions group main
-review, author fix, Resolve triage, bounded edit passes and read-only finding verification.
-New verification sessions use framework history, including tool calls/results and optional
-JSON-format repair within the same session. Historical tool-free verifier attempts retain
-`direct-chat-exchange` labels and may have separate malformed-response retry sessions.
-The panel shows typed conversation text, tool requests/results and optional provider-exposed
-reasoning, not private chain of thought or physical request profiling.
-Paging replaces rows and stage selection only filters loaded content. Chat-option system
-instructions remain excluded. Stage inspectors and transcript sessions show input/output/total
-tokens; session usage covers the whole attempt rather than the loaded page. Partial, truncated, disabled,
-expired, empty and legacy states remain explicit. Stored text is untrusted and never rendered as HTML.
-
-`ISessionTranscriptStore` separates source-bearing content from legacy metadata. Capture is on by
-default (`SessionTranscripts:Enabled=true`), with seven-day default retention and shared byte/row
-limits. Set it to false where retaining source-bearing content is not authorized. Known credentials
-are redacted; raw SDK bags, protected reasoning and arbitrary exceptions are excluded. Redaction does
-not guarantee arbitrary source text is secret-free. Deployment controls must protect the SQLite
-volume and backups. Do not put transcripts in browser storage or logs.
+The dashboard records no agent conversation transcripts; only stage evidence above is retained.
+Stage inspectors show provider-reported input/output/total tokens; missing usage is unavailable,
+not zero. Detailed model-call metadata remains readable only for historical runs.
 
 `ReviewWorker` acknowledges reclaimed executions using an independent completion marker and a
-terminal durable run, even when content capture is disabled or expired. Legacy finalized profile
-markers remain recognized. Failed preflight preserves records and leaves the queue row reclaimable;
+terminal durable run, independent of any diagnostic payload. Legacy finalized profile markers
+remain recognized. Failed preflight preserves records and leaves the queue row reclaimable;
 it must not journal a new failure over completed history. Diagnostic history is not a checkpoint.
-See [transcript reference](../../../docs/session-transcripts.md) for capture/access/retention and
-[legacy profiling reference](../../../docs/model-profiling.md) for historical metadata.
+See the [legacy profiling reference](../../../docs/model-profiling.md) for historical metadata.
 
 ## Oat dependency and UI ownership
 
@@ -168,7 +149,7 @@ Keep route keyboard/IME guards, queue resizing/continuity, board domain moves, e
 navigation, HTTP/authentication/CSRF and immutable publication decisions product-owned.
 Upstream tabs, dropdowns, upload and tag-input widgets are not substitutes for those contracts;
 do not introduce features solely to consume the dependency. Remaining product styles own
-queue/board/inspector geometry, evidence/code overflow, execution/transcript density, semantic
+queue/board/inspector geometry, evidence/code overflow, execution density, semantic
 review states, responsive switching and accessibility helpers.
 
 For an update: choose an explicit release, download its exact npm tarball without executing

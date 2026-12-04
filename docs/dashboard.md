@@ -420,33 +420,14 @@ New runs retain a bounded execution journal once an existing run shell has been 
 actual stage start/end, observed duration, outcome, safe failure code, and run/trace correlation.
 Execution is separate from the loaded stage plan. Captured context includes rulebook/review-depth
 provenance and bounded summaries, uncertainties, and acceptance-criteria evidence where available;
-missing model provenance stays unavailable. Raw prompts, tool transcripts, configuration objects,
-and exception messages are not diagnostic payloads.
+missing model provenance stays unavailable. Raw prompts, configuration objects, and exception
+messages are not diagnostic payloads.
 
-Execution provides a post-run **session transcript** for new Review, ReviewDraft and Resolve
-runs. Content capture is on by default because messages and tool results can contain repository
-code and PR discussion. Set `SessionTranscripts:Enabled=false` where retaining it is not authorized.
-Separate sessions identify the main review, author-commanded fix passes, Resolve triage batches and
-bounded edits. Direct lightweight-verifier
-calls and system instructions supplied through chat options are excluded. Active runs keep stage
-progress only; transcript reads and JSON download require the existing authentication.
-
-The viewer pages framework-observed user/assistant text, tool requests/results and readable
-provider-exposed reasoning when available. Reasoning is not private chain of thought. Tool requests
-do not prove successful execution or side effects. Failed calls and compaction can omit content;
-partial, truncated, disabled, expired, empty and legacy-unavailable states remain explicit. No
-physical-call timings, retry history, monetary totals or token denominators are reconstructed from
-conversation messages. Paging replaces the loaded page; stage selection applies to loaded content.
-
-Content has a seven-day default retention and shared per-run limits of 10,000 content rows and
-10 MiB, with at most 512 KiB per content block. Typed projection excludes raw SDK/property bags,
-opaque protected reasoning and exception text, and redacts known credential patterns. This is not
-a guarantee that arbitrary source text contains no secrets. Protect the SQLite volume and backups;
-application-level database encryption is not provided. Transcripts never become executable agent
-context and are not copied into ordinary logs, telemetry, status responses or browser storage.
-See [session transcripts](session-transcripts.md) for options, access, coverage and retention.
-Historical metadata remains readable through the legacy model-calls API; new runs no longer create
-those profiles. [Model-call profiling](model-profiling.md) documents the legacy format.
+Execution does not record agent conversation transcripts. The execution inspector shows stage
+outcomes, timings and provider-reported token usage; no conversation content is retained,
+searchable or downloadable. Historical metadata remains readable through the legacy model-calls
+API; new runs no longer create those profiles. [Model-call profiling](model-profiling.md)
+documents the legacy format and the compatibility behavior for missing profiles.
 
 A crash before the first durable shell can leave no journal. Legacy stage history is unavailable
 rather than reconstructed. Skipped attempts remain tracker-only: skipped ReviewRun rows are never
@@ -455,7 +436,7 @@ persisted and can disappear after tracker eviction/restart without changing succ
 Memory-queue requests are lost on restart. With `Persistence:QueueMode=Sqlite`, durable
 requests can be reclaimed after claim expiry. An independent finalized-execution marker plus a
 terminal durable run is acknowledged without re-execution, restoring its Completed/Failed status
-even if transcript capture was disabled or content expired. Already-finalized legacy profile markers
+independent of any diagnostic payload that is present or absent. Already-finalized legacy profile markers
 remain recognized. Otherwise execution starts from the beginning, not the last stage; diagnostic
 history is not a checkpoint. Reclaim-preflight read errors preserve durable history, leave the
 request unacknowledged and release the PR claim.
@@ -473,3 +454,40 @@ responsive layouts, screen-reader announcements, scroll/filter retention, sessio
 logout/reconnect, and WebSocket closure. In-process/component and fetch-module tests do not
 replace those checks. Existing batching tests and simplified indexed-join query-plan checks
 are not a production load benchmark or proof of the complete windowed SQL query's plan.
+
+## Retired session-transcript data
+
+The `/reviews/{runId}/transcript` and `/reviews/{runId}/transcript/download` routes were removed;
+they are now ordinary missing routes. Retained transcript content is not dropped by service
+startup: the schema-creation and access code is gone, but old `SessionTranscripts` and
+`SessionTranscriptMessages` tables remain until an operator removes them. Their data no longer
+receives application cleanup.
+
+Operator runbook — requires explicit operator approval and a consistent backup first.
+Complete any required export before deploying this release: the new binary removes both
+export/read routes. If already deployed, stop here and agree an approved recovery/export
+procedure before disposing of any retained data.
+
+1. Inventory clients of the two removed routes and notify their owners. Export any retained
+   transcripts that must be preserved using the old authenticated endpoints before deployment.
+2. Stop every service instance sharing the database. Do not run old and new binaries concurrently.
+3. Confirm the exact database path/volume and take a consistent backup. Backups themselves hold
+   source-bearing data and need a retention/disposal decision.
+4. Run only this logical schema disposal on the intended database:
+
+   ```sql
+   BEGIN IMMEDIATE;
+   DROP TABLE IF EXISTS SessionTranscriptMessages;
+   DROP TABLE IF EXISTS SessionTranscripts;
+   COMMIT;
+   ```
+
+5. Never drop `Runs`, findings, decisions, publication journals, queue tables, `RunExecutions`,
+   `ModelProfiles`, `ModelCalls` or `ExecutionActivities`.
+6. Deploy and start the refactored service and confirm health, old-run visibility and execution-marker
+   recovery. Startup must not recreate the transcript tables.
+7. Remove transcript settings from deployment configuration outside this repository.
+8. Dropping tables is logical deletion, not secure erasure: free pages, WAL files, snapshots,
+   exports and backups require the deployment's approved storage/retention process. Rollback can
+   recreate empty tables but cannot restore discarded content; restore backups only with awareness
+   of the review/publication records they would also roll back.

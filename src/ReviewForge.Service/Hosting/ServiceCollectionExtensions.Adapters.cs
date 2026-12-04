@@ -60,9 +60,6 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton<IFindingDecisionStore>(sp =>
             sp.GetRequiredService<IFindingStore>() as IFindingDecisionStore
             ?? throw new InvalidOperationException("The registered finding store must support human decisions."));
-        services.AddSingleton<ISessionTranscriptStore>(sp =>
-            sp.GetRequiredService<IFindingStore>() as ISessionTranscriptStore
-            ?? throw new InvalidOperationException("The finding store must support session transcripts."));
         services.AddSingleton<IRunExecutionStore>(sp =>
             sp.GetRequiredService<IFindingStore>() as IRunExecutionStore
             ?? throw new InvalidOperationException("The registered finding store must support execution completion."));

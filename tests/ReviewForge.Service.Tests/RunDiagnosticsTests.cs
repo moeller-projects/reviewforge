@@ -94,7 +94,7 @@ public sealed class RunDiagnosticsTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Stage_usage_sums_calls_and_survives_failure_without_transcript_capture(bool fail)
+    public async Task Stage_usage_sums_calls_and_survives_failure(bool fail)
     {
         using var ctx = new ReviewContext(Key, DateTimeOffset.UtcNow);
         var stage = new ProgressStage(StageId.ExecuteReasoning, new ActionStage(c =>

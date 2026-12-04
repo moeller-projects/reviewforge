@@ -89,19 +89,14 @@ public sealed class ArchitectureTests
     }
 
     [Fact]
-    public void Session_transcript_storage_uses_ports_and_retires_provider_recording_decorators()
+    public void Execution_storage_uses_ports_and_retires_provider_recording_decorators()
     {
         Assert.DoesNotContain(Core.GetTypes(), type => type.Name is
             "ProfiledChatClient" or "ModelProfileChatClient" or "ProfiledAIFunction" or "ModelProfileCollector" or "ModelCallContext");
         Assert.Equal(typeof(FakeFindingStore).Assembly,
             typeof(ModelProfileCollector).Assembly);
-        Assert.True(typeof(ISessionTranscriptStore).IsAssignableFrom(typeof(SqliteFindingStore)));
-        Assert.True(typeof(ISessionTranscriptStore).IsAssignableFrom(typeof(FakeFindingStore)));
         Assert.True(typeof(IRunExecutionStore).IsAssignableFrom(typeof(SqliteFindingStore)));
         Assert.True(typeof(IRunExecutionStore).IsAssignableFrom(typeof(FakeFindingStore)));
-        AssertRule(Types.InAssembly(Core).That().ResideInNamespaceStartingWith("ReviewForge.Core.Transcripts")
-            .ShouldNot().HaveDependencyOnAny("ReviewForge.Infrastructure", "Microsoft.EntityFrameworkCore",
-                "Microsoft.Data.Sqlite", "OpenAI", "System.Net.Http").GetResult());
     }
 
     [Fact]
@@ -248,7 +243,6 @@ public sealed class ArchitectureTests
         Assert.DoesNotContain("8080", dockerfile);
         var compose = File.ReadAllText(Path.Combine(RepoRoot, "docker-compose.yml"));
         Assert.Contains("9090:9090", compose);
-        Assert.Contains("SessionTranscripts__Enabled: ${SESSION_TRANSCRIPTS_ENABLED:-true}", compose);
         Assert.Contains("Kestrel__Certificates__Default__Password: ${REVIEWFORGE_TLS_CERT_PASSWORD:?", compose);
         Assert.Contains("source: ${REVIEWFORGE_TLS_CERT_PATH:?", compose);
         Assert.Contains("source: ${REVIEWFORGE_TLS_CA_PATH:?", compose);

@@ -46,7 +46,7 @@ public partial class FakeFindingStore : IModelProfileStore
         lock (_Profiles)
         {
             if (!_Profiles.TryGetValue(runId, out var entry))
-                return Task.FromResult(new ModelProfilePage("legacy-unavailable", runId, null, 0, false, false, [], null));
+                return Task.FromResult(new ModelProfilePage(ModelProfilePage.LegacyUnavailable, runId, null, 0, false, false, [], null));
             var snapshot = entry.Snapshot;
             var expired = entry.Expires <= now;
             var sequences = expired ? [] : snapshot.Calls.Select(c => c.Sequence).Concat((snapshot.Activities ?? []).Select(a => a.Sequence))

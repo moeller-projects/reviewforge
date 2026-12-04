@@ -53,4 +53,4 @@ dialog:not([open]) { display: none; }
 .workbench-dialog > :is(p, div, section) { padding: 0; }
 /* Live text is not an alert card or a loading spinner. Blazor owns pending state. */
 .sr-only[role="alert"] { display: block; }
-:is(main.dashboard, .board-card, .transcript-section)[aria-busy="true"]::before { content: none; }
+:is(main.dashboard, .board-card)[aria-busy="true"]::before { content: none; }

@@ -138,8 +138,8 @@ public sealed class RunDetailPageTests
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
         page.WaitForAssertion(() => Assert.Single(page.FindAll(".run-summary")));
         Assert.Equal(expected, Assert.Single(page.FindAll(".run-sections button[aria-pressed='true']")).TextContent);
-        Assert.Single(page.FindComponents<ReviewForge.Service.Components.Dashboard.SessionTranscriptView>());
-        Assert.DoesNotContain("Post-run profiler", page.Markup);
+        Assert.Single(page.FindComponents<RunExecutionView>());
+        Assert.Empty(page.FindAll("[data-transcript-load], [data-transcript-message], [data-transcript-session]"));
         Assert.DoesNotContain(c.JSInterop.Invocations.Where(i => i.Identifier == "send"),
             i => i.Arguments[2]?.ToString()?.Contains("/transcript") == true);
         Assert.All(c.JSInterop.Invocations.Where(i => i.Identifier == "send"), i => Assert.Equal("GET", i.Arguments[1]));
