@@ -1,11 +1,27 @@
+using Microsoft.Extensions.Logging;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
 
 namespace ReviewForge.Core.AutoFix;
 
 /// <summary>Confirms crash-orphaned push intents using remote ancestry, never by retrying a push.</summary>
-internal sealed class PushedFixRecovery(IGitOps git, IFindingStore store, string? pat)
+public sealed class PushedFixRecovery(IGitOps git, IFindingStore store, string? pat)
 {
+    /// <summary>Recovery-only entry point: no reasoning, edits, commits, pushes or new run rows.</summary>
+    public async Task RecoverAndReplyAsync(ReviewContext ctx, IPullRequestSource source, ILogger logger, CancellationToken ct)
+    {
+        await ConfirmReachableAsync(ctx, ct).ConfigureAwait(false);
+        var publisher = new PushedFixPublisher(source, store, logger);
+        foreach (var fix in await store.GetUnrepliedPushedFixesAsync(ctx.Pr, ct).ConfigureAwait(false))
+        {
+            var current = await source.GetPullRequestAsync(ctx.Pr, ct).ConfigureAwait(false);
+            var expected = ctx.RequirePullRequest().SourceCommitSha;
+            if (!string.Equals(current.SourceCommitSha, expected, StringComparison.OrdinalIgnoreCase))
+                throw new PrHeadChangedException(expected, current.SourceCommitSha);
+            await publisher.ReconcileAsync(ctx, fix, ct).ConfigureAwait(false);
+        }
+    }
+
     public async Task ConfirmReachableAsync(ReviewContext ctx, CancellationToken ct)
     {
         var intents = await store.GetUnconfirmedPushedFixesAsync(ctx.Pr, ct).ConfigureAwait(false);

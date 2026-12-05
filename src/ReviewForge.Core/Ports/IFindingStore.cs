@@ -5,8 +5,8 @@ namespace ReviewForge.Core.Ports;
 /// <summary>Durable record of one fix whose commit is intended for — or was pushed to — the
 /// PR source branch (CommitOnHead mode). The commit stage persists the rows as a push INTENT
 /// (<see cref="Pushed"/> false) BEFORE the external push, confirms them atomically after a
-/// successful push, and abandons them on rejection — so a crash anywhere in that sequence
-/// leaves either no visible rows or rows a later run can reconcile BEFORE any reply is
+/// successful push, and abandons them on a known head-pin rejection. Ambiguous failures
+/// preserve the intent for remote-ancestry recovery before any fix reply is
 /// attempted. Only confirmed rows (<see cref="Pushed"/> true) are eligible for reply
 /// reconciliation. <see cref="Id"/> is store-assigned (0 on save); <see cref="RunId"/>,
 /// <see cref="Pushed"/>, <see cref="ReplyPosted"/> and <see cref="CreatedAt"/> are likewise

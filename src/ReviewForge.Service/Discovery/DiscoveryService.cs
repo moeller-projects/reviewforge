@@ -37,7 +37,8 @@ public sealed class DiscoveryService(
     ILogger<DiscoveryService>? logger = null,
     TimeProvider? clock = null,
     AutoFixOptions? autoFix = null,
-    ResolveOptions? resolveOptions = null)
+    ResolveOptions? resolveOptions = null,
+    PushedFixRecoveryService? pushRecovery = null)
 {
     private readonly TimeProvider _Clock = clock ?? TimeProvider.System;
     private readonly DiscoveryRules _Rules = new(options.TargetBranches, options.Creators, options.MaxEnqueuesPerSweep);
@@ -68,24 +69,9 @@ public sealed class DiscoveryService(
             DiscoveryTelemetry.DiscoverySkipped.Add(1, new TagList {{ReviewForgeTelemetry.TagReason, NormalizeReason(reason)}});
         }
 
-        // Phase 1 — cheap rules only (draft/branch/creator), no I/O.
-        var survivors = new List<PullRequestCandidate>();
-        foreach (var candidate in candidates)
-        {
-            var cheap = DiscoveryFilter.Evaluate(candidate, linkedWorkItemCount: 1, lastReviewedHeadSha: null, _Rules);
-            if (cheap.Interesting)
-            {
-                survivors.Add(candidate);
-            }
-            else
-            {
-                Skip(candidate.Key, cheap.Reason);
-            }
-        }
-
-        // Phase 2 — expensive round-trips fanned out, still short-circuiting cheaply first.
+        // Recovery precedes eligibility filters; all candidate work remains bounded and isolated.
         await Parallel.ForEachAsync(
-            survivors,
+            candidates,
             new ParallelOptions
             {
                 MaxDegreeOfParallelism = Math.Max(1, options.MaxDegreeOfParallelism),
@@ -160,6 +146,15 @@ public sealed class DiscoveryService(
 
         async Task EvaluateCandidateAsync(PullRequestCandidate candidate, CancellationToken token)
         {
+            // Durable outcomes are independent of new-review eligibility and bot-head suppression.
+            if (autoFix is { IsCommitOnHead: true } && pushRecovery is not null)
+                await pushRecovery.TryRecoverAsync(candidate.Key, token).ConfigureAwait(false);
+            var cheap = DiscoveryFilter.Evaluate(candidate, linkedWorkItemCount: 1, lastReviewedHeadSha: null, _Rules);
+            if (!cheap.Interesting)
+            {
+                Skip(candidate.Key, cheap.Reason);
+                return;
+            }
             IReadOnlyList<ReviewThread>? threads = null;
             ResolveCommand? resolveCommand = null;
             var resolveRun = false;

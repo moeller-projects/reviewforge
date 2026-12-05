@@ -28,6 +28,7 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<DiscoveryOptions>>().Value);
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<PersistenceOptions>>().Value.Retention);
         services.AddSingleton<DiscoveryService>();
+        services.AddSingleton<PushedFixRecoveryService>();
         var discovery = configuration.GetSection(DiscoveryOptions.SectionName).Get<DiscoveryOptions>() ?? new DiscoveryOptions();
         if (discovery.SweepInterval is not null && discovery.Creators.Length == 0 && !discovery.AllowAllCreators)
             throw new InvalidOperationException(

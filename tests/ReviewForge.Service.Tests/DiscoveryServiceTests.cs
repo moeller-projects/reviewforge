@@ -5,6 +5,8 @@ using Microsoft.Extensions.Time.Testing;
 using ReviewForge.Core.AutoFix;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
+using ReviewForge.Core.Pipeline;
+using ReviewForge.Core.Pipeline.Stages;
 using ReviewForge.Core.Workspaces;
 using ReviewForge.Testing;
 using Xunit;
@@ -246,6 +248,84 @@ public class DiscoveryServiceTests
             {
                 Directory.Delete(root, recursive: true);
             }
+        }
+    }
+
+    [Theory]
+    [InlineData(false, "main", "alice")]
+    [InlineData(true, "main", "alice")]
+    [InlineData(false, "release", "alice")]
+    [InlineData(false, "main", "bob")]
+    public async Task Sweep_recovers_accepted_unconfirmed_push_without_reviewing_bot_head(bool draft, string target, string creator)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "rf-push-recovery-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var candidate = Candidate(22);
+            var pr = candidate.Pr with { SourceRefName = "refs/heads/feature/fix" };
+            var options = new AutoFixOptions
+            {
+                Enabled = true, PublishMode = AutoFixOptions.ModeCommitOnHead,
+                CommitAuthorName = "ReviewForge", CommitAuthorEmail = "reviewforge@example.com",
+            };
+            var git = new FakeGitOps { RemoteTip = pr.SourceCommitSha };
+            var store = new FakeFindingStore { ThrowOnConfirmPushedFixes = new IOException("confirm interrupted") };
+            using (var original = new ReviewContext(candidate.Key, DateTimeOffset.UtcNow)
+            {
+                Fetch = new() { PullRequest = pr },
+                Repository = new() { RepoDir = root },
+                AutoFix = new() { AppliedFixes = [new AppliedFix("k1", new FixProposal("src/a.cs", 1, 1, "fixed", "repair", FixOrigin.Deterministic)) { AppliedToTree = true }] },
+            })
+            {
+                await Assert.ThrowsAsync<IOException>(() => new CommitFixesStage(git, store, options,
+                    NullLogger<CommitFixesStage>.Instance).ExecuteAsync(original, TestContext.Current.CancellationToken));
+            }
+            var intent = Assert.Single(store.PushedFixes);
+            Assert.False(intent.Pushed);
+            store.ThrowOnConfirmPushedFixes = null;
+            candidate = candidate with
+            {
+                Pr = pr with { SourceCommitSha = intent.CommitSha, IsDraft = draft, CreatorId = creator },
+                TargetBranch = target, CreatorId = creator, CreatorName = creator,
+            };
+            git.RemoteTip = intent.CommitSha;
+            git.HeadInfo = new(options.CommitAuthorEmail!, Assert.Single(git.Commits).Message);
+            var source = new FakePullRequestSource
+            {
+                Pr = candidate.Pr,
+                OpenPullRequests = [candidate],
+                WorkItems = [new WorkItem(1, "t", "bug", null, null, "New")],
+                Threads = [new ReviewThread(7, "k1", ReviewThreadStatus.Active,
+                    [new ThreadComment("bot", "bot", true, "original finding", DateTimeOffset.UtcNow)])],
+            };
+            var pool = new RepoCheckoutPool(git, new FakeWorkspaceFs(), root);
+            Directory.CreateDirectory(pool.MirrorPath(candidate.Key.RepositoryId));
+            var claims = new InFlightClaims();
+            var queue = new ReviewQueue();
+            var tracker = new RunTracker();
+            var service = new DiscoveryService(source, store, queue, tracker, claims,
+                new DiscoveryOptions { TargetBranches = ["main"], Creators = ["alice"] }, new RetentionOptions(), pool,
+                autoFix: options,
+                pushRecovery: new PushedFixRecoveryService(store, source, git, pool, claims,
+                    new PushCredentials(null, options.CommitAuthorName, options.CommitAuthorEmail),
+                    NullLogger<PushedFixRecoveryService>.Instance));
+
+            var report = await service.RunSweepAsync(TestContext.Current.CancellationToken);
+
+            Assert.True(Assert.Single(store.PushedFixes).Pushed);
+            Assert.True(Assert.Single(store.PushedFixes).ReplyPosted);
+            Assert.Contains("Fixed in", Assert.Single(source.Replies).Text);
+            Assert.Single(git.Pushes);
+            Assert.Single(git.Commits);
+            Assert.Empty(report.Enqueued);
+            Assert.Empty(tracker.Snapshot());
+            Assert.Empty(store.Runs);
+            Assert.False(claims.IsClaimed(candidate.Key));
+            Assert.Empty(Directory.GetDirectories(Path.Combine(root, "private")));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
     }
 
