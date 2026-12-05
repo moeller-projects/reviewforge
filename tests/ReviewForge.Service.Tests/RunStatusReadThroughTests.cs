@@ -1,6 +1,8 @@
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
+using ReviewForge.Infrastructure.Persistence;
 using ReviewForge.Testing;
 using Xunit;
 
@@ -60,6 +62,34 @@ public sealed class RunStatusReadThroughTests
         Assert.Null(tracked.HeadSha);
         Assert.Equal(queued.EnqueuedAt, tracked.EnqueuedAt);
         Assert.Equal(EnqueueTrigger.Manual, tracked.Trigger);
+    }
+
+    [Theory]
+    [InlineData(RunKind.Review)]
+    [InlineData(RunKind.ReviewDraft)]
+    [InlineData(RunKind.Resolve)]
+    public void Failed_durable_enqueue_releases_claim_and_removes_phantom_status(RunKind kind)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "rf-submit-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var queue = new SqliteReviewQueue($"Data Source={Path.Combine(directory, "queue.db")};Pooling=False");
+            Directory.Delete(directory, recursive: true);
+            var tracker = new RunTracker();
+            var claims = new InFlightClaims();
+            var service = new RunSubmissionService(queue, tracker, claims, new FakeFindingStore(),
+                TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
+
+            Assert.Throws<SqliteException>(() => service.Submit(new("o", "p", "r", 1), kind));
+
+            Assert.False(claims.IsClaimed(Key));
+            Assert.Empty(tracker.Snapshot());
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
     }
 
     private static RunSubmissionService Create(ReviewQueue queue, RunTracker tracker, FakeFindingStore store)

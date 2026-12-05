@@ -66,11 +66,12 @@ public sealed class SqliteReviewQueue : IReviewQueue
         using var connection = Open();
         // BEGIN IMMEDIATE serializes the capacity check + insert against concurrent enqueues.
         using var transaction = connection.BeginTransaction(deferred: false);
+        int unclaimed;
         using (var count = connection.CreateCommand())
         {
             count.Transaction = transaction;
             count.CommandText = "SELECT COUNT(*) FROM QueuedRuns WHERE ClaimedBy IS NULL";
-            var unclaimed = Convert.ToInt32(count.ExecuteScalar());
+            unclaimed = Convert.ToInt32(count.ExecuteScalar());
             if (unclaimed >= _Capacity)
             {
                 QueueTelemetry.QueueRejected.Add(1);
@@ -97,7 +98,8 @@ public sealed class SqliteReviewQueue : IReviewQueue
         insert.Parameters.AddWithValue("$forceReview", request.ForceReview);
         insert.ExecuteNonQuery();
         transaction.Commit();
-        return new EnqueueResult(true, ApproximateDepth);
+        // No fallible IO after commit: callers must not roll back an accepted enqueue.
+        return new EnqueueResult(true, unclaimed + 1);
     }
 
     public async IAsyncEnumerable<ReviewRequest> ReadAllAsync([EnumeratorCancellation] CancellationToken ct)

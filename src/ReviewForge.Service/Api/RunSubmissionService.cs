@@ -54,7 +54,17 @@ public sealed class RunSubmissionService(
         var queuedRequest = new ReviewRequest(
             runId, pr, clock.GetUtcNow(), Trigger: EnqueueTrigger.Manual, Kind: kind, ForceReview: request.ForceReview);
         tracker.Register(queuedRequest);
-        var result = queue.TryEnqueue(queuedRequest);
+        EnqueueResult result;
+        try
+        {
+            result = queue.TryEnqueue(queuedRequest);
+        }
+        catch
+        {
+            tracker.Remove(runId);
+            claims.Release(pr, runId);
+            throw;
+        }
         if (!result.Accepted)
         {
             tracker.Remove(runId);
