@@ -55,6 +55,7 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
 
     public FakePullRequestSource Source { get; } = new();
     public FakeFindingStore Store { get; } = new();
+    public FakePersistenceInitializer Persistence { get; } = new();
     public FakeGitOps Git { get; } = new();
 
     public ScriptedChatClient Chat { get; } = new(
@@ -147,15 +148,19 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
             if (_WithoutWorkers)
             {
                 services.RemoveAll<IHostedService>();
+                services.AddHostedService<WorkspaceStartupTask>();
+                services.AddHostedService<PersistenceStartupTask>();
             }
 
             services.RemoveAll<IPullRequestSource>();
             services.RemoveAll<IFindingStore>();
+            services.RemoveAll<IPersistenceInitializer>();
             services.RemoveAll<IGitOps>();
             services.RemoveAll<IChatClientFactory>();
 
             services.AddSingleton<IPullRequestSource>(Source);
             services.AddSingleton<IFindingStore>(Store);
+            services.AddSingleton<IPersistenceInitializer>(Persistence);
             services.AddSingleton<IGitOps>(Git);
             services.AddSingleton<IChatClientFactory>(new FakeChatClientFactory(Chat));
         });

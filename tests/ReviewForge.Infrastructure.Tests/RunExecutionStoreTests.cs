@@ -11,6 +11,9 @@ public sealed class RunExecutionStoreTests : IDisposable
     private readonly string _Path = Path.Combine(Path.GetTempPath(), $"execution-marker-{Guid.NewGuid():N}.db");
     private string ConnectionString => $"Data Source={_Path};Pooling=False";
 
+    public RunExecutionStoreTests()
+        => new SqliteDatabaseInitializer(ConnectionString).InitializeAsync(TestContext.Current.CancellationToken).GetAwaiter().GetResult();
+
     [Fact]
     public async Task Finalization_survives_restart_without_any_diagnostic_payload()
     {

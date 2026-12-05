@@ -68,12 +68,14 @@ public sealed class RunStatusReadThroughTests
     [InlineData(RunKind.Review)]
     [InlineData(RunKind.ReviewDraft)]
     [InlineData(RunKind.Resolve)]
-    public void Failed_durable_enqueue_releases_claim_and_removes_phantom_status(RunKind kind)
+    public async Task Failed_durable_enqueue_releases_claim_and_removes_phantom_status(RunKind kind)
     {
         var directory = Path.Combine(Path.GetTempPath(), "rf-submit-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         try
         {
+            await new SqliteDatabaseInitializer($"Data Source={Path.Combine(directory, "queue.db")};Pooling=False")
+                .InitializeAsync(TestContext.Current.CancellationToken);
             var queue = new SqliteReviewQueue($"Data Source={Path.Combine(directory, "queue.db")};Pooling=False");
             Directory.Delete(directory, recursive: true);
             var tracker = new RunTracker();

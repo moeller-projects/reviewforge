@@ -87,6 +87,7 @@ public sealed class RunWorklistQueryServiceTests
             var at = DateTimeOffset.UtcNow.AddMinutes(-2);
             var completed = new ReviewRequest(Guid.NewGuid(), pr, at);
             var unfinished = new ReviewRequest(Guid.NewGuid(), pr, at.AddSeconds(1));
+            await new SqliteDatabaseInitializer(connection).InitializeAsync(ct);
             var originalQueue = new SqliteReviewQueue(connection);
             Assert.True(originalQueue.TryEnqueue(completed).Accepted);
             Assert.True(originalQueue.TryEnqueue(unfinished).Accepted);
@@ -210,6 +211,7 @@ public sealed class RunWorklistQueryServiceTests
         var path = Path.Combine(Path.GetTempPath(), $"pending-history-{Guid.NewGuid():N}.db");
         try
         {
+            if (sqlite) await new SqliteDatabaseInitializer($"Data Source={path};Pooling=False").InitializeAsync(ct);
             IReviewQueue queue = sqlite ? new SqliteReviewQueue($"Data Source={path};Pooling=False") : new ReviewQueue();
             var first = new ReviewRequest(Guid.NewGuid(), new("o", "p", "r", 1), DateTimeOffset.UtcNow.AddMinutes(-1));
             var last = new ReviewRequest(Guid.NewGuid(), new("o", "p", "closed", 1), DateTimeOffset.UtcNow);
@@ -234,6 +236,7 @@ public sealed class RunWorklistQueryServiceTests
         var path = Path.Combine(Path.GetTempPath(), $"pending-ticks-{Guid.NewGuid():N}.db");
         try
         {
+            if (sqlite) await new SqliteDatabaseInitializer($"Data Source={path};Pooling=False").InitializeAsync(ct);
             IReviewQueue queue = sqlite ? new SqliteReviewQueue($"Data Source={path};Pooling=False") : new ReviewQueue();
             var at = DateTimeOffset.Parse("2026-01-01T00:00:00Z");
             var older = new ReviewRequest(Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff"), new("o", "p", "r", 1), at.AddTicks(1));

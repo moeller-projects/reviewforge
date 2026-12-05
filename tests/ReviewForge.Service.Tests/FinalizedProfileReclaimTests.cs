@@ -39,6 +39,7 @@ public class FinalizedProfileReclaimTests
             var time = new FakeTimeProvider();
             var key = new PrKey("o", "p", "r", 1);
             var request = new ReviewRequest(Guid.NewGuid(), key, time.GetUtcNow());
+            await new SqliteDatabaseInitializer(connection).InitializeAsync(ct);
             var originalQueue = new SqliteReviewQueue(connection, clock: time);
             Assert.True(originalQueue.TryEnqueue(request).Accepted);
             await using (var pending = originalQueue.ReadAllAsync(ct).GetAsyncEnumerator(ct))
@@ -119,6 +120,7 @@ public class FinalizedProfileReclaimTests
             var time = new FakeTimeProvider();
             var key = new PrKey("o", "p", "r", 1);
             var request = new ReviewRequest(Guid.NewGuid(), key, time.GetUtcNow());
+            await new SqliteDatabaseInitializer($"Data Source={path};Pooling=False").InitializeAsync(ct);
             var queue = new SqliteReviewQueue($"Data Source={path};Pooling=False", clock: time);
             Assert.True(queue.TryEnqueue(request).Accepted);
             var store = new FakeFindingStore();

@@ -17,7 +17,7 @@ public sealed class TranscriptTableCompatibilityTests : IDisposable
     public async Task Fresh_database_creates_no_transcript_tables()
     {
         var ct = TestContext.Current.CancellationToken;
-        _ = new SqliteFindingStore(ConnectionString);
+        await new SqliteDatabaseInitializer(ConnectionString).InitializeAsync(ct);
         await using var connection = new SqliteConnection(ConnectionString);
         await connection.OpenAsync(ct);
         await using var command = connection.CreateCommand();
@@ -33,7 +33,9 @@ public sealed class TranscriptTableCompatibilityTests : IDisposable
     public async Task Existing_database_with_old_transcript_tables_stays_usable_and_untouched()
     {
         var ct = TestContext.Current.CancellationToken;
+        await new SqliteDatabaseInitializer(ConnectionString).InitializeAsync(ct);
         await SeedLegacyTranscriptSchemaAsync(ct);
+        await new SqliteDatabaseInitializer(ConnectionString).InitializeAsync(ct);
         var run = new ReviewRun(Guid.NewGuid(), Key, "head", ReviewKind.Full,
             DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow, true, []);
         var store = new SqliteFindingStore(ConnectionString);

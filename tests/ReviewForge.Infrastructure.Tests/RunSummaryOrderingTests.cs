@@ -53,6 +53,7 @@ public sealed class RunSummaryOrderingTests : IDisposable
     private async Task AssertSelectionAsync(ReviewRun[] runs, Guid[] expectedSummaryIds)
     {
         var ct = TestContext.Current.CancellationToken;
+        await new SqliteDatabaseInitializer($"Data Source={_DbPath};Pooling=False").InitializeAsync(ct);
         var store = new SqliteFindingStore($"Data Source={_DbPath};Pooling=False");
         // Insert against chronology too, so neither GUID nor insertion order can mask lost ticks.
         foreach (var run in runs.Reverse())

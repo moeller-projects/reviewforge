@@ -14,6 +14,9 @@ public sealed class PublicationIntentStoreTests : IDisposable
     private string ConnectionString => $"Data Source={_Path};Pooling=False";
     private static readonly PrKey Key = new("org", "project", "repo", 1);
 
+    public PublicationIntentStoreTests()
+        => new SqliteDatabaseInitializer(ConnectionString).InitializeAsync(TestContext.Current.CancellationToken).GetAwaiter().GetResult();
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
@@ -74,20 +77,13 @@ public sealed class PublicationIntentStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Upgrade_adds_intent_to_existing_findings_without_reconstructing_legacy_observations()
+    public async Task Publication_intent_roundtrips_without_reconstructing_observations()
     {
         var ct = TestContext.Current.CancellationToken;
         var store = new SqliteFindingStore(ConnectionString);
         var run = new ReviewRun(Guid.NewGuid(), Key, "head", ReviewKind.Full, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow,
             true, [new("key", "r", "high", "finding", null, null, null)]);
         await store.SaveRunAsync(run, ct);
-        await using (var connection = new SqliteConnection(ConnectionString))
-        {
-            await connection.OpenAsync(ct);
-            await using var command = connection.CreateCommand();
-            command.CommandText = "DROP TABLE __EFMigrationsHistory; ALTER TABLE Findings DROP COLUMN PublicationAttempted";
-            await command.ExecuteNonQueryAsync(ct);
-        }
         store = new SqliteFindingStore(ConnectionString);
         var saved = (await store.GetRunAsync(run.Id, ct))!;
         Assert.False(Assert.Single(saved.Findings).PublicationAttempted);

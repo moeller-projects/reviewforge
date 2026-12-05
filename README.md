@@ -293,9 +293,10 @@ settings and reloads on change. Environment variables and command-line arguments
 precedence. This is a breaking migration from `ReviewForge:*` / `ReviewForge__*`; update
 deployed configuration to the `Review`, `Workspace`, `Persistence`, `Git`, and `Host` sections.
 
-SQLite schema upgrades use EF Core migrations, applied before workers and HTTP traffic start.
-Supported unversioned databases are adopted without deleting data. Back up before deployment;
-see [SQLite migrations](docs/database-migrations.md) for compatibility and lock recovery.
+SQLite schema upgrades use EF Core migrations, explicitly awaited before workers and HTTP
+traffic start. The next deployment requires a fresh database; legacy adoption is not supported.
+Runtime and EF tooling share configuration and database-path resolution. See
+[SQLite migrations](docs/database-migrations.md) for tooling, backups and lock recovery.
 
 - `Review:ReasoningEffort` — reasoning effort for the review agent (`None`, `Low`,
   `Medium`, `High`, `ExtraHigh`). Omit it (or leave unset) to keep the provider default. The

@@ -23,6 +23,7 @@ public class ModelProfileStoreTests(ITestOutputHelper output)
         var ct = TestContext.Current.CancellationToken;
         try
         {
+            await new SqliteDatabaseInitializer(connectionString).InitializeAsync(ct);
             var store = new SqliteFindingStore(connectionString);
             var collector = new ModelProfileCollector(Guid.NewGuid(), limit);
             collector.Begin("ExecuteReasoning", ModelCallProfile.Review, "openai", "gpt-5").Complete("completed",
@@ -71,7 +72,7 @@ public class ModelProfileStoreTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task T10_schema_and_legacy_call_json_upgrade_without_backfilling_activity_counts()
+    public async Task Legacy_call_json_is_readable_without_inventing_activity_counts()
     {
         var path = Path.Combine(Path.GetTempPath(), $"profile-t10-{Guid.NewGuid():N}.db");
         var cs = $"Data Source={path};Pooling=False";
@@ -82,6 +83,7 @@ public class ModelProfileStoreTests(ITestOutputHelper output)
             collector.Begin("ExecuteReasoning", ModelCallProfile.Review, "openai", "gpt-5").Complete("completed", null);
             var snapshot = collector.Snapshot();
             var now = DateTimeOffset.UtcNow;
+            await new SqliteDatabaseInitializer(cs).InitializeAsync(ct);
             await new SqliteFindingStore(cs).FinalizeModelProfileAsync(snapshot, now, now.AddDays(30), false, ct);
             var legacy = JsonNode.Parse(JsonSerializer.Serialize(snapshot.Calls[0]))!.AsObject();
             legacy.Remove("LogicalCallId");
@@ -91,7 +93,7 @@ public class ModelProfileStoreTests(ITestOutputHelper output)
             {
                 await connection.OpenAsync(ct);
                 await using var command = connection.CreateCommand();
-                command.CommandText = "DROP TABLE __EFMigrationsHistory; DROP TABLE ExecutionActivities; UPDATE ModelCalls SET MetadataJson=$json; UPDATE ModelProfiles SET SchemaVersion=1, SummaryJson=$summary";
+                command.CommandText = "UPDATE ModelCalls SET MetadataJson=$json; UPDATE ModelProfiles SET SchemaVersion=1, SummaryJson=$summary";
                 command.Parameters.AddWithValue("$json", legacy.ToJsonString());
                 command.Parameters.AddWithValue("$summary", "{\"CompletedCalls\":1,\"FailedCalls\":0,\"CancelledCalls\":0,\"InterruptedCalls\":0,\"ObservedDurationMilliseconds\":1}");
                 await command.ExecuteNonQueryAsync(ct);
@@ -117,6 +119,7 @@ public class ModelProfileStoreTests(ITestOutputHelper output)
         var ct = TestContext.Current.CancellationToken;
         try
         {
+            await new SqliteDatabaseInitializer($"Data Source={path};Pooling=False").InitializeAsync(ct);
             var collector = new ModelProfileCollector(Guid.NewGuid(), 0);
             using var scope = ModelCallContext.Enter(collector, "ApplyFixes", ModelCallProfile.Fix);
             collector.BeginActivity("tool", "EditFile");
@@ -143,6 +146,7 @@ public class ModelProfileStoreTests(ITestOutputHelper output)
         var ct = TestContext.Current.CancellationToken;
         try
         {
+            await new SqliteDatabaseInitializer($"Data Source={path};Pooling=False").InitializeAsync(ct);
             var collector = new ModelProfileCollector(Guid.NewGuid(), 3);
             using var scope = ModelCallContext.Enter(collector, "ApplyFixes", ModelCallProfile.Fix);
             collector.BeginActivity("tool", "EditFile").Complete("completed");
@@ -184,6 +188,7 @@ public class ModelProfileStoreTests(ITestOutputHelper output)
         var ct = TestContext.Current.CancellationToken;
         try
         {
+            await new SqliteDatabaseInitializer($"Data Source={path};Pooling=False").InitializeAsync(ct);
             var store = new SqliteFindingStore($"Data Source={path};Pooling=False");
             var collector = new ModelProfileCollector(Guid.NewGuid());
             for (var i = 0; i < 10_001; i++)
@@ -207,13 +212,14 @@ public class ModelProfileStoreTests(ITestOutputHelper output)
         finally { File.Delete(path); }
     }
     [Fact]
-    public async Task Additive_upgrade_and_cleanup_preserve_runs_diagnostics_decisions_and_publication_audit()
+    public async Task Restart_and_cleanup_preserve_runs_diagnostics_decisions_and_publication_audit()
     {
         var path = Path.Combine(Path.GetTempPath(), $"profile-old-{Guid.NewGuid():N}.db");
         var connectionString = $"Data Source={path};Pooling=False";
         var ct = TestContext.Current.CancellationToken;
         try
         {
+            await new SqliteDatabaseInitializer(connectionString).InitializeAsync(ct);
             var store = new SqliteFindingStore(connectionString);
             var now = DateTimeOffset.UtcNow;
             var id = Guid.NewGuid();
@@ -225,14 +231,6 @@ public class ModelProfileStoreTests(ITestOutputHelper output)
             await store.SaveRunAsync(run, ct);
             await store.TryAppendFindingDecisionAsync(FindingDecision.Record(id, "finding", "head", FindingDecisionState.Approved,
                 null, "header-key", now, 1), 0, ct);
-            // Disposable fixture represents the immediately preceding schema: no profiling tables.
-            await using (var connection = new SqliteConnection(connectionString))
-            {
-                await connection.OpenAsync(ct);
-                await using var command = connection.CreateCommand();
-                command.CommandText = "DROP TABLE __EFMigrationsHistory; DROP TABLE ModelCalls; DROP TABLE ModelProfiles;";
-                await command.ExecuteNonQueryAsync(ct);
-            }
             store = new SqliteFindingStore(connectionString);
             Assert.Equal("legacy-unavailable", (await store.ReadModelProfileAsync(id, 0, 10, now, ct)).State);
             var collector = new ModelProfileCollector(id);
@@ -272,8 +270,9 @@ public class ModelProfileStoreTests(ITestOutputHelper output)
             collector.Begin("VerifyFindings", ModelCallProfile.Verifier, "openai", "gpt-5").Complete("failed", null);
             collector.Begin("Fix", ModelCallProfile.Fix, "openai", "gpt-5").Complete("cancelled", null);
             var snapshot = collector.Snapshot();
-            IModelProfileStore store = new SqliteFindingStore($"Data Source={path};Pooling=False");
             var ct = TestContext.Current.CancellationToken;
+            await new SqliteDatabaseInitializer($"Data Source={path};Pooling=False").InitializeAsync(ct);
+            IModelProfileStore store = new SqliteFindingStore($"Data Source={path};Pooling=False");
             var now = DateTimeOffset.UtcNow;
             await store.BeginModelProfileAsync(snapshot with { Calls = [] }, ct);
             Assert.True((await store.ReadModelProfileAsync(snapshot.RunId, 0, 1, now, ct)).Incomplete);

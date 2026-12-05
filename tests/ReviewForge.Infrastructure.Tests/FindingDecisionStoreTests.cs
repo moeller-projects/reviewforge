@@ -11,6 +11,9 @@ public sealed class FindingDecisionStoreTests : IDisposable
 {
     private readonly string _Path = Path.Combine(Path.GetTempPath(), $"decisions-{Guid.NewGuid():N}.db");
     private string Connection => $"Data Source={_Path};Pooling=False";
+
+    public FindingDecisionStoreTests()
+        => new SqliteDatabaseInitializer(Connection).InitializeAsync(TestContext.Current.CancellationToken).GetAwaiter().GetResult();
     private static ReviewRun Run() => new(Guid.NewGuid(), new("o", "p", "r", 1), "head", ReviewKind.Full,
         DateTimeOffset.UtcNow.AddDays(-2), DateTimeOffset.UtcNow.AddDays(-1), true, []);
     private static FindingDecision Decision(ReviewRun run, long version, FindingDecisionState state = FindingDecisionState.Approved)
@@ -82,26 +85,6 @@ public sealed class FindingDecisionStoreTests : IDisposable
         Assert.Null(await store.GetRunAsync(older.Id, ct));
         Assert.NotNull(await store.GetRunAsync(newer.Id, ct));
         Assert.Empty(await decisions.GetFindingDecisionHistoryAsync(older.Id, "finding", 100, ct));
-    }
-
-    [Fact]
-    public async Task Legacy_database_upgrade_is_additive_and_repeatable()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var original = new SqliteFindingStore(Connection);
-        var run = Run();
-        await original.SaveRunAsync(run, ct);
-        await using (var connection = new SqliteConnection(Connection))
-        {
-            await connection.OpenAsync(ct);
-            await using var command = connection.CreateCommand();
-            command.CommandText = "DROP TABLE __EFMigrationsHistory; DROP TABLE FindingDecisions";
-            await command.ExecuteNonQueryAsync(ct);
-        }
-        var upgraded = new SqliteFindingStore(Connection);
-        Assert.NotNull(await upgraded.GetRunAsync(run.Id, ct));
-        Assert.True(await upgraded.TryAppendFindingDecisionAsync(Decision(run, 1), 0, ct));
-        Assert.Single(await new SqliteFindingStore(Connection).GetFindingDecisionsAsync(run.Id, ct));
     }
 
     public void Dispose()

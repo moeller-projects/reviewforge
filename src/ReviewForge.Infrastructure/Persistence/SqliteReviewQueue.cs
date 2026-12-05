@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Telemetry;
@@ -46,9 +45,6 @@ public sealed class SqliteReviewQueue : IReviewQueue
         _Pragmas = journalMode == StoreJournalMode.Wal
             ? "PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;"
             : "PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE;";
-        using var db = new FindingStoreDbContext(new DbContextOptionsBuilder<FindingStoreDbContext>()
-            .UseSqlite(connectionString).AddInterceptors(new SqliteConnectionPragmasInterceptor(journalMode: journalMode)).Options);
-        SqliteSchemaInitializer.Initialize(db);
     }
 
     public int Capacity => _Capacity;

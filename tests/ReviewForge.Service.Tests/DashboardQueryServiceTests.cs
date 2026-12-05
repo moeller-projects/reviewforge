@@ -145,6 +145,7 @@ public sealed class DashboardQueryServiceTests
         var path = Path.Combine(Path.GetTempPath(), $"rf-dashboard-{Guid.NewGuid():N}.db");
         try
         {
+            await new SqliteDatabaseInitializer($"Data Source={path};Pooling=False").InitializeAsync(TestContext.Current.CancellationToken);
             var queue = new SqliteReviewQueue($"Data Source={path};Pooling=False");
             var request = new ReviewRequest(Guid.NewGuid(), _Pr, _Now, HeadSha: "head-sha");
             queue.TryEnqueue(request);
@@ -222,6 +223,7 @@ public sealed class DashboardQueryServiceTests
         var path = Path.Combine(Path.GetTempPath(), $"rf-bounded-{Guid.NewGuid():N}.db");
         try
         {
+            if (sqlite) await new SqliteDatabaseInitializer($"Data Source={path};Pooling=False").InitializeAsync(ct);
             IFindingStore store = sqlite ? new SqliteFindingStore($"Data Source={path};Pooling=False") : _Store;
             var success = Run(minutes: -1000);
             await store.SaveRunAsync(success, ct);

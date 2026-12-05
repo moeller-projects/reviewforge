@@ -27,6 +27,7 @@ public sealed class ExecutionReclaimTests
             var clock = new FakeTimeProvider();
             var key = new PrKey("o", "p", "r", 1);
             var request = new ReviewRequest(Guid.NewGuid(), key, clock.GetUtcNow());
+            await new SqliteDatabaseInitializer(connection).InitializeAsync(ct);
             var originalQueue = new SqliteReviewQueue(connection, clock: clock);
             Assert.True(originalQueue.TryEnqueue(request).Accepted);
             await using (var pending = originalQueue.ReadAllAsync(ct).GetAsyncEnumerator(ct))

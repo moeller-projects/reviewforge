@@ -26,7 +26,11 @@ public sealed class SqliteReviewQueueTests : IDisposable
     }
 
     private static SqliteReviewQueue NewQueue(string dbPath, int capacity = 100, TimeProvider? clock = null)
-        => new($"Data Source={dbPath};Pooling=False", capacity, clock);
+    {
+        var connectionString = $"Data Source={dbPath};Pooling=False";
+        new SqliteDatabaseInitializer(connectionString).InitializeAsync(TestContext.Current.CancellationToken).GetAwaiter().GetResult();
+        return new(connectionString, capacity, clock);
+    }
 
     private static ReviewRequest Request(int prId, DateTimeOffset? enqueuedAt = null)
         => new(Guid.NewGuid(), new PrKey("o", "p", "r", prId), enqueuedAt ?? DateTimeOffset.UtcNow);
@@ -100,7 +104,7 @@ public sealed class SqliteReviewQueueTests : IDisposable
         Assert.Equal(EnqueueTrigger.Discovery, dequeued.Trigger);
     }
     [Fact]
-    public async Task Resolve_kind_round_trips_and_legacy_rows_default_to_review()
+    public async Task Resolve_kind_round_trips_and_null_kind_defaults_to_review()
     {
         var queue = NewQueue(_DbPath);
         var resolve = Request(9) with { Kind = RunKind.Resolve };
@@ -113,16 +117,12 @@ public sealed class SqliteReviewQueueTests : IDisposable
         var legacyPath = Path.Combine(Path.GetTempPath(), "rf-queue-legacy-" + Guid.NewGuid().ToString("N") + ".db");
         try
         {
+            await new SqliteDatabaseInitializer($"Data Source={legacyPath};Pooling=False").InitializeAsync(TestContext.Current.CancellationToken);
             using (var connection = new SqliteConnection($"Data Source={legacyPath};Pooling=False"))
             {
                 await connection.OpenAsync(TestContext.Current.CancellationToken);
                 await using var command = connection.CreateCommand();
                 command.CommandText = """
-                    CREATE TABLE QueuedRuns (
-                        RunId TEXT PRIMARY KEY, Org TEXT NOT NULL, Project TEXT NOT NULL,
-                        RepositoryId TEXT NOT NULL, PrId INTEGER NOT NULL, EnqueuedAt TEXT NOT NULL,
-                        HeadSha TEXT NULL, TraceParent TEXT NULL, TraceState TEXT NULL,
-                        ClaimedBy TEXT NULL, ClaimedAt TEXT NULL);
                     INSERT INTO QueuedRuns
                         (RunId, Org, Project, RepositoryId, PrId, EnqueuedAt)
                     VALUES ($runId, 'o', 'p', 'r', 10, $enqueuedAt);
@@ -146,19 +146,15 @@ public sealed class SqliteReviewQueueTests : IDisposable
     }
 
     [Fact]
-    public async Task Constructor_adds_trigger_to_legacy_queue_and_null_reads_as_manual()
+    public async Task Null_trigger_reads_as_manual()
     {
+        await new SqliteDatabaseInitializer($"Data Source={_DbPath};Pooling=False").InitializeAsync(TestContext.Current.CancellationToken);
         var request = Request(8);
         using (var connection = new SqliteConnection($"Data Source={_DbPath};Pooling=False"))
         {
             await connection.OpenAsync(TestContext.Current.CancellationToken);
             await using var command = connection.CreateCommand();
             command.CommandText = """
-                CREATE TABLE QueuedRuns (
-                    RunId TEXT PRIMARY KEY, Org TEXT NOT NULL, Project TEXT NOT NULL,
-                    RepositoryId TEXT NOT NULL, PrId INTEGER NOT NULL, EnqueuedAt TEXT NOT NULL,
-                    HeadSha TEXT NULL, TraceParent TEXT NULL, TraceState TEXT NULL,
-                    ClaimedBy TEXT NULL, ClaimedAt TEXT NULL);
                 INSERT INTO QueuedRuns
                     (RunId, Org, Project, RepositoryId, PrId, EnqueuedAt, HeadSha)
                 VALUES ($runId, 'o', 'p', 'r', 8, $enqueuedAt, NULL);
@@ -344,14 +340,13 @@ public sealed class SqliteReviewQueueTests : IDisposable
     }
 
     [Fact]
-    public void Ctor_throws_when_the_database_directory_does_not_exist()
+    public void Queue_operation_throws_when_the_database_directory_does_not_exist()
     {
         var missing = Path.Combine(
             Path.GetTempPath(), "rf-missing-" + Guid.NewGuid().ToString("N"), "queue.db");
 
-        // EnsureSchema → Open surfaces the SQLite open error; the failed connection is
-        // disposed inside Open, never leaked.
-        Assert.Throws<SqliteException>(() => new SqliteReviewQueue($"Data Source={missing};Pooling=False"));
+        var queue = new SqliteReviewQueue($"Data Source={missing};Pooling=False");
+        Assert.Throws<SqliteException>(() => queue.TryEnqueue(Request(1)));
     }
 
     /// <summary>Claims exactly one row, tolerating the poll interval when the queue is empty.</summary>

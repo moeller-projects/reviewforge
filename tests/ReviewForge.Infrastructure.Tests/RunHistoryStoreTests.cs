@@ -10,7 +10,13 @@ namespace ReviewForge.Infrastructure.Tests;
 public sealed class RunHistoryStoreTests : IDisposable
 {
     private readonly string _Path = Path.Combine(Path.GetTempPath(), $"history-{Guid.NewGuid():N}.db");
-    private IFindingStore Store(bool sqlite) => sqlite ? new SqliteFindingStore($"Data Source={_Path};Pooling=False") : new FakeFindingStore();
+    private IFindingStore Store(bool sqlite)
+    {
+        if (!sqlite) return new FakeFindingStore();
+        var connectionString = $"Data Source={_Path};Pooling=False";
+        new SqliteDatabaseInitializer(connectionString).InitializeAsync(TestContext.Current.CancellationToken).GetAwaiter().GetResult();
+        return new SqliteFindingStore(connectionString);
+    }
     private static ReviewRun Run(int day, PrKey? pr = null, string head = "head") => new(Guid.NewGuid(), pr ?? new("o", "p", "r", 1), head,
         ReviewKind.Full, DateTimeOffset.Parse("2026-01-01T00:00:00Z").AddDays(day), DateTimeOffset.Parse("2026-01-01T00:00:00Z").AddDays(day + 1), true, []);
 
@@ -61,7 +67,7 @@ public sealed class RunHistoryStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Legacy_history_sort_keys_are_backfilled_at_full_precision()
+    public async Task History_sort_keys_survive_reinitialization_at_full_precision()
     {
         var ct = TestContext.Current.CancellationToken;
         var store = Store(true);
@@ -70,13 +76,6 @@ public sealed class RunHistoryStoreTests : IDisposable
         var newer = Run(0) with { Id = Guid.Parse("00000000-0000-0000-0000-000000000001"), StartedAt = at.AddTicks(2).ToOffset(TimeSpan.FromHours(-3)) };
         await store.SaveRunAsync(older, ct);
         await store.SaveRunAsync(newer, ct);
-        await using (var connection = new SqliteConnection($"Data Source={_Path};Pooling=False"))
-        {
-            await connection.OpenAsync(ct);
-            await using var command = connection.CreateCommand();
-            command.CommandText = "DROP TABLE __EFMigrationsHistory; DROP INDEX IX_Runs_HistoryTicks; DROP INDEX IX_Runs_PrHistoryTicks; ALTER TABLE Runs DROP COLUMN StartedAtUtcTicks;";
-            await command.ExecuteNonQueryAsync(ct);
-        }
         var upgraded = (IRunHistoryStore)Store(true);
         Assert.Equal(new[] { newer.Id, older.Id },
             (await upgraded.GetRunHistoryAsync(0, 100, null, false, ct)).Items.Select(i => i.RunId));

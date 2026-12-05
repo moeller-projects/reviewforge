@@ -14,6 +14,7 @@ public class ShellReaperServiceTests
     public async Task Reaper_finalizes_stale_shells_preserving_finding_rows_and_backoff_applies()
     {
         var dbPath = Path.Combine(Path.GetTempPath(), "reviewforge-reaper-" + Guid.NewGuid().ToString("N") + ".db");
+        await new SqliteDatabaseInitializer($"Data Source={dbPath};Pooling=False").InitializeAsync(TestContext.Current.CancellationToken);
         var store = new SqliteFindingStore($"Data Source={dbPath};Pooling=False");
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 9, 17, 12, 0, 0, TimeSpan.Zero));
         try

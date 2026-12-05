@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
+using ReviewForge.Infrastructure.Persistence;
 using Xunit;
 
 namespace ReviewForge.Service.Tests;
@@ -22,6 +23,12 @@ public sealed class ForcedReviewTests
         using var environment = new EnvironmentVariableScope();
         environment.Set("Persistence__QueueMode", queueMode);
         using var factory = new ReviewForgeFactory();
+        if (queueMode == "Sqlite")
+        {
+            Directory.CreateDirectory(factory.WorkDir);
+            await new SqliteDatabaseInitializer($"Data Source={Path.Combine(factory.WorkDir, "test.db")};Pooling=False")
+                .InitializeAsync(TestContext.Current.CancellationToken);
+        }
         factory.Source.Pr = factory.Source.Pr with { IsDraft = draft };
         factory.Source.ChangedFiles = [new ChangedFile("src/A.cs", ChangedFileType.Edit)];
         factory.Git.Diff = "diff --git a/src/A.cs b/src/A.cs\n--- a/src/A.cs\n+++ b/src/A.cs\n@@ -1 +1 @@\n-old\n+new\n";

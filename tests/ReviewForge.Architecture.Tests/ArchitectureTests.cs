@@ -127,6 +127,16 @@ public sealed class ArchitectureTests
                 .GetResult());
 
     [Fact]
+    public void Persistence_initialization_is_a_port_and_design_time_configuration_is_host_owned()
+    {
+        Assert.True(typeof(IPersistenceInitializer).IsInterface);
+        Assert.Equal(Core, typeof(IPersistenceInitializer).Assembly);
+        Assert.True(typeof(IPersistenceInitializer).IsAssignableFrom(typeof(SqliteDatabaseInitializer)));
+        Assert.True(typeof(IPersistenceInitializer).IsAssignableFrom(typeof(FakePersistenceInitializer)));
+        Assert.Equal(Service, typeof(FindingStoreDesignTimeFactory).Assembly);
+    }
+
+    [Fact]
     public void Ports_contain_contract_interfaces_and_approved_value_types_only()
     {
         var types = Core.GetTypes()

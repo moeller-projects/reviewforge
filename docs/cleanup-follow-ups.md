@@ -44,9 +44,10 @@ one conversion across many tiny classes.
 
 ## EF Core migrations at startup
 
-Implemented after the cleanup: startup applies pending EF migrations before workers and HTTP
-traffic begin. A validated, one-time compatibility path adopts supported unversioned databases
-without dropping their data. Store, audit and queue tables share one migration history.
+Startup explicitly awaits pending EF migrations before workers and HTTP traffic begin;
+store and queue constructors do no database IO. Runtime and EF tooling share configuration.
+The next deployment requires a fresh database: legacy adoption has been removed. Store,
+audit and queue tables share one migration history.
 
 See [SQLite migrations](database-migrations.md) for schema ownership, backups, adding a new
 migration and abandoned-lock recovery. Finding 4 above remains intentionally deferred.

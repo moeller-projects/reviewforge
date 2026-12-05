@@ -1,8 +1,11 @@
 # SQLite migrations
 
-ReviewForge applies pending EF Core migrations at startup, before hosted workers and HTTP
-traffic start. Both SQLite adapter constructors also initialize the schema before they can
-be used independently. A migration failure stops startup; there is no fallback schema engine.
+ReviewForge awaits pending EF Core migrations through `PersistenceStartupTask`, after
+workspace preparation and before workers and HTTP traffic start. The host registers its
+shutdown handlers first, so startup cancellation reaches the migration. Store and queue
+constructors do no database IO. Standalone callers
+must await `SqliteDatabaseInitializer.InitializeAsync` before using them. A migration failure
+stops startup; there is no fallback schema engine.
 
 ## Schema ownership
 
@@ -15,61 +18,65 @@ One `__EFMigrationsHistory` owns the shared database, including the durable queu
   `ModelCalls`, `ExecutionActivities`, `RunExecutions` and `QueuedRuns`.
 - Operational SQL remains in use for queue claims, conditional updates, JSON and ranked queries.
   Changing the schema mechanism does not replace those operations with tracked entities.
-- Retired `SessionTranscripts` and `SessionTranscriptMessages` tables, when present in an old
-  database, are recognized and left untouched. Fresh databases do not create them.
+- Migrations do not create or delete retired `SessionTranscripts` or
+  `SessionTranscriptMessages` tables. New executions have no transcript storage.
 
-`InitialSqliteSchema.sql` is a frozen baseline. Its `IF NOT EXISTS` statements support the
-one-time adoption path; they are not a pattern for silently skipping future migrations.
-**Add a new migration for every later schema change. Do not edit an applied migration or its SQL resource.**
+`InitialSqliteSchema.sql` creates a fresh database. **Add a new migration for every later
+schema change. Do not edit an applied migration or its SQL resource.**
 
-## First startup with an existing database
+## Fresh-database deployment
 
-Back up the database before deploying this version. Stop every service instance before an
-upgrade and take a consistent SQLite backup, including any outstanding WAL state.
+This version intentionally does not adopt pre-migration databases. For the next deployment,
+stop the service, preserve a backup of the old database and point configuration at a **new,
+empty database file**. ReviewForge never deletes or resets the old file automatically.
+Old owned tables without EF migration history cause migration failure, not silent adoption.
 
-When no migration has been recorded, startup validates the existing table names, columns,
-SQLite types, required nullability, primary keys and existing index definitions against the
-frozen baseline. Conflicting or unexpected uniqueness constraints are rejected. It accepts
-supported legacy store schemas, queue-only files and recognized retired transcript schemas.
-Unknown tables or incompatible shapes fail visibly instead of being stamped as current.
-
-The compatibility transaction adds only historical columns/tables/indexes and preserves
-existing rows. It retains the old UTC-tick backfill, commanded-fix AI attribution, publication
-flags and durable completion records. The initial EF migration then records the baseline.
-Cancellation during a backfill rolls back its compatibility transaction. An interruption
-before the history entry is safe to retry. Once migration history exists,
-the legacy upgrader never runs again; EF applies only pending migrations. Histories from a
-newer or incompatible binary are rejected rather than downgraded.
-
-Do not run `EnsureCreated`, manually insert migration-history rows, delete the database, or
-apply the initial script directly to an unversioned file. Use application startup for its
-first adoption: plain EF CLI execution does not invoke the application's legacy validator
-and backfills.
+After the initial deployment, application startup and `dotnet ef database update` use the
+same EF migration path. Back up before later upgrades. Do not run `EnsureCreated` alongside
+migrations or manually insert migration-history rows.
 
 ## Add a schema change
 
-Use the .NET 11 SDK and matching `dotnet-ef` 11.0.0 tooling. The private
+Use the .NET 11 SDK and matching `dotnet-ef` 11.0.0 tooling. The Service's private
 `Microsoft.EntityFrameworkCore.Design` dependency and design-time factory let tooling work
-without starting the host or reading provider credentials.
+without starting the host or requiring ADO/model credentials.
 
-From the repository root:
+Runtime and tooling share TOML/environment/argument loading and resolve relative SQLite
+paths against the explicit application content root. Tooling requires an **absolute**
+`--contentRoot` after `--`; it never guesses a database from its current working directory.
+Use the same environment
+as the service (`--environment Production`, for example) when selecting environment TOML.
+Absolute SQLite file URIs and in-memory sources are preserved. Relative disk file URIs are rejected;
+use a filesystem path instead so runtime and tooling cannot resolve different databases.
+
+From the repository root (Bash; set the equivalent absolute path in other shells):
 
 ```bash
+SERVICE_ROOT="$(pwd)/src/ReviewForge.Service"
 dotnet ef migrations add DescriptiveName \
   --project src/ReviewForge.Infrastructure \
-  --startup-project src/ReviewForge.Infrastructure \
-  --output-dir Persistence/Migrations
+  --startup-project src/ReviewForge.Service \
+  --output-dir Persistence/Migrations \
+  -- --contentRoot "$SERVICE_ROOT" --environment Production
 
 dotnet ef migrations has-pending-model-changes \
   --project src/ReviewForge.Infrastructure \
-  --startup-project src/ReviewForge.Infrastructure
+  --startup-project src/ReviewForge.Service \
+  -- --contentRoot "$SERVICE_ROOT" --environment Production
+
+# Apply the configured database's pending migrations without starting the service.
+dotnet ef database update \
+  --project src/ReviewForge.Infrastructure \
+  --startup-project src/ReviewForge.Service \
+  -- --contentRoot "$SERVICE_ROOT" --environment Production
 ```
 
 For EF entities, update `FindingStoreDbContext` first and inspect the generated migration.
 For raw-SQL tables, add the schema operations explicitly in the new migration: EF cannot
 infer changes to tables absent from its model. Keep the queue and store on the same history.
-The design-time connection defaults to `reviewforge.db`; scaffolding does not migrate it.
-Do not issue `database update` against that default accidentally.
+Scaffolding reads configuration but does not open or migrate the configured database.
+Environment overrides use `Persistence__StoreConnectionString`; explicit EF `--connection`
+overrides remain available. Use an absolute database path for such an override.
 
 Test fresh creation, upgrades from a populated previous schema, repeated startup and failure
 recovery. The Infrastructure tests also check snapshot coherence and apply a test-only future
@@ -77,11 +84,13 @@ migration to exercise the pending-migration path. All production coverage gates 
 
 ## Failed startup and migration locks
 
-ReviewForge leaves failed migrations visible and preserves their history. SQLite's EF
-migration lock can survive a killed process; startup bounds its wait to 30 seconds. It never
-steals or clears an existing lock automatically.
+ReviewForge leaves failed migrations visible and preserves their history. It imposes no
+fixed whole-upgrade deadline: a legitimate migration may take longer than 30 seconds. SQLite
+busy waits follow the configured connection string's `Default Timeout`; EF migration-lock
+waiting and migration execution honor the caller's cancellation token. Startup never steals
+or clears a lock automatically.
 
-If startup times out:
+If startup cannot acquire a migration lock:
 
 1. Stop all instances and migration tools using this database.
 2. Back up the database and establish that no migration is still running.

@@ -8,8 +8,8 @@ using ReviewForge.Core.Ports;
 namespace ReviewForge.Infrastructure.Persistence;
 
 /// <summary>
-/// EF Core SQLite finding store. Pending migrations and one-time legacy adoption are
-/// applied by <see cref="SqliteSchemaInitializer"/> before the store can be used.
+/// EF Core SQLite finding store. Apply pending migrations with
+/// <see cref="SqliteDatabaseInitializer"/> before the store is used.
 /// WAL journal mode plus a per-connection busy_timeout (both applied by
 /// <see cref="SqliteConnectionPragmasInterceptor"/> on every opened connection) let
 /// multiple workers read and write the same database without SQLITE_BUSY failures.
@@ -25,14 +25,7 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
 
     public SqliteFindingStore(string connectionString, StoreJournalMode journalMode = StoreJournalMode.Wal)
     {
-        _Options = new DbContextOptionsBuilder<FindingStoreDbContext>()
-            .UseSqlite(connectionString)
-            .AddInterceptors(new SqliteConnectionPragmasInterceptor(journalMode: journalMode))
-            .Options;
-
-        using var db = CreateContext();
-
-        SqliteSchemaInitializer.Initialize(db);
+        _Options = SqliteDatabaseInitializer.CreateOptions(connectionString, journalMode);
     }
 
     public async Task<IReadOnlyList<RunSummary>> GetRunSummariesAsync(IReadOnlyCollection<CurrentHeadQuery> heads,

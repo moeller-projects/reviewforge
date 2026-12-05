@@ -20,6 +20,7 @@ public sealed class FindingComparisonStoreTests : IDisposable
     public async Task Metadata_roundtrips_and_rechecks_preserve_publication_and_legacy_history(bool sqlite, bool captured)
     {
         var ct = TestContext.Current.CancellationToken;
+        if (sqlite) await new SqliteDatabaseInitializer($"Data Source={_Path};Pooling=False").InitializeAsync(ct);
         IFindingStore store = sqlite ? new SqliteFindingStore($"Data Source={_Path};Pooling=False") : new FakeFindingStore();
         var finding = new RichFinding { DedupeKey = "key", RuleId = "bug", Title = "Crash", Severity = "high", Category = "bug", Description = "Missing guard" };
         var observation = FindingObservation.Create(finding) with { PublicationAttempted = true, NewlyPosted = true };

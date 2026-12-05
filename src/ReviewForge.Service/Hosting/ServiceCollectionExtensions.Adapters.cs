@@ -14,6 +14,12 @@ public static partial class ServiceCollectionExtensions
 {
     private static IServiceCollection AddReviewForgeAdapters(this IServiceCollection services)
     {
+        services.AddSingleton<IPersistenceInitializer>(sp =>
+        {
+            var opts = sp.GetRequiredService<IOptions<PersistenceOptions>>().Value;
+            return new SqliteDatabaseInitializer(opts.StoreConnectionString,
+                ParseDefinedEnum<StoreJournalMode>(opts.JournalMode, "Persistence:JournalMode"));
+        });
         services.AddSingleton<ReviewQueue>();
         services.AddSingleton<IReviewQueue>(sp =>
         {

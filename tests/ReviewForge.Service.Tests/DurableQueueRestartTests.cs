@@ -49,18 +49,18 @@ public sealed class DurableQueueRestartTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Startup_rejects_an_unrecognized_database_instead_of_serving()
+    public async Task Startup_rejects_unversioned_owned_tables_instead_of_resetting_them()
     {
         using (var connection = new SqliteConnection($"Data Source={Path.Combine(_SharedDir, "restart.db")};Pooling=False"))
         {
             connection.Open();
             using var command = connection.CreateCommand();
-            command.CommandText = "CREATE TABLE OtherApplication (Id INTEGER PRIMARY KEY)";
+            command.CommandText = "CREATE TABLE Runs (Id TEXT PRIMARY KEY); INSERT INTO Runs VALUES ('preserve')";
             command.ExecuteNonQuery();
         }
         await using var host = new RestartFactory(_SharedDir, withoutWorkers: true);
 
-        Assert.Throws<InvalidOperationException>(() => host.CreateClient());
+        Assert.Throws<SqliteException>(() => host.CreateClient());
     }
 
     [Fact]
@@ -133,6 +133,8 @@ public sealed class DurableQueueRestartTests : IAsyncLifetime
             builder.ConfigureServices(services =>
             {
                 services.RemoveAll<IFindingStore>();
+                services.RemoveAll<IPersistenceInitializer>();
+                services.AddSingleton<IPersistenceInitializer>(new SqliteDatabaseInitializer(connectionString));
                 services.AddSingleton<IFindingStore>(_ => new SqliteFindingStore(connectionString));
             });
         }

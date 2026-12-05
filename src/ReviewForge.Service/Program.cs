@@ -1,24 +1,15 @@
 using System.Diagnostics.CodeAnalysis;
-using LukasMoeller.Configuration.Toml;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging.Console;
 using OpenTelemetry.Logs;
 using ReviewForge.Core.Workspaces;
-using ReviewForge.Core.Ports;
 using ReviewForge.Service;
 
 var builder = WebApplication.CreateBuilder(args);
 // Unpublished runs need the build manifest for framework and Razor-library assets in
 // Production/Staging too. Published output serves its physical wwwroot as usual.
 builder.WebHost.UseStaticWebAssets();
-builder.Configuration.AddTomlFile("config.toml", optional: true, reloadOnChange: true);
-builder.Configuration.AddTomlFile(
-    $"config.{builder.Environment.EnvironmentName}.toml",
-    optional: true,
-    reloadOnChange: true);
-// Reapply higher-precedence providers after TOML; CreateBuilder registered them before this file.
-builder.Configuration.AddEnvironmentVariables();
-builder.Configuration.AddCommandLine(args);
+ServiceConfiguration.Apply(builder.Configuration, builder.Environment, args);
 builder.Logging.AddConsole(options => options.FormatterName = CompactConsoleFormatter.FormatterName);
 builder.Logging.AddConsoleFormatter<CompactConsoleFormatter, ConsoleFormatterOptions>();
 var otlpLogsEnabled = ServiceCollectionExtensions.ComputeOtlpStatus(builder.Configuration).LogsEnabled;
@@ -38,10 +29,6 @@ builder.Services.AddOpenApi(ApiDocsRegistration.Configure);
 builder.Services.AddDashboard();
 
 var app = builder.Build();
-
-// Persistence constructors apply pending migrations; fail before workers or HTTP can start.
-_ = app.Services.GetRequiredService<IFindingStore>();
-_ = app.Services.GetRequiredService<IReviewQueue>();
 
 // Startup recovery for run-scoped private checkouts: at process start no private checkout
 // can be live (leases are process-lifetime), so everything under {root}/private is orphaned

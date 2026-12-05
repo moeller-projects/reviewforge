@@ -20,6 +20,7 @@ public class SqliteFindingStoreTests : IDisposable
     {
         _DbPath = Path.Combine(Path.GetTempPath(), "reviewforge-store-" + Guid.NewGuid().ToString("N") + ".db");
         _ConnectionString = $"Data Source={_DbPath};Pooling=False";
+        new SqliteDatabaseInitializer(_ConnectionString).InitializeAsync(TestContext.Current.CancellationToken).GetAwaiter().GetResult();
         _Store = new SqliteFindingStore(_ConnectionString);
     }
 
@@ -55,7 +56,7 @@ public class SqliteFindingStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Diagnostics_upgrade_reopen_and_journal_only_update_preserve_publication_and_legacy()
+    public async Task Diagnostics_reopen_and_journal_only_update_preserve_publication()
     {
         var observation = FindingObservation.Create(new RichFinding {
             RuleId = "r", Title = "title", Severity = "high", Category = "bug", Description = "claim", DedupeKey = "key" });
@@ -75,16 +76,6 @@ public class SqliteFindingStoreTests : IDisposable
         Assert.Equal(42, Assert.Single(saved.Findings).ThreadId);
         Assert.True(saved.Findings[0].Published);
         Assert.True(Assert.Single(saved.FindingObservations!).NewlyPosted);
-        // Simulate an older database, then reopen through the guarded additive upgrade.
-        using (var connection = new SqliteConnection(_ConnectionString))
-        {
-            connection.Open();
-            using var command = connection.CreateCommand();
-            command.CommandText = "DROP TABLE __EFMigrationsHistory; ALTER TABLE Runs DROP COLUMN DiagnosticsJson";
-            command.ExecuteNonQuery();
-        }
-        var upgraded = new SqliteFindingStore(_ConnectionString);
-        Assert.Null((await upgraded.GetRunAsync(run.Id, TestContext.Current.CancellationToken))!.Diagnostics);
     }
 
     private static ReviewRun Run(string head, DateTimeOffset completed, bool success = true, params string[] keys)
@@ -158,18 +149,11 @@ public class SqliteFindingStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Missing_observation_column_is_upgraded_without_inventing_legacy_history()
+    public async Task Null_observations_roundtrip_without_inventing_history()
     {
         var ct = TestContext.Current.CancellationToken;
         var legacy = Run("head", DateTimeOffset.UtcNow);
         await _Store.SaveRunAsync(legacy, ct);
-        await using (var connection = new SqliteConnection(_ConnectionString))
-        {
-            await connection.OpenAsync(ct);
-            using var command = connection.CreateCommand();
-            command.CommandText = "DROP TABLE __EFMigrationsHistory; ALTER TABLE Runs DROP COLUMN FindingObservationsJson";
-            await command.ExecuteNonQueryAsync(ct);
-        }
         var reopened = new SqliteFindingStore(_ConnectionString);
         Assert.Null((await reopened.GetRunAsync(legacy.Id, ct))!.FindingObservations);
         var observed = legacy with { FindingObservations = [] };
@@ -314,13 +298,14 @@ public class SqliteFindingStoreTests : IDisposable
     }
 
     [Fact]
-    public void Ctor_surfaces_the_open_failure_for_an_unwritable_store_path()
+    public async Task Initializer_surfaces_the_open_failure_for_an_unwritable_store_path()
     {
         var missingDir = Path.Combine(Path.GetTempPath(), "rf-missing-" + Guid.NewGuid().ToString("N"));
 
         // Schema ensure opens the connection eagerly: an unopenable path fails fast at
         // construction (visible at startup via StoreHealthCheck) instead of first use.
-        Assert.Throws<SqliteException>(() => new SqliteFindingStore($"Data Source={Path.Combine(missingDir, "x.db")};Pooling=False"));
+        await Assert.ThrowsAsync<SqliteException>(() => new SqliteDatabaseInitializer($"Data Source={Path.Combine(missingDir, "x.db")};Pooling=False")
+            .InitializeAsync(TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -400,6 +385,8 @@ public class SqliteFindingStoreTests : IDisposable
             // Pooling=False: a pooled store connection would keep the file handle open
             // after SaveRunAsync, and the cleanup File.Delete below fails on Windows
             // (Linux unlinks open files). The class fixture uses the same setting.
+            await new SqliteDatabaseInitializer($"Data Source={dbPath};Pooling=False", StoreJournalMode.Delete)
+                .InitializeAsync(TestContext.Current.CancellationToken);
             var store = new SqliteFindingStore($"Data Source={dbPath};Pooling=False", StoreJournalMode.Delete);
             await store.SaveRunAsync(Run("h", DateTimeOffset.UtcNow), CancellationToken.None);
 
@@ -891,131 +878,6 @@ public class SqliteFindingStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Constructor_upgrades_existing_database_without_watermark_column()
-    {
-        var dbPath = Path.Combine(Path.GetTempPath(), "reviewforge-legacy-" + Guid.NewGuid().ToString("N") + ".db");
-        try
-        {
-            // A database created by an older binary: Runs without LastObservedCommentAt.
-            using (var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False"))
-            {
-                conn.Open();
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = """
-                                  CREATE TABLE Runs (
-                                      Id TEXT PRIMARY KEY, Org TEXT NOT NULL, Project TEXT NOT NULL,
-                                      RepositoryId TEXT NOT NULL, PrId INTEGER NOT NULL, HeadSha TEXT NOT NULL,
-                                      Kind TEXT NOT NULL, StartedAt TEXT NOT NULL, CompletedAt TEXT NULL, Success INTEGER NOT NULL);
-                                  CREATE TABLE Findings (
-                                      Id INTEGER PRIMARY KEY AUTOINCREMENT, RunId TEXT NOT NULL, DedupeKey TEXT NOT NULL,
-                                      RuleId TEXT NOT NULL, Severity TEXT NOT NULL, Title TEXT NOT NULL,
-                                      FilePath TEXT NULL, Line INTEGER NULL, ThreadId INTEGER NULL);
-                                  """;
-                cmd.ExecuteNonQuery();
-            }
-
-            await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => new SqliteFindingStore($"Data Source={dbPath};Pooling=False"))));
-
-            using var check = new SqliteConnection($"Data Source={dbPath};Pooling=False");
-            check.Open();
-            using var pragma = check.CreateCommand();
-            pragma.CommandText = "SELECT COUNT(*) FROM pragma_table_info('Runs') WHERE name = 'LastObservedCommentAt'";
-            Assert.Equal(1L, Convert.ToInt64(pragma.ExecuteScalar()));
-        }
-        finally
-        {
-            foreach (var suffix in new[] {"", "-wal", "-shm"})
-            {
-                if (File.Exists(dbPath + suffix))
-                {
-                    File.Delete(dbPath + suffix);
-                }
-            }
-        }
-    }
-
-    [Fact]
-    public async Task Constructor_creates_pushed_fixes_table_for_existing_databases()
-    {
-        var dbPath = Path.Combine(Path.GetTempPath(), "reviewforge-legacy-" + Guid.NewGuid().ToString("N") + ".db");
-        try
-        {
-            // A database created before CommitOnHead: Runs + Findings only, no PushedFixes.
-            using (var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False"))
-            {
-                conn.Open();
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = """
-                                  CREATE TABLE Runs (
-                                      Id TEXT PRIMARY KEY, Org TEXT NOT NULL, Project TEXT NOT NULL,
-                                      RepositoryId TEXT NOT NULL, PrId INTEGER NOT NULL, HeadSha TEXT NOT NULL,
-                                      Kind TEXT NOT NULL, StartedAt TEXT NOT NULL, CompletedAt TEXT NULL, Success INTEGER NOT NULL);
-                                  CREATE TABLE Findings (
-                                      Id INTEGER PRIMARY KEY AUTOINCREMENT, RunId TEXT NOT NULL, DedupeKey TEXT NOT NULL,
-                                      RuleId TEXT NOT NULL, Severity TEXT NOT NULL, Title TEXT NOT NULL,
-                                      FilePath TEXT NULL, Line INTEGER NULL, ThreadId INTEGER NULL);
-                                  """;
-                cmd.ExecuteNonQuery();
-            }
-
-            var store = new SqliteFindingStore($"Data Source={dbPath};Pooling=False");
-            var run = Run("head", DateTimeOffset.UtcNow);
-            await store.SaveRunAsync(run, CancellationToken.None);
-            await store.SavePushedFixesAsync(
-                Key,
-                run.Id,
-                [new PushedFix(0, run.Id, "k1", "abcdef123456", "fix(src): change", null, Pushed: false, AiDrafted: false, ReplyPosted: false, DateTimeOffset.UtcNow)],
-                CancellationToken.None);
-            await store.ConfirmPushedFixesAsync(Key, run.Id, CancellationToken.None);
-
-            Assert.Single(await store.GetUnrepliedPushedFixesAsync(Key, CancellationToken.None));
-        }
-        finally
-        {
-            foreach (var suffix in new[] {"", "-wal", "-shm"})
-            {
-                if (File.Exists(dbPath + suffix))
-                {
-                    File.Delete(dbPath + suffix);
-                }
-            }
-        }
-    }
-
-    [Fact]
-    public async Task Constructor_migrates_legacy_pushed_fixes_and_marks_commanded_fixes_as_ai_drafted()
-    {
-        await using (var connection = new SqliteConnection(_ConnectionString))
-        {
-            await connection.OpenAsync(TestContext.Current.CancellationToken);
-            await using var command = connection.CreateCommand();
-            command.CommandText = """
-                                  DROP TABLE __EFMigrationsHistory;
-                                  ALTER TABLE PushedFixes DROP COLUMN AiDrafted;
-                                  ALTER TABLE PushedFixes DROP COLUMN Pushed;
-                                  INSERT INTO PushedFixes
-                                      (RunId, Org, Project, RepositoryId, PrId, DedupeKey, CommitSha, CommitSubject, ThreadId, ReplyPosted, CreatedAt)
-                                  VALUES
-                                      ($runId, $org, $project, $repo, $prId, 'thread-42', 'abc123', 'fix: commanded', 42, 0, $createdAt);
-                                  """;
-            command.Parameters.AddWithValue("$runId", Guid.NewGuid().ToString());
-            command.Parameters.AddWithValue("$org", Key.Org);
-            command.Parameters.AddWithValue("$project", Key.Project);
-            command.Parameters.AddWithValue("$repo", Key.RepositoryId);
-            command.Parameters.AddWithValue("$prId", Key.PrId);
-            command.Parameters.AddWithValue("$createdAt", DateTimeOffset.UtcNow.ToString("O"));
-            await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
-        }
-
-        var migrated = new SqliteFindingStore(_ConnectionString);
-        var fix = Assert.Single(await migrated.GetUnrepliedPushedFixesAsync(Key, CancellationToken.None));
-
-        Assert.True(fix.Pushed);
-        Assert.True(fix.AiDrafted);
-        Assert.Equal("thread-42", fix.DedupeKey);
-    }
-
-    [Fact]
     public async Task Legacy_row_without_watermark_returns_null_watermark()
     {
         var t0 = new DateTimeOffset(2026, 9, 17, 10, 0, 0, TimeSpan.Zero);
@@ -1152,80 +1014,6 @@ public class SqliteFindingStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Legacy_table_without_AppliedFixJson_column_is_migrated_and_writable()
-    {
-        // Simulate a database created before the auto-fix feature: both tables, no
-        // AppliedFixJson column on Findings. A separate database file — the test-class
-        // store has already EnsureCreated its own schema.
-        var dbPath = Path.Combine(Path.GetTempPath(), "reviewforge-legacy-" + Guid.NewGuid().ToString("N") + ".db");
-        var connectionString = $"Data Source={dbPath};Pooling=False";
-        try
-        {
-            await using (var connection = new SqliteConnection(connectionString))
-            {
-                await connection.OpenAsync(TestContext.Current.CancellationToken);
-                await using var cmd = connection.CreateCommand();
-                cmd.CommandText = """
-                                  CREATE TABLE "Runs" (
-                                      "Id" TEXT NOT NULL CONSTRAINT "PK_Runs" PRIMARY KEY,
-                                      "Org" TEXT NOT NULL,
-                                      "Project" TEXT NOT NULL,
-                                      "RepositoryId" TEXT NOT NULL,
-                                      "PrId" INTEGER NOT NULL,
-                                      "HeadSha" TEXT NOT NULL,
-                                      "Kind" TEXT NOT NULL,
-                                      "StartedAt" TEXT NOT NULL,
-                                      "CompletedAt" TEXT NULL,
-                                      "LastObservedCommentAt" TEXT NULL,
-                                      "Success" INTEGER NOT NULL
-                                  );
-                                  CREATE TABLE "Findings" (
-                                      "Id" INTEGER NOT NULL CONSTRAINT "PK_Findings" PRIMARY KEY AUTOINCREMENT,
-                                      "RunId" TEXT NOT NULL,
-                                      "DedupeKey" TEXT NOT NULL,
-                                      "RuleId" TEXT NOT NULL,
-                                      "Severity" TEXT NOT NULL,
-                                      "Title" TEXT NOT NULL,
-                                      "FilePath" TEXT NULL,
-                                      "Line" INTEGER NULL,
-                                      "ThreadId" INTEGER NULL
-                                  );
-                                  """;
-                await cmd.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
-            }
-
-            // Opening the store must add the column; saving and reading back must work.
-            var legacyStore = new SqliteFindingStore(connectionString);
-            var completed = DateTimeOffset.UtcNow;
-            await legacyStore.SaveRunAsync(new ReviewRun(Guid.NewGuid(), Key, "h", ReviewKind.Full,
-                    completed.AddMinutes(-5), completed, Success: true,
-                    [new StoredFinding("k1", "rule", "high", "title", "f.cs", 1, 42, "{}")]),
-                CancellationToken.None);
-
-            var last = await legacyStore.GetLastCompletedRunAsync(Key, CancellationToken.None);
-            Assert.Equal("{}", Assert.Single(last!.Findings!).AppliedFixJson);
-
-            await using (var connection = new SqliteConnection(connectionString))
-            {
-                await connection.OpenAsync(TestContext.Current.CancellationToken);
-                await using var cmd = connection.CreateCommand();
-                cmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('Findings') WHERE name = 'AppliedFixJson'";
-                Assert.Equal(1L, await cmd.ExecuteScalarAsync(TestContext.Current.CancellationToken));
-            }
-        }
-        finally
-        {
-            foreach (var suffix in new[] {"", "-wal", "-shm"})
-            {
-                if (File.Exists(dbPath + suffix))
-                {
-                    File.Delete(dbPath + suffix);
-                }
-            }
-        }
-    }
-
-    [Fact]
     public async Task PruneAsync_returns_zero_when_nothing_is_prunable()
     {
         var pruned = await _Store.PruneAsync(DateTimeOffset.UtcNow, minRunsPerPr: 1, CancellationToken.None);
@@ -1281,29 +1069,6 @@ public class SqliteFindingStoreTests : IDisposable
         Assert.Equal(second, updated.CreatedAt);
         Assert.False(updated.ReplyPosted);
         Assert.Equal("def456", updated.CommitSha);
-    }
-
-    [Fact]
-    public async Task Ctor_adds_reply_text_to_an_existing_resolve_actions_table()
-    {
-        await using (var connection = new SqliteConnection(_ConnectionString))
-        {
-            await connection.OpenAsync(TestContext.Current.CancellationToken);
-            await using var command = connection.CreateCommand();
-            command.CommandText = "DROP TABLE __EFMigrationsHistory; ALTER TABLE ResolveActions DROP COLUMN ReplyText";
-            await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
-        }
-
-        var migrated = new SqliteFindingStore(_ConnectionString);
-        var runId = Guid.NewGuid();
-        await migrated.SaveResolveActionsAsync(Key, runId,
-        [
-            new ResolveAction(0, runId, 91, TriageVerdict.Question, ResolutionOutcome.Question,
-                null, false, DateTimeOffset.UtcNow, "clarify")
-        ], CancellationToken.None);
-
-        var loaded = Assert.Single(await migrated.GetResolveActionsAsync(Key, [91], CancellationToken.None));
-        Assert.Equal("clarify", loaded.ReplyText);
     }
 
     [Fact]

@@ -62,7 +62,10 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton<ResolveContextInitializer>();
         services.AddSingleton<IPipelineBuilder, ReviewPipelineBuilder>();
 
+        // Schema preparation must finish before any consumer starts.
+        services.Configure<Microsoft.Extensions.Hosting.HostOptions>(options => options.ServicesStartConcurrently = false);
         services.AddHostedService<WorkspaceStartupTask>();
+        services.AddHostedService<PersistenceStartupTask>();
         services.AddHostedService<ReviewWorker>();
         services.AddHostedService<DiscoverySweepWorker>();
         services.AddHostedService<CheckoutEvictionWorker>();
