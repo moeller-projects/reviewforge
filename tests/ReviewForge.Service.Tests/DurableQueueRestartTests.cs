@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using ReviewForge.Core.Ports;
@@ -32,6 +33,34 @@ public sealed class DurableQueueRestartTests : IAsyncLifetime
         }
 
         return ValueTask.CompletedTask;
+    }
+
+    [Fact]
+    public async Task Startup_applies_migrations_before_serving_even_without_workers()
+    {
+        await using var host = new RestartFactory(_SharedDir, withoutWorkers: true);
+        var response = await host.CreateClient().GetAsync("/alive", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        await using var connection = new SqliteConnection($"Data Source={Path.Combine(_SharedDir, "restart.db")};Pooling=False");
+        await connection.OpenAsync(TestContext.Current.CancellationToken);
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM __EFMigrationsHistory";
+        Assert.True(Convert.ToInt32(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken)) > 0);
+    }
+
+    [Fact]
+    public async Task Startup_rejects_an_unrecognized_database_instead_of_serving()
+    {
+        using (var connection = new SqliteConnection($"Data Source={Path.Combine(_SharedDir, "restart.db")};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "CREATE TABLE OtherApplication (Id INTEGER PRIMARY KEY)";
+            command.ExecuteNonQuery();
+        }
+        await using var host = new RestartFactory(_SharedDir, withoutWorkers: true);
+
+        Assert.Throws<InvalidOperationException>(() => host.CreateClient());
     }
 
     [Fact]

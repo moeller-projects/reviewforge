@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging.Console;
 using OpenTelemetry.Logs;
 using ReviewForge.Core.Workspaces;
+using ReviewForge.Core.Ports;
 using ReviewForge.Service;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -37,6 +38,10 @@ builder.Services.AddOpenApi(ApiDocsRegistration.Configure);
 builder.Services.AddDashboard();
 
 var app = builder.Build();
+
+// Persistence constructors apply pending migrations; fail before workers or HTTP can start.
+_ = app.Services.GetRequiredService<IFindingStore>();
+_ = app.Services.GetRequiredService<IReviewQueue>();
 
 // Startup recovery for run-scoped private checkouts: at process start no private checkout
 // can be live (leases are process-lifetime), so everything under {root}/private is orphaned
