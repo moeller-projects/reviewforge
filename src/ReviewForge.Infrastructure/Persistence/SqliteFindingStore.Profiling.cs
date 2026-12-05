@@ -11,22 +11,6 @@ namespace ReviewForge.Infrastructure.Persistence;
 // fixture/import writers; the production worker never begins or finalizes profiles.
 public sealed partial class SqliteFindingStore : IModelProfileStore
 {
-    private const string ModelProfileSchema = """
-        CREATE TABLE IF NOT EXISTS ModelProfiles (
-            RunId TEXT NOT NULL PRIMARY KEY, ProfileId TEXT NOT NULL,
-            ObservedCalls INTEGER NOT NULL, Truncated INTEGER NOT NULL,
-            Incomplete INTEGER NOT NULL, Finalized INTEGER NOT NULL,
-            CompletedTicks INTEGER NULL, ExpiresTicks INTEGER NULL, Expired INTEGER NOT NULL DEFAULT 0,
-            SchemaVersion INTEGER NOT NULL, SummaryJson TEXT NULL);
-        CREATE TABLE IF NOT EXISTS ModelCalls (
-            RunId TEXT NOT NULL, Sequence INTEGER NOT NULL, CallId TEXT NOT NULL, MetadataJson TEXT NOT NULL,
-            PRIMARY KEY (RunId, Sequence), UNIQUE (CallId));
-        CREATE TABLE IF NOT EXISTS ExecutionActivities (
-            RunId TEXT NOT NULL, Sequence INTEGER NOT NULL, ActivityId TEXT NOT NULL, MetadataJson TEXT NOT NULL,
-            PRIMARY KEY (RunId, Sequence), UNIQUE (ActivityId));
-        CREATE INDEX IF NOT EXISTS IX_ModelProfiles_Expiry ON ModelProfiles (Expired, ExpiresTicks);
-        """;
-
     private static DbCommand ProfileCommand(DbConnection connection, DbTransaction? transaction, string sql,
         params (string Name, object? Value)[] parameters)
     {

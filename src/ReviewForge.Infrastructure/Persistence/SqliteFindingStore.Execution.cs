@@ -5,11 +5,6 @@ namespace ReviewForge.Infrastructure.Persistence;
 
 public sealed partial class SqliteFindingStore : IRunExecutionStore
 {
-    private const string ExecutionSchema = """
-        CREATE TABLE IF NOT EXISTS RunExecutions (
-            RunId TEXT NOT NULL PRIMARY KEY, CompletedTicks INTEGER NOT NULL);
-        """;
-
     public async Task<bool> IsExecutionFinalizedAsync(Guid runId, CancellationToken ct)
     {
         await using var db = CreateContext();

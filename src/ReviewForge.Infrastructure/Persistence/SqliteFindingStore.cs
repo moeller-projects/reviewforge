@@ -8,7 +8,8 @@ using ReviewForge.Core.Ports;
 namespace ReviewForge.Infrastructure.Persistence;
 
 /// <summary>
-/// SQLite-backed finding store. Schema via EnsureCreated — no migrations needed.
+/// EF Core SQLite finding store. Schema creation and legacy upgrades are owned by
+/// <see cref="SqliteSchemaInitializer"/>; EF migrations are not currently enabled.
 /// WAL journal mode plus a per-connection busy_timeout (both applied by
 /// <see cref="SqliteConnectionPragmasInterceptor"/> on every opened connection) let
 /// multiple workers read and write the same database without SQLITE_BUSY failures.
@@ -31,184 +32,7 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
 
         using var db = CreateContext();
 
-        // The shared database file may already exist with only the queue schema (durable
-        // queue mode) or be brand new. EnsureCreated() is a no-op once ANY table exists,
-        // so create the store schema explicitly whenever the Runs table is missing.
-        var connection = (SqliteConnection) db.Database.GetDbConnection();
-        db.Database.OpenConnection();
-        try
-        {
-            using var transaction = connection.BeginTransaction(deferred: false);
-            using var cmd = connection.CreateCommand();
-            cmd.Transaction = transaction;
-            cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'Runs'";
-            if (Convert.ToInt32(cmd.ExecuteScalar()) == 0)
-            {
-                cmd.CommandText = db.Database.GenerateCreateScript();
-                cmd.ExecuteNonQuery();
-            }
-
-            // EnsureCreated never alters existing tables. Guard every additive schema change
-            // so databases created by earlier versions remain readable.
-            cmd.CommandText =
-                "SELECT COUNT(*) FROM pragma_table_info('Runs') WHERE name = 'Pipeline'";
-            if (Convert.ToInt32(cmd.ExecuteScalar()) == 0)
-            {
-                cmd.CommandText = "ALTER TABLE Runs ADD COLUMN Pipeline TEXT NOT NULL DEFAULT 'Review'";
-                cmd.ExecuteNonQuery();
-            }
-
-            cmd.CommandText =
-                "SELECT COUNT(*) FROM pragma_table_info('Runs') WHERE name = 'LastObservedCommentAt'";
-            if (Convert.ToInt32(cmd.ExecuteScalar()) == 0)
-            {
-                cmd.CommandText = "ALTER TABLE Runs ADD COLUMN LastObservedCommentAt TEXT NULL";
-                cmd.ExecuteNonQuery();
-            }
-
-            cmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('Runs') WHERE name = 'DiagnosticsJson'";
-            if (Convert.ToInt32(cmd.ExecuteScalar()) == 0)
-            {
-                cmd.CommandText = "ALTER TABLE Runs ADD COLUMN DiagnosticsJson TEXT NULL";
-                cmd.ExecuteNonQuery();
-            }
-
-            cmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('Runs') WHERE name = 'FindingObservationsJson'";
-            if (Convert.ToInt32(cmd.ExecuteScalar()) == 0)
-            {
-                cmd.CommandText = "ALTER TABLE Runs ADD COLUMN FindingObservationsJson TEXT NULL";
-                cmd.ExecuteNonQuery();
-            }
-
-            cmd.CommandText =
-                "SELECT COUNT(*) FROM pragma_table_info('Findings') WHERE name = 'AppliedFixJson'";
-            if (Convert.ToInt32(cmd.ExecuteScalar()) == 0)
-            {
-                cmd.CommandText = "ALTER TABLE Findings ADD COLUMN AppliedFixJson TEXT NULL";
-                cmd.ExecuteNonQuery();
-            }
-
-            cmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('Findings') WHERE name = 'FindingJson'";
-            if (Convert.ToInt32(cmd.ExecuteScalar()) == 0)
-            {
-                cmd.CommandText = "ALTER TABLE Findings ADD COLUMN FindingJson TEXT NULL";
-                cmd.ExecuteNonQuery();
-            }
-
-            cmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('Findings') WHERE name = 'Published'";
-            if (Convert.ToInt32(cmd.ExecuteScalar()) == 0)
-            {
-                cmd.CommandText = "ALTER TABLE Findings ADD COLUMN Published INTEGER NOT NULL DEFAULT 0";
-                cmd.ExecuteNonQuery();
-            }
-
-            cmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('Findings') WHERE name = 'PublicationAttempted'";
-            if (Convert.ToInt32(cmd.ExecuteScalar()) == 0)
-            {
-                cmd.CommandText = "ALTER TABLE Findings ADD COLUMN PublicationAttempted INTEGER NOT NULL DEFAULT 0";
-                cmd.ExecuteNonQuery();
-            }
-
-            cmd.CommandText =
-                "CREATE TABLE IF NOT EXISTS \"ResolveActions\" (" +
-                "\"Id\" INTEGER NOT NULL CONSTRAINT \"PK_ResolveActions\" PRIMARY KEY AUTOINCREMENT, " +
-                "\"RunId\" TEXT NOT NULL, \"Org\" TEXT NOT NULL, \"Project\" TEXT NOT NULL, " +
-                "\"RepositoryId\" TEXT NOT NULL, \"PrId\" INTEGER NOT NULL, \"ThreadId\" INTEGER NOT NULL, " +
-                "\"Verdict\" TEXT NOT NULL, \"Outcome\" TEXT NOT NULL, \"CommitSha\" TEXT NULL, " +
-                "\"ReplyPosted\" INTEGER NOT NULL, \"CreatedAt\" TEXT NOT NULL, \"ReplyText\" TEXT NULL); " +
-                "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_ResolveActions_Pr_Thread\" ON " +
-                "\"ResolveActions\" (\"Org\", \"Project\", \"RepositoryId\", \"PrId\", \"ThreadId\");";
-            cmd.ExecuteNonQuery();
-            cmd.CommandText =
-                "SELECT COUNT(*) FROM pragma_table_info('ResolveActions') WHERE name = 'ReplyText'";
-            if (Convert.ToInt32(cmd.ExecuteScalar()) == 0)
-            {
-                cmd.CommandText = "ALTER TABLE ResolveActions ADD COLUMN ReplyText TEXT NULL";
-                cmd.ExecuteNonQuery();
-            }
-
-            // Databases created before CommitOnHead have no PushedFixes table at all —
-            // GenerateCreateScript only runs for brand-new databases.
-            cmd.CommandText =
-                "CREATE TABLE IF NOT EXISTS \"PushedFixes\" (" +
-                "\"Id\" INTEGER NOT NULL CONSTRAINT \"PK_PushedFixes\" PRIMARY KEY AUTOINCREMENT, " +
-                "\"RunId\" TEXT NOT NULL, \"Org\" TEXT NOT NULL, \"Project\" TEXT NOT NULL, " +
-                "\"RepositoryId\" TEXT NOT NULL, \"PrId\" INTEGER NOT NULL, " +
-                "\"DedupeKey\" TEXT NOT NULL, \"CommitSha\" TEXT NOT NULL, \"CommitSubject\" TEXT NOT NULL, " +
-                "\"ThreadId\" INTEGER NULL, \"Pushed\" INTEGER NOT NULL DEFAULT 1, " +
-                "\"AiDrafted\" INTEGER NOT NULL DEFAULT 0, \"ReplyPosted\" INTEGER NOT NULL, " +
-                "\"CreatedAt\" TEXT NOT NULL); " +
-                "CREATE INDEX IF NOT EXISTS \"IX_PushedFixes_Org_Project_RepositoryId_PrId\" ON " +
-                "\"PushedFixes\" (\"Org\", \"Project\", \"RepositoryId\", \"PrId\");";
-            cmd.ExecuteNonQuery();
-
-            cmd.CommandText =
-                "SELECT COUNT(*) FROM pragma_table_info('PushedFixes') WHERE name = 'Pushed'";
-            if (Convert.ToInt32(cmd.ExecuteScalar()) == 0)
-            {
-                // Pre-two-phase rows were written only after a successful push — Pushed=1
-                // preserves their reconciliation eligibility.
-                cmd.CommandText = "ALTER TABLE PushedFixes ADD COLUMN Pushed INTEGER NOT NULL DEFAULT 1";
-                cmd.ExecuteNonQuery();
-            }
-
-            cmd.CommandText =
-                "SELECT COUNT(*) FROM pragma_table_info('PushedFixes') WHERE name = 'AiDrafted'";
-            if (Convert.ToInt32(cmd.ExecuteScalar()) == 0)
-            {
-                cmd.CommandText = "ALTER TABLE PushedFixes ADD COLUMN AiDrafted INTEGER NOT NULL DEFAULT 0";
-                cmd.ExecuteNonQuery();
-                // Commanded (thread-keyed) fixes of earlier builds were always AI-drafted.
-                cmd.CommandText = "UPDATE PushedFixes SET AiDrafted = 1 WHERE DedupeKey LIKE 'thread-%'";
-                cmd.ExecuteNonQuery();
-            }
-
-            cmd.CommandText = """
-                CREATE TABLE IF NOT EXISTS FindingDecisions (
-                    RunId TEXT NOT NULL, FindingId TEXT NOT NULL, HeadSha TEXT NOT NULL,
-                    State TEXT NOT NULL, Reason TEXT NULL, Actor TEXT NOT NULL,
-                    DecidedAt TEXT NOT NULL, Version INTEGER NOT NULL CHECK (Version > 0));
-                CREATE UNIQUE INDEX IF NOT EXISTS IX_FindingDecisions_RunId_FindingId_Version
-                    ON FindingDecisions (RunId, FindingId, Version);
-                """;
-            cmd.ExecuteNonQuery();
-
-            cmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('Runs') WHERE name = 'StartedAtUtcTicks'";
-            if (Convert.ToInt32(cmd.ExecuteScalar()) == 0)
-            {
-                cmd.CommandText = "ALTER TABLE Runs ADD COLUMN StartedAtUtcTicks INTEGER NOT NULL DEFAULT 0";
-                cmd.ExecuteNonQuery();
-                // One-time additive upgrade: parse original offsets at full .NET precision.
-                // Never derive ticks via SQLite's millisecond-rounded date functions.
-                var sortKeys = new List<(string Id, long Ticks)>();
-                cmd.CommandText = "SELECT Id,StartedAt FROM Runs";
-                using (var reader = cmd.ExecuteReader())
-                    while (reader.Read()) sortKeys.Add((reader.GetString(0), reader.GetFieldValue<DateTimeOffset>(1).UtcTicks));
-                foreach (var (id, ticks) in sortKeys)
-                {
-                    cmd.CommandText = "UPDATE Runs SET StartedAtUtcTicks=$ticks WHERE Id=$id";
-                    cmd.Parameters.Clear();
-                    cmd.Parameters.AddWithValue("$ticks", ticks);
-                    cmd.Parameters.AddWithValue("$id", id);
-                    cmd.ExecuteNonQuery();
-                }
-                cmd.Parameters.Clear();
-            }
-            cmd.CommandText = """
-                CREATE INDEX IF NOT EXISTS IX_Runs_HistoryTicks ON Runs (StartedAtUtcTicks DESC, Id DESC);
-                CREATE INDEX IF NOT EXISTS IX_Runs_PrHistoryTicks ON Runs (Org,Project,RepositoryId,PrId,StartedAtUtcTicks DESC,Id DESC);
-                """;
-            cmd.ExecuteNonQuery();
-            cmd.CommandText = ModelProfileSchema;
-            cmd.ExecuteNonQuery();
-            cmd.CommandText = ExecutionSchema;
-            cmd.ExecuteNonQuery();
-            transaction.Commit();
-        }
-        finally
-        {
-            db.Database.CloseConnection();
-        }
+        SqliteSchemaInitializer.Initialize(db);
     }
 
     public async Task<IReadOnlyList<RunSummary>> GetRunSummariesAsync(IReadOnlyCollection<CurrentHeadQuery> heads,
@@ -329,88 +153,6 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
             run.LastObservedCommentAt);
     }
 
-    public async Task SavePushedFixesAsync(PrKey pr, Guid runId, IReadOnlyList<PushedFix> fixes, CancellationToken ct)
-    {
-        await using var db = CreateContext();
-        foreach (var fix in fixes)
-        {
-            db.PushedFixes.Add(new PushedFixEntity
-            {
-                RunId = runId,
-                Org = pr.Org,
-                Project = pr.Project,
-                RepositoryId = pr.RepositoryId,
-                PrId = pr.PrId,
-                DedupeKey = fix.DedupeKey,
-                CommitSha = fix.CommitSha,
-                CommitSubject = fix.CommitSubject,
-                ThreadId = fix.ThreadId,
-                Pushed = false,
-                AiDrafted = fix.AiDrafted,
-                ReplyPosted = false,
-                CreatedAt = DateTimeOffset.UtcNow,
-            });
-        }
-
-        await db.SaveChangesAsync(ct).ConfigureAwait(false);
-    }
-
-    public async Task<IReadOnlyList<PushedFix>> GetUnconfirmedPushedFixesAsync(PrKey pr, CancellationToken ct)
-    {
-        await using var db = CreateContext();
-        var rows = await db.PushedFixes.AsNoTracking()
-            .Where(p => p.Org == pr.Org && p.Project == pr.Project && p.RepositoryId == pr.RepositoryId
-                && p.PrId == pr.PrId && !p.Pushed)
-            .OrderBy(p => p.Id).ToListAsync(ct).ConfigureAwait(false);
-        return rows.Select(p => new PushedFix(p.Id, p.RunId, p.DedupeKey, p.CommitSha, p.CommitSubject,
-            p.ThreadId, p.Pushed, p.AiDrafted, p.ReplyPosted, p.CreatedAt)).ToArray();
-    }
-
-    public async Task ConfirmPushedFixesAsync(PrKey pr, Guid runId, CancellationToken ct)
-    {
-        await using var db = CreateContext();
-        await db.PushedFixes
-            .Where(p => p.Org == pr.Org && p.Project == pr.Project && p.RepositoryId == pr.RepositoryId
-                        && p.PrId == pr.PrId && p.RunId == runId && !p.Pushed)
-            .ExecuteUpdateAsync(s => s.SetProperty(p => p.Pushed, true), ct)
-            .ConfigureAwait(false);
-    }
-
-    public async Task AbandonPushedFixesAsync(PrKey pr, Guid runId, CancellationToken ct)
-    {
-        await using var db = CreateContext();
-        await db.PushedFixes
-            .Where(p => p.Org == pr.Org && p.Project == pr.Project && p.RepositoryId == pr.RepositoryId
-                        && p.PrId == pr.PrId && p.RunId == runId && !p.Pushed)
-            .ExecuteDeleteAsync(ct)
-            .ConfigureAwait(false);
-    }
-
-    public async Task<IReadOnlyList<PushedFix>> GetUnrepliedPushedFixesAsync(PrKey pr, CancellationToken ct)
-    {
-        await using var db = CreateContext();
-        var rows = await db.PushedFixes
-            .Where(p => p.Org == pr.Org && p.Project == pr.Project && p.RepositoryId == pr.RepositoryId
-                        && p.PrId == pr.PrId && p.Pushed && !p.ReplyPosted)
-            .OrderBy(p => p.Id)
-            .ToListAsync(ct)
-            .ConfigureAwait(false);
-        return
-        [
-            .. rows.Select(p => new PushedFix(
-                p.Id, p.RunId, p.DedupeKey, p.CommitSha, p.CommitSubject, p.ThreadId, p.Pushed, p.AiDrafted, p.ReplyPosted, p.CreatedAt))
-        ];
-    }
-
-    public async Task MarkPushedFixRepliedAsync(int pushedFixId, CancellationToken ct)
-    {
-        await using var db = CreateContext();
-        await db.PushedFixes
-            .Where(p => p.Id == pushedFixId)
-            .ExecuteUpdateAsync(s => s.SetProperty(p => p.ReplyPosted, true), ct)
-            .ConfigureAwait(false);
-    }
-
     /// <summary>The run row by id regardless of outcome, or null when unknown.</summary>
     public async Task<ReviewRun?> GetRunAsync(Guid runId, CancellationToken ct)
     {
@@ -481,87 +223,6 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
         {
             await db.Database.CloseConnectionAsync().ConfigureAwait(false);
         }
-    }
-
-    public async Task<ReviewRun?> GetLastCompletedResolveRunAsync(PrKey pr, CancellationToken ct)
-    {
-        await using var db = CreateContext();
-        // SQLite cannot order DateTimeOffset values; filter in SQL and order the per-PR candidates in memory.
-        var candidates = await db.Runs
-            .AsNoTracking()
-            .Where(r => r.Org == pr.Org && r.Project == pr.Project && r.RepositoryId == pr.RepositoryId
-                        && r.PrId == pr.PrId && r.Pipeline == "Resolve"
-                        && r.CompletedAt != null && r.Success)
-            .ToListAsync(ct).ConfigureAwait(false);
-        var run = candidates.OrderByDescending(r => r.StartedAt).FirstOrDefault();
-        return run is null
-            ? null
-            : new ReviewRun(run.Id, pr, run.HeadSha, Enum.Parse<ReviewKind>(run.Kind),
-                run.StartedAt, run.CompletedAt, run.Success, [], run.LastObservedCommentAt, run.Pipeline,
-                ReadObservations(run.FindingObservationsJson));
-    }
-
-    public async Task<IReadOnlyList<ResolveAction>> GetResolveActionsAsync(
-        PrKey pr, IReadOnlyCollection<int> threadIds, CancellationToken ct)
-    {
-        await using var db = CreateContext();
-        var query = db.ResolveActions.Where(a => a.Org == pr.Org && a.Project == pr.Project
-                                                                 && a.RepositoryId == pr.RepositoryId && a.PrId == pr.PrId);
-        if (threadIds.Count > 0)
-        {
-            query = query.Where(a => threadIds.Contains(a.ThreadId));
-        }
-
-        var rows = await query.OrderBy(a => a.Id).ToListAsync(ct).ConfigureAwait(false);
-        return
-        [
-            .. rows.Select(a => new ResolveAction(a.Id, a.RunId, a.ThreadId,
-                Enum.Parse<TriageVerdict>(a.Verdict), Enum.Parse<ResolutionOutcome>(a.Outcome),
-                a.CommitSha, a.ReplyPosted, a.CreatedAt, a.ReplyText))
-        ];
-    }
-
-    public async Task SaveResolveActionsAsync(
-        PrKey pr, Guid runId, IReadOnlyList<ResolveAction> actions, CancellationToken ct)
-    {
-        await using var db = CreateContext();
-        foreach (var action in actions)
-        {
-            var existing = await db.ResolveActions.FirstOrDefaultAsync(a =>
-                a.Org == pr.Org && a.Project == pr.Project && a.RepositoryId == pr.RepositoryId
-                && a.PrId == pr.PrId && a.ThreadId == action.ThreadId, ct).ConfigureAwait(false);
-            if (existing is null)
-            {
-                db.ResolveActions.Add(new ResolveActionEntity
-                {
-                    RunId = runId, Org = pr.Org, Project = pr.Project, RepositoryId = pr.RepositoryId,
-                    PrId = pr.PrId, ThreadId = action.ThreadId, Verdict = action.Verdict.ToString(),
-                    Outcome = action.Outcome.ToString(), CommitSha = action.CommitSha, ReplyPosted = false,
-                    CreatedAt = action.CreatedAt == default ? DateTimeOffset.UtcNow : action.CreatedAt,
-                    ReplyText = action.ReplyText
-                });
-            }
-            else
-            {
-                existing.RunId = runId;
-                existing.Verdict = action.Verdict.ToString();
-                existing.Outcome = action.Outcome.ToString();
-                existing.CommitSha = action.CommitSha;
-                existing.ReplyPosted = false;
-                existing.CreatedAt = action.CreatedAt == default ? DateTimeOffset.UtcNow : action.CreatedAt;
-                existing.ReplyText = action.ReplyText;
-            }
-        }
-
-        await db.SaveChangesAsync(ct).ConfigureAwait(false);
-    }
-
-    public async Task MarkResolveActionRepliedAsync(int id, CancellationToken ct)
-    {
-        await using var db = CreateContext();
-        await db.ResolveActions.Where(a => a.Id == id)
-            .ExecuteUpdateAsync(s => s.SetProperty(a => a.ReplyPosted, true), ct)
-            .ConfigureAwait(false);
     }
 
     public async Task PingAsync(CancellationToken ct)
@@ -821,7 +482,7 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
         try
         {
             // Immediate transaction serializes the check-and-delete across concurrent pruners,
-            // mirroring the guarded ALTER pattern in the constructor.
+            // mirroring the guarded ALTER pattern in the schema initializer.
             await using var tx = connection.BeginTransaction(deferred: false);
             await using (var deleteFindings = connection.CreateCommand())
             {
