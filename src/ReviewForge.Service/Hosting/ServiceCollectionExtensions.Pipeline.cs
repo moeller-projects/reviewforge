@@ -56,7 +56,8 @@ public static partial class ServiceCollectionExtensions
             sp.GetServices<IFindingFixer>(),
             sp.GetRequiredService<IGitOps>(),
             sp.GetRequiredService<IProcessRunner>(),
-            sp.GetRequiredService<PushCredentials>()));
+            sp.GetRequiredService<PushCredentials>(),
+            sp.GetRequiredService<IChatClientFactory>()));
         services.AddSingleton<ResolveContextInitializer>();
         services.AddSingleton<IPipelineBuilder, ReviewPipelineBuilder>();
 

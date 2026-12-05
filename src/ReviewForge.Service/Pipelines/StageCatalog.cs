@@ -4,6 +4,7 @@ using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Pipeline.Stages;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Reasoning;
+using ReviewForge.Core.Templates;
 using ReviewForge.Core.Resolve.Domain;
 using ReviewForge.Core.Resolve.Stages;
 using ReviewForge.Core.Workspaces;
@@ -38,6 +39,7 @@ public sealed class StageCatalog
     private readonly PushCredentials _PushCredentials;
     private readonly DiffBudget _DiffBudget;
     private readonly string _FindingsDir;
+    private readonly IChatClientFactory _ChatClientFactory;
 
     public StageCatalog(
         IPullRequestSource source,
@@ -54,8 +56,10 @@ public sealed class StageCatalog
         IEnumerable<IFindingFixer> findingFixers,
         IGitOps? gitOps,
         IProcessRunner processRunner,
-        PushCredentials pushCredentials)
+        PushCredentials pushCredentials,
+        IChatClientFactory chatClientFactory)
     {
+        _ChatClientFactory = chatClientFactory;
         _Source = source;
         _Store = store;
         _CheckoutPool = checkoutPool;
@@ -128,6 +132,7 @@ public sealed class StageCatalog
                 build.Agent,
                 _VerifyFindingsOptions,
                 _LoggerFactory.CreateLogger<VerifyFindingsStage>()),
+            StageId.CompareFindings => new CompareFindingsStage(_Source, _ChatClientFactory, ScribanTextTemplateRenderer.Default),
             StageId.PersistDraftRun => new PersistDraftRunStage(
                 _Store, _Clock, _LoggerFactory.CreateLogger<PersistDraftRunStage>()),
             StageId.AutoFixFindings => new AutoFixFindingsStage(

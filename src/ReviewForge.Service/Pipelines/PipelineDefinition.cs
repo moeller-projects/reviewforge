@@ -17,6 +17,7 @@ public enum StageId
     ExecuteReasoning,
     ValidateFindings,
     VerifyFindings,
+    CompareFindings,
     AutoFixFindings,
     BeginRun,
     CommitFixes,
@@ -76,7 +77,7 @@ public static class Pipelines
         };
         if (features.IncludeVerifyFindings)
             stages.Add(StageId.VerifyFindings);
-        stages.AddRange([StageId.AutoFixFindings, StageId.BeginRun]);
+        stages.AddRange([StageId.CompareFindings, StageId.AutoFixFindings, StageId.BeginRun]);
         if (features.IncludeCommitFixes)
             stages.Add(StageId.CommitFixes);
         stages.AddRange([StageId.TriageThreads, StageId.PublishFindings, StageId.PersistRun]);
@@ -106,6 +107,7 @@ public static class Pipelines
             StageId.ExecuteReasoning,
             StageId.ValidateFindings,
             StageId.VerifyFindings,
+            StageId.CompareFindings,
             StageId.PersistDraftRun,
         };
         return new PipelineDefinition(RunKind.ReviewDraft, stages, features);

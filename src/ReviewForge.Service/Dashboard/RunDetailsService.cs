@@ -21,6 +21,7 @@ public sealed record RunFindingDto(string FindingId, FindingPayloadDto? Candidat
     bool? Published, int? ThreadId, bool PublicationEligible, bool CanDecide)
 {
     public bool PublicationUnknown { get; init; }
+    public FindingComparison? Comparison { get; init; }
 }
 public sealed record RunDetailsResponse(RunStatus Status, string? ReviewedHeadSha, bool ObservationsAvailable,
     FindingObservationCounts? Counts, IReadOnlyList<RunFindingDto> Findings)
@@ -51,12 +52,15 @@ public sealed class RunDetailsService(RunSubmissionService runs, IFindingStore s
             // Ordinary legacy Published=false is unknown, not proof of no external post.
             var publicationUnknown = row is not null && !row.Published && row.ThreadId is null &&
                 (row.PublicationAttempted || o?.PublicationAttempted == true);
-            bool? published = row is null || publicationUnknown ? null : row.Published || row.ThreadId is not null ? true
+            var comparison = o?.Comparison ?? FindingPayloadReader.Read(row?.FindingJson)?.Comparison;
+            bool? published = publicationUnknown ? null : row is null
+                ? comparison?.Status == FindingComparisonStatus.Duplicate ? false : null : row.Published || row.ThreadId is not null ? true
                 : run.Pipeline == nameof(RunKind.ReviewDraft) || (run.Success && run.FindingObservations is not null) ? false : null;
             findings.Add(new(f.Id, Payload(o?.FindingJson), Payload(row?.FindingJson),
                 o is null ? null : new(o.Validation, o.ValidationReason, o.ValidationProvenance, o.Verification, o.VerificationReason, o.VerificationExplanation, o.VerificationProvenance),
                 o?.PreviouslyKnown ?? false, decision is null ? null : FindingDecisionDto.From(decision), decision?.Version ?? 0,
-                published, row?.ThreadId, f.PublicationEligible, editable) { PublicationUnknown = publicationUnknown });
+                published, row?.ThreadId, f.PublicationEligible, editable)
+            { PublicationUnknown = publicationUnknown, Comparison = comparison });
         }
         if (run.FindingObservations is null)
             foreach (var row in run.Findings.Where(f => f.FindingJson is null && !f.DedupeKey.StartsWith("thread-", StringComparison.Ordinal)))

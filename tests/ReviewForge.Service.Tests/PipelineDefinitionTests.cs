@@ -23,7 +23,7 @@ public sealed class PipelineDefinitionTests
             [
                 StageId.FetchPrContext, StageId.ReviewGate, StageId.PrepareRepository, StageId.ClassifyRun,
                 StageId.EnrichContext, StageId.ExecuteReasoning, StageId.ValidateFindings,
-                StageId.AutoFixFindings, StageId.BeginRun, StageId.CommitFixes, StageId.TriageThreads,
+                StageId.CompareFindings, StageId.AutoFixFindings, StageId.BeginRun, StageId.CommitFixes, StageId.TriageThreads,
                 StageId.PublishFindings, StageId.PersistRun,
             ],
             standard.Stages);
@@ -31,7 +31,7 @@ public sealed class PipelineDefinitionTests
             [
                 StageId.FetchPrContext, StageId.ReviewGate, StageId.PrepareRepository, StageId.ClassifyRun,
                 StageId.EnrichContext, StageId.ExecuteReasoning, StageId.ValidateFindings, StageId.VerifyFindings,
-                StageId.AutoFixFindings, StageId.BeginRun, StageId.CommitFixes, StageId.TriageThreads,
+                StageId.CompareFindings, StageId.AutoFixFindings, StageId.BeginRun, StageId.CommitFixes, StageId.TriageThreads,
                 StageId.PublishFindings, StageId.PersistRun,
             ],
             verified.Stages);
@@ -80,7 +80,7 @@ public sealed class PipelineDefinitionTests
             [
                 StageId.FetchPrContext, StageId.ReviewGate, StageId.BeginDraftRun, StageId.PrepareRepository, StageId.ClassifyRun,
                 StageId.EnrichContext, StageId.ExecuteReasoning, StageId.ValidateFindings,
-                StageId.VerifyFindings, StageId.PersistDraftRun
+                StageId.VerifyFindings, StageId.CompareFindings, StageId.PersistDraftRun
             ],
             draft.Stages);
         Assert.DoesNotContain(StageId.AutoFixFindings, draft.Stages);

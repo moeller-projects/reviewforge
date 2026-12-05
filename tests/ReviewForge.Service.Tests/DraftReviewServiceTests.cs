@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using ReviewForge.Core.Domain;
+using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
 using ReviewForge.Testing;
 using Xunit;
@@ -16,13 +17,22 @@ public sealed class DraftReviewServiceTests
     private readonly InFlightClaims _Claims = new();
     private readonly ReviewQueue _Queue = new();
     private readonly RunTracker _Tracker = new();
+    private readonly ScriptedChatClient _Chat = new();
     private readonly DraftReviewService _Service;
 
     public DraftReviewServiceTests()
     {
         var runs = new RunSubmissionService(_Queue, _Tracker, _Claims, _Store,
             TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
-        _Service = new DraftReviewService(_Store, _Source, _Claims, runs, _Store, Options.Create(new ReviewOptions()));
+        _Service = new DraftReviewService(_Store, _Source, _Claims, runs, _Store, Options.Create(new ReviewOptions()), new FakeChatClientFactory(_Chat));
+    }
+
+    private ReviewThread ObservedThread(int threadId, ReviewRun run, string key)
+    {
+        var finding = JsonSerializer.Deserialize<RichFinding>(run.Findings.Single(f => f.DedupeKey == key).FindingJson!, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        finding.PublicationMarker = FindingPublication.Marker(run.Id, run.HeadSha, finding);
+        return new(threadId, key, ReviewThreadStatus.Active,
+            [new(_Source.User.Id, "ReviewForge", true, CommentFormatter.FormatFinding(finding), DateTimeOffset.UtcNow)]);
     }
 
     [Fact]
@@ -120,6 +130,20 @@ public sealed class DraftReviewServiceTests
     }
 
     [Fact]
+    public async Task Missing_draft_on_claimed_reread_releases_the_original_pr_claim_without_writing()
+    {
+        var run = Draft([Finding("one")]);
+        _Store.Runs.Add(run);
+        var reads = 0;
+        _Store.BeforeGetRun = _ => { if (++reads == 2) _Store.Runs.Clear(); };
+        var result = await _Service.PublishAsync(run.Id, null, TestContext.Current.CancellationToken);
+        Assert.False(result.Accepted);
+        Assert.Empty(_Source.PostedFindings);
+        Assert.Empty(_Source.Replies);
+        Assert.True(_Claims.TryClaim(run.Pr, Guid.NewGuid(), out _));
+    }
+
+    [Fact]
     public async Task Publish_reconciles_partial_failure_without_reposting_an_ambiguous_finding()
     {
         var run = Draft([Finding("key-1"), Finding("key-2")]);
@@ -135,7 +159,7 @@ public sealed class DraftReviewServiceTests
         Assert.False(unknown.Accepted);
         Assert.Equal(0, unknown.PublishedCount);
         Assert.Single(_Source.PostedFindings);
-        _Source.Threads.Add(new(77, "key-2", ReviewThreadStatus.Active, []));
+        _Source.Threads.Add(ObservedThread(77, run, "key-2"));
         var retry = await _Service.PublishAsync(run.Id, null, CancellationToken.None);
 
         Assert.True(retry.Accepted);
@@ -145,13 +169,17 @@ public sealed class DraftReviewServiceTests
     }
 
     [Fact]
-    public async Task Publish_uses_general_comment_for_downgraded_anchor_and_marks_existing_thread()
+    public async Task Publish_uses_general_comment_for_downgraded_anchor_without_claiming_an_older_duplicate_was_posted()
     {
         var downgraded = Finding("general-key") with {AnchorDowngraded = true};
         var existing = Finding("existing-key");
         var run = Draft([downgraded, existing]);
         _Store.Runs.Add(run);
-        _Source.Threads.Add(new ReviewThread(77, "existing-key", ReviewThreadStatus.Active, []));
+        _Source.Threads.Add(new ReviewThread(77, "existing-key", ReviewThreadStatus.Active,
+            [new(_Source.User.Id, "ReviewForge", true, "Existing report", DateTimeOffset.UtcNow)]));
+        _Chat.Reset(
+            ScriptedChatClient.Text("""{"key":"general-key","status":"NoMatch","threadIds":[],"reason":"Different defect"}"""),
+            ScriptedChatClient.Text("""{"key":"existing-key","status":"Duplicate","threadIds":[77],"reason":"Already covered"}"""));
 
         var result = await _Service.PublishAsync(run.Id, null, CancellationToken.None);
 
@@ -159,12 +187,13 @@ public sealed class DraftReviewServiceTests
         Assert.Single(_Source.GeneralComments);
         Assert.Equal("general-key", Assert.Single(_Source.GeneralCommentDedupeKeys));
         Assert.Equal(1, result.PublishedCount);
-        Assert.Equal(1, result.AlreadyPublishedCount);
+        Assert.Equal(0, result.AlreadyPublishedCount);
+        Assert.Equal(PublishFindingStatus.SuppressedDuplicate, result.Findings[1].Status);
         Assert.True(_Store.Runs.Single().Findings[0].Published);
         Assert.NotNull(_Store.Runs.Single().Findings[0].ThreadId);
         var persisted = Assert.Single(_Store.Runs.Single().Findings, f => f.DedupeKey == "existing-key");
-        Assert.True(persisted.Published);
-        Assert.Equal(77, persisted.ThreadId);
+        Assert.False(persisted.Published);
+        Assert.Null(persisted.ThreadId);
     }
 
     [Fact]
@@ -325,8 +354,10 @@ public sealed class DraftReviewServiceTests
         Assert.Equal("publication-unknown", result.ErrorCode);
         Assert.True(_Store.Runs.Single().FindingObservations![0].NewlyPosted);
         _Source.ThrowOnPostKey = null;
-        _Source.Threads.Add(new(77, "two", ReviewThreadStatus.Active, []));
+        _Source.Threads.Add(ObservedThread(77, run, "two"));
+        _Chat.Reset(ScriptedChatClient.Text("""{"key":"three","status":"NoMatch","threadIds":[],"reason":"Separate remaining finding"}"""));
         var retry = await _Service.PublishSelectedAsync(run.Id, request, CancellationToken.None);
+        Assert.True(retry.Accepted, retry.ErrorCode);
         Assert.Equal(1, retry.PostedCount);
         Assert.Equal(2, retry.AlreadyPostedCount);
         var latest = _Store.Runs.Single();
@@ -485,7 +516,7 @@ public sealed class DraftReviewServiceTests
         Assert.Equal(1, notObserved.UnknownCount);
         Assert.Single(_Source.PostedFindings);
         var posted = _Source.PostedFindings[0];
-        _Source.Threads.Add(new(posted.ThreadId, "ambiguous", ReviewThreadStatus.Active, []));
+        _Source.Threads.Add(ObservedThread(posted.ThreadId, run, "ambiguous"));
         _Source.Pr = _Source.Pr with { SourceCommitSha = "later-head" };
         var reconciled = await _Service.ReconcileSelectedAsync(run.Id, new([id]), CancellationToken.None);
         Assert.True(reconciled.Accepted);

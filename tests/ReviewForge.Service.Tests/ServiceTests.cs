@@ -509,8 +509,8 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
         public async Task Regressed_resolved_finding_reopens_thread_instead_of_reposting()
         {
             // F1 scenario (P1-11): run 1 posts finding K → thread auto-resolved (Fixed) →
-            // run 2 re-detects K verbatim → thread 7 reopens with a regression note, exactly
-            // one visible ADO action, no duplicate thread, store row keeps thread id 7.
+            // run 2 re-detects K verbatim → thread 7 reopens and receives current finding
+            // evidence, no duplicate thread, store row keeps thread id 7.
             var pr = new PrKey("o", "p", "r", 42);
             _Factory.Source.ChangedFiles = [new ChangedFile("src/A.cs", ChangedFileType.Edit)];
             _Factory.Git.Diff = "+++ b/src/A.cs\n@@ -1,1 +2,1 @@\n+bad code here\n";
@@ -558,8 +558,8 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
             // keeps the gate happy for the follow-up run.
             _Factory.Source.Threads.Add(new ReviewThread(threadId, key, ReviewThreadStatus.Fixed,
             [
-                new ThreadComment("bot", "bot", true, "finding", DateTimeOffset.UtcNow.AddMinutes(-3)),
-                new ThreadComment("bot", "bot", true, "Resolved: this finding no longer reproduces in the latest iteration.",
+                new ThreadComment(_Factory.Source.User.Id, "bot", true, _Factory.Source.PostedFindingBodies[0], DateTimeOffset.UtcNow.AddMinutes(-3)),
+                new ThreadComment(_Factory.Source.User.Id, "bot", true, "Resolved: this finding no longer reproduces in the latest iteration.",
                     DateTimeOffset.UtcNow.AddMinutes(-2)),
                 new ThreadComment("human", "author", false, "why is this fixed?", DateTimeOffset.UtcNow),
             ]));
@@ -632,16 +632,21 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
 
             // The successfully-posted thread survives the failed run (ADO is the source of truth).
             _Factory.Source.Threads.Add(new ReviewThread(postedThreadId, postedKey, ReviewThreadStatus.Active,
-                [new ThreadComment("bot", "bot", true, "finding", DateTimeOffset.UtcNow)]));
+                [new ThreadComment(_Factory.Source.User.Id, "bot", true, _Factory.Source.PostedFindingBodies[0], DateTimeOffset.UtcNow)]));
 
-            // Run 2: same two findings; the already-posted one is suppressed, only the other posts.
+            // Both candidates require semantic comparison, including the already-posted key.
             _Factory.Source.ThrowOnNthPost = null;
-            _Factory.Chat.Reset(
+            _Factory.Chat.Reset([
                 ScriptedChatClient.FunctionCalls(("GetRulebook", new Dictionary<string, object?> { ["pack"] = "general" })),
                 ScriptedChatClient.FunctionCalls(
                     ("RecordFinding", Finding("bad code here", 2)),
                     ("RecordFinding", Finding("worse code here", 3))),
-                ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> {["reviewSummary"] = "done"})));
+                ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> {["reviewSummary"] = "done"})),
+                .. _Factory.Store.Runs.Single().Findings.Select(f => ScriptedChatClient.Text(JsonSerializer.Serialize(new
+                {
+                    key = f.DedupeKey, status = f.DedupeKey == postedKey ? "Duplicate" : "NoMatch",
+                    threadIds = f.DedupeKey == postedKey ? new[] { postedThreadId } : [], reason = "Compared against the posted report",
+                }))) ]);
 
             var submit2 = await client.PostAsJsonAsync("/reviews", new {org = "o", project = "p", repositoryId = "r", prId = 42});
             var body2 = await submit2.Content.ReadFromJsonAsync<SubmitReviewResponse>(cancellationToken: TestContext.Current.CancellationToken);

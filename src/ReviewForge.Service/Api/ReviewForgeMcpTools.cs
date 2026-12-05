@@ -35,7 +35,10 @@ public sealed record PublishReviewFindingsResult(
     bool Accepted,
     int PublishedCount,
     int AlreadyPublishedCount,
-    string? Error);
+    string? Error)
+{
+    public IReadOnlyList<PublishFindingOutcome> Findings { get; init; } = [];
+}
 
 /// <summary>
 /// MCP tools for agent-chat clients (served at <c>/mcp</c>, Streamable HTTP). Thin wrappers
@@ -96,7 +99,8 @@ public sealed class ReviewForgeMcpTools(
      Description("Post eligible findings from a completed review draft, or only the selected "
                  + "findingIds. Unverified findings require current-head human approval; publish-all "
                  + "skips them until approved. Publication is rejected if the PR head changed. Repeating the "
-                 + "call safely reconciles already-posted findings.")]
+                 + "call safely reconciles already-posted findings. Fresh comparison suppresses clear duplicates "
+                 + "of open PR discussions; per-finding outcomes explain suppression.")]
     public async Task<PublishReviewFindingsResult> PublishReviewFindings(
         [Description("Run id returned by enqueue_review_draft")]
         Guid runId,
@@ -106,7 +110,7 @@ public sealed class ReviewForgeMcpTools(
     {
         var result = await drafts.PublishAsync(runId, findingIds, cancellationToken).ConfigureAwait(false);
         return new PublishReviewFindingsResult(
-            result.Accepted, result.PublishedCount, result.AlreadyPublishedCount, result.Error);
+            result.Accepted, result.PublishedCount, result.AlreadyPublishedCount, result.Error) { Findings = result.Findings };
     }
 
     [McpServerTool(Name = "enqueue_resolution"),
