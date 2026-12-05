@@ -23,6 +23,8 @@ public sealed record FindingObservation(
     /// <summary>Verifier explanation retained separately from policy reason codes, when available.</summary>
     public string? VerificationExplanation { get; init; }
 
+    public FindingComparison? Comparison { get; init; }
+
     /// <summary>True only for a new finding thread posted during this run, not reconciliation/reopening.</summary>
     public bool NewlyPosted { get; init; }
 

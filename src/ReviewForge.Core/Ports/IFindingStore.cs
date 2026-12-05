@@ -66,6 +66,11 @@ public interface IFindingStore
     /// or run throws. Run finalization must preserve this store-owned flag.</summary>
     Task SetFindingPublicationAttemptedAsync(Guid runId, string dedupeKey, bool attempted, CancellationToken ct);
 
+    /// <summary>Atomically updates only comparison metadata in existing finding payloads and available
+    /// observation snapshots. Requires a matching run/head and stored keys; preserves publication audit.</summary>
+    Task SaveFindingComparisonsAsync(Guid runId, string headSha,
+        IReadOnlyDictionary<string, FindingComparison> comparisons, CancellationToken ct);
+
     /// <summary>Atomically record a confirmed external thread and its new-post attribution.
     /// Reconciliation (newlyPosted=false) never erases prior attribution. Legacy runs without
     /// observation snapshots remain unavailable rather than having a history reconstructed.</summary>

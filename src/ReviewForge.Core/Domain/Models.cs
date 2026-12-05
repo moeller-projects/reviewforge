@@ -146,6 +146,14 @@ public sealed record RichFinding
     public FindingAnchor? Anchor { get; set; }
     public string? DedupeKey { get; set; }
     public bool AnchorDowngraded { get; set; }
+    public FindingComparison? Comparison { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsDuplicate => Comparison?.Status == FindingComparisonStatus.Duplicate;
+
+    /// <summary>Publication-only provenance, derived by the host rather than the model.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? PublicationMarker { get; set; }
 
     /// <summary>True when this finding was accepted because a known key regressed verbatim
     /// against a Fixed/Closed thread — the thread is reopened instead of re-posted (P1-11).</summary>
