@@ -204,6 +204,26 @@ documents the browser cookie/antiforgery boundary.
    The server checks approval versions, the PR claim, and the current head again. If the head changed,
    start a new draft. Empty selection is never interpreted as publish all in the technician API.
 
+### Duplicate findings
+
+Finding evidence shows the latest PR-discussion comparison: **Duplicate**, **Uncertain** or **NoMatch**,
+with matching thread IDs, a reason and check time. Clear duplicates receive no repeated finding comment or
+automatic fix; uncertain matches retain normal eligibility. Comparison is independent of validation and approval.
+
+Draft publication checks fresh discussions again before posting. Selecting and approving a finding requests
+that check; it does not override a duplicate. A fresh check can clear suppression when the covering discussion
+closes. Per-finding publication outcomes explicitly report `SuppressedDuplicate`.
+
+On completed drafts, **Compare with current threads** refreshes eligible unpublished findings without
+requiring approval or a publication selection. It saves comparison evidence only: no comments, decisions,
+fixes or publication audit are written. It checks the reviewed head, shares the PR claim and uses the same
+bounded comparison as publication. Published findings and unknown publication intents are excluded;
+reconcile unknown outcomes first. The button does not override suppression, and publication still rechecks.
+
+New information on a same-key ReviewForge-owned open thread appears as an update,
+not `AlreadyPosted` merely because the older thread exists. Ambiguous writes remain unknown until their
+actual bot comment is observed; an update does not increment the newly-created-thread count.
+
 ### Review workspace
 
 The compact run header shows the PR, run kind/state, repository, reviewed head and update time.

@@ -5,7 +5,7 @@ Guidance for coding agents working in this repository. Read this before editing.
 ## What this is
 
 Automated PR review and autonomous comment resolution as a service (.NET 11, ASP.NET
-minimal API). Review requests run the 13-stage review pipeline; opt-in resolution requests
+minimal API). Review requests run the 14-stage review pipeline; opt-in resolution requests
 run a separate pipeline that fetches context → gates → prepares a private checkout →
 collects comments → read-only triage → bounded edits → verification → commit/push →
 replies → persist. See `README.md` for the stage table.
@@ -24,6 +24,7 @@ src/
                                AppliedFixPersistence
     Workspaces/                RepoCheckoutPool (per-head checkout leases, idle eviction)
     Pipeline/                  ReviewPipeline, Stages/ (one class per stage), CommentFormatter
+                               CompareFindingsStage (tool-free; fresh discussions never replace processed threads)
     Ports/                     IPullRequestSource, IFindingStore, IGitOps, IChatClientFactory,
                                IContextEnricher, IReviewQueue, IWorkspaceFs
   ReviewForge.Infrastructure/  adapters: Ado/ (ADO SDK + retry), Git/ (LibGit2Sharp + scheduler),
@@ -85,7 +86,7 @@ with their existing implementations.
    additionally limited to a per-run writable set (a single anchored file for fix passes).
    `HashLineEditor` writes are reverted in Suggestion mode. In CommitOnHead mode
    (`AutoFix:PublishMode`), accepted fixes are NOT reverted — they are committed by stage
-   10. CommitOnHead runs use a private run-scoped checkout
+   11. CommitOnHead runs use a private run-scoped checkout
    (`RepoCheckoutPool.AcquirePrivateAsync`); the pooled per-head checkout never sees writes.
    The writable-set, containment, deny-regex and hash-anchor disciplines are unchanged.
    Resolve runs use the same `HashLineEditor` discipline in a private run-scoped checkout,
@@ -102,7 +103,7 @@ with their existing implementations.
    the run's private checkout and pushed fast-forward-only to the PR source branch, and then
    only when (c) the run holds its PR claim immediately before push, the remote branch tip
    equals the pinned head at the pre-read, and the push itself is a fast-forward-only
-   compare-and-swap (stage 10). Pushed outcomes are persisted before any reply is attempted
+   compare-and-swap (stage 11). Pushed outcomes are persisted before any reply is attempted
    (pushed_fixes), and a later run reconciles missing replies. ReviewForge never force-pushes,
    never rebases, never opens pull requests. AI-drafted fixes are always labeled as such.
    Resolve fixes are committed only after triage and bounded writable-set planning, then only

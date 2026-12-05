@@ -35,6 +35,8 @@ or queue services. It provides:
   for one finding's bounded history on demand.
 - `PublishSelectedDraftAsync` for explicit, nonempty approved selections and `ReconcileDraftAsync`
   for read-and-audit recovery that never posts to the PR.
+- `CompareDraftAsync` to refresh discussion comparison for eligible unpublished draft findings without
+  approving or posting; unknown publication intents are excluded.
 - `SubmitReviewAsync` for the confirmed advanced ordinary-review action.
 
 All calls return typed `BrowserResult<T>` and accept cancellation. Run/finding wire DTOs
@@ -53,7 +55,7 @@ not a single SignalR completion. The browser client reads at most 8 MiB, dispose
 and reference, and maps unreadable/oversized streams to a safe transport error. Keep the
 SignalR message limit unchanged; raising it globally is not the large-findings transport.
 
-The inventory, history, draft capability/submission, run status/details, decisions and
+The inventory, history, draft capability/submission, run status/details, decisions, comparison and
 selected-publication endpoints opt into `DashboardSessionAccess` metadata. Cookie POSTs
 validate antiforgery at the API-key filter before any mutation.
 An explicitly presented header key must itself be valid; a cookie cannot rescue a bad key.
