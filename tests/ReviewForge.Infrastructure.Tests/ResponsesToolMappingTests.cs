@@ -92,7 +92,7 @@ public sealed class ResponsesToolMappingTests
         var secondSearch = new HostedToolSearchTool { DeferredTools = ["docs"], Namespace = "research", NamespaceDescription = "Deferred tools" };
         var thirdSearch = new HostedToolSearchTool { DeferredTools = ["docs"], Namespace = "research", NamespaceDescription = "Ignore later description" };
 
-        var lookup = ResponsesChatClientAdapter.ToolSearchLookup.Create([firstSearch, secondSearch, thirdSearch, function, mcp]);
+        var lookup = ResponsesRequestMapper.ToolSearchLookup.Create([firstSearch, secondSearch, thirdSearch, function, mcp]);
         Assert.True(lookup.IsDeferred("lookup"));
         Assert.True(lookup.IsDeferred("docs"));
         Assert.False(lookup.IsDeferred("unknown"));
@@ -101,13 +101,13 @@ public sealed class ResponsesToolMappingTests
         Assert.Equal("Deferred tools", lookup.GetNamespace("docs")!.Description);
         Assert.Null(lookup.GetNamespace("unknown"));
 
-        var empty = ResponsesChatClientAdapter.ToolSearchLookup.Create([new HostedWebSearchTool()]);
+        var empty = ResponsesRequestMapper.ToolSearchLookup.Create([new HostedWebSearchTool()]);
         Assert.False(empty.IsDeferred("lookup"));
         Assert.Null(empty.GetNamespace("lookup"));
 
-        var noTools = ResponsesChatClientAdapter.ToolSearchLookup.Create(null);
+        var noTools = ResponsesRequestMapper.ToolSearchLookup.Create(null);
         Assert.False(noTools.IsDeferred("lookup"));
-        var deferAll = ResponsesChatClientAdapter.ToolSearchLookup.Create(
+        var deferAll = ResponsesRequestMapper.ToolSearchLookup.Create(
             [new HostedToolSearchTool { Namespace = "all-tools", NamespaceDescription = "All deferred" }, function, mcp]);
         Assert.True(deferAll.IsDeferred("lookup"));
         Assert.True(deferAll.IsDeferred("docs"));
@@ -116,7 +116,7 @@ public sealed class ResponsesToolMappingTests
         Assert.Equal("All deferred", deferAll.GetNamespace("docs")!.Description);
 
         var responseTool = new WebSearchTool();
-        var wrapper = new ResponsesChatClientAdapter.ResponseToolAITool(responseTool);
+        var wrapper = new ResponsesRequestMapper.ResponseToolAITool(responseTool);
         Assert.Equal(nameof(WebSearchTool), wrapper.Name);
         Assert.Same(responseTool, wrapper.GetService(typeof(WebSearchTool)));
         Assert.Null(wrapper.GetService(typeof(WebSearchTool), "different"));
@@ -148,7 +148,7 @@ public sealed class ResponsesToolMappingTests
     [Fact]
     public void Response_usage_mapping_preserves_cache_and_reasoning_subcounts()
     {
-        Assert.Null(ResponsesChatClientAdapter.ToResponseTokenUsage(null));
+        Assert.Null(ResponsesResponseMapper.ToResponseTokenUsage(null));
 
         var usage = new UsageDetails
         {
@@ -162,7 +162,7 @@ public sealed class ResponsesToolMappingTests
             },
         };
 
-        var mapped = ResponsesChatClientAdapter.ToResponseTokenUsage(usage)!;
+        var mapped = ResponsesResponseMapper.ToResponseTokenUsage(usage)!;
 
         Assert.Equal(12, mapped.InputTokenCount);
         Assert.Equal(8, mapped.OutputTokenCount);

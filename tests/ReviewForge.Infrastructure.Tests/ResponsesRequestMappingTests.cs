@@ -1,7 +1,10 @@
+using System.ClientModel;
+using System.ClientModel.Primitives;
 using System.Net;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
+using OpenAI;
 using OpenAI.Responses;
 using ReviewForge.Core.Ports;
 using ReviewForge.Infrastructure.Chat;
@@ -138,6 +141,36 @@ public sealed class ResponsesRequestMappingTests
         var items = document.RootElement.GetProperty("input").EnumerateArray().ToArray();
         Assert.Contains(items, item => item.GetProperty("type").GetString() == "function_call" && item.GetProperty("call_id").GetString() == "call-1");
         Assert.Contains(items, item => item.GetProperty("type").GetString() == "function_call_output" && item.GetProperty("call_id").GetString() == "call-1");
+    }
+
+    [Fact]
+    public async Task Raw_options_factory_receives_adapter_and_preserves_explicit_options()
+    {
+        using var transport = new QueueingResponsesHandler(CompletedResponse("ok"));
+        using var http = new HttpClient(transport);
+        using var client = new OpenAIClient(new ApiKeyCredential("test-key"), new OpenAIClientOptions
+        {
+            Transport = new HttpClientPipelineTransport(http),
+        }).GetResponsesClient().AsIChatClient("default-model");
+        var rawOptions = new CreateResponseOptions { Model = "raw-model", Instructions = "raw instructions" };
+        IChatClient? factoryClient = null;
+
+        await client.GetResponseAsync([new(ChatRole.User, "fixture")], new ChatOptions
+        {
+            ModelId = "chat-model",
+            Instructions = "chat instructions",
+            RawRepresentationFactory = owner =>
+            {
+                factoryClient = owner;
+                return rawOptions;
+            },
+        }, TestContext.Current.CancellationToken);
+
+        Assert.Same(client, factoryClient);
+        using var request = JsonDocument.Parse(Assert.Single(transport.RequestBodies));
+        Assert.Equal("raw-model", request.RootElement.GetProperty("model").GetString());
+        Assert.Equal($"raw instructions{Environment.NewLine}chat instructions",
+            request.RootElement.GetProperty("instructions").GetString());
     }
 
     private static async Task<ChatResponse> SendAsync(
