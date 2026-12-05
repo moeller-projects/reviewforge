@@ -2,6 +2,8 @@
 
     <PropertyGroup>
         <IsPackable>false</IsPackable>
+        <!-- Docker restores before copying .razor files, so do not rely on SDK content discovery. -->
+        <RequiresAspNetWebAssets>true</RequiresAspNetWebAssets>
     </PropertyGroup>
 
     <ItemGroup>
