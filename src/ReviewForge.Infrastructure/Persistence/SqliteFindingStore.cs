@@ -355,6 +355,17 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
     }
 
+    public async Task<IReadOnlyList<PushedFix>> GetUnconfirmedPushedFixesAsync(PrKey pr, CancellationToken ct)
+    {
+        await using var db = CreateContext();
+        var rows = await db.PushedFixes.AsNoTracking()
+            .Where(p => p.Org == pr.Org && p.Project == pr.Project && p.RepositoryId == pr.RepositoryId
+                && p.PrId == pr.PrId && !p.Pushed)
+            .OrderBy(p => p.Id).ToListAsync(ct).ConfigureAwait(false);
+        return rows.Select(p => new PushedFix(p.Id, p.RunId, p.DedupeKey, p.CommitSha, p.CommitSubject,
+            p.ThreadId, p.Pushed, p.AiDrafted, p.ReplyPosted, p.CreatedAt)).ToArray();
+    }
+
     public async Task ConfirmPushedFixesAsync(PrKey pr, Guid runId, CancellationToken ct)
     {
         await using var db = CreateContext();

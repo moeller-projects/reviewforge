@@ -102,6 +102,10 @@ public interface IFindingStore
     /// intent rows are invisible to reply reconciliation until confirmed.</summary>
     Task SavePushedFixesAsync(PrKey pr, Guid runId, IReadOnlyList<PushedFix> fixes, CancellationToken ct);
 
+    /// <summary>Unconfirmed intents for remote-evidence recovery. Absence from the current
+    /// remote branch is not proof of rejection; never retry the push from these records.</summary>
+    Task<IReadOnlyList<PushedFix>> GetUnconfirmedPushedFixesAsync(PrKey pr, CancellationToken ct);
+
     /// <summary>Atomically confirms the run's push-intent rows after a successful push
     /// (Pushed = true), making them eligible for reply reconciliation.</summary>
     Task ConfirmPushedFixesAsync(PrKey pr, Guid runId, CancellationToken ct);

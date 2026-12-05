@@ -71,6 +71,13 @@ public interface IGitOps
     Task<string?> GetRemoteTipAsync(
         string repoPath, string cloneUrl, string remoteBranch, string? pat, CancellationToken ct);
 
+    /// <summary>Subset of the supplied commits reachable from a freshly fetched authoritative
+    /// branch tip, including the tip itself. Missing branch or commits return no matches;
+    /// transport failures throw. Does not check out, commit, push or retry any mutation.</summary>
+    Task<IReadOnlySet<string>> GetCommitsOnRemoteBranchAsync(
+        string repoPath, string cloneUrl, string remoteBranch, IReadOnlyCollection<string> commitShas,
+        string? pat, CancellationToken ct);
+
     /// <summary>Author email + full message of the given commit, for the loop guard.
     /// Null when the commit isn't present locally.</summary>
     Task<TipCommitInfo?> GetCommitInfoAsync(string repoPath, string commitSha, CancellationToken ct);

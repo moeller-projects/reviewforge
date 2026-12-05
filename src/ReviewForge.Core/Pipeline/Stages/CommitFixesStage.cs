@@ -37,6 +37,8 @@ public sealed class CommitFixesStage(
             return;
         }
 
+        await new PushedFixRecovery(git, store, pat).ConfirmReachableAsync(ctx, ct).ConfigureAwait(false);
+
         var pending = ctx.AutoFix.AppliedFixes.Where(f => f.AppliedToTree).ToList();
         if (pending.Count == 0)
         {
@@ -189,19 +191,19 @@ public sealed class CommitFixesStage(
         }
         catch (Exception ex)
         {
-            // Policy/auth rejection: the run fails visibly; the committed work dies with the
-            // private checkout and is never retried with force.
+            // A transport failure may arrive after the remote accepted the push.
+            // Preserve the intent for remote-evidence recovery; never retry the push.
             AutoFixTelemetry.AutoFixPushFailures.Add(
-                1, new TagList {{ReviewForgeTelemetry.TagReason, "rejected"}});
-            logger.LogError(ex, "commit-fixes: push of {Count} commit(s) to {Branch} was rejected", committed.Count, branch);
-            await AbandonPushIntentAsync(ctx, ct).ConfigureAwait(false);
+                1, new TagList {{ReviewForgeTelemetry.TagReason, "unknown"}});
+            logger.LogError(ex, "commit-fixes: push outcome of {Count} commit(s) to {Branch} is unknown", committed.Count, branch);
             throw;
         }
 
         // Push confirmed on the remote: the intent rows become eligible for reply
         // reconciliation. The publish stage (this run, or a later one after a crash)
         // reconciles missing "Fixed in {sha}" replies from these rows alone.
-        await store.ConfirmPushedFixesAsync(ctx.Pr, ctx.RunId, ct).ConfigureAwait(false);
+        using (var audit = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+            await store.ConfirmPushedFixesAsync(ctx.Pr, ctx.RunId, audit.Token).ConfigureAwait(false);
 
         AutoFixTelemetry.AutoFixPushes.Add(1);
         logger.LogInformation(

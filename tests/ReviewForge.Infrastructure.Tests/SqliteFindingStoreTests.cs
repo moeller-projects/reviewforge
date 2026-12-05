@@ -814,10 +814,17 @@ public class SqliteFindingStoreTests : IDisposable
             [new PushedFix(0, run.Id, "k1", "abcdef123456", "fix(src): change", 42, Pushed: false, AiDrafted: false, ReplyPosted: false, now)],
             CancellationToken.None);
 
-        // Push-intent rows are invisible to reply reconciliation until confirmed.
+        // Push-intent rows are invisible to replies but available to remote-evidence recovery.
         Assert.Empty(await _Store.GetUnrepliedPushedFixesAsync(Key, CancellationToken.None));
+        var intents = await new SqliteFindingStore(_ConnectionString).GetUnconfirmedPushedFixesAsync(Key, CancellationToken.None);
+        var intent = Assert.Single(intents);
+        Assert.Equal(run.Id, intent.RunId);
+        Assert.Equal("abcdef123456", intent.CommitSha);
+        Assert.False(intent.Pushed);
+        Assert.Empty(await _Store.GetUnconfirmedPushedFixesAsync(Key with { PrId = 99 }, CancellationToken.None));
 
         await _Store.ConfirmPushedFixesAsync(Key, run.Id, CancellationToken.None);
+        Assert.Empty(await _Store.GetUnconfirmedPushedFixesAsync(Key, CancellationToken.None));
 
         var saved = Assert.Single(await _Store.GetUnrepliedPushedFixesAsync(Key, CancellationToken.None));
         Assert.True(saved.Id > 0);

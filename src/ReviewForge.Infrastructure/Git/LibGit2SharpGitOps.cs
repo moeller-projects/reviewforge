@@ -122,6 +122,29 @@ public sealed class LibGit2SharpGitOps : IGitOps
                 ?.TargetIdentifier;
         }, ct);
 
+    public Task<IReadOnlySet<string>> GetCommitsOnRemoteBranchAsync(
+        string repoPath, string cloneUrl, string remoteBranch, IReadOnlyCollection<string> commitShas,
+        string? pat, CancellationToken ct)
+        => _Scheduler.RunAsync<IReadOnlySet<string>>(() =>
+        {
+            using var repo = new Repository(repoPath);
+            var remote = AuthoritativeRemote(repo, cloneUrl);
+            var branchRef = $"refs/heads/{remoteBranch}";
+            if (!repo.Network.ListReferences(remote, Credentials(pat)).Any(r => r.CanonicalName == branchRef))
+                return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            var recoveryRef = $"refs/reviewforge/recovery-{Guid.NewGuid():N}";
+            try
+            {
+                Commands.Fetch(repo, remote.Name, [$"+{branchRef}:{recoveryRef}"], FetchOptions(pat), null);
+                var tip = repo.Lookup<Commit>(repo.Refs[recoveryRef].TargetIdentifier);
+                return commitShas.Where(sha => repo.Lookup<Commit>(sha) is { } commit
+                        && repo.ObjectDatabase.FindMergeBase(commit, tip)?.Id == commit.Id)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            }
+            finally { RemoveRef(repo, recoveryRef); }
+        }, ct);
+
     public Task<TipCommitInfo?> GetCommitInfoAsync(string repoPath, string commitSha, CancellationToken ct)
         => _Scheduler.RunAsync(() =>
         {

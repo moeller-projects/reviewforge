@@ -617,8 +617,15 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
         return Task.CompletedTask;
     }
 
+    public Exception? ThrowOnConfirmPushedFixes { get; set; }
+
+    public virtual Task<IReadOnlyList<PushedFix>> GetUnconfirmedPushedFixesAsync(PrKey pr, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<PushedFix>>([.. PushedFixes.Where(f => !f.Pushed)]);
+
     public virtual Task ConfirmPushedFixesAsync(PrKey pr, Guid runId, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
+        if (ThrowOnConfirmPushedFixes is { } error) return Task.FromException(error);
         for (var i = 0; i < PushedFixes.Count; i++)
         {
             if (PushedFixes[i].RunId == runId && !PushedFixes[i].Pushed)
@@ -736,6 +743,23 @@ public class FakeGitOps : IGitOps
     public virtual Task<string?> GetRemoteTipAsync(
         string repoPath, string cloneUrl, string remoteBranch, string? pat, CancellationToken ct)
         => Task.FromResult(RemoteTip);
+
+    public HashSet<string> RemoteBranchCommits { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Exception? ThrowOnRemoteBranchCommits { get; set; }
+    public List<string> RecoveryBranches { get; } = [];
+
+    public virtual Task<IReadOnlySet<string>> GetCommitsOnRemoteBranchAsync(
+        string repoPath, string cloneUrl, string remoteBranch, IReadOnlyCollection<string> commitShas,
+        string? pat, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        RecoveryBranches.Add(remoteBranch);
+        return ThrowOnRemoteBranchCommits is { } error
+            ? Task.FromException<IReadOnlySet<string>>(error)
+            : Task.FromResult<IReadOnlySet<string>>(commitShas.Where(sha =>
+                RemoteBranchCommits.Contains(sha) || string.Equals(sha, RemoteTip, StringComparison.OrdinalIgnoreCase))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase));
+    }
 
     public virtual Task<TipCommitInfo?> GetCommitInfoAsync(string repoPath, string commitSha, CancellationToken ct)
         => Task.FromResult(HeadInfo);

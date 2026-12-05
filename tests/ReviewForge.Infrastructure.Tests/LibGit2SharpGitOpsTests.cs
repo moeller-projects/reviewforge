@@ -74,8 +74,16 @@ public class LibGit2SharpGitOpsTests
                 await git.GetRemoteTipAsync(checkoutPath, remotePath, branch, null, CancellationToken.None));
 
             File.WriteAllText(Path.Combine(stalePath, "file.txt"), "divergent\n");
-            await git.CommitAsync(
+            var divergentSha = await git.CommitAsync(
                 stalePath, "fix: divergent update", "ReviewForge", "bot@example.com", ["file.txt"], CancellationToken.None);
+            var reachable = await git.GetCommitsOnRemoteBranchAsync(stalePath, remotePath, branch,
+                [initialSha, committedSha, divergentSha, new string('f', 40)], null, TestContext.Current.CancellationToken);
+            Assert.Equal(new[] { initialSha, committedSha }.Order(), reachable.Order());
+            Assert.Equal(divergentSha, await git.GetHeadShaAsync(stalePath, TestContext.Current.CancellationToken));
+            Assert.Empty(await git.GetCommitsOnRemoteBranchAsync(stalePath, remotePath, "missing-branch",
+                [committedSha], null, TestContext.Current.CancellationToken));
+            using (var stale = new Repository(stalePath))
+                Assert.DoesNotContain(stale.Refs, r => r.CanonicalName.StartsWith("refs/reviewforge/recovery-", StringComparison.Ordinal));
             await Assert.ThrowsAnyAsync<LibGit2SharpException>(() => git.PushAsync(stalePath, remotePath, branch, committedSha, null, CancellationToken.None));
 
             var changedTip = await Assert.ThrowsAsync<PrHeadChangedException>(() => git.PushAsync(stalePath, remotePath, branch, initialSha, null, CancellationToken.None));

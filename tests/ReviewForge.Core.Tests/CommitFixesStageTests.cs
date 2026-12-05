@@ -289,7 +289,7 @@ public sealed class CommitFixesStageTests
     }
 
     [Fact]
-    public async Task Push_rejection_fails_the_run_and_persists_nothing()
+    public async Task Untyped_push_error_fails_the_run_but_retains_unconfirmed_intent()
     {
         var git = new FakeGitOps {ThrowOnPush = new InvalidOperationException("policy: TF402455")};
         var store = new FakeFindingStore();
@@ -298,7 +298,144 @@ public sealed class CommitFixesStageTests
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => Stage(git, store, Options()).ExecuteAsync(ctx, CancellationToken.None));
 
         Assert.Contains("TF402455", ex.Message);
-        Assert.Empty(store.PushedFixes);
+        Assert.False(Assert.Single(store.PushedFixes).Pushed);
+    }
+
+    [Fact]
+    public async Task Later_run_confirms_prior_push_intent_without_creating_or_pushing_commits()
+    {
+        var git = new FakeGitOps { RemoteTip = "pushed-sha" };
+        var store = new FakeFindingStore();
+        var priorRun = Guid.NewGuid();
+        await store.SavePushedFixesAsync(Key, priorRun,
+            [new(0, priorRun, "k1", "pushed-sha", "fix(src): repair", 7, false, false, false, default)],
+            TestContext.Current.CancellationToken);
+        using var ctx = Ctx();
+
+        await Stage(git, store, Options()).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+
+        Assert.True(Assert.Single(store.PushedFixes).Pushed);
+        Assert.Empty(git.Commits);
+        Assert.Empty(git.Pushes);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Recovery_confirms_only_complete_run_commit_sets_and_retains_unknown_intents(bool allReachable)
+    {
+        var git = new FakeGitOps { RemoteTip = "later-human-commit" };
+        git.RemoteBranchCommits.Add("first-fix");
+        if (allReachable) git.RemoteBranchCommits.Add("second-fix");
+        var store = new FakeFindingStore();
+        var priorRun = Guid.NewGuid();
+        await store.SavePushedFixesAsync(Key, priorRun,
+            [new(0, priorRun, "k1", "first-fix", "fix(src): first", null, false, false, false, default),
+             new(0, priorRun, "k2", "second-fix", "fix(src): second", null, false, false, false, default)],
+            TestContext.Current.CancellationToken);
+        using var ctx = Ctx();
+
+        await Stage(git, store, Options()).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, store.PushedFixes.Count);
+        Assert.All(store.PushedFixes, f => Assert.Equal(allReachable, f.Pushed));
+        Assert.Equal("feature/x", Assert.Single(git.RecoveryBranches));
+        Assert.Empty(git.Pushes);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("refs/heads/")]
+    [InlineData("refs/tags/v1")]
+    public async Task Recovery_without_source_branch_preserves_intent(string? sourceRef)
+    {
+        var git = new FakeGitOps();
+        var store = new FakeFindingStore();
+        var priorRun = Guid.NewGuid();
+        await store.SavePushedFixesAsync(Key, priorRun,
+            [new(0, priorRun, "k1", "head-sha", "fix(src): first", null, false, false, false, default)],
+            TestContext.Current.CancellationToken);
+        using var ctx = Ctx(new(1, "t", null, "head-sha", "base", "https://clone", false, "creator-1", "author", SourceRefName: sourceRef));
+
+        await Stage(git, store, Options()).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+
+        Assert.False(Assert.Single(store.PushedFixes).Pushed);
+        Assert.Empty(git.RecoveryBranches);
+    }
+
+    [Fact]
+    public async Task Claim_loss_during_remote_recovery_prevents_confirmation()
+    {
+        var git = new FakeGitOps();
+        var store = new FakeFindingStore();
+        var priorRun = Guid.NewGuid();
+        await store.SavePushedFixesAsync(Key, priorRun,
+            [new(0, priorRun, "k1", "head-sha", "fix(src): first", null, false, false, false, default)],
+            TestContext.Current.CancellationToken);
+        using var ctx = Ctx();
+        ctx.PublishGuard = () => git.RecoveryBranches.Count == 0;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Stage(git, store, Options()).ExecuteAsync(ctx, TestContext.Current.CancellationToken));
+
+        Assert.False(Assert.Single(store.PushedFixes).Pushed);
+        Assert.Empty(git.Pushes);
+    }
+
+    [Fact]
+    public async Task Recovery_failure_is_visible_and_keeps_intents()
+    {
+        var error = new IOException("remote unavailable");
+        var git = new FakeGitOps { ThrowOnRemoteBranchCommits = error };
+        var store = new FakeFindingStore();
+        var priorRun = Guid.NewGuid();
+        await store.SavePushedFixesAsync(Key, priorRun,
+            [new(0, priorRun, "k1", "head-sha", "fix(src): first", null, false, false, false, default)],
+            TestContext.Current.CancellationToken);
+        using var ctx = Ctx();
+
+        Assert.Same(error, await Assert.ThrowsAsync<IOException>(() =>
+            Stage(git, store, Options()).ExecuteAsync(ctx, TestContext.Current.CancellationToken)));
+        Assert.False(Assert.Single(store.PushedFixes).Pushed);
+        Assert.Empty(git.Pushes);
+    }
+
+    [Fact]
+    public async Task Confirmation_failure_after_successful_push_is_recovered_by_later_run()
+    {
+        var error = new IOException("database unavailable");
+        var git = new FakeGitOps();
+        var store = new FakeFindingStore { ThrowOnConfirmPushedFixes = error };
+        using var ctx = Ctx(fixes: Fix("k1", "src/a.sh"));
+        Assert.Same(error, await Assert.ThrowsAsync<IOException>(() =>
+            Stage(git, store, Options()).ExecuteAsync(ctx, TestContext.Current.CancellationToken)));
+        Assert.Single(git.Pushes);
+        var intent = Assert.Single(store.PushedFixes);
+        Assert.False(intent.Pushed);
+        store.ThrowOnConfirmPushedFixes = null;
+        git.RemoteBranchCommits.Add(intent.CommitSha);
+        using var later = Ctx();
+
+        await Stage(git, store, Options()).ExecuteAsync(later, TestContext.Current.CancellationToken);
+
+        Assert.True(Assert.Single(store.PushedFixes).Pushed);
+        Assert.Single(git.Pushes);
+    }
+
+    [Fact]
+    public async Task Ambiguous_push_failure_preserves_durable_intent_and_fails_visibly()
+    {
+        var error = new IOException("connection lost after sending push");
+        var git = new FakeGitOps { ThrowOnPush = error };
+        var store = new FakeFindingStore();
+        using var ctx = Ctx(fixes: Fix("k1", "src/a.sh"));
+
+        var thrown = await Assert.ThrowsAsync<IOException>(() =>
+            Stage(git, store, Options()).ExecuteAsync(ctx, TestContext.Current.CancellationToken));
+
+        Assert.Same(error, thrown);
+        Assert.False(Assert.Single(store.PushedFixes).Pushed);
+        Assert.Null(ctx.AutoFix.PushedHeadSha);
     }
 
     [Fact]

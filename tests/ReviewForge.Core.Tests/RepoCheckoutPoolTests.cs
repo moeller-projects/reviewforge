@@ -850,6 +850,11 @@ public sealed class RepoCheckoutPoolTests : IDisposable
             string repoPath, string cloneUrl, string remoteBranch, string? pat, CancellationToken ct)
             => Task.FromResult<string?>(null);
 
+        public Task<IReadOnlySet<string>> GetCommitsOnRemoteBranchAsync(
+            string repoPath, string cloneUrl, string remoteBranch, IReadOnlyCollection<string> commitShas,
+            string? pat, CancellationToken ct)
+            => throw new NotSupportedException("Checkout-pool tests do not reconcile pushes.");
+
         public Task<TipCommitInfo?> GetCommitInfoAsync(string repoPath, string commitSha, CancellationToken ct)
         {
             CommitInfoCalls++;
