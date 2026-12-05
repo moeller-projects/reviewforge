@@ -175,6 +175,7 @@ public sealed class CommitFixesStage(
             rows.Length, committed.Count);
         await store.SavePushedFixesAsync(ctx.Pr, ctx.RunId, rows, ct).ConfigureAwait(false);
 
+        PublishGuardChecks.ThrowIfClaimLost(ctx, "after push-intent persistence");
         try
         {
             await git.PushAsync(repoDir, pr.CloneUrl, branch, pr.SourceCommitSha, pat, ct).ConfigureAwait(false);

@@ -265,6 +265,21 @@ public sealed class CommitFixesStageTests
     }
 
     [Fact]
+    public async Task Lost_claim_during_intent_persistence_prevents_push()
+    {
+        var git = new FakeGitOps();
+        var store = new FakeFindingStore();
+        using var ctx = Ctx(fixes: Fix("k1", "src/a.sh"));
+        ctx.PublishGuard = () => store.PushedFixes.Count == 0;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Stage(git, store, Options()).ExecuteAsync(ctx, TestContext.Current.CancellationToken));
+
+        Assert.Empty(git.Pushes);
+        Assert.False(Assert.Single(store.PushedFixes).Pushed);
+    }
+
+    [Fact]
     public async Task Missing_remote_branch_at_the_pin_fails_with_head_changed()
     {
         var git = new FakeGitOps {RemoteTip = null};
