@@ -29,8 +29,11 @@ public partial class RunDetail
     private void SelectProfileStage(string stage) => _ProfileStage = stage;
     private Guid? _LoadedId;
     private long _Generation;
-    private bool _PendingRoute, _Disposed, _Loading, _Saving, _Posting, _HistoryLoading, _Reconciling, _Stale, _AuthenticationExpired, _RefreshRequested;
-    private bool Busy => _Loading || _Saving || _Posting || _HistoryLoading || _Reconciling || _Confirmation is not null;
+    private bool _PendingRoute, _Disposed, _Loading, _Saving, _Posting, _HistoryLoading, _Reconciling, _Comparing, _Stale, _AuthenticationExpired, _RefreshRequested;
+    private bool Busy => _Loading || _Saving || _Posting || _HistoryLoading || _Reconciling || _Comparing || _Confirmation is not null;
+    private bool CanCompare => _Details is { } details && details.Status.Kind == RunKind.ReviewDraft && details.Status.State == RunState.Completed
+        && !string.IsNullOrWhiteSpace(details.ReviewedHeadSha) && !HeadChanged
+        && details.Findings.Any(f => f.PublicationEligible && f.Published == false && !f.PublicationUnknown && !_Unknown.Contains(f.FindingId));
     private bool HeadChanged => !string.IsNullOrWhiteSpace(_Details?.ReviewedHeadSha)
         && !string.IsNullOrWhiteSpace(_Details?.Source?.CurrentHeadSha)
         && !string.Equals(_Details.ReviewedHeadSha, _Details.Source.CurrentHeadSha, StringComparison.OrdinalIgnoreCase);
@@ -63,7 +66,7 @@ public partial class RunDetail
         _Section = string.Equals(InitialSection, "execution", StringComparison.OrdinalIgnoreCase) ? "Execution" : "Findings";
         _Workspace = new();
         _Loading = true;
-        _Saving = _Posting = _HistoryLoading = _Reconciling = _Stale = _AuthenticationExpired = false;
+        _Saving = _Posting = _HistoryLoading = _Reconciling = _Comparing = _Stale = _AuthenticationExpired = false;
         _PendingRoute = true;
     }
     protected override Task OnAfterRenderAsync(bool firstRender)
@@ -81,7 +84,7 @@ public partial class RunDetail
     private bool Current(long generation) => !_Disposed && generation == _Generation;
     private async Task LoadAsync(Guid id, long generation, CancellationToken ct)
     {
-        if (!Current(generation) || _AuthenticationExpired || _Saving || _Posting || _HistoryLoading || _Reconciling || _Confirmation is not null) return;
+        if (!Current(generation) || _AuthenticationExpired || _Saving || _Posting || _HistoryLoading || _Reconciling || _Comparing || _Confirmation is not null) return;
         if (!_RefreshRequested && _Details?.Status.State is not (RunState.Queued or RunState.Running)) return;
         _RefreshRequested = false;
         _Loading = true;
@@ -110,6 +113,33 @@ public partial class RunDetail
         if (_Disposed || _AuthenticationExpired) return Task.CompletedTask;
         _RefreshRequested = true;
         return _Refresh?.RequestAsync() ?? Task.CompletedTask;
+    }
+    private async Task CompareAsync()
+    {
+        if (Busy || _Stale || _AuthenticationExpired || !CanCompare || _Route is null) return;
+        var generation = _Generation;
+        _Comparing = true;
+        var result = await Browser.CompareDraftAsync(RunId, new(_Details!.ReviewedHeadSha!), _Route.Token);
+        if (!Current(generation)) return;
+        _Comparing = false;
+        if (result.Outcome == BrowserOutcome.Ok && result.Value is { Accepted: true } value)
+        {
+            await RefreshAsync();
+            if (!Current(generation)) return;
+            _Message = _Stale ? "Comparison saved, but refresh failed. Refresh before continuing. Nothing was published."
+                : $"Compared {value.ComparedCount} finding(s) with current threads. Nothing was approved or published; publication will recheck again.";
+        }
+        else if (result.Outcome is BrowserOutcome.Conflict or BrowserOutcome.Invalid or BrowserOutcome.NotFound)
+        {
+            await RefreshAsync();
+            if (!Current(generation)) return;
+            _Message = "Comparison was not completed. The PR may be busy or its reviewed head changed. Review refreshed data before trying again; nothing was published.";
+        }
+        else
+        {
+            _Stale = true;
+            Fail(result.Outcome, "Comparison could not be completed. Refresh before continuing; nothing was published.");
+        }
     }
     private void PreparePublication()
     {

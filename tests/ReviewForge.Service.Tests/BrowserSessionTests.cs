@@ -332,6 +332,7 @@ public class BrowserSessionTests
     [Theory]
     [InlineData("publish")]
     [InlineData("reconcile")]
+    [InlineData("compare")]
     [InlineData("decisions/batch")]
     public async Task Publication_requires_authentication_csrf_and_preserves_header_priority(string action)
     {
@@ -339,6 +340,7 @@ public class BrowserSessionTests
         using var client = Browser(factory);
         var path = $"/reviews/{Guid.NewGuid()}/{action}";
         object request = action == "publish" ? new PublishSelectedDraftRequest("head", [new("id", 1)])
+            : action == "compare" ? new CompareDraftRequest("head")
             : action == "decisions/batch" ? new BatchFindingDecisionRequest("head", [new("id", 0, FindingDecisionState.Approved, null)]) : new ReconcileDraftRequest(["id"]);
         Assert.Equal(HttpStatusCode.Unauthorized, (await HttpClientJsonExtensions.PostAsJsonAsync(client, path, request, Ct)).StatusCode);
         await Login(client, await Token(client));

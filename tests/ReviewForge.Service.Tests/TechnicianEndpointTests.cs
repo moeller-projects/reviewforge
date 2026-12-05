@@ -32,6 +32,25 @@ public sealed class TechnicianEndpointTests
     }
 
     [Fact]
+    public async Task Comparison_endpoint_checks_head_and_uses_submit_rate_limit_without_host_writes()
+    {
+        using var factory = new ReviewForgeFactory().WithoutWorkers().WithSubmitLimit(2, 600);
+        using var client = factory.CreateClient();
+        var id = Guid.NewGuid();
+        await factory.Services.GetRequiredService<IFindingStore>().SaveRunAsync(new(id, new("o", "p", "r", 2), "head-sha", ReviewKind.Full,
+            DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, true, [], Pipeline: nameof(RunKind.ReviewDraft)), Ct);
+        var path = $"/reviews/{id}/compare";
+        Assert.Equal(HttpStatusCode.Conflict, (await HttpClientJsonExtensions.PostAsJsonAsync(client, path, new CompareDraftRequest("wrong"), Ct)).StatusCode);
+        var response = await HttpClientJsonExtensions.PostAsJsonAsync(client, path, new CompareDraftRequest("head-sha"), Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(0, (await response.Content.ReadFromJsonAsync<CompareDraftResult>(Ct))!.ComparedCount);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await HttpClientJsonExtensions.PostAsJsonAsync(client, path, new CompareDraftRequest("head-sha"), Ct)).StatusCode);
+        Assert.Null(factory.Services.GetService<ReviewForge.Core.Pipeline.Stages.CompareFindingsStage>());
+        Assert.Empty(factory.Source.PostedFindings);
+        Assert.Empty(factory.Source.Replies);
+    }
+
+    [Fact]
     public async Task Batch_endpoint_uses_submit_rate_limit()
     {
         using var factory = new ReviewForgeFactory().WithoutWorkers().WithSubmitLimit(1, 600); using var client = factory.CreateClient();

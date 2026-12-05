@@ -117,6 +117,15 @@ public static class Endpoints
             .Produces<BatchFindingDecisionResponse>(404)
             .Produces<BatchFindingDecisionResponse>(409);
 
+        reviews.MapPost("/{runId:guid}/compare", CompareDraft)
+            .WithMetadata(new DashboardSessionAccess())
+            .RequireRateLimiting(ApiKeyOptions.SubmitPolicy)
+            .Produces<CompareDraftResult>()
+            .Produces<CompareDraftResult>(400)
+            .Produces<CompareDraftResult>(404)
+            .Produces<CompareDraftResult>(409)
+            .Produces<CompareDraftResult>(503);
+
         reviews.MapPost("/{runId:guid}/reconcile", ReconcileSelectedDraft)
             .WithMetadata(new DashboardSessionAccess())
             .RequireRateLimiting(ApiKeyOptions.SubmitPolicy)
@@ -245,6 +254,19 @@ public static class Endpoints
             "run-not-found" => 404,
             "selection-required" or "invalid-selection" or "ineligible-finding" or "run-not-publishable" => 400,
             _ => 409,
+        });
+    }
+
+    private static async Task<IResult> CompareDraft(Guid runId, CompareDraftRequest request,
+        DraftReviewService drafts, CancellationToken ct)
+    {
+        var result = await drafts.CompareAsync(runId, request, ct);
+        return TypedResults.Json(result, statusCode: result.Accepted ? 200 : result.ErrorCode switch
+        {
+            "run-not-found" => 404,
+            "invalid-head" or "run-not-publishable" => 400,
+            "busy" or "head-changed" => 409,
+            _ => 503,
         });
     }
 

@@ -13,18 +13,18 @@ test('technician exact routes, methods and fresh CSRF for every mutation', async
     };
     for (const path of [`/reviews/${id}`, `/reviews/${id}/details`, '/reviews/drafts/capability'])
         assert.equal((await send(path, 'GET', path)).status, 200);
-    for (const path of ['/reviews/drafts', `/reviews/${id}/decisions`, `/reviews/${id}/publish`, `/reviews/${id}/reconcile`])
+    for (const path of ['/reviews/drafts', `/reviews/${id}/decisions`, `/reviews/${id}/publish`, `/reviews/${id}/reconcile`, `/reviews/${id}/compare`])
         assert.equal((await send(path, 'POST', path, { findingId: '../anything' })).status, 200);
     const posts = calls.filter(c => c.options.method === 'POST');
-    assert.equal(posts.length, 4);
-    assert.equal(tokens, 4);
+    assert.equal(posts.length, 5);
+    assert.equal(tokens, 5);
     assert.notEqual(posts[0].options.headers['X-CSRF-TOKEN'], posts[1].options.headers['X-CSRF-TOKEN']);
     const before = calls.length;
     for (const path of [`/reviews/${id}/details?x=1`, `/reviews/${id}/../dashboard`, `/reviews/${id}%2fdetails`, '//other/reviews', `/reviews/${id}/publish`, '/reviews/not-guid/details', `/reviews/${id}/details\n`, `/reviews/${id}/decisions\n`])
         assert.deepEqual(await send(path, 'GET', path), { status: 400 });
     for (const method of ['PUT', 'PATCH', 'DELETE', 'POST'])
         assert.deepEqual(await send(method, method, `/reviews/${id}/details`, {}), { status: 400 });
-    for (const path of [`/reviews/${id}/publish?all=true`, `/reviews/${id}/publish/`, '/reviews/not-guid/publish', `/reviews/${id}/publish\n`, `/reviews/${id}/reconcile?all=true`, `/reviews/${id}/reconcile/`])
+    for (const path of [`/reviews/${id}/publish?all=true`, `/reviews/${id}/publish/`, '/reviews/not-guid/publish', `/reviews/${id}/publish\n`, `/reviews/${id}/reconcile?all=true`, `/reviews/${id}/reconcile/`, `/reviews/${id}/compare?all=true`, `/reviews/${id}/compare/`, '/reviews/not-guid/compare'])
         assert.deepEqual(await send(path, 'POST', path, {}), { status: 400 });
     assert.equal(calls.length, before);
     globalThis.fetch = async (path) => path === '/dashboard/session'

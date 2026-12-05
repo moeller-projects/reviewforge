@@ -44,6 +44,18 @@
             @if (ThreadUrl is { } link) { <a href="@link" target="_blank" rel="noopener noreferrer">Open thread</a> }
             @if (Finding.PreviouslyKnown) { <span> · Previously known</span> }
         </p>
+        @if (Finding.Comparison is { } comparison)
+        {
+            <section class="finding-comparison" aria-label="PR discussion comparison">
+                <p>PR discussion: <strong data-comparison-status>@comparison.Status</strong> · Checked @comparison.CheckedAt.ToString("u")</p>
+                <p>@comparison.Reason</p>
+                @if (comparison.ThreadIds.Count > 0) { <p>Matching thread IDs: @string.Join(", ", comparison.ThreadIds)</p> }
+                @if (comparison.Status == ReviewForge.Core.Domain.FindingComparisonStatus.Duplicate)
+                {
+                    <p>No repeated finding comment or automatic fix. Draft publication checks again; normal approval cannot override a duplicate.</p>
+                }
+            </section>
+        }
         <details class="finding-status-details"><summary>Eligibility &amp; revision</summary>
             <p class="finding-eligibility">@(Finding.PublicationEligible ? "Technically eligible" : "Not technically eligible") · Approval and current-head checks remain separate.</p>
             <p>Reviewed head: <code>@(string.IsNullOrWhiteSpace(HeadSha) ? "unavailable" : HeadSha)</code></p>

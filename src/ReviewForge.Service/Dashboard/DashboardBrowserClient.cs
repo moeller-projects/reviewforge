@@ -61,6 +61,9 @@ public sealed class DashboardBrowserClient(IJSRuntime js) : IAsyncDisposable
     public Task<BrowserResult<PublishSelectedDraftResult>> PublishSelectedDraftAsync(Guid runId, PublishSelectedDraftRequest request, CancellationToken ct = default)
         => SendAsync<PublishSelectedDraftResult>("POST", $"/reviews/{runId:D}/publish", request, ct, readDecisionError: true);
 
+    public Task<BrowserResult<CompareDraftResult>> CompareDraftAsync(Guid runId, CompareDraftRequest request, CancellationToken ct = default)
+        => SendAsync<CompareDraftResult>("POST", $"/reviews/{runId:D}/compare", request, ct, readDecisionError: true);
+
     public Task<BrowserResult<PublishSelectedDraftResult>> ReconcileDraftAsync(Guid runId, ReconcileDraftRequest request, CancellationToken ct = default)
         => SendAsync<PublishSelectedDraftResult>("POST", $"/reviews/{runId:D}/reconcile", request, ct, readDecisionError: true);
 

@@ -33,6 +33,68 @@ public sealed class RunDetailPageTests
         return c;
     }
     [Fact]
+    public async Task Duplicate_assessment_is_visible_without_an_override_action()
+    {
+        var finding = Finding() with { Comparison = new("head", FindingComparisonStatus.Duplicate, [42], "Same underlying defect", DateTimeOffset.UtcNow) };
+        await using var c = Context(Details(finding));
+        var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
+        page.Find(".finding-row button").Click();
+        Assert.Contains("Duplicate", page.Find("[data-comparison-status]").TextContent);
+        Assert.Contains("42", page.Find(".finding-comparison").TextContent);
+        Assert.Contains("Same underlying defect", page.Find(".finding-comparison").TextContent);
+        Assert.Empty(page.FindAll("[data-override-duplicate]"));
+    }
+
+    [Fact]
+    public async Task Compare_button_needs_no_approval_selection_and_never_publishes()
+    {
+        await using var c = Context(Details(Finding(state: FindingDecisionState.Pending)));
+        var http = c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!;
+        var response = http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/compare"));
+        var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
+        Assert.False(page.Find(".compare-findings").HasAttribute("disabled"));
+        page.Find(".compare-findings").Click();
+        page.WaitForAssertion(() => Assert.True(page.Find(".compare-findings").HasAttribute("disabled")));
+        response.SetResult(new(200, JsonSerializer.SerializeToElement(new CompareDraftResult(true, null, 1))));
+        page.WaitForAssertion(() => Assert.Contains("Compared 1 finding", page.Markup));
+        var call = Assert.Single(http.Invocations, i => i.Identifier == "send" && Equals(i.Arguments[2], $"/reviews/{Id:D}/compare"));
+        Assert.Equal("head", Assert.IsType<CompareDraftRequest>(call.Arguments[3]).HeadSha);
+        Assert.DoesNotContain(http.Invocations, i => i.Identifier == "send" && Equals(i.Arguments[2], $"/reviews/{Id:D}/publish"));
+        Assert.Empty(page.FindAll(".publication-confirmation"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Compare_button_is_disabled_for_posted_findings_or_changed_heads(bool posted)
+    {
+        var details = Details(Finding(published: posted));
+        if (!posted) details = details with { Source = details.Source! with { CurrentHeadSha = "changed" } };
+        await using var c = Context(details);
+        var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
+        Assert.True(page.Find(".compare-findings").HasAttribute("disabled"));
+    }
+
+    [Theory]
+    [InlineData(503)]
+    [InlineData(401)]
+    public async Task Comparison_failure_is_visible_without_an_automatic_retry(int status)
+    {
+        await using var c = Context(Details(Finding()));
+        var http = c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!;
+        http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/compare")).SetResult(new(status, null));
+        var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
+        page.Find(".compare-findings").Click();
+        page.WaitForAssertion(() => Assert.Contains(status == 401 ? "Session expired" : "Comparison could not be completed", page.Markup));
+        Assert.Single(http.Invocations, i => i.Identifier == "send" && Equals(i.Arguments[2], $"/reviews/{Id:D}/compare"));
+        Assert.True(page.Find(".compare-findings").HasAttribute("disabled"));
+    }
+
+    [Fact]
     public async Task Compact_filters_disclose_advanced_state_and_bulk_actions_follow_selection()
     {
         await using var c = Context(Details(Finding("a"), Finding("b")));
@@ -958,6 +1020,7 @@ public sealed class RunDetailPageTests
     [InlineData(PublishFindingStatus.AlreadyPosted)]
     [InlineData(PublishFindingStatus.Failed)]
     [InlineData(PublishFindingStatus.NotAttempted)]
+    [InlineData(PublishFindingStatus.SuppressedDuplicate)]
     public async Task Typed_publication_outcomes_do_not_trigger_automatic_retry(PublishFindingStatus outcome)
     {
         await using var c = Context(Details(Finding()));

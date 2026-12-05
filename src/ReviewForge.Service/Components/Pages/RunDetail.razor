@@ -2,6 +2,7 @@
 @attribute [Authorize]
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.JSInterop
+@using ReviewForge.Core.Domain
 @implements IAsyncDisposable
 @inject DashboardBrowserClient Browser
 @inject TimeProvider Clock
@@ -45,6 +46,10 @@
                     <button type="button" class="primary-action compact-action post-selected" aria-describedby="publication-selection-summary" disabled="@(Busy || EligibleSelected == 0 || HeadChanged || _Stale || _AuthenticationExpired)" @onclick="PreparePublication">Review publication (@EligibleSelected)</button>
                 </span>
                 <small id="publication-selection-summary">@if (_Selected.Count > 0) { <span>@EligibleSelected eligible approved selected · @(_Selected.Count - EligibleSelected) excluded</span> } else { <span>Select approved findings to post.</span> }</small>
+                @if (_Details.Status.Kind == RunKind.ReviewDraft && _Details.Status.State == RunState.Completed)
+                {
+                    <button type="button" class="compact-action compare-findings" disabled="@(Busy || !CanCompare || _Stale || _AuthenticationExpired)" @onclick="CompareAsync">Compare with current threads</button>
+                }
                 @if (_Unknown.Count > 0)
                 {
                     <button type="button" class="compact-action reconcile-publication" disabled="@(Busy || _AuthenticationExpired)" @onclick="ReconcileAsync">Reconcile unknown findings</button>
