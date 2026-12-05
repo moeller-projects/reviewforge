@@ -1,0 +1,30 @@
+@using static DashboardPresentation
+<section class="worklist-metadata" aria-label="Latest discovery recovery">
+    <h2>Latest discovery recovery</h2>
+    @if (Summary is not { } sweep)
+    {
+        <p>No completed discovery sweep is available. This in-memory snapshot is unavailable after restart until a sweep completes.</p>
+    }
+    else
+    {
+        <p>Latest sweep completed @Time(sweep.CompletedAt). In-memory snapshot only; unavailable after restart until a sweep completes.</p>
+        <p>New-review outcomes: @sweep.Enqueued enqueued · @sweep.Skipped skipped.</p>
+        <p>Recovery: @sweep.Posted posted · @sweep.Observed observed · @sweep.Confirmed confirmed · @sweep.Unresolved unresolved · @sweep.Busy busy · @sweep.Failed failed.</p>
+        <p>Posted and observed announcements describe existing fixes, not new reviews. They can be thread replies or fallback general comments. Confirmed counts refer to push intents; busy and failed counts refer to PRs. Reading this summary never starts discovery or posts comments.</p>
+        <ul>
+            @foreach (var row in sweep.Recoveries)
+            {
+                <li>@row.Pr.Org / @row.Pr.Project / @row.Pr.RepositoryId · PR #@row.Pr.PrId · @row.Status:
+                    @row.Posted posted · @row.Observed observed · @row.Confirmed confirmed · @row.Unresolved unresolved</li>
+            }
+        </ul>
+        @if (sweep.RemainingRecoveries > 0)
+        {
+            <p>@sweep.RemainingRecoveries more recovery results in this sweep are not displayed.</p>
+        }
+    }
+</section>
+
+@code {
+    [Parameter] public DiscoverySweepSummary? Summary { get; set; }
+}

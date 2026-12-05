@@ -5,6 +5,23 @@ Use it to start read-only review drafts, inspect runs, record finding decisions,
 post selected approved findings. Opening or refreshing it never enqueues reviews.
 The advanced ordinary-review action can publish automatically; it is not the default.
 
+## Discovery recovery results
+
+Discovery has two independent outcomes. `POST /reviews/discover` reports new-review
+`enqueued` / `skipped` results and a separate `recoveries` list for previously pushed fixes.
+A draft or bot-authored head can skip a new review while recovery posts its missing announcement.
+Recovery never runs reasoning, edits files, commits or retries a push; claim and head checks remain.
+
+Recovery entries report `completed`, `unresolved`, `busy` or `failed`, with confirmed-intent,
+posted-announcement, already-observed-announcement and unresolved counts. Announcement counts
+include thread replies and fallback general comments. Partial success remains visible when a
+later operation fails; an unknown outcome is not permission to repeat a host write blindly.
+
+The dashboard shows totals and up to ten recovery rows from the latest completed sweep,
+separately from new-review outcomes. This process-local snapshot has a completion time, is
+unavailable after restart until a sweep finishes, and is not durable review history. Dashboard
+reads never run discovery or post comments. Discovery submission remains API-key-only.
+
 ## HTTPS and deployment
 
 Service, CLI, browser pages and MCP share **`https://localhost:9090`** by default:

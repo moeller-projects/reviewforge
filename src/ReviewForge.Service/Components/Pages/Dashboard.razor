@@ -70,6 +70,7 @@
             }
             <span>Search applies to loaded history, not the server archive. Changing view starts a new bounded window. Up to @MaxItems runs per view. Your search, expansion, loaded window and scroll are kept in this circuit; a new session may reload.</span>
         </div>
+        <DiscoveryRecoverySummary Summary="data.Discovery" />
         <details class="worklist-metadata">
             <summary>Snapshot and source information@((data.InventoryStale || !data.InventoryComplete || data.SourceWarnings.Count > 0) ? " · warnings" : "")</summary>
             <p>Revisions are ordered by newest observed run, not provider revision numbers. Older revisions stay collapsed unless they need attention.</p>

@@ -36,7 +36,8 @@ confirmed push records; `PushedFixRecovery` confirms uncertain records using rem
 Discovery also runs a claim-protected recovery-only pass before new-review eligibility and
 bot-head suppression, so the bot's own head cannot strand an accepted push. That pass uses
 a private checkout and creates no review execution or new commits. Neither recovery module
-retries a push.
+retries a push. Discovery reports recovery separately from new-review enqueue/skip results;
+the dashboard shows the latest completed sweep's recovery snapshot.
 
 Do not add pass-through wrapper classes to make a file shorter. Extract a complete job with
 its validation and failure handling. A sizeable mapping module is preferable to spreading

@@ -5,13 +5,23 @@ namespace ReviewForge.Service;
 
 public sealed record RunWorklistResponse(IReadOnlyList<RunWorklistItem> Items, bool HasMore,
     int Offset, int Count, DateTimeOffset GeneratedAt, DateTimeOffset InventoryFetchedAt,
-    bool InventoryStale, bool InventoryComplete, IReadOnlyList<string> SourceWarnings);
+    bool InventoryStale, bool InventoryComplete, IReadOnlyList<string> SourceWarnings)
+{
+    public DiscoverySweepSummary? Discovery { get; init; }
+}
+
+public sealed record DiscoveryRecoveryRow(PrKey Pr, string Status, int Posted, int Observed, int Confirmed, int Unresolved);
+
+/// <summary>Recovery totals cover the entire latest sweep; detail rows are bounded independently of run paging.</summary>
+public sealed record DiscoverySweepSummary(DateTimeOffset CompletedAt, int Enqueued, int Skipped,
+    int Posted, int Observed, int Confirmed, int Unresolved, int Busy, int Failed,
+    IReadOnlyList<DiscoveryRecoveryRow> Recoveries, int RemainingRecoveries);
 
 /// <summary>Durable global history with bounded operational overlays. Source inventory enriches
 /// rows only; missing/closed PR metadata never removes a run. Offset is capped at 10,000 to bound
 /// reconciliation work; each database page contains at most 100 scalar summaries.</summary>
 public sealed class RunWorklistQueryService(DashboardInventoryCache inventory, RunTracker tracker,
-    IReviewQueue queue, InFlightClaims claims, IRunHistoryStore store, TimeProvider clock)
+    IReviewQueue queue, InFlightClaims claims, IRunHistoryStore store, TimeProvider clock, DiscoveryService? discovery = null)
 {
     public async Task<RunWorklistResponse> GetAsync(int offset, int count, PrKey? pr, bool attentionOnly, CancellationToken ct)
     {
@@ -115,6 +125,23 @@ public sealed class RunWorklistQueryService(DashboardInventoryCache inventory, R
         if (cached.RefreshFailed) warnings.Add("Inventory refresh failed; showing stale source metadata.");
         if (pending.Count == 1000) warnings.Add("Pending queue snapshot reached its bound; additional queued runs may be omitted.");
         return new(items, durableHasMore || ordered.Length > offset + count, offset, count, clock.GetUtcNow(),
-            cached.FetchedAt, cached.IsStale, cached.Inventory.IsComplete, warnings);
+            cached.FetchedAt, cached.IsStale, cached.Inventory.IsComplete, warnings)
+        {
+            Discovery = RecoverySummary(),
+        };
+    }
+
+    private DiscoverySweepSummary? RecoverySummary()
+    {
+        if (discovery?.LatestCompletedSweep is not { } snapshot) return null;
+        var report = snapshot.Report;
+        var recoveries = report.Recoveries;
+        return new(snapshot.CompletedAt, report.Enqueued.Count, report.Skipped.Count,
+            recoveries.Sum(r => r.Outcome.PostedReplies), recoveries.Sum(r => r.Outcome.ObservedReplies),
+            recoveries.Sum(r => r.Outcome.ConfirmedIntents), recoveries.Sum(r => r.Outcome.Unresolved),
+            recoveries.Count(r => r.Status == "busy"), recoveries.Count(r => r.Status == "failed"),
+            recoveries.Take(10).Select(r => new DiscoveryRecoveryRow(r.Pr, r.Status,
+                r.Outcome.PostedReplies, r.Outcome.ObservedReplies, r.Outcome.ConfirmedIntents, r.Outcome.Unresolved)).ToArray(),
+            Math.Max(0, recoveries.Count - 10));
     }
 }
