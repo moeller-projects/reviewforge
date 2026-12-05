@@ -19,7 +19,13 @@ public sealed record DiscoveryReport(
     int Candidates,
     int Interesting,
     IReadOnlyList<PrKey> Enqueued,
-    IReadOnlyList<SkippedPr> Skipped);
+    IReadOnlyList<SkippedPr> Skipped)
+{
+    public IReadOnlyList<PrRecovery> Recoveries { get; init; } = [];
+}
+
+/// <summary>The latest completed sweep, retained in memory only.</summary>
+public sealed record CompletedDiscoverySweep(DateTimeOffset CompletedAt, DiscoveryReport Report);
 
 /// <summary>
 /// Runs an org-wide sweep: fetches active PRs, filters them, and enqueues the interesting
@@ -49,6 +55,9 @@ public sealed class DiscoveryService(
         pool is not null && options.WarmupEnabled ? new SemaphoreSlim(Math.Max(1, options.WarmupConcurrency)) : null;
 
     private DateTimeOffset _LastPrune = DateTimeOffset.MinValue; // sweep-throttled (P2-26)
+    private CompletedDiscoverySweep? _LatestCompletedSweep;
+
+    public CompletedDiscoverySweep? LatestCompletedSweep => Volatile.Read(ref _LatestCompletedSweep);
 
     public async Task<DiscoveryReport> RunSweepAsync(CancellationToken ct)
     {
@@ -59,6 +68,7 @@ public sealed class DiscoveryService(
         DiscoveryTelemetry.DiscoveryCandidates.Add(candidates.Count);
         var enqueued = new ConcurrentQueue<PrKey>();
         var skipped = new ConcurrentQueue<SkippedPr>();
+        var recoveries = new ConcurrentQueue<PrRecovery>();
         var interesting = 0;
         var gate = new object(); // guards the cap-check/claim/enqueue critical section
         var warmups = _WarmupGate is null ? (List<Task>?) null : []; // mirror prefetches, awaited before the sweep returns
@@ -108,10 +118,23 @@ public sealed class DiscoveryService(
                     .ThenBy(s => s.Pr.Project, StringComparer.Ordinal)
                     .ThenBy(s => s.Pr.RepositoryId, StringComparer.Ordinal)
                     .ThenBy(s => s.Pr.PrId)
-            ]);
+            ])
+        {
+            Recoveries = [.. recoveries.OrderBy(r => r.Pr.Org, StringComparer.Ordinal)
+                .ThenBy(r => r.Pr.Project, StringComparer.Ordinal)
+                .ThenBy(r => r.Pr.RepositoryId, StringComparer.Ordinal)
+                .ThenBy(r => r.Pr.PrId)],
+        };
         logger?.LogInformation(
             "discovery sweep: {Candidates} candidates, {Interesting} interesting, {Enqueued} enqueued, {Skipped} skipped",
             report.Candidates, report.Interesting, report.Enqueued.Count, report.Skipped.Count);
+        foreach (var recovery in report.Recoveries)
+        {
+            logger?.LogInformation(
+                "discovery recovery {Pr}: {Status}, {Confirmed} confirmed intents, {Posted} posted replies, {Observed} observed replies, {Unresolved} unresolved, error {Error}",
+                recovery.Pr, recovery.Status, recovery.Outcome.ConfirmedIntents, recovery.Outcome.PostedReplies,
+                recovery.Outcome.ObservedReplies, recovery.Outcome.Unresolved, recovery.Error);
+        }
         foreach (var skip in skipped)
         {
             logger?.LogDebug("discovery skipped {Pr}: {Reason}", skip.Pr, skip.Reason);
@@ -142,13 +165,25 @@ public sealed class DiscoveryService(
             }
         }
 
+        Volatile.Write(ref _LatestCompletedSweep, new CompletedDiscoverySweep(_Clock.GetUtcNow(), report));
         return report;
 
         async Task EvaluateCandidateAsync(PullRequestCandidate candidate, CancellationToken token)
         {
             // Durable outcomes are independent of new-review eligibility and bot-head suppression.
             if (autoFix is { IsCommitOnHead: true } && pushRecovery is not null)
-                await pushRecovery.TryRecoverAsync(candidate.Key, token).ConfigureAwait(false);
+            {
+                var recovery = await pushRecovery.TryRecoverAsync(candidate.Key, token).ConfigureAwait(false);
+                if (recovery is not null)
+                {
+                    recoveries.Enqueue(recovery);
+                    if (recovery.Status == "failed")
+                    {
+                        Skip(candidate.Key, $"error: {recovery.Error}");
+                        return;
+                    }
+                }
+            }
             var cheap = DiscoveryFilter.Evaluate(candidate, linkedWorkItemCount: 1, lastReviewedHeadSha: null, _Rules);
             if (!cheap.Interesting)
             {

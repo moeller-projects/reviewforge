@@ -9,7 +9,8 @@ namespace ReviewForge.Core.AutoFix;
 /// <summary>Finishes missing announcements from durable, confirmed push records without posting duplicates.</summary>
 internal sealed class PushedFixPublisher(IPullRequestSource source, IFindingStore store, ILogger logger)
 {
-    public async Task ReconcileAsync(ReviewContext ctx, PushedFix fix, CancellationToken ct)
+    public async Task ReconcileAsync(ReviewContext ctx, PushedFix fix, CancellationToken ct,
+        Action<bool>? announcementObserved = null)
     {
         var body = FixCommentFormatter.FormatCommittedFixReply(fix.CommitSha, fix.CommitSubject, fix.AiDrafted);
         var marker = FixCommentFormatter.CommittedFixLine(fix.CommitSha, fix.CommitSubject, fix.AiDrafted);
@@ -26,6 +27,7 @@ internal sealed class PushedFixPublisher(IPullRequestSource source, IFindingStor
             PublishGuardChecks.ThrowIfClaimLost(ctx, "before reconciled fix comment");
             if (threads.Any(t => t.DedupeKey == fix.DedupeKey && AnnouncementExists(t, body, marker)))
             {
+                announcementObserved?.Invoke(true);
                 await store.MarkPushedFixRepliedAsync(fix.Id, ct).ConfigureAwait(false);
                 return;
             }
@@ -40,6 +42,7 @@ internal sealed class PushedFixPublisher(IPullRequestSource source, IFindingStor
             {
                 logger.LogInformation(
                     "pushed fix {Key}: announcement already posted by the crashed run — marking replied", fix.DedupeKey);
+                announcementObserved?.Invoke(true);
                 await store.MarkPushedFixRepliedAsync(fix.Id, ct).ConfigureAwait(false);
                 return;
             }
@@ -49,6 +52,8 @@ internal sealed class PushedFixPublisher(IPullRequestSource source, IFindingStor
             ReviewTelemetry.ThreadsReplied.Add(1);
         }
 
+        // Record the external write before reply bookkeeping, which can fail independently.
+        announcementObserved?.Invoke(false);
         await store.MarkPushedFixRepliedAsync(fix.Id, ct).ConfigureAwait(false);
         AutoFixTelemetry.AutoFixReconciledReplies.Add(1);
         logger.LogInformation(

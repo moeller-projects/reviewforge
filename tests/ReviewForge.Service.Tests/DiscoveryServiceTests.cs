@@ -252,11 +252,14 @@ public class DiscoveryServiceTests
     }
 
     [Theory]
-    [InlineData(false, "main", "alice")]
-    [InlineData(true, "main", "alice")]
-    [InlineData(false, "release", "alice")]
-    [InlineData(false, "main", "bob")]
-    public async Task Sweep_recovers_accepted_unconfirmed_push_without_reviewing_bot_head(bool draft, string target, string creator)
+    [InlineData(false, "main", "alice", false, false)]
+    [InlineData(true, "main", "alice", false, false)]
+    [InlineData(false, "release", "alice", false, false)]
+    [InlineData(false, "main", "bob", false, false)]
+    [InlineData(true, "main", "alice", true, false)]
+    [InlineData(true, "main", "alice", false, true)]
+    public async Task Sweep_recovers_accepted_unconfirmed_push_without_reviewing_bot_head(
+        bool draft, string target, string creator, bool observed, bool unknown)
     {
         var root = Path.Combine(Path.GetTempPath(), "rf-push-recovery-" + Guid.NewGuid().ToString("N"));
         try
@@ -288,7 +291,7 @@ public class DiscoveryServiceTests
                 Pr = pr with { SourceCommitSha = intent.CommitSha, IsDraft = draft, CreatorId = creator },
                 TargetBranch = target, CreatorId = creator, CreatorName = creator,
             };
-            git.RemoteTip = intent.CommitSha;
+            git.RemoteTip = unknown ? "unrelated-head" : intent.CommitSha;
             git.HeadInfo = new(options.CommitAuthorEmail!, Assert.Single(git.Commits).Message);
             var source = new FakePullRequestSource
             {
@@ -298,6 +301,13 @@ public class DiscoveryServiceTests
                 Threads = [new ReviewThread(7, "k1", ReviewThreadStatus.Active,
                     [new ThreadComment("bot", "bot", true, "original finding", DateTimeOffset.UtcNow)])],
             };
+            if (observed)
+                source.Threads[0] = source.Threads[0] with
+                {
+                    Comments = [new ThreadComment("bot", "bot", true,
+                        FixCommentFormatter.FormatCommittedFixReply(intent.CommitSha, intent.CommitSubject, intent.AiDrafted),
+                        DateTimeOffset.UtcNow)],
+                };
             var pool = new RepoCheckoutPool(git, new FakeWorkspaceFs(), root);
             Directory.CreateDirectory(pool.MirrorPath(candidate.Key.RepositoryId));
             var claims = new InFlightClaims();
@@ -312,9 +322,19 @@ public class DiscoveryServiceTests
 
             var report = await service.RunSweepAsync(TestContext.Current.CancellationToken);
 
-            Assert.True(Assert.Single(store.PushedFixes).Pushed);
-            Assert.True(Assert.Single(store.PushedFixes).ReplyPosted);
-            Assert.Contains("Fixed in", Assert.Single(source.Replies).Text);
+            var recovered = Assert.Single(report.Recoveries);
+            Assert.Equal(candidate.Key, recovered.Pr);
+            Assert.Equal(unknown ? "unresolved" : "completed", recovered.Status);
+            Assert.Null(recovered.Error);
+            Assert.Equal(unknown ? 0 : 1, recovered.Outcome.ConfirmedIntents);
+            Assert.Equal(!observed && !unknown ? 1 : 0, recovered.Outcome.PostedReplies);
+            Assert.Equal(observed ? 1 : 0, recovered.Outcome.ObservedReplies);
+            Assert.Equal(unknown ? 1 : 0, recovered.Outcome.Unresolved);
+            Assert.Single(report.Skipped);
+            Assert.Equal(!unknown, Assert.Single(store.PushedFixes).Pushed);
+            Assert.Equal(!unknown, Assert.Single(store.PushedFixes).ReplyPosted);
+            if (!observed && !unknown) Assert.Contains("Fixed in", Assert.Single(source.Replies).Text);
+            else Assert.Empty(source.Replies);
             Assert.Single(git.Pushes);
             Assert.Single(git.Commits);
             Assert.Empty(report.Enqueued);
