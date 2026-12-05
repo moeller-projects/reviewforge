@@ -84,6 +84,26 @@ public class AutoFixPublishTests
     }
 
     [Fact]
+    public async Task Compared_non_duplicate_suggestion_uses_a_fresh_fix_range_instead_of_the_old_thread_anchor()
+    {
+        var source = new FakePullRequestSource();
+        source.Threads.Add(new ReviewThread(7, "k1", ReviewThreadStatus.Active,
+            [new ThreadComment(source.User.Id, "ReviewForge", true, "old finding", DateTimeOffset.UtcNow)],
+            new ThreadAnchor("script.sh", 5, 5)));
+        var ctx = Ctx(source);
+        var finding = Fixable();
+        finding.Comparison = new("head-sha", FindingComparisonStatus.NoMatch, [], "New impact", DateTimeOffset.UtcNow);
+        ctx.Validation = ctx.Validation with { AcceptedFindings = [finding] };
+        await new PublishFindingsStage(source, new FakeFindingStore(), NullLogger<PublishFindingsStage>.Instance)
+            .ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        Assert.Empty(source.Replies);
+        var posted = Assert.Single(source.PostedFindings).Finding;
+        Assert.Equal(3, posted.Anchor!.StartLine);
+        Assert.Equal(3, posted.Anchor.EndLine);
+        Assert.Contains("```suggestion", Assert.Single(source.PostedFindingBodies));
+    }
+
+    [Fact]
     public async Task Live_fix_reply_skips_exact_duplicate_on_retry()
     {
         var source = new FakePullRequestSource();

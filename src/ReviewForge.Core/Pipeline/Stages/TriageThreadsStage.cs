@@ -62,6 +62,17 @@ public sealed class TriageThreadsStage(IPullRequestSource source, ILogger<Triage
                 ctx.Fetch.PullRequest!.SourceCommitSha),
             UnansweredThreads = ThreadTriage.Unanswered(botThreads, agentActions),
         };
+        var duplicates = ctx.Validation.AcceptedFindings.Where(f => f.IsDuplicate).ToArray();
+        var protectedThreads = duplicates.SelectMany(f => f.Comparison!.ThreadIds).ToHashSet();
+        var duplicateKeys = duplicates.Select(f => f.DedupeKey).ToHashSet(StringComparer.Ordinal);
+        var suppressedRegressions = botThreads.Where(t => duplicateKeys.Contains(t.DedupeKey)
+            && t.Status is ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed).Select(t => t.Id).ToHashSet();
+        // Keep the covering discussion open; do not surface a second report by reopening another thread.
+        ctx.Triage = ctx.Triage with { Plan = ctx.Triage.Plan.Where(op =>
+            (!protectedThreads.Contains(op.ThreadId) || op.NewStatus is not (ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed))
+            && (!suppressedRegressions.Contains(op.ThreadId) || op.Op != TriageOp.Reopen)).ToArray() };
+        var effectiveActions = agentActions.Where(a => ctx.Triage.Plan.Any(op => op.ThreadId == a.ThreadId && op.Op != TriageOp.None)).ToArray();
+        ctx.Triage = ctx.Triage with { UnansweredThreads = ThreadTriage.Unanswered(botThreads, effectiveActions) };
         var opCount = ctx.Triage.Plan.Count(o => o.Op != TriageOp.None);
         logger.LogInformation("triage plan: {BotThreads} bot threads, {Actions} agent actions, {Ops} ops, {Unanswered} unanswered", botThreads.Count, agentActions.Length, opCount, ctx.Triage.UnansweredThreads.Count);
         if (logger.IsEnabled(LogLevel.Debug))

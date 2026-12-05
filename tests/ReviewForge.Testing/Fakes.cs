@@ -50,6 +50,9 @@ public class FakePullRequestSource : IPullRequestSource
     /// <summary>Test hook after an external post succeeds (disconnect/concurrency races).</summary>
     public Action? AfterPost { get; set; }
 
+    /// <summary>Test hook after a reply is attempted (ambiguous response/visibility races).</summary>
+    public Action<int, string>? AfterReply { get; set; }
+
     /// <summary>When set, the Nth PostFindingThreadAsync call throws (order-agnostic partial failure).</summary>
     public int? ThrowOnNthPost { get; set; }
 
@@ -181,6 +184,7 @@ public class FakePullRequestSource : IPullRequestSource
         lock (_Gate)
         {
             Replies.Add((threadId, text));
+            AfterReply?.Invoke(threadId, text);
         }
 
         return Task.CompletedTask;

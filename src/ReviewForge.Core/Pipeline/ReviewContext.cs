@@ -81,6 +81,8 @@ public sealed class ReviewContext(PrKey pr, DateTimeOffset startedAt, Guid? runI
     public Classification Classification { get; set; } = new();
     public ReasoningOutcome Reasoning { get; set; } = new();
     public ValidationOutcome Validation { get; set; } = new();
+    /// <summary>Fresh comparison input, never a processed-comment watermark or reasoning snapshot.</summary>
+    public IReadOnlyList<ReviewThread>? ComparisonThreads { get; set; }
     public AutoFixOutcome AutoFix { get; set; } = new();
     public TriageOutcome Triage { get; set; } = new();
     public PublishOutcome Published { get; set; } = new();
@@ -118,6 +120,12 @@ public sealed class ReviewContext(PrKey pr, DateTimeOffset startedAt, Guid? runI
             VerificationProvenance = provenance,
             VerificationExplanation = explanation is { Length: > 1000 } ? explanation[..1000] : explanation,
         });
+
+    public void ObserveComparison(RichFinding finding, FindingComparison comparison)
+    {
+        finding.Comparison = comparison;
+        UpdateObservation(finding, o => o with { Comparison = comparison });
+    }
 
     private void UpdateObservation(RichFinding finding, Func<FindingObservation, FindingObservation> update)
     {

@@ -90,6 +90,35 @@ public sealed class AutoFixStageTests : IDisposable
             EnableThreadFixCommands = commands,
         };
 
+    [Fact]
+    public async Task Duplicate_findings_skip_automatic_fixes_before_reading_the_checkout()
+    {
+        using var ctx = Ctx();
+        var finding = Finding("bash.unquoted-vars", "script.sh", 1, "duplicate");
+        finding.Comparison = new("head-sha", FindingComparisonStatus.Duplicate, [7], "Same defect", DateTimeOffset.UtcNow);
+        ctx.Validation = ctx.Validation with { AcceptedFindings = [finding] };
+        await Stage(Options(), lineReader: _ => throw new InvalidOperationException("Duplicate must not reach a fixer"))
+            .ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        Assert.Null(finding.AppliedFix);
+        Assert.Empty(ctx.AutoFix.AppliedFixes);
+    }
+
+    [Theory]
+    [InlineData(FindingComparisonStatus.NoMatch)]
+    [InlineData(FindingComparisonStatus.Uncertain)]
+    public async Task Non_duplicate_same_key_findings_remain_eligible_for_automatic_fixes(FindingComparisonStatus status)
+    {
+        var path = WriteFile("script.sh", "echo $name");
+        using var ctx = Ctx();
+        var finding = Finding("bash.unquoted-vars", "script.sh", 1, "same-key");
+        finding.Comparison = new("head-sha", status, status == FindingComparisonStatus.NoMatch ? [] : [7], "New impact is not covered", DateTimeOffset.UtcNow);
+        ctx.Validation = ctx.Validation with { AcceptedFindings = [finding] };
+        await Stage(Options()).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        Assert.NotNull(finding.AppliedFix);
+        Assert.Single(ctx.AutoFix.AppliedFixes);
+        Assert.Equal("echo $name\n", File.ReadAllText(path));
+    }
+
     private sealed class RecordingEditor : HashLineEditor
     {
         public int ApplyRangeCalls;
@@ -424,6 +453,20 @@ public sealed class AutoFixStageTests : IDisposable
         string summary = "quoted the variable.")
         => EditThenDone(
             Path.Combine(_Root, "script.sh"), "script.sh", line, replacement, summary);
+
+    [Fact]
+    public async Task Suppressed_automatic_fix_does_not_consume_the_budget_for_an_explicit_author_command()
+    {
+        using var ctx = CommandCtx("echo $name");
+        var duplicate = Finding("bash.unquoted-vars", "script.sh", 1, "duplicate");
+        duplicate.Comparison = new("head-sha", FindingComparisonStatus.Duplicate, [7], "Same defect", DateTimeOffset.UtcNow);
+        ctx.Validation = ctx.Validation with { AcceptedFindings = [duplicate] };
+        await Stage(Options(commands: true, maxFixes: 1), chat: EditScriptThenDone(1, "echo \"$name\""))
+            .ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        Assert.Null(duplicate.AppliedFix);
+        Assert.Equal(42, Assert.Single(ctx.AutoFix.AppliedFixes).Proposal.SourceThreadId);
+        Assert.Contains("echo $name", File.ReadAllText(Path.Combine(_Root, "script.sh")));
+    }
 
     [Fact]
     public async Task Command_happy_path_captures_fix_and_reverts()

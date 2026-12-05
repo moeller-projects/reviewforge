@@ -32,7 +32,8 @@ internal static class AppliedFixPersistence
             .ToDictionary(a => a.DedupeKey, a => JsonSerializer.Serialize(a, JsonOptions), StringComparer.Ordinal);
 
         var acceptedKeys = ctx.Validation.AcceptedFindings.Select(f => f.DedupeKey!).ToHashSet(StringComparer.Ordinal);
-        var rows = ctx.Validation.AcceptedFindings
+        // Keep duplicate evidence in observations, not permanent known-key history.
+        var rows = ctx.Validation.AcceptedFindings.Where(f => !f.IsDuplicate)
             .Select(f => new StoredFinding(
                 f.DedupeKey!, f.RuleId, f.Severity, f.Title,
                 f.Anchor?.FilePath, f.Anchor?.StartLine,

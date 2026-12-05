@@ -176,7 +176,7 @@ public sealed class AutoFixFindingsStage : IReviewStage
         var proposalsByFile = new Dictionary<string, List<(RichFinding Finding, FixProposal Proposal, string[] Lines)>>(RepoPath.PathComparer);
         var guardSkipped = 0;
 
-        foreach (var finding in ctx.Validation.AcceptedFindings)
+        foreach (var finding in ctx.Validation.AcceptedFindings.Where(f => !f.IsDuplicate))
         {
             ct.ThrowIfCancellationRequested();
             if (getBudget() <= 0)

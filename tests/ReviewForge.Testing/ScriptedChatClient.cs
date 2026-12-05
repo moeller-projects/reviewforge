@@ -100,9 +100,9 @@ public sealed class ScriptedChatClient : IChatClient
         }
     }
 
-    public void Dispose()
-    {
-    }
+    public int DisposeCount { get; private set; }
+
+    public void Dispose() => DisposeCount++;
 
     /// <summary>One assistant turn consisting of function calls.</summary>
     public static ChatResponse FunctionCalls(params (string Name, IDictionary<string, object?> Args)[] calls)

@@ -22,10 +22,9 @@ public static class CommentFormatter
     public static string FormatFinding(RichFinding finding, bool includeSuggestedFix = true,
         ITextTemplateRenderer? renderer = null)
     {
-        if (finding.AppliedFix is { } fix)
-            return FixCommentFormatter.FormatFixedFinding(finding, fix, renderer);
-
-        return (renderer ?? ScribanTextTemplateRenderer.Default).Render("Comments/finding", new
+        var body = finding.AppliedFix is { } fix
+            ? FixCommentFormatter.FormatFixedFinding(finding, fix, renderer)
+            : (renderer ?? ScribanTextTemplateRenderer.Default).Render("Comments/finding", new
         {
             Preamble = BotPreamble,
             Icon = SeverityIcon(finding.Severity),
@@ -40,6 +39,7 @@ public static class CommentFormatter
             Path = finding.Anchor?.FilePath,
             finding.Anchor?.StartLine,
         });
+        return finding.PublicationMarker is { } marker ? body + "\n\n" + marker : body;
     }
 
     public static string FormatSummary(
@@ -48,12 +48,14 @@ public static class CommentFormatter
         IReadOnlyList<int> unansweredThreads,
         ReviewKind kind,
         int appliedFixCount = 0,
-        ITextTemplateRenderer? renderer = null)
+        ITextTemplateRenderer? renderer = null,
+        int duplicateCount = 0)
         => (renderer ?? ScribanTextTemplateRenderer.Default).Render("Comments/review-summary", new
         {
             Preamble = BotPreamble,
             IsFull = kind == ReviewKind.Full,
             FindingCount = result.Findings.Count,
+            DuplicateCount = duplicateCount,
             result.ReviewDepth,
             AppliedFixCount = appliedFixCount,
             PrSummary = Present(result.Narrative.PrSummary),

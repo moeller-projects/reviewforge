@@ -64,48 +64,59 @@ public sealed class PublishFindingsStage(
             }
         }
 
-        // Mechanism B: never re-post a finding that already has a live bot thread. The ADO
-        // thread properties (ReviewForge.DedupeKey) are the cross-run source of truth and
-        // survive a lost/corrupt local store. Fixed/Closed threads do not suppress — a
-        // resolved finding that regresses must be re-posted, EXCEPT when the regression is
-        // resurfaced by reopening that thread in triage (P1-11): exactly one visible action.
-        var liveThreadKeys = ctx.Fetch.Threads
+        // Compared findings follow the semantic verdict; a key alone cannot prove coverage.
+        // Refresh publication evidence without advancing the processed-comment snapshot.
+        var publicationThreads = ctx.ComparisonThreads is not null
+            ? await source.GetThreadsAsync(ctx.Pr, ct).ConfigureAwait(false) : ctx.Fetch.Threads;
+        var legacyKeys = ctx.Validation.AcceptedFindings.Where(f => f.Comparison is null)
+            .Select(f => f.DedupeKey).ToHashSet(StringComparer.Ordinal);
+        var liveThreadKeys = publicationThreads
             .Where(t => t.DedupeKey is not null
                         && t.Status is ReviewThreadStatus.Active or ReviewThreadStatus.Pending)
             .Select(t => t.DedupeKey!)
             .ToHashSet(StringComparer.Ordinal);
 
-        var regressedThreadIds = ctx.Fetch.Threads
+        var regressedThreadIds = publicationThreads
             .Where(t => t.DedupeKey is not null
+                        && legacyKeys.Contains(t.DedupeKey)
                         && ctx.Reasoning.Collector.RegressedKeys.Contains(t.DedupeKey)
                         && t.Status is ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed)
             .ToDictionary(t => t.DedupeKey!, t => t.Id, StringComparer.Ordinal);
 
-        var toPost = ctx.Validation.AcceptedFindings
-            .Where(f => f.DedupeKey is null
-                        || (!liveThreadKeys.Contains(f.DedupeKey) && !regressedThreadIds.ContainsKey(f.DedupeKey)))
+        var updates = ctx.Validation.AcceptedFindings.Where(f => !f.IsDuplicate && f.Comparison is not null
+                && f.DedupeKey is not null && !regressedThreadIds.ContainsKey(f.DedupeKey))
+            .Where(f => FindingPublication.FindPosted(publicationThreads, ctx.RunId, ctx.RequirePullRequest().SourceCommitSha, f, ctx.Fetch.CurrentUser!.Id) is not null
+                || FindingPublication.FindUpdateTarget(publicationThreads, f, ctx.Fetch.CurrentUser!.Id) is not null)
             .ToList();
+        var updateKeys = updates.Select(f => f.DedupeKey!).ToHashSet(StringComparer.Ordinal);
+        var toPost = ctx.Validation.AcceptedFindings.Where(f => !f.IsDuplicate)
+            .Where(f => f.DedupeKey is null || (!updateKeys.Contains(f.DedupeKey)
+                && !regressedThreadIds.ContainsKey(f.DedupeKey)
+                && (f.Comparison is not null || !liveThreadKeys.Contains(f.DedupeKey))))
+            .ToList();
+        foreach (var finding in toPost.Concat(updates).Where(f => f.Comparison is not null))
+            finding.PublicationMarker = FindingPublication.Marker(ctx.RunId, ctx.RequirePullRequest().SourceCommitSha, finding);
 
         // Fixed findings with a live bot thread are NOT suppressed: the fix lands as a
         // reply on the existing thread (Mechanism B would otherwise swallow it).
         var liveFixedReplies = ctx.Validation.AcceptedFindings
-            .Where(f => f.AppliedFix is not null
+            .Where(f => !f.IsDuplicate && f.Comparison is null && f.AppliedFix is not null
                         && f.DedupeKey is not null
                         && liveThreadKeys.Contains(f.DedupeKey)
                         && !regressedThreadIds.ContainsKey(f.DedupeKey))
             .Select(f => (Key: f.DedupeKey!,
-                ThreadId: ctx.Fetch.Threads.First(t => t.DedupeKey == f.DedupeKey).Id,
+                ThreadId: publicationThreads.First(t => t.DedupeKey == f.DedupeKey).Id,
                 Body: FixCommentFormatter.FormatFixedFinding(f, f.AppliedFix!)))
             .ToList();
         if (logger.IsEnabled(LogLevel.Debug))
             logger.LogDebug(
-                "publish-findings: {ToPostCount} findings to post ({InlineCount} inline, {GeneralCount} general), {LiveFixedCount} live-thread fixes, {RegressedCount} regressed threads",
+                "publish-findings: {ToPostCount} findings to post ({InlineCount} inline, {GeneralCount} general), {UpdateCount} finding updates, {LiveFixedCount} live-thread fixes, {RegressedCount} regressed threads",
                 toPost.Count,
                 toPost.Count(f => f is {Anchor: not null, AnchorDowngraded: false}),
                 toPost.Count(f => f is not {Anchor: not null, AnchorDowngraded: false}),
-                liveFixedReplies.Count, regressedThreadIds.Count);
+                updates.Count, liveFixedReplies.Count, regressedThreadIds.Count);
 
-        foreach (var suppressed in ctx.Validation.AcceptedFindings.Where(f => f.DedupeKey is not null && liveThreadKeys.Contains(f.DedupeKey)))
+        foreach (var suppressed in ctx.Validation.AcceptedFindings.Where(f => f.Comparison is null && f.DedupeKey is not null && liveThreadKeys.Contains(f.DedupeKey)))
         {
             logger.LogInformation("suppressing finding {Key}: live bot thread already exists", suppressed.DedupeKey);
         }
@@ -131,9 +142,9 @@ public sealed class PublishFindingsStage(
         ctx.Published = ctx.Published with {PostedThreadIds = posted, NewlyPostedThreadIds = newlyPosted};
 
         foreach (var finding in ctx.Validation.AcceptedFindings.Where(f =>
-                     f.DedupeKey is not null && liveThreadKeys.Contains(f.DedupeKey)))
+                     !f.IsDuplicate && f.Comparison is null && f.DedupeKey is not null && liveThreadKeys.Contains(f.DedupeKey)))
         {
-            var thread = ctx.Fetch.Threads.First(t => t.DedupeKey == finding.DedupeKey
+            var thread = publicationThreads.First(t => t.DedupeKey == finding.DedupeKey
                 && t.Status is ReviewThreadStatus.Active or ReviewThreadStatus.Pending);
             await store.MarkFindingPublishedAsync(ctx.RunId, finding.DedupeKey!, thread.Id, ct).ConfigureAwait(false);
             posted[finding.DedupeKey!] = thread.Id;
@@ -253,6 +264,31 @@ public sealed class PublishFindingsStage(
         // live replies, commanded suggestions, and queued command replies.
         await EnsureHeadUnchangedAsync(ctx, ct).ConfigureAwait(false);
 
+        foreach (var finding in updates)
+        {
+            var key = finding.DedupeKey!;
+            var currentThreads = await source.GetThreadsAsync(ctx.Pr, ct).ConfigureAwait(false);
+            var thread = FindingPublication.FindPosted(currentThreads, ctx.RunId, ctx.RequirePullRequest().SourceCommitSha, finding, ctx.Fetch.CurrentUser!.Id);
+            if (thread is null)
+            {
+                thread = FindingPublication.FindUpdateTarget(currentThreads, finding, ctx.Fetch.CurrentUser!.Id)
+                    ?? throw new InvalidOperationException("Finding update target is no longer an owned open thread.");
+                await EnsureHeadUnchangedAsync(ctx, ct).ConfigureAwait(false);
+                PublishGuardChecks.ThrowIfClaimLost(ctx, "before finding update");
+                await source.ReplyToThreadAsync(ctx.Pr, thread.Id, FindingPublication.FormatUpdate(finding, includeSuggestedFix), ct).ConfigureAwait(false);
+                ReviewTelemetry.ThreadsReplied.Add(1);
+                if (finding.AppliedFix is { } applied)
+                {
+                    publishedFixCount++;
+                    AutoFixTelemetry.FixesApplied.Add(1, FixTags(applied.Proposal.Origin, finding.RuleId));
+                }
+            }
+            posted[key] = thread.Id;
+            await store.MarkFindingPublishedAsync(ctx.RunId, key, thread.Id, ct).ConfigureAwait(false);
+            if (pushedFixRowIds.TryGetValue(key, out var updatedRowId))
+                await store.MarkPushedFixRepliedAsync(updatedRowId, ct).ConfigureAwait(false);
+        }
+
         // Live-thread fixed findings: reply with the fix body (never suppressed, never
         // re-posted as a new thread). Committed fixes (CommitOnHead) mark their pushed-fix
         // row replied — including the already-posted skip path (exactly-once convergence).
@@ -358,7 +394,8 @@ public sealed class PublishFindingsStage(
                 ctx.Pr,
                 CommentFormatter.FormatSummary(
                     ctx.RequireResult(), ctx.Fetch.WorkItems, ctx.Triage.UnansweredThreads, ctx.Classification.Kind,
-                    appliedFixCount: publishedFixCount),
+                    appliedFixCount: publishedFixCount,
+                    duplicateCount: ctx.Validation.AcceptedFindings.Count(f => f.IsDuplicate)),
                 dedupeKey: null,
                 ct: ct)
             .ConfigureAwait(false);

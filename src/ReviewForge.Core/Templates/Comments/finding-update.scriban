@@ -1,0 +1,4 @@
+{{ body }}
+{{ if path != "" }}
+> Reviewed occurrence: `{{ path }}:{{ start_line }}–{{ end_line }}`
+{{ end -}}
