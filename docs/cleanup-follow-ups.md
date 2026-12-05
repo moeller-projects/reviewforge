@@ -44,35 +44,9 @@ one conversion across many tiny classes.
 
 ## EF Core migrations at startup
 
-**Possible, but not enabled by this cleanup.** The current initializer upgrades existing
-SQLite files with guarded additive schema changes. There is no EF migration history or
-model snapshot yet. Calling `Database.MigrateAsync()` alone would not adopt those databases
-safely: an initial create migration could collide with existing tables.
+Implemented after the cleanup: startup applies pending EF migrations before workers and HTTP
+traffic begin. A validated, one-time compatibility path adopts supported unversioned databases
+without dropping their data. Store, audit and queue tables share one migration history.
 
-A safe conversion needs a separate compatibility change:
-
-1. Capture the current schema in an initial migration and model snapshot, including an
-   explicit ownership decision for raw-SQL profile/execution tables and the separately
-   initialized durable queue tables.
-2. Define a one-time adoption path for existing files. Validate and upgrade recognized
-   legacy schemas before recording their baseline; never stamp an arbitrary database as
-   current. Preserve existing rows and data backfills, including UTC sort ticks and AI-fix
-   attribution.
-3. Test empty databases, queue-only databases, supported older schemas and populated current
-   databases. Verify reopening, interruption recovery and repeated startup without data loss.
-4. Apply pending migrations with `await db.Database.MigrateAsync()` during startup, **before
-   workers and HTTP requests can use the database**. Let a migration failure stop startup.
-   Do not run `EnsureCreated` alongside migrations and do not delete/recreate an existing file.
-5. Back up the database before deployment and document recovery for SQLite's migration lock.
-   A terminated migration can leave an abandoned `__EFMigrationsLock` row. Do not clear locks
-   automatically while another process could be migrating.
-
-For this application's documented single-instance deployment, startup migration can be a
-reasonable choice. A separate migration bundle remains preferable when deployments require
-schema review or coordinated rollouts. EF migrations do not eliminate purposeful SQL for
-queue claims, immediate transactions, window functions or SQLite JSON queries.
-
-References:
-
-- [EF Core: applying migrations](https://learn.microsoft.com/en-us/ef/core/managing-schemas/migrations/applying)
-- [SQLite provider limitations and migration locking](https://learn.microsoft.com/en-us/ef/core/providers/sqlite/limitations)
+See [SQLite migrations](database-migrations.md) for schema ownership, backups, adding a new
+migration and abandoned-lock recovery. Finding 4 above remains intentionally deferred.
