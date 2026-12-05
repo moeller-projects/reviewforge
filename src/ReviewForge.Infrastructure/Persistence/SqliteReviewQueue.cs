@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Telemetry;
@@ -45,7 +46,9 @@ public sealed class SqliteReviewQueue : IReviewQueue
         _Pragmas = journalMode == StoreJournalMode.Wal
             ? "PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;"
             : "PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE;";
-        EnsureSchema();
+        using var db = new FindingStoreDbContext(new DbContextOptionsBuilder<FindingStoreDbContext>()
+            .UseSqlite(connectionString).AddInterceptors(new SqliteConnectionPragmasInterceptor(journalMode: journalMode)).Options);
+        SqliteSchemaInitializer.Initialize(db);
     }
 
     public int Capacity => _Capacity;
@@ -243,52 +246,6 @@ public sealed class SqliteReviewQueue : IReviewQueue
         }
 
         return request;
-    }
-
-    private void EnsureSchema()
-    {
-        using var connection = Open();
-        // CREATE IF NOT EXISTS is safe under concurrent startup; serialize the guarded
-        // PRAGMA/ALTER migration so two hosts cannot both observe a missing column.
-        using var transaction = connection.BeginTransaction(deferred: false);
-        using var cmd = connection.CreateCommand();
-        cmd.Transaction = transaction;
-        cmd.CommandText =
-            "CREATE TABLE IF NOT EXISTS QueuedRuns (" +
-            "RunId TEXT PRIMARY KEY, " +
-            "Org TEXT NOT NULL, Project TEXT NOT NULL, RepositoryId TEXT NOT NULL, PrId INTEGER NOT NULL, " +
-            "EnqueuedAt TEXT NOT NULL, HeadSha TEXT NULL, " +
-            "TraceParent TEXT NULL, TraceState TEXT NULL, Trigger TEXT NULL, Kind TEXT NULL, ForceReview INTEGER NOT NULL DEFAULT 0, " +
-            "ClaimedBy TEXT NULL, ClaimedAt TEXT NULL);";
-        cmd.ExecuteNonQuery();
-
-        // Null reads as Manual — pre-migration rows cannot reference bot-authored heads
-        // (no code existed to create one), so the worst case is one redundant review.
-        cmd.CommandText =
-            "SELECT COUNT(*) FROM pragma_table_info('QueuedRuns') WHERE name = 'Trigger'";
-        if (Convert.ToInt32(cmd.ExecuteScalar()) == 0)
-        {
-            cmd.CommandText = "ALTER TABLE QueuedRuns ADD COLUMN Trigger TEXT NULL";
-            cmd.ExecuteNonQuery();
-        }
-
-        cmd.CommandText =
-            "SELECT COUNT(*) FROM pragma_table_info('QueuedRuns') WHERE name = 'Kind'";
-        if (Convert.ToInt32(cmd.ExecuteScalar()) == 0)
-        {
-            cmd.CommandText = "ALTER TABLE QueuedRuns ADD COLUMN Kind TEXT NULL";
-            cmd.ExecuteNonQuery();
-        }
-
-        cmd.CommandText =
-            "SELECT COUNT(*) FROM pragma_table_info('QueuedRuns') WHERE name = 'ForceReview'";
-        if (Convert.ToInt32(cmd.ExecuteScalar()) == 0)
-        {
-            cmd.CommandText = "ALTER TABLE QueuedRuns ADD COLUMN ForceReview INTEGER NOT NULL DEFAULT 0";
-            cmd.ExecuteNonQuery();
-        }
-
-        transaction.Commit();
     }
 
     private SqliteConnection Open()

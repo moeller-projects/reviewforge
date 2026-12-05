@@ -74,7 +74,7 @@ public sealed class RunHistoryStoreTests : IDisposable
         {
             await connection.OpenAsync(ct);
             await using var command = connection.CreateCommand();
-            command.CommandText = "DROP INDEX IX_Runs_HistoryTicks; DROP INDEX IX_Runs_PrHistoryTicks; ALTER TABLE Runs DROP COLUMN StartedAtUtcTicks;";
+            command.CommandText = "DROP TABLE __EFMigrationsHistory; DROP INDEX IX_Runs_HistoryTicks; DROP INDEX IX_Runs_PrHistoryTicks; ALTER TABLE Runs DROP COLUMN StartedAtUtcTicks;";
             await command.ExecuteNonQueryAsync(ct);
         }
         var upgraded = (IRunHistoryStore)Store(true);

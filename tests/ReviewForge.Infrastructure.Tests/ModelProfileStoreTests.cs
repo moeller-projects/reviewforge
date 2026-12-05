@@ -91,7 +91,7 @@ public class ModelProfileStoreTests(ITestOutputHelper output)
             {
                 await connection.OpenAsync(ct);
                 await using var command = connection.CreateCommand();
-                command.CommandText = "DROP TABLE ExecutionActivities; UPDATE ModelCalls SET MetadataJson=$json; UPDATE ModelProfiles SET SchemaVersion=1, SummaryJson=$summary";
+                command.CommandText = "DROP TABLE __EFMigrationsHistory; DROP TABLE ExecutionActivities; UPDATE ModelCalls SET MetadataJson=$json; UPDATE ModelProfiles SET SchemaVersion=1, SummaryJson=$summary";
                 command.Parameters.AddWithValue("$json", legacy.ToJsonString());
                 command.Parameters.AddWithValue("$summary", "{\"CompletedCalls\":1,\"FailedCalls\":0,\"CancelledCalls\":0,\"InterruptedCalls\":0,\"ObservedDurationMilliseconds\":1}");
                 await command.ExecuteNonQueryAsync(ct);
@@ -230,7 +230,7 @@ public class ModelProfileStoreTests(ITestOutputHelper output)
             {
                 await connection.OpenAsync(ct);
                 await using var command = connection.CreateCommand();
-                command.CommandText = "DROP TABLE ModelCalls; DROP TABLE ModelProfiles;";
+                command.CommandText = "DROP TABLE __EFMigrationsHistory; DROP TABLE ModelCalls; DROP TABLE ModelProfiles;";
                 await command.ExecuteNonQueryAsync(ct);
             }
             store = new SqliteFindingStore(connectionString);

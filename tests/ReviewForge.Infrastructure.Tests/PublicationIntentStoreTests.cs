@@ -85,7 +85,7 @@ public sealed class PublicationIntentStoreTests : IDisposable
         {
             await connection.OpenAsync(ct);
             await using var command = connection.CreateCommand();
-            command.CommandText = "ALTER TABLE Findings DROP COLUMN PublicationAttempted";
+            command.CommandText = "DROP TABLE __EFMigrationsHistory; ALTER TABLE Findings DROP COLUMN PublicationAttempted";
             await command.ExecuteNonQueryAsync(ct);
         }
         store = new SqliteFindingStore(ConnectionString);

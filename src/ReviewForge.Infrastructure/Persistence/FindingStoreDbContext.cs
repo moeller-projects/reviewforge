@@ -111,6 +111,10 @@ public sealed class FindingStoreDbContext(DbContextOptions<FindingStoreDbContext
             e.HasKey(r => r.Id);
             e.HasIndex(r => new {r.Org, r.Project, r.RepositoryId, r.PrId});
             e.HasIndex(r => new {r.Org, r.Project, r.RepositoryId, r.PrId, r.CompletedAt});
+            e.HasIndex(r => new {r.StartedAtUtcTicks, r.Id}).IsDescending(true, true)
+                .HasDatabaseName("IX_Runs_HistoryTicks");
+            e.HasIndex(r => new {r.Org, r.Project, r.RepositoryId, r.PrId, r.StartedAtUtcTicks, r.Id})
+                .IsDescending(false, false, false, false, true, true).HasDatabaseName("IX_Runs_PrHistoryTicks");
             e.HasMany(r => r.Findings).WithOne().HasForeignKey(f => f.RunId).OnDelete(DeleteBehavior.Cascade);
         });
         modelBuilder.Entity<ResolveActionEntity>(e =>

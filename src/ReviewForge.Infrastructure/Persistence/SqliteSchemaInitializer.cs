@@ -1,53 +1,59 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using ReviewForge.Infrastructure.Persistence.Migrations;
 
 namespace ReviewForge.Infrastructure.Persistence;
 
-/// <summary>Creates the store schema and atomically upgrades databases from earlier versions.</summary>
+/// <summary>Adopts recognized unversioned databases once, then applies pending EF migrations.</summary>
 internal static class SqliteSchemaInitializer
 {
-    private const string ModelProfileSchema = """
-        CREATE TABLE IF NOT EXISTS ModelProfiles (
-            RunId TEXT NOT NULL PRIMARY KEY, ProfileId TEXT NOT NULL,
-            ObservedCalls INTEGER NOT NULL, Truncated INTEGER NOT NULL,
-            Incomplete INTEGER NOT NULL, Finalized INTEGER NOT NULL,
-            CompletedTicks INTEGER NULL, ExpiresTicks INTEGER NULL, Expired INTEGER NOT NULL DEFAULT 0,
-            SchemaVersion INTEGER NOT NULL, SummaryJson TEXT NULL);
-        CREATE TABLE IF NOT EXISTS ModelCalls (
-            RunId TEXT NOT NULL, Sequence INTEGER NOT NULL, CallId TEXT NOT NULL, MetadataJson TEXT NOT NULL,
-            PRIMARY KEY (RunId, Sequence), UNIQUE (CallId));
-        CREATE TABLE IF NOT EXISTS ExecutionActivities (
-            RunId TEXT NOT NULL, Sequence INTEGER NOT NULL, ActivityId TEXT NOT NULL, MetadataJson TEXT NOT NULL,
-            PRIMARY KEY (RunId, Sequence), UNIQUE (ActivityId));
-        CREATE INDEX IF NOT EXISTS IX_ModelProfiles_Expiry ON ModelProfiles (Expired, ExpiresTicks);
-        """;
-
-    private const string ExecutionSchema = """
-        CREATE TABLE IF NOT EXISTS RunExecutions (
-            RunId TEXT NOT NULL PRIMARY KEY, CompletedTicks INTEGER NOT NULL);
-        """;
-
-    internal static void Initialize(FindingStoreDbContext db)
+    internal static void Initialize(FindingStoreDbContext db, CancellationToken ct = default)
     {
-        // The shared database file may already exist with only the queue schema (durable
-        // queue mode) or be brand new. EnsureCreated() is a no-op once ANY table exists,
-        // so create the store schema explicitly whenever the Runs table is missing.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        UpgradeLegacy(db, timeout.Token);
+        // SQLite migration locks can survive a killed process; never hang startup indefinitely.
+        db.Database.MigrateAsync(timeout.Token).GetAwaiter().GetResult();
+    }
+
+    private static void UpgradeLegacy(FindingStoreDbContext db, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
         var connection = (SqliteConnection) db.Database.GetDbConnection();
-        db.Database.OpenConnection();
+        var originalTimeout = connection.DefaultTimeout;
+        connection.DefaultTimeout = 1; // Bound each synchronous lock wait so cancellation can be observed.
         try
         {
+            db.Database.OpenConnection();
+            ct.ThrowIfCancellationRequested();
             using var transaction = connection.BeginTransaction(deferred: false);
             using var cmd = connection.CreateCommand();
             cmd.Transaction = transaction;
+            cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='__EFMigrationsHistory'";
+            if (Convert.ToInt32(cmd.ExecuteScalar()) != 0)
+            {
+                cmd.CommandText = "SELECT MigrationId FROM __EFMigrationsHistory ORDER BY MigrationId";
+                var applied = new List<string>();
+                using (var reader = cmd.ExecuteReader())
+                    while (reader.Read()) applied.Add(reader.GetString(0));
+                if (!applied.SequenceEqual(db.Database.GetMigrations().Take(applied.Count), StringComparer.Ordinal))
+                    throw new InvalidOperationException("The database migration history is newer than or incompatible with this binary.");
+                if (applied.Count > 0) { ct.ThrowIfCancellationRequested(); transaction.Commit(); return; }
+            }
+            if (!LegacySqliteSchemaValidator.Validate(connection, transaction, ct))
+            {
+                ct.ThrowIfCancellationRequested();
+                transaction.Commit();
+                return;
+            }
             cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'Runs'";
             if (Convert.ToInt32(cmd.ExecuteScalar()) == 0)
             {
-                cmd.CommandText = db.Database.GenerateCreateScript();
+                cmd.CommandText = InitialSqliteSchema.CreateSql;
                 cmd.ExecuteNonQuery();
             }
 
-            // EnsureCreated never alters existing tables. Guard every additive schema change
-            // so databases created by earlier versions remain readable.
+            // Frozen compatibility path for databases created before EF migration history.
             cmd.CommandText =
                 "SELECT COUNT(*) FROM pragma_table_info('Runs') WHERE name = 'Pipeline'";
             if (Convert.ToInt32(cmd.ExecuteScalar()) == 0)
@@ -125,8 +131,7 @@ internal static class SqliteSchemaInitializer
                 cmd.ExecuteNonQuery();
             }
 
-            // Databases created before CommitOnHead have no PushedFixes table at all —
-            // GenerateCreateScript only runs for brand-new databases.
+            // Databases created before CommitOnHead have no PushedFixes table.
             cmd.CommandText =
                 "CREATE TABLE IF NOT EXISTS \"PushedFixes\" (" +
                 "\"Id\" INTEGER NOT NULL CONSTRAINT \"PK_PushedFixes\" PRIMARY KEY AUTOINCREMENT, " +
@@ -181,9 +186,14 @@ internal static class SqliteSchemaInitializer
                 var sortKeys = new List<(string Id, long Ticks)>();
                 cmd.CommandText = "SELECT Id,StartedAt FROM Runs";
                 using (var reader = cmd.ExecuteReader())
-                    while (reader.Read()) sortKeys.Add((reader.GetString(0), reader.GetFieldValue<DateTimeOffset>(1).UtcTicks));
+                    while (reader.Read())
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        sortKeys.Add((reader.GetString(0), reader.GetFieldValue<DateTimeOffset>(1).UtcTicks));
+                    }
                 foreach (var (id, ticks) in sortKeys)
                 {
+                    ct.ThrowIfCancellationRequested();
                     cmd.CommandText = "UPDATE Runs SET StartedAtUtcTicks=$ticks WHERE Id=$id";
                     cmd.Parameters.Clear();
                     cmd.Parameters.AddWithValue("$ticks", ticks);
@@ -197,15 +207,25 @@ internal static class SqliteSchemaInitializer
                 CREATE INDEX IF NOT EXISTS IX_Runs_PrHistoryTicks ON Runs (Org,Project,RepositoryId,PrId,StartedAtUtcTicks DESC,Id DESC);
                 """;
             cmd.ExecuteNonQuery();
-            cmd.CommandText = ModelProfileSchema;
+            foreach (var (column, definition) in new[] { ("Trigger", "TEXT NULL"), ("Kind", "TEXT NULL"), ("ForceReview", "INTEGER NOT NULL DEFAULT 0") })
+            {
+                cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='QueuedRuns'";
+                if (Convert.ToInt32(cmd.ExecuteScalar()) == 0) break;
+                cmd.CommandText = $"SELECT COUNT(*) FROM pragma_table_info('QueuedRuns') WHERE name='{column}'";
+                if (Convert.ToInt32(cmd.ExecuteScalar()) != 0) continue;
+                cmd.CommandText = $"ALTER TABLE QueuedRuns ADD COLUMN {column} {definition}";
+                cmd.ExecuteNonQuery();
+            }
+            ct.ThrowIfCancellationRequested();
+            cmd.CommandText = InitialSqliteSchema.CreateSql;
             cmd.ExecuteNonQuery();
-            cmd.CommandText = ExecutionSchema;
-            cmd.ExecuteNonQuery();
+            ct.ThrowIfCancellationRequested();
             transaction.Commit();
         }
         finally
         {
             db.Database.CloseConnection();
+            connection.DefaultTimeout = originalTimeout;
         }
     }
 }

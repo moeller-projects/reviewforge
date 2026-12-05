@@ -10,6 +10,7 @@
 
     <ItemGroup>
         <InternalsVisibleTo Include="ReviewForge.Infrastructure.Tests"/>
+        <EmbeddedResource Include="Persistence/Migrations/InitialSqliteSchema.sql"/>
     </ItemGroup>
 
     <ItemGroup>
@@ -20,6 +21,10 @@
         <PackageReference Include="Microsoft.TeamFoundationServer.Client"/>
         <PackageReference Include="LibGit2Sharp"/>
         <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite"/>
+        <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
+            <PrivateAssets>all</PrivateAssets>
+            <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+        </PackageReference>
         <PackageReference Include="OpenAI"/>
         <PackageReference Include="Microsoft.Extensions.AI"/>
     </ItemGroup>

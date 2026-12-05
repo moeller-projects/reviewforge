@@ -95,7 +95,7 @@ public sealed class FindingDecisionStoreTests : IDisposable
         {
             await connection.OpenAsync(ct);
             await using var command = connection.CreateCommand();
-            command.CommandText = "DROP TABLE FindingDecisions";
+            command.CommandText = "DROP TABLE __EFMigrationsHistory; DROP TABLE FindingDecisions";
             await command.ExecuteNonQueryAsync(ct);
         }
         var upgraded = new SqliteFindingStore(Connection);

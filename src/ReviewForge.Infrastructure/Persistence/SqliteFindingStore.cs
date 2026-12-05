@@ -8,8 +8,8 @@ using ReviewForge.Core.Ports;
 namespace ReviewForge.Infrastructure.Persistence;
 
 /// <summary>
-/// EF Core SQLite finding store. Schema creation and legacy upgrades are owned by
-/// <see cref="SqliteSchemaInitializer"/>; EF migrations are not currently enabled.
+/// EF Core SQLite finding store. Pending migrations and one-time legacy adoption are
+/// applied by <see cref="SqliteSchemaInitializer"/> before the store can be used.
 /// WAL journal mode plus a per-connection busy_timeout (both applied by
 /// <see cref="SqliteConnectionPragmasInterceptor"/> on every opened connection) let
 /// multiple workers read and write the same database without SQLITE_BUSY failures.

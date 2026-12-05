@@ -80,7 +80,7 @@ public class SqliteFindingStoreTests : IDisposable
         {
             connection.Open();
             using var command = connection.CreateCommand();
-            command.CommandText = "ALTER TABLE Runs DROP COLUMN DiagnosticsJson";
+            command.CommandText = "DROP TABLE __EFMigrationsHistory; ALTER TABLE Runs DROP COLUMN DiagnosticsJson";
             command.ExecuteNonQuery();
         }
         var upgraded = new SqliteFindingStore(_ConnectionString);
@@ -167,7 +167,7 @@ public class SqliteFindingStoreTests : IDisposable
         {
             await connection.OpenAsync(ct);
             using var command = connection.CreateCommand();
-            command.CommandText = "ALTER TABLE Runs DROP COLUMN FindingObservationsJson";
+            command.CommandText = "DROP TABLE __EFMigrationsHistory; ALTER TABLE Runs DROP COLUMN FindingObservationsJson";
             await command.ExecuteNonQueryAsync(ct);
         }
         var reopened = new SqliteFindingStore(_ConnectionString);
@@ -990,6 +990,7 @@ public class SqliteFindingStoreTests : IDisposable
             await connection.OpenAsync(TestContext.Current.CancellationToken);
             await using var command = connection.CreateCommand();
             command.CommandText = """
+                                  DROP TABLE __EFMigrationsHistory;
                                   ALTER TABLE PushedFixes DROP COLUMN AiDrafted;
                                   ALTER TABLE PushedFixes DROP COLUMN Pushed;
                                   INSERT INTO PushedFixes
@@ -1289,7 +1290,7 @@ public class SqliteFindingStoreTests : IDisposable
         {
             await connection.OpenAsync(TestContext.Current.CancellationToken);
             await using var command = connection.CreateCommand();
-            command.CommandText = "ALTER TABLE ResolveActions DROP COLUMN ReplyText";
+            command.CommandText = "DROP TABLE __EFMigrationsHistory; ALTER TABLE ResolveActions DROP COLUMN ReplyText";
             await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
         }
 
