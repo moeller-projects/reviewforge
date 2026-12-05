@@ -60,7 +60,7 @@ public sealed class PublishFindingsStage(
                     continue;
                 }
 
-                await ReconcilePushedFixAsync(ctx, fix, ct).ConfigureAwait(false);
+                await new PushedFixPublisher(source, store, logger).ReconcileAsync(ctx, fix, ct).ConfigureAwait(false);
             }
         }
 
@@ -433,71 +433,6 @@ public sealed class PublishFindingsStage(
             logger.LogInformation("clean run: reviewer vote reset to {Vote} for {User}", vote, ctx.Fetch.CurrentUser!.DisplayName);
         }
     }
-
-    /// <summary>
-    /// Crash-after-push recovery: a pushed-fix row from a PRIOR run whose reply never landed.
-    /// The reply is constructed entirely from the durable record (SHA + subject; the live
-    /// thread via the ReviewForge.DedupeKey thread property, or the stored command thread).
-    /// Dedupe recognizes BOTH announcement forms the crashed run may have used — the short
-    /// "Fixed in {sha7}" reply and the full committed-finding body (which embeds the same
-    /// line) — so a crash between the original announcement and mark-replied converges
-    /// without posting a second, duplicate comment.
-    /// </summary>
-    private async Task ReconcilePushedFixAsync(ReviewContext ctx, PushedFix fix, CancellationToken ct)
-    {
-        var body = FixCommentFormatter.FormatCommittedFixReply(fix.CommitSha, fix.CommitSubject, fix.AiDrafted);
-        var marker = FixCommentFormatter.CommittedFixLine(fix.CommitSha, fix.CommitSubject, fix.AiDrafted);
-        var threads = await source.GetThreadsAsync(ctx.Pr, ct).ConfigureAwait(false);
-        var liveThreadId = threads
-            .FirstOrDefault(t =>
-                (t.Status is ReviewThreadStatus.Active or ReviewThreadStatus.Pending)
-                && (t.Id == fix.ThreadId || t.DedupeKey == fix.DedupeKey))
-            ?.Id;
-
-        if (liveThreadId is null)
-        {
-            // A closed/missing thread cannot receive a reply. Its general-comment fallback
-            // carries the dedupe key, so a crash between post and mark converges.
-            PublishGuardChecks.ThrowIfClaimLost(ctx, "before reconciled fix comment");
-            if (threads.Any(t => t.DedupeKey == fix.DedupeKey && AnnouncementExists(t, body, marker)))
-            {
-                await store.MarkPushedFixRepliedAsync(fix.Id, ct).ConfigureAwait(false);
-                return;
-            }
-
-            PublishGuardChecks.ThrowIfClaimLost(ctx, "before reconciled fix comment");
-            await source.PostGeneralCommentAsync(ctx.Pr, body, fix.DedupeKey, ct).ConfigureAwait(false);
-        }
-        else
-        {
-            PublishGuardChecks.ThrowIfClaimLost(ctx, $"before reconciled fix reply on thread {liveThreadId}");
-            if (AnnouncementExists(threads.First(t => t.Id == liveThreadId.Value), body, marker))
-            {
-                logger.LogInformation(
-                    "pushed fix {Key}: announcement already posted by the crashed run — marking replied", fix.DedupeKey);
-                await store.MarkPushedFixRepliedAsync(fix.Id, ct).ConfigureAwait(false);
-                return;
-            }
-
-            PublishGuardChecks.ThrowIfClaimLost(ctx, $"before reconciled fix reply on thread {liveThreadId}");
-            await source.ReplyToThreadAsync(ctx.Pr, liveThreadId.Value, body, ct).ConfigureAwait(false);
-            ReviewTelemetry.ThreadsReplied.Add(1);
-        }
-
-        await store.MarkPushedFixRepliedAsync(fix.Id, ct).ConfigureAwait(false);
-        AutoFixTelemetry.AutoFixReconciledReplies.Add(1);
-        logger.LogInformation(
-            "pushed fix {Key} ({Sha}): reconciled missing reply from run {RunId}",
-            fix.DedupeKey, fix.CommitSha, fix.RunId);
-    }
-
-    /// <summary>True when any bot comment on the thread is either the short reconciliation
-    /// reply or the full committed-finding body — both embed the "Fixed in {sha7}" marker.</summary>
-    private static bool AnnouncementExists(ReviewThread thread, string body, string marker)
-        => thread.Comments.Any(c =>
-            c.IsBot
-            && (string.Equals(c.Text.Trim(), body.Trim(), StringComparison.Ordinal)
-                || c.Text.Contains(marker, StringComparison.Ordinal)));
 
     private static TagList FixTags(FixOrigin origin, string rule)
         => new() {{"origin", origin.ToString().ToLowerInvariant()}, {"rule", rule}};
