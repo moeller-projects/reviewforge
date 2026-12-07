@@ -28,6 +28,19 @@ public static class StageExecutionPresentation
                 offset is not null && duration is not null && timestampsValid);
         }).ToArray();
 
+    public static int? InitialSelection(IReadOnlyList<StageExecutionRow> rows) =>
+        Sort(rows, "chronological").FirstOrDefault(r => r.Stage.Outcome == "failed")?.Index
+        ?? Sort(rows, "duration-desc").FirstOrDefault(r => r.DurationMilliseconds is not null)?.Index
+        ?? rows.FirstOrDefault()?.Index;
+
+    public static string RecordedUsage(IReadOnlyList<StageExecutionRow> rows)
+    {
+        var totals = rows.Where(r => r.Stage.Usage?.TotalTokens is >= 0).Select(r => r.Stage.Usage!.TotalTokens!.Value).ToArray();
+        var sum = totals.Sum(value => (decimal)value);
+        var amount = totals.Length > 0 && sum <= long.MaxValue ? ReadableUnits.Tokens((long)sum) : "unavailable";
+        return $"{amount} · stage totals available for {totals.Length} of {rows.Count} recorded stages; call coverage may be partial";
+    }
+
     public static double? QueueWait(DateTimeOffset? enqueued, DateTimeOffset? started) =>
         enqueued is { } from && started is { } to && from != default && to != default && to >= from
             ? (to - from).TotalMilliseconds : null;

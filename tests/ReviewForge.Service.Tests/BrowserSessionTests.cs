@@ -63,7 +63,7 @@ public class BrowserSessionTests
         using var factory = new ReviewForgeFactory().WithoutWorkers();
         using var host = factory.WithWebHostBuilder(builder => builder.UseEnvironment(environment));
         using var client = Browser(host);
-        foreach (var asset in new[] { "/dashboard.css", "/dashboard-oat-theme.css", "/vendor/oat/1.1.0/oat.min.css", "/vendor/oat/1.1.0/oat.min.js", "/vendor/oat/1.1.0/LICENSE", "/vendor/oat/1.1.0/PROVENANCE.md", "/_framework/blazor.web.js", "/dashboard-theme.js", "/dashboard-dialog.js" })
+        foreach (var asset in new[] { "/dashboard.css", "/dashboard-oat-theme.css", "/vendor/oat/1.1.0/oat.min.css", "/vendor/oat/1.1.0/oat.min.js", "/vendor/oat/1.1.0/LICENSE", "/vendor/oat/1.1.0/PROVENANCE.md", "/_framework/blazor.web.js", "/dashboard-theme.js", "/dashboard-dialog.js", "/dashboard-prices.js" })
         {
             using var response = await client.GetAsync(asset, Ct);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);

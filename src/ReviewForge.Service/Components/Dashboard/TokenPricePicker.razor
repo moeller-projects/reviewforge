@@ -1,0 +1,117 @@
+@using Microsoft.JSInterop
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<div class="hstack">
+    <label>OpenAI price model
+        <select aria-label="Price model" value="@_State.Selected" disabled="@(_Busy || _Controller is null)" @onchange="SelectModel">
+            <option value="">Manual rates</option>
+            @foreach (var model in _State.Models) { <option value="@model.Id">@model.Id</option> }
+        </select>
+    </label>
+    <button type="button" disabled="@(_Busy || _Controller is null)" @onclick="Refresh">@(_Busy ? "Loading prices…" : _State.Models.Length == 0 ? "Load model prices" : "Refresh prices")</button>
+</div>
+<p class="worklist-muted"><a href="https://models.dev/" target="_blank" rel="noopener noreferrer">models.dev · OpenAI text list prices</a>
+    · Cached catalog fetched: @PriceTime(_State.FetchedAt). Selection and catalog are remembered in this browser, not on the service. Run data is never sent.</p>
+@if (_State.Warning is not null) { <p class="worklist-muted" role="status">@_State.Warning</p> }
+<div class="hstack">
+    <label>Input USD per 1M tokens <input type="number" min="0" step="any" aria-label="Input USD per 1M tokens" disabled="@_Busy" @bind="_Input" @bind:after="ManualRatesChanged" /></label>
+    <label>Output USD per 1M tokens <input type="number" min="0" step="any" aria-label="Output USD per 1M tokens" disabled="@_Busy" @bind="_Output" @bind:after="ManualRatesChanged" /></label>
+</div>
+
+@code {
+    [Parameter] public EventCallback<(decimal? Input, decimal? Output)> RatesChanged { get; set; }
+    public sealed record PriceModel(string Id, decimal Input, decimal Output);
+    public sealed record PriceState(PriceModel[] Models, string Selected, string? FetchedAt, string? Warning);
+    private PriceState _State = new([], "", null, null);
+    private IJSObjectReference? _Module, _Controller;
+    private decimal? _Input, _Output;
+    private bool _Busy = true, _Disposed;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            _Module = await JS.InvokeAsync<IJSObjectReference>("import", "./dashboard-prices.js");
+            if (_Disposed) { await _Module.DisposeAsync(); return; }
+            _Controller = await _Module.InvokeAsync<IJSObjectReference>("create");
+            if (_Disposed)
+            {
+                if (_Controller is not null) { await _Controller.InvokeVoidAsync("dispose"); await _Controller.DisposeAsync(); }
+                return;
+            }
+            if (_Controller is not null) await Apply(await _Controller.InvokeAsync<PriceState?>("read"));
+        }
+        catch (JSDisconnectedException) { }
+        catch (JSException) { _State = _State with { Warning = "Price picker unavailable. Enter rates manually." }; }
+        finally
+        {
+            if (!_Disposed) { _Busy = false; await InvokeAsync(StateHasChanged); }
+        }
+    }
+
+    private async Task Apply(PriceState? state, bool clearMissing = false)
+    {
+        if (_Disposed || state is null) return;
+        var previous = _State.Selected;
+        _State = state;
+        if (state.Models.FirstOrDefault(m => m.Id == state.Selected) is { } model)
+        {
+            _Input = model.Input; _Output = model.Output;
+            await RatesChanged.InvokeAsync((_Input, _Output));
+        }
+        else if (clearMissing && previous.Length > 0)
+        {
+            _Input = _Output = null;
+            await RatesChanged.InvokeAsync((_Input, _Output));
+        }
+    }
+
+    private async Task SelectModel(ChangeEventArgs args)
+    {
+        if (_Busy || _Disposed || _Controller is null) return;
+        _Busy = true;
+        try { await Apply(await _Controller.InvokeAsync<PriceState?>("select", args.Value?.ToString() ?? "")); }
+        catch (JSDisconnectedException) { }
+        catch (JSException) { _State = _State with { Warning = "Could not remember the model. Existing rates kept; retry or enter rates manually." }; }
+        finally { _Busy = false; }
+    }
+
+    private async Task Refresh()
+    {
+        if (_Busy || _Disposed || _Controller is null) return;
+        _Busy = true;
+        try { await Apply(await _Controller.InvokeAsync<PriceState?>("refresh"), clearMissing: true); }
+        catch (JSDisconnectedException) { }
+        catch (JSException) { _State = _State with { Warning = "Could not refresh prices. Existing rates kept; retry or enter rates manually." }; }
+        finally { _Busy = false; }
+    }
+
+    private async Task ManualRatesChanged()
+    {
+        if (_Busy || _Disposed) return;
+        _State = _State with { Selected = "" };
+        try
+        {
+            if (_Controller is not null) await Apply(await _Controller.InvokeAsync<PriceState?>("select", ""));
+        }
+        catch (JSDisconnectedException) { }
+        catch (JSException) { _State = _State with { Warning = "Browser preference unavailable; manual rates only." }; }
+        if (!_Disposed) await RatesChanged.InvokeAsync((_Input, _Output));
+    }
+
+    private static string PriceTime(string? value) => DateTimeOffset.TryParse(value, out var time) ? time.ToString("u") : "unavailable";
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_Disposed) return;
+        _Disposed = true;
+        try
+        {
+            if (_Controller is not null) { await _Controller.InvokeVoidAsync("dispose"); await _Controller.DisposeAsync(); }
+            if (_Module is not null) await _Module.DisposeAsync();
+        }
+        catch (JSDisconnectedException) { }
+    }
+}

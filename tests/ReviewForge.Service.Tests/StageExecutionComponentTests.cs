@@ -15,6 +15,95 @@ public sealed class StageExecutionComponentTests
          new("ExecuteReasoning", At.AddSeconds(4), At.AddSeconds(6), 2000, "failed", "stage-failed"),
          new("PersistRun", At.AddSeconds(7), null, null, "failed", "journal-write-failed")],
         new(null, null, "unavailable", null, null, null, null, null, null, [], []));
+    [Fact]
+    public async Task Summary_leads_with_outcome_elapsed_and_recorded_usage_and_collapses_technical_metadata()
+    {
+        await using var c = Context();
+        var s = Status() with { CompletedAt = At.AddSeconds(8) };
+        var diagnostic = Diagnostics(s);
+        diagnostic = diagnostic with { Stages = diagnostic.Stages.Select((stage, i) => i == 1 ? stage with { Usage = new(1200, 300, 1500) } : stage).ToArray() };
+        var page = c.Render<RunExecutionView>(p => p.Add(x => x.Status, s).Add(x => x.Diagnostics, diagnostic));
+        var summary = page.Find(".execution-summary");
+        Assert.Contains("Failed", summary.TextContent);
+        Assert.Contains("8 s", summary.TextContent);
+        Assert.Contains("1.5K tokens", summary.TextContent);
+        Assert.Contains("1 of 3 recorded stages", summary.TextContent);
+        Assert.DoesNotContain("Current live stage", page.Markup);
+        var technical = page.Find(".execution-run-details");
+        Assert.Equal("Technical details", technical.QuerySelector("summary")!.TextContent);
+        Assert.False(technical.HasAttribute("open"));
+        Assert.Contains(s.RunId.ToString(), technical.TextContent);
+        Assert.Contains("trace-correlation", technical.TextContent);
+        Assert.Contains("UTC", technical.TextContent);
+        var inspector = page.Find(".execution-inspector");
+        Assert.Contains("Analyze changes", inspector.TextContent);
+        var details = inspector.QuerySelector("details")!;
+        Assert.False(details.HasAttribute("open"));
+        Assert.Contains("Exact observed duration2000 ms", details.TextContent);
+        Assert.Contains("stage-failed", details.TextContent);
+        Assert.Contains("Exact total tokens1,500 tokens", details.TextContent);
+        Assert.DoesNotContain("Exact", inspector.QuerySelector("dl")!.TextContent);
+    }
+
+    [Fact]
+    public async Task Initial_selection_and_refresh_respect_restored_and_manual_choices()
+    {
+        await using var c = Context();
+        var s = Status();
+        var diagnostic = Diagnostics(s);
+        var page = c.Render<RunExecutionView>(p => p.Add(x => x.Status, s).Add(x => x.Diagnostics, diagnostic));
+        Assert.Equal("true", page.Find("[data-stage-index='1']").GetAttribute("aria-pressed"));
+        page.Find("[data-stage-index='0']").Click();
+        page.Render(p => p.Add(x => x.Diagnostics, diagnostic with { Stages = diagnostic.Stages.Reverse().ToArray() }));
+        Assert.Equal("true", page.Find("[data-stage-index='2']").GetAttribute("aria-pressed"));
+        page.Render(p => p.Add(x => x.SelectedStage, "PersistRun"));
+        Assert.Equal("true", page.Find("[data-stage-index='0']").GetAttribute("aria-pressed"));
+        page.Find("[data-stage-index='2']").Click();
+        page.Render();
+        Assert.Equal("true", page.Find("[data-stage-index='2']").GetAttribute("aria-pressed"));
+        page.Render(p => p.Add(x => x.SelectedStage, (string?)null));
+        page.Render(p => p.Add(x => x.SelectedStage, "PersistRun"));
+        Assert.Equal("true", page.Find("[data-stage-index='0']").GetAttribute("aria-pressed"));
+        var next = Status();
+        page.Render(p => p.Add(x => x.Status, next).Add(x => x.Diagnostics, Diagnostics(next)).Add(x => x.SelectedStage, "PersistRun"));
+        Assert.Equal("true", page.Find("[data-stage-index='2']").GetAttribute("aria-pressed"));
+        next = Status(RunState.Completed);
+        page.Render(p => p.Add(x => x.Status, next).Add(x => x.SelectedStage, (string?)null).Add(x => x.Diagnostics,
+            Diagnostics(next) with { Stages = diagnostic.Stages.Take(2).Select(stage => stage with { Outcome = "completed" }).ToArray() }));
+        Assert.Equal("true", page.Find("[data-stage-index='1']").GetAttribute("aria-pressed"));
+    }
+
+    [Fact]
+    public async Task Restored_selection_waits_for_recorded_diagnostics_and_live_elapsed_is_a_recorded_snapshot()
+    {
+        await using var c = Context();
+        var s = Status(RunState.Running) with { UpdatedAt = At.AddSeconds(9) };
+        var page = c.Render<RunExecutionView>(p => p.Add(x => x.Status, s).Add(x => x.SelectedStage, "PersistRun"));
+        Assert.Contains("9 s", page.Find(".execution-summary").TextContent);
+        Assert.Contains("Current live stage: Analyze changes", page.Markup);
+        page.Render(p => p.Add(x => x.Diagnostics, Diagnostics(s)));
+        Assert.Equal("true", page.Find("[data-stage-index='2']").GetAttribute("aria-pressed"));
+    }
+
+    [Fact]
+    public async Task Waterfall_keeps_chronological_order_and_shared_intermediate_ticks_after_table_sorting()
+    {
+        await using var c = Context();
+        var s = Status();
+        var page = c.Render<RunExecutionView>(p => p.Add(x => x.Status, s).Add(x => x.Diagnostics, Diagnostics(s)));
+        Assert.Empty(page.FindAll("select[aria-label='Stage order']"));
+        var ticks = page.FindAll(".execution-axis-tick");
+        Assert.Equal(new[] { "0 ms", "1.5 s", "3 s", "4.5 s", "6 s" }, ticks.Select(t => t.TextContent));
+        Assert.Equal(new[] { "--execution-tick:0%", "--execution-tick:25%", "--execution-tick:50%", "--execution-tick:75%", "--execution-tick:100%" }, ticks.Select(t => t.GetAttribute("style")));
+        Assert.Equal(15, page.FindAll(".execution-gridline").Count);
+        page.Find("button[aria-label='Show duration table']").Click();
+        page.Find("select[aria-label='Stage order']").Change("duration-desc");
+        Assert.Equal("1", page.Find("tbody [data-stage-index]").GetAttribute("data-stage-index"));
+        page.Find("button[aria-label='Show stage timeline']").Click();
+        Assert.Equal(new[] { "0", "1", "2" }, page.FindAll(".execution-timeline [data-stage-index]").Select(t => t.GetAttribute("data-stage-index")));
+        Assert.Empty(page.FindAll("select[aria-label='Stage order']"));
+    }
+
     [Theory]
     [InlineData("cancelled", "Cancelled")]
     [InlineData("skipped", "Skipped")]
@@ -93,9 +182,9 @@ public sealed class StageExecutionComponentTests
         Assert.Contains("Tokens: unavailable", page.FindAll(".stage-diagnostic")[0].TextContent);
         page.Find("[data-stage-index='1']").Click();
         var inspector = page.Find("[aria-label='Stage inspector']").TextContent;
-        Assert.Contains("Input tokens1,200 tokens", inspector);
+        Assert.Contains("Input tokens1.2K tokens", inspector);
         Assert.Contains("Output tokens300 tokens", inspector);
-        Assert.Contains("Total tokens1,500 tokens", inspector);
+        Assert.Contains("Total tokens1.5K tokens", inspector);
         Assert.Empty(page.FindAll("[aria-label='Stage inspector'] [title]"));
         page.Find("button[aria-label='Show duration table']").Click();
         Assert.Contains("Total tokens", page.Find("thead").TextContent);
@@ -119,11 +208,11 @@ public sealed class StageExecutionComponentTests
         Assert.Contains("Queue wait: 2 s", page.Markup);
         Assert.Contains("2000 ms", page.Markup);
         Assert.DoesNotContain("All times are milliseconds", page.Markup);
-        Assert.Contains("Current live stage: Analyze changes", page.Markup);
+        Assert.DoesNotContain("Current live stage", page.Markup);
         Assert.Equal(3, page.FindAll(".stage-diagnostic").Count);
         Assert.Equal(2, page.FindAll(".execution-bar").Count);
         Assert.Equal("true", page.Find("button[aria-label='Show stage timeline']").GetAttribute("aria-pressed"));
-        Assert.Equal("false", page.Find("[data-stage-index='1']").GetAttribute("aria-pressed"));
+        Assert.Equal("true", page.Find("[data-stage-index='1']").GetAttribute("aria-pressed"));
         page.Find("[data-stage-index='1']").Click();
         Assert.Contains("stage-failed", page.Find("[aria-label='Stage inspector']").TextContent);
         Assert.Contains("2000 ms", page.Find("[aria-label='Stage inspector']").TextContent);

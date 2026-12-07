@@ -6,17 +6,37 @@
 @inject IJSRuntime JS
 
 <section class="execution-workspace" aria-label="Run execution diagnostics" @ref="_Root">
-    <p>Queued: @Time(Status.EnqueuedAt) · Started: @Time(Status.StartedAt) · Completed: @Time(Status.CompletedAt)</p>
-    <p>Queue wait: @Milliseconds(QueueWait(Status.EnqueuedAt, Status.StartedAt)) (@ReadableUnits.ExactMilliseconds(QueueWait(Status.EnqueuedAt, Status.StartedAt))) · Current live stage: @(Status.CurrentStage is null ? "unavailable" : StageLabels.Label(Status.CurrentStage))</p>
-    <div class="execution-identifiers hstack">
-        <span>Run ID: <code>@Status.RunId</code></span>
-        <button type="button" data-copy-kind="Run ID" data-copy-value="@Status.RunId">Copy run ID</button>
-        <span>Trace: <code>@(Diagnostics?.TraceId ?? "unavailable")</code></span>
-        @if (Diagnostics?.TraceId is { Length: > 0 } trace)
+    <header class="execution-summary">
+        <h2>Execution · @Status.State</h2>
+        <dl>
+            <dt>Elapsed (recorded)</dt><dd>@Milliseconds(QueueWait(Status.StartedAt, Status.State == RunState.Running ? Status.UpdatedAt : Status.CompletedAt))</dd>
+            <dt>Recorded tokens</dt><dd>@RecordedUsage(_Rows)</dd>
+        </dl>
+        <details class="token-cost-settings">
+            <summary>Estimate token costs</summary>
+            <TokenPricePicker @key="_RunId" RatesChanged="SetRates" />
+            <p class="worklist-muted">The same rates apply to every stage; mixed models, cache discounts and service tiers are not accounted for. Manual edits clear the remembered model; manual rates and estimates are not saved.</p>
+        </details>
+        <TokenCostView Usages="@(_Rows.Select(r => r.Stage.Usage).ToArray())" InputRate="_InputRate" OutputRate="_OutputRate" Details="true" />
+        @if (Status.State == RunState.Running)
         {
-            <button type="button" data-copy-kind="Trace ID" data-copy-value="@trace">Copy trace ID</button>
+            <p>Current live stage: @(Status.CurrentStage is null ? "unavailable" : StageLabels.Label(Status.CurrentStage))</p>
         }
-    </div>
+    </header>
+    <details class="execution-run-details">
+        <summary>Technical details</summary>
+        <p>Queued: @StageTime(Status.EnqueuedAt) · Started: @StageTime(Status.StartedAt) · Completed: @StageTime(Status.CompletedAt)</p>
+        <p>Queue wait: @Milliseconds(QueueWait(Status.EnqueuedAt, Status.StartedAt)) (@ReadableUnits.ExactMilliseconds(QueueWait(Status.EnqueuedAt, Status.StartedAt)))</p>
+        <div class="execution-identifiers hstack">
+            <span>Run ID: <code>@Status.RunId</code></span>
+            <button type="button" data-copy-kind="Run ID" data-copy-value="@Status.RunId">Copy run ID</button>
+            <span>Trace: <code>@(Diagnostics?.TraceId ?? "unavailable")</code></span>
+            @if (Diagnostics?.TraceId is { Length: > 0 } trace)
+            {
+                <button type="button" data-copy-kind="Trace ID" data-copy-value="@trace">Copy trace ID</button>
+            }
+        </div>
+    </details>
     <p data-copy-feedback role="status" aria-live="polite"></p>
     @if (Diagnostics is { } diagnostics)
     {
@@ -25,11 +45,14 @@
                 <button type="button" aria-label="Show stage timeline" aria-pressed="@((!_Table).ToString().ToLowerInvariant())" @onclick="() => _Table = false">Timeline</button>
                 <button type="button" aria-label="Show duration table" aria-pressed="@_Table.ToString().ToLowerInvariant()" @onclick="() => _Table = true">Duration table</button>
             </div>
-            <label>Order <select aria-label="Stage order" @bind="_Order">
-                <option value="chronological">Chronological</option>
-                <option value="duration-desc">Duration: slowest first</option>
-                <option value="duration-asc">Duration: fastest first</option>
-            </select></label>
+            @if (_Table)
+            {
+                <label>Order <select aria-label="Stage order" @bind="_Order">
+                    <option value="chronological">Chronological</option>
+                    <option value="duration-desc">Duration: slowest first</option>
+                    <option value="duration-asc">Duration: fastest first</option>
+                </select></label>
+            }
             <div class="execution-failure-navigation hstack" hidden="@(!_Rows.Any(r => r.Stage.Outcome == "failed"))">
                 <button type="button" aria-label="Previous failed stage" disabled="@(!_Rows.Any(r => r.Stage.Outcome == "failed"))" @onclick="() => MoveFailed(-1)">Previous failed stage</button>
                 <button type="button" aria-label="Next failed stage" disabled="@(!_Rows.Any(r => r.Stage.Outcome == "failed"))" @onclick="() => MoveFailed(1)">Next failed stage</button>
@@ -48,13 +71,13 @@
                     {
                         <table class="execution-table">
                             <caption>Recorded stage executions · offset from run start and observed duration in automatically scaled units</caption>
-                            <thead><tr><th scope="col">Stage</th><th scope="col">Outcome</th><th scope="col">Start offset</th><th scope="col">Duration</th><th scope="col">Total tokens</th></tr></thead>
+                            <thead><tr><th scope="col">Stage</th><th scope="col">Outcome</th><th scope="col">Start offset</th><th scope="col">Duration</th><th scope="col">Total tokens</th><th scope="col">Estimated token cost</th></tr></thead>
                             <tbody>
                                 @foreach (var row in Sort(_Rows, _Order))
                                 {
                                     <tr class="stage-diagnostic" @key="row.Index">
                                         <th scope="row"><button type="button" data-stage-index="@row.Index" tabindex="@(row.Index == _Selected ? 0 : -1)" aria-pressed="@((row.Index == _Selected).ToString().ToLowerInvariant())" @onclick="() => Select(row.Index)">@StageLabels.Label(row.Stage.Stage)</button></th>
-                                        <td>@row.Outcome</td><td>@Milliseconds(row.OffsetMilliseconds)</td><td>@Milliseconds(row.DurationMilliseconds)</td><td>@ReadableUnits.Tokens(row.Stage.Usage?.TotalTokens)</td>
+                                        <td>@row.Outcome</td><td>@Milliseconds(row.OffsetMilliseconds)</td><td>@Milliseconds(row.DurationMilliseconds)</td><td>@ReadableUnits.Tokens(row.Stage.Usage?.TotalTokens)</td><td><TokenCostView Usages="@(new[] { row.Stage.Usage })" InputRate="_InputRate" OutputRate="_OutputRate" /></td>
                                     </tr>
                                 }
                             </tbody>
@@ -64,22 +87,40 @@
                     {
                         <div class="execution-timeline-heading" aria-hidden="true">
                             <span>Stage</span>
-                            <span class="execution-axis">@if (_TimelineExtent is not null) { <span>0</span><span>Elapsed time</span><span class="execution-axis-end">@Milliseconds(_TimelineExtent)</span> } else { <span>Timing unavailable</span> }</span>
+                            <span class="execution-axis">
+                                @if (_TimelineExtent is not null)
+                                {
+                                    @foreach (var tick in Enumerable.Range(0, 5))
+                                    {
+                                        <span class="execution-axis-tick @(tick == 4 ? "execution-axis-end" : null)" style="--execution-tick:@(tick * 25)%">@Milliseconds(_TimelineExtent * tick / 4)</span>
+                                    }
+                                }
+                                else { <span>Timing unavailable</span> }
+                            </span>
                             <span>Duration</span><span>Tokens</span>
                         </div>
                         <ol class="execution-timeline" aria-label="Recorded stage timeline">
-                            @foreach (var row in Sort(_Rows, _Order))
+                            @foreach (var row in Sort(_Rows, "chronological"))
                             {
                                 <li class="stage-diagnostic" @key="row.Index">
                                     <button type="button" data-stage-index="@row.Index" data-outcome="@row.Stage.Outcome" tabindex="@(row.Index == _Selected ? 0 : -1)" aria-pressed="@((row.Index == _Selected).ToString().ToLowerInvariant())" @onclick="() => Select(row.Index)">
                                         <span class="execution-stage"><strong>@StageLabels.Label(row.Stage.Stage)</strong><span class="execution-outcome">@row.Outcome</span></span>
                                         <span class="execution-lane">
+                                            @if (_TimelineExtent is not null)
+                                            {
+                                                <span class="execution-gridlines" aria-hidden="true">
+                                                    @foreach (var tick in Enumerable.Range(0, 5))
+                                                    {
+                                                        <span class="execution-gridline" style="--execution-tick:@(tick * 25)%"></span>
+                                                    }
+                                                </span>
+                                            }
                                             @if (row.HasBar) { <span class="execution-track" aria-hidden="true"><span class="execution-bar" style="@BarStyle(row)"></span></span> }
                                             else { <span class="execution-unavailable">Timeline measurement unavailable</span> }
                                             <span class="execution-offset"><span class="execution-metric-label sr-only">Start offset: </span>@Milliseconds(row.OffsetMilliseconds)</span>
                                         </span>
                                         <span class="execution-duration"><span class="execution-metric-label sr-only">Duration: </span>@Milliseconds(row.DurationMilliseconds)</span>
-                                        <span class="execution-tokens"><span class="execution-metric-label sr-only">Tokens: </span>@ReadableUnits.Tokens(row.Stage.Usage?.TotalTokens)</span>
+                                        <span class="execution-tokens"><span class="execution-metric-label sr-only">Tokens: </span>@ReadableUnits.Tokens(row.Stage.Usage?.TotalTokens)<TokenCostView Usages="@(new[] { row.Stage.Usage })" InputRate="_InputRate" OutputRate="_OutputRate" /></span>
                                     </button>
                                 </li>
                             }
@@ -92,17 +133,38 @@
                         <h3>@StageLabels.Label(selected.Stage.Stage)</h3>
                         <dl>
                             <dt>Outcome</dt><dd>@selected.Outcome</dd>
-                            <dt>Start offset from run start</dt><dd>@Milliseconds(selected.OffsetMilliseconds)</dd>
                             <dt>Observed duration</dt><dd>@Milliseconds(selected.DurationMilliseconds)</dd>
-                            <dt>Input tokens</dt><dd>@ReadableUnits.ExactTokens(selected.Stage.Usage?.InputTokens)</dd>
-                            <dt>Output tokens</dt><dd>@ReadableUnits.ExactTokens(selected.Stage.Usage?.OutputTokens)</dd>
-                            <dt>Total tokens</dt><dd>@ReadableUnits.ExactTokens(selected.Stage.Usage?.TotalTokens)</dd>
-                            <dt>Exact start offset</dt><dd>@ReadableUnits.ExactMilliseconds(selected.OffsetMilliseconds)</dd>
-                            <dt>Exact observed duration</dt><dd>@ReadableUnits.ExactMilliseconds(selected.DurationMilliseconds)</dd>
-                            <dt>Started (UTC)</dt><dd>@StageTime(selected.Stage.StartedAt)</dd>
-                            <dt>Ended (UTC)</dt><dd>@StageTime(selected.Stage.CompletedAt)</dd>
-                            <dt>Failure code</dt><dd><code>@SafeFailureCode(selected.Stage.FailureCode)</code></dd>
+                            @if (selected.Stage.Usage?.InputTokens is >= 0)
+                            {
+                                <dt>Input tokens</dt><dd>@ReadableUnits.Tokens(selected.Stage.Usage.InputTokens)</dd>
+                            }
+                            @if (selected.Stage.Usage?.OutputTokens is >= 0)
+                            {
+                                <dt>Output tokens</dt><dd>@ReadableUnits.Tokens(selected.Stage.Usage.OutputTokens)</dd>
+                            }
+                            @if (selected.Stage.Usage?.TotalTokens is >= 0)
+                            {
+                                <dt>Total tokens</dt><dd>@ReadableUnits.Tokens(selected.Stage.Usage.TotalTokens)</dd>
+                            }
                         </dl>
+                        @if (selected.Stage.Usage?.InputTokens is not >= 0 && selected.Stage.Usage?.OutputTokens is not >= 0 && selected.Stage.Usage?.TotalTokens is not >= 0)
+                        {
+                            <p class="worklist-muted">Provider-reported usage unavailable.</p>
+                        }
+                        <TokenCostView Usages="@(new[] { selected.Stage.Usage })" InputRate="_InputRate" OutputRate="_OutputRate" Details="true" />
+                        <details class="execution-stage-details">
+                            <summary>Technical details</summary>
+                            <dl>
+                                <dt>Exact start offset</dt><dd>@ReadableUnits.ExactMilliseconds(selected.OffsetMilliseconds)</dd>
+                                <dt>Exact observed duration</dt><dd>@ReadableUnits.ExactMilliseconds(selected.DurationMilliseconds)</dd>
+                                <dt>Exact input tokens</dt><dd>@ReadableUnits.ExactTokens(selected.Stage.Usage?.InputTokens)</dd>
+                                <dt>Exact output tokens</dt><dd>@ReadableUnits.ExactTokens(selected.Stage.Usage?.OutputTokens)</dd>
+                                <dt>Exact total tokens</dt><dd>@ReadableUnits.ExactTokens(selected.Stage.Usage?.TotalTokens)</dd>
+                                <dt>Started (UTC)</dt><dd>@StageTime(selected.Stage.StartedAt)</dd>
+                                <dt>Ended (UTC)</dt><dd>@StageTime(selected.Stage.CompletedAt)</dd>
+                                <dt>Failure code</dt><dd><code>@SafeFailureCode(selected.Stage.FailureCode)</code></dd>
+                            </dl>
+                        </details>
                         @if (!selected.HasBar)
                         {
                             <p class="worklist-muted">Partial or invalid timing: a complete aligned interval is unavailable. Missing measurements are not zero.</p>
@@ -126,12 +188,13 @@
     [Parameter] public RunDiagnostics? Diagnostics { get; set; }
     [Parameter] public string? SelectedStage { get; set; }
     [Parameter] public EventCallback<string> StageSelected { get; set; }
-    private string? _PreviousSelectedStage;
+    private string? _PreviousSelectedStage, _SelectedName;
     private readonly string _HelpId = "execution-help-" + Guid.NewGuid().ToString("N");
     private ElementReference _Root;
     private IJSObjectReference? _Module, _Controller;
     private IReadOnlyList<StageExecutionRow> _Rows = [];
     private double? _TimelineExtent;
+    private decimal? _InputRate, _OutputRate;
     private Guid _RunId;
     private int _Selected;
     private bool _Table, _FocusSelected, _Disposed;
@@ -142,24 +205,32 @@
         if (_RunId != Status.RunId)
         {
             _RunId = Status.RunId;
-            _Selected = 0;
+            _SelectedName = _PreviousSelectedStage = null;
+            _InputRate = _OutputRate = null;
             _Order = "chronological";
             _Table = false;
         }
         _Rows = Project(Diagnostics?.Stages ?? [], Status.StartedAt, Status.State == RunState.Running);
         _TimelineExtent = _Rows.Where(r => r.HasBar).Select(r => r.OffsetMilliseconds + r.DurationMilliseconds).Max();
-        if (!_Rows.Any(r => r.Index == _Selected)) _Selected = _Rows.FirstOrDefault()?.Index ?? 0;
-        if (_PreviousSelectedStage != SelectedStage)
+        _Selected = _Rows.FirstOrDefault(r => r.Stage.Stage == _SelectedName)?.Index ?? InitialSelection(_Rows) ?? -1;
+        if (SelectedStage is null) _PreviousSelectedStage = null;
+        else if (_PreviousSelectedStage != SelectedStage && _Rows.FirstOrDefault(r => r.Stage.Stage == SelectedStage) is { } stage)
         {
             _PreviousSelectedStage = SelectedStage;
-            if (_Rows.FirstOrDefault(r => r.Stage.Stage == SelectedStage) is { } stage) _Selected = stage.Index;
+            _Selected = stage.Index;
         }
+        _SelectedName = _Rows.FirstOrDefault(r => r.Index == _Selected)?.Stage.Stage;
     }
+
+    private void SetRates((decimal? Input, decimal? Output) rates) => (_InputRate, _OutputRate) = rates;
 
     private async Task Select(int index)
     {
+        if (_Rows.FirstOrDefault(r => r.Index == index) is not { } row) return;
         _Selected = index;
-        if (_Rows.FirstOrDefault(r => r.Index == index) is { } row) await StageSelected.InvokeAsync(row.Stage.Stage);
+        _SelectedName = row.Stage.Stage;
+        _PreviousSelectedStage = SelectedStage;
+        await StageSelected.InvokeAsync(row.Stage.Stage);
     }
     private async Task MoveFailed(int direction)
     {

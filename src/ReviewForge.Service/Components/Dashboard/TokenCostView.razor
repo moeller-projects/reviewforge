@@ -1,0 +1,38 @@
+@using ReviewForge.Core.Domain
+@using System.Globalization
+@{ var estimate = Estimate(); }
+<span class="token-cost" aria-label="Approximate token value: @Money(estimate.Amount)">
+    <strong>@Money(estimate.Amount)</strong>
+</span>
+@if (Details)
+{
+    <p class="worklist-muted">Approximate API-equivalent token value, not a bill. Priced usage for @estimate.Priced of @Usages.Count recorded stages; call coverage may be partial.</p>
+}
+@code {
+    [Parameter] public IReadOnlyList<TokenUsageDiagnostic?> Usages { get; set; } = [];
+    [Parameter] public decimal? InputRate { get; set; }
+    [Parameter] public decimal? OutputRate { get; set; }
+    [Parameter] public bool Details { get; set; }
+
+    // shortcut: one rate pair for all usage; split only when diagnostics identify models.
+    private (decimal? Amount, int Priced) Estimate()
+    {
+        if (InputRate is not >= 0 || OutputRate is not >= 0) return (null, 0);
+        decimal total = 0;
+        var priced = 0;
+        try
+        {
+            foreach (var usage in Usages)
+            {
+                if (usage?.InputTokens is not >= 0 || usage.OutputTokens is not >= 0) continue;
+                total += usage.InputTokens.Value / 1_000_000m * InputRate.Value
+                    + usage.OutputTokens.Value / 1_000_000m * OutputRate.Value;
+                priced++;
+            }
+        }
+        catch (OverflowException) { return (null, 0); }
+        return (priced > 0 ? total : null, priced);
+    }
+
+    private static string Money(decimal? value) => value is null ? "Cost unavailable" : value is > 0 and < .0001m ? "Less than $0.0001" : "$" + value.Value.ToString("F4", CultureInfo.InvariantCulture);
+}

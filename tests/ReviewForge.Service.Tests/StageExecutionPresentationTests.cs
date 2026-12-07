@@ -71,6 +71,32 @@ public sealed class StageExecutionPresentationTests
     }
 
     [Fact]
+    public void Initial_selection_prefers_failure_then_longest_measurement_then_first_recorded()
+    {
+        var rows = StageExecutionPresentation.Project([Stage(20), Stage(100), Stage(10, 3, "failed")], Start, false);
+        Assert.Equal(2, StageExecutionPresentation.InitialSelection(rows));
+        Assert.Equal(1, StageExecutionPresentation.InitialSelection(rows.Take(2).ToArray()));
+        Assert.Equal(0, StageExecutionPresentation.InitialSelection(StageExecutionPresentation.Project([Stage(null, 3), Stage(null)], Start, false)));
+        Assert.Equal(0, StageExecutionPresentation.InitialSelection(StageExecutionPresentation.Project([Stage(0), Stage(null)], Start, false)));
+        Assert.Null(StageExecutionPresentation.InitialSelection([]));
+    }
+
+    [Fact]
+    public void Recorded_usage_reports_available_stage_totals_without_inventing_full_coverage()
+    {
+        var rows = StageExecutionPresentation.Project([Stage() with { Usage = new(1000, 500, 1500) }, Stage(), Stage() with { Usage = new(null, null, -1) }], Start, false);
+        Assert.Contains("1.5K tokens", StageExecutionPresentation.RecordedUsage(rows));
+        Assert.Contains("1 of 3 recorded stages", StageExecutionPresentation.RecordedUsage(rows));
+        Assert.Contains("call coverage may be partial", StageExecutionPresentation.RecordedUsage(rows));
+        Assert.Contains("unavailable", StageExecutionPresentation.RecordedUsage([]));
+        Assert.Contains("unavailable", StageExecutionPresentation.RecordedUsage(rows.Skip(1).ToArray()));
+        var zero = StageExecutionPresentation.Project([Stage() with { Usage = new(0, 0, 0) }], Start, false);
+        Assert.Contains("0 tokens", StageExecutionPresentation.RecordedUsage(zero));
+        var overflow = StageExecutionPresentation.Project([Stage() with { Usage = new(null, null, long.MaxValue) }, Stage() with { Usage = new(null, null, 1) }], Start, false);
+        Assert.Contains("unavailable", StageExecutionPresentation.RecordedUsage(overflow));
+    }
+
+    [Fact]
     public void Chronological_and_duration_order_is_stable_unknowns_last()
     {
         var rows = StageExecutionPresentation.Project([Stage(20, 3), Stage(null), Stage(20), Stage(10), Stage() with { StartedAt = default }], Start, false);
