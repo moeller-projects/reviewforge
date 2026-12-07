@@ -159,10 +159,24 @@ in request logs).
 
 Open `https://localhost:9090/` and sign in with an environment-configured API key.
 The dashboard at `/dashboard` prioritizes runs needing attention, grouped by PR, observed
-revision chronology, and newest run. Start a read-only draft at `/dashboard/start`, inspect
-`/dashboard/runs/{runId}`, save approve/reject/defer decisions, then explicitly publish
-selected approved findings. Draft reviews require `VerifyFindings:Enabled=true`; manual
+revision chronology, and newest run. **New review** at `/dashboard/start` offers equally visible
+Draft (default) and Normal modes. Draft reviews require `VerifyFindings:Enabled=true`; manual
 drafts can inspect draft PRs and already-reviewed heads without changing automatic gates.
+Normal enqueue requires confirmation, can publish/apply configured authorized fixes, and keeps
+ordinary draft-PR and same-head gates. Neither enqueue action sets `forceReview`.
+
+At `/dashboard/runs/{runId}`, use the findings board and modal details to approve/reject/defer.
+Pending-column bulk approval/rejection freezes matching IDs and versions; rejection supports a
+shared reason. **Post approved to Azure DevOps** separately confirms all eligible approved findings
+in the run, ignoring board filters, and shows exclusions. Unknown outcomes require reconciliation,
+not blind retries. **Summary** provides a readable conclusion and captured provenance; **Execution**
+shows stage timing, tokens and a page-only token-cost calculator. Load OpenAI prices from models.dev,
+select a model to prefill rates, or enter rates manually. The selected model and catalog are remembered
+per browser across service restarts; no prices or estimates are stored with runs or affect execution.
+Mixed models/cache discounts are not accounted for; these are approximate API-equivalent values,
+not subscription charges. No transcripts or detailed call profiling are restored. Searchable scoped commands use Ctrl/Cmd+K; opt-in J/K, A/R/D and N shortcuts respect
+modals and typing (N opens New review, not publication).
+
 Deep investigation and confidence assessment are deferred. This is separate from the
 Aspire telemetry dashboard. Service, CLI, MCP and browser share the HTTPS origin;
 Compose requires runtime-mounted TLS material as described in the setup guide below.
@@ -174,10 +188,11 @@ authentication/antiforgery boundaries, summary semantics, freshness, restart beh
 and outstanding release-validation requirements.
 
 `POST /reviews` additionally accepts optional `"forceReview": true` (default `false`).
-It bypasses only same-head suppression for an ordinary manual review; drafts still skip
+It bypasses only same-head suppression for an ordinary manual review; draft PRs still skip
 and all claim, authorization, and publication safeguards remain. Only the dashboard's
-confirmed advanced automatic-publication action sets this flag; existing CLI/MCP/discovery
-defaults are unchanged. The default read-only draft action does not publish or set it.
+separate, confirmed **Same-head rerun** action sets this flag; existing CLI/MCP/discovery
+defaults are unchanged. Draft and normal enqueue keep it false. The default read-only draft
+mode does not publish automatically.
 
 ## Autonomous comment resolution
 

@@ -33,11 +33,11 @@ or queue services. It provides:
 - `SetFindingDecisionAsync` / `SetBatchFindingDecisionsAsync` for versioned individual/batch
   human decisions and `GetFindingDecisionHistoryAsync`
   for one finding's bounded history on demand.
-- `PublishSelectedDraftAsync` for explicit, nonempty approved selections and `ReconcileDraftAsync`
-  for read-and-audit recovery that never posts to the PR.
+- `PublishSelectedDraftAsync` for an explicit, nonempty snapshot of all eligible approved findings
+  in the run, independent of filters, and `ReconcileDraftAsync` for read-and-audit recovery that never posts to the PR.
 - `CompareDraftAsync` to refresh discussion comparison for eligible unpublished draft findings without
   approving or posting; unknown publication intents are excluded.
-- `SubmitReviewAsync` for the confirmed advanced ordinary-review action.
+- `SubmitReviewAsync` for first-class Normal review (`ForceReview=false`) and separately confirmed forced reruns.
 
 All calls return typed `BrowserResult<T>` and accept cancellation. Run/finding wire DTOs
 are explicit safe projections, not persistence entities or raw exception payloads.
@@ -75,30 +75,31 @@ static-asset development catch-all is disabled to preserve unknown API route sem
 
 ## Workbench state and commands
 
-Queue is the default; Board reuses the same `FindingWorkspaceState`, inspector and command guards.
-Selection is independent of technical publication eligibility, survives filtering and reports hidden
-items. Select-all-matching covers only loaded findings. Board drag and native Move to affect one
-card; rejection opens the reason composer and never publishes. Only confirmed authoritative saves
-change placement. Decisions remain restricted to successful completed drafts.
+Board is the only findings layout. `FindingWorkspaceState` owns filters, focus and unsaved edits,
+not user-managed selection. Details load in a native modal; its frozen matching order supports
+Previous/Next and confirmed-save advancement. Board drag and native Move to affect one card;
+rejection opens a reason editor and never publishes. Only confirmed authoritative saves change
+placement. Decisions remain restricted to successful completed drafts.
 
-The shared rejection composer snapshots selected IDs/versions, previews shared reasons with
-per-item overrides, validates effective reasons and submits one batch under one PR claim. HTTP 200
-can contain partial outcomes: consume `errorCode` and every item. Only confirmed saves leave
-selection; conflicts, unknown and unattempted items remain. No automatic mutation retry/replay.
-Publication is separately prepared from explicit selection with readable exclusions/head/versions,
-then confirmed. Unknown publication needs explicit read-and-audit reconciliation, never reposting.
+Bulk approval/rejection snapshots matching eligible Pending IDs/versions, previews exclusions and
+applies the 500-item limit without truncation. Rejection supports shared reasons and per-item
+overrides. HTTP 200 can contain partial outcomes: consume `errorCode` and every item. Conflicts,
+unknown and unattempted items remain visible. Never retry a mutation automatically. Publication
+uses a separately confirmed, run-wide approved snapshot with exclusions/head/versions. Unknown
+publication needs explicit read-and-audit reconciliation, never reposting.
 
-`dashboard-commands.js` owns route-root keyboard listeners. Findings use Up/Down, Enter, Space,
-Shift+Up/Down, Escape, `/` and Ctrl/Cmd+K; J/K, A/R/D and ? are opt-in. Worklist controls use
-Up/Down, Home/End and Left/Right expansion with native activation. Typing, composition, unrelated
-native controls and open dialogs keep their keys. Command availability is shared with buttons;
-listeners and late callbacks are retired on disposal/hidden-section transitions. The stage
-inspector has its own focus scope, not global finding shortcuts.
+`dashboard-commands.js` owns scoped keyboard listeners. Findings use Up/Down, Home/End, Enter,
+Escape, `/` and Ctrl/Cmd+K; J/K, A/R/D, N and ? are opt-in. Worklist controls use Up/Down,
+Home/End and Left/Right expansion with native activation. Typing, composition, repeats, unrelated
+native controls and dialogs keep their keys, except the explicit palette shortcut. The innermost
+active scope owns each command; the palette supports search and native button activation.
+Listeners and late callbacks retire on disposal/hidden-section transitions. Returning from the
+palette restores details-heading or board-card focus. The stage inspector has its own focus scope.
 
 Advance after a confirmed individual save and successful refresh defaults on; stay is optional.
-The deterministic filtered pending order is not silently broadened on completion. Bulk actions
-never advance. Theme, queue width and shortcut/advance choices are the only persistent browser
-preferences. Finding payloads, drafts, reasons and selections stay out of storage.
+The frozen matching order is not silently broadened on completion. Bulk actions never advance.
+Theme, shortcut/advance choices, the selected price model and cached public rates are browser
+preferences. Finding payloads, drafts, reasons and run estimates stay out of storage.
 Run sections retain mounted findings/execution state in circuit memory; leaving the run retires it.
 Worklist search/expansion/window/scroll survive return within the circuit, not a new circuit.
 Dashboard search covers loaded history.
@@ -106,8 +107,8 @@ Dashboard search covers loaded history.
 ## Execution inspection
 
 The run's Execution section shows only recorded stage evidence, with timeline and duration-table
-views and a shared stage inspector. Order stages chronologically or by measured duration to
-find bottlenecks. Missing timings remain unavailable; queue wait is separate from execution.
+views and a shared stage inspector. The waterfall stays chronological; sort the table by measured
+duration to find bottlenecks. Missing timings remain unavailable; queue wait is separate from execution.
 Planned stages and live current-stage status do not prove historical execution. Terminal
 interrupted records remain partial; detailed model/tool-call data is not inferred.
 
@@ -118,7 +119,13 @@ clipboard access fails. This surface never includes raw run errors or configurat
 
 The dashboard records no agent conversation transcripts; only stage evidence above is retained.
 Stage inspectors show provider-reported input/output/total tokens; missing usage is unavailable,
-not zero. Detailed model-call metadata remains readable only for historical runs.
+not zero. The page-only cost calculator applies input/output USD-per-million rates to recorded usage.
+`TokenPricePicker` loads bounded OpenAI text prices from models.dev on request and remembers the
+selected model/catalog per browser through `dashboard-prices.js`; manual edits clear the remembered
+model. No prices/amounts are saved with runs. One rate pair applies to all stages without model/cache/tier
+adjustments: approximate API-equivalent value, not a bill.
+No worker, agent, adapter, diagnostic-schema or persistence change is required. Detailed model-call
+metadata remains readable only for historical runs.
 
 `ReviewWorker` acknowledges reclaimed executions using an independent completion marker and a
 terminal durable run, independent of any diagnostic payload. Legacy finalized profile markers
@@ -147,11 +154,11 @@ use native/Oat `commandfor` closure; their close observer synchronizes Blazor on
 the same modal if the circuit cannot acknowledge dismissal, allowing explicit retry after
 reconnect without reopening retired components.
 
-Keep route keyboard/IME guards, queue resizing/continuity, board domain moves, execution
+Keep route keyboard/IME guards, modal continuity, board domain moves, execution
 navigation, HTTP/authentication/CSRF and immutable publication decisions product-owned.
 Upstream tabs, dropdowns, upload and tag-input widgets are not substitutes for those contracts;
 do not introduce features solely to consume the dependency. Remaining product styles own
-queue/board/inspector geometry, evidence/code overflow, execution density, semantic
+board/modal geometry, evidence/code overflow, execution density, semantic
 review states, responsive switching and accessibility helpers.
 
 For an update: choose an explicit release, download its exact npm tarball without executing
@@ -199,5 +206,6 @@ checks the fetch module's allowlist, credentials, CSRF and abort behavior, theme
 resolution, and dialog listener/focus lifecycle without credentials or a browser.
 Automated DOM tests do not establish real-browser focus trapping, background inertness,
 first-paint flash, contrast, or responsive layout; those checks remain release gates.
-See `PRODUCT.md`, `DESIGN.md` and `.impeccable/surfaces/dashboard.md` at the repository root. Real proxy/browser/WebSocket deployment smoke testing remains
-a deployment-owner responsibility; no external credential is needed for the fake-host tests.
+See the [dashboard guide](../../../docs/dashboard.md) and [implementation ledger](../../../docs/dashboard-refactoring-progress.md).
+Real proxy/browser/WebSocket deployment smoke testing remains a deployment-owner responsibility;
+no external credential is needed for the fake-host tests.

@@ -1,9 +1,9 @@
 # Technician review dashboard
 
 The technician dashboard is part of the Service host, not the Aspire telemetry dashboard.
-Use it to start read-only review drafts, inspect runs, record finding decisions, and explicitly
-post selected approved findings. Opening or refreshing it never enqueues reviews.
-The advanced ordinary-review action can publish automatically; it is not the default.
+Use it to start draft or normal reviews, inspect runs, record draft-finding decisions, and
+explicitly post eligible approved findings. Draft is the default mode; normal reviews can
+publish automatically. Opening or refreshing the dashboard never enqueues reviews.
 
 ## Discovery recovery results
 
@@ -162,7 +162,7 @@ is an alternative **only** for these API endpoints:
 | `GET /reviews/{runId}/decisions/history?findingId=…` | Latest 100 immutable decisions for one run-local finding, loaded on demand. |
 | `POST /reviews/{runId}/publish` | Explicit nonempty selected approved findings and expected approval versions. |
 | `POST /reviews/{runId}/reconcile` | Explicitly inspect existing threads and repair publication audit; never posts findings. |
-| `POST /reviews` | Advanced ordinary review, which may publish and apply configured authorized fixes. |
+| `POST /reviews` | Normal (ordinary) review, which may publish and apply configured authorized fixes; `forceReview` defaults to false. |
 
 Reads use the status rate-limit policy; submissions, decisions, and publication use the submission policy.
 Every cookie-authenticated POST also requires a valid antiforgery token.
@@ -189,7 +189,8 @@ Example ordinary submission body (no browser-supplied head SHA is trusted):
 `forceReview` is optional and defaults to `false`. True bypasses **only** same-head
 suppression for a manual ordinary review. Draft checks, shared PR claims, author/fix
 permissions, head pinning, and push safeguards remain. It is rejected for other run kinds
-or nonmanual submission. The advanced ordinary-review action sets it after confirmation.
+or nonmanual submission. Only the separate **Same-head rerun** action sets it after confirmation;
+the normal enqueue action keeps it false.
 Explicit manual read-only ReviewDraft runs independently allow draft PRs and already-reviewed
 heads without `forceReview`; this does not change ordinary automatic-review or Resolve gates.
 Draft reviews require `VerifyFindings:Enabled=true`.
@@ -206,20 +207,27 @@ documents the browser cookie/antiforgery boundary.
 
 ## Start, inspect, and decide
 
-1. Choose **Start draft review** to open `/dashboard/start`. Search the retrieved PRs,
-   including draft PRs and already-reviewed heads. An active PR claim prevents a second run.
-2. Select a PR to start a read-only draft. Verification must be enabled. Accepted submission
-   opens `/dashboard/runs/{runId}`; it does not mean analysis has completed.
-3. Inspect **Findings**, with **Execution** and **Context** available for investigation.
-   Compare candidate evidence with the independent verification, human-decision and publication states.
+1. Choose **New review** to open `/dashboard/start`. Search the retrieved PRs,
+   including draft PRs and already-reviewed heads, then select a PR. An active PR claim prevents a second run.
+2. Choose between the equally visible **Draft review** (default) and **Normal review** modes, then
+   choose **Enqueue draft review** or **Enqueue normal review**. Draft requires verification and posts
+   nothing automatically. Normal requires confirmation because it can publish findings and apply
+   configured, author-authorized fixes. Normal enqueue does not force a rerun: draft PRs skip and an
+   already-reviewed head may skip. Accepted submission opens `/dashboard/runs/{runId}`; it does not
+   mean analysis has completed. **Same-head rerun** is a separate, explicitly confirmed force action.
+3. Inspect the **Findings** board and open a card for modal details. **Execution** shows recorded
+   stages; **Summary** shows the conclusion and captured provenance. Compare candidate evidence with
+   the independent verification, human-decision and publication states.
 4. Use the finding's decision footer: **Approve**, **Reject**, or **More → Defer**. Use **More → Edit decision / reason**
    to edit an optional reason. Reject opens the required reason form. Approval does not post;
    rejection is internal and never closes a thread or posts a rebuttal. Decisions are scoped to
    this run's reviewed revision and do not silently suppress findings on later revisions.
-5. Select findings and choose **Review publication (N)** in the run header. Review the frozen preview's
-   titles/locations, reviewed head, approval versions and per-finding exclusions before confirming.
-   The server checks approval versions, the PR claim, and the current head again. If the head changed,
-   start a new draft. Empty selection is never interpreted as publish all in the technician API.
+5. Choose **Post approved to Azure DevOps (N)** in the run header, where N is the eligible count,
+   not a shortcut key. This includes all eligible approved findings in the run, ignoring board filters.
+   Review the frozen preview's titles/locations, reviewed head, approval versions and exclusions before
+   confirming. The server checks approval versions, the PR claim, and the current head again. If the
+   head changed, start a new draft. The UI sends explicit nonempty IDs and versions; an empty selection
+   is never interpreted as publish all in the technician API.
 
 ### Duplicate findings
 
@@ -227,8 +235,8 @@ Finding evidence shows the latest PR-discussion comparison: **Duplicate**, **Unc
 with matching thread IDs, a reason and check time. Clear duplicates receive no repeated finding comment or
 automatic fix; uncertain matches retain normal eligibility. Comparison is independent of validation and approval.
 
-Draft publication checks fresh discussions again before posting. Selecting and approving a finding requests
-that check; it does not override a duplicate. A fresh check can clear suppression when the covering discussion
+Draft publication checks fresh discussions again before posting. Approving a finding alone neither
+runs that check nor overrides a duplicate. A fresh check can clear suppression when the covering discussion
 closes. Per-finding publication outcomes explicitly report `SuppressedDuplicate`.
 
 On completed drafts, **Compare with current threads** refreshes eligible unpublished findings without
@@ -244,95 +252,89 @@ actual bot comment is observed; an update does not increment the newly-created-t
 ### Review workspace
 
 The compact run header shows the PR, run kind/state, repository, reviewed head and update time.
-Run details inherit the application background, accent and semantic success/warning/error colors; cards use
-subtle gradients of the existing surface colors rather than a separate palette. Finding rows have a common
-left edge after the checkbox gutter.
+Run details inherit the application background, accent and semantic success/warning/error colors.
+Flat surfaces, local IBM Plex fonts and bounded prose keep the board and evidence readable.
 **Run info** exposes full identifiers, observed-head metadata and **Refresh** in a bounded panel. Source/head warnings share one
 notice with expandable details; a changed head blocks posting, while an unknown head still requires the server check.
 Human-decision counts are separate from run completion, and unavailable observation counts stay unavailable.
 
-Search and the decision filter stay visible. **Filters** contains Pipeline, Publication, Severity and Order;
-its count indicates non-default advanced filters even when the panel is closed. **View** contains Queue/Board
-and queue-width preferences. Closing these controls does not clear filters or selection.
-
-On wide screens, findings use a queue, evidence pane and status rail. The rail becomes a compact strip when
-available inspector space is narrower, including with a wide saved queue preference. Phones show the list or
-focused finding with **Return to findings**. The queue marks severity, focus and selection separately;
-full locations remain accessible, and ambiguous shortened paths expand rather than identifying two files alike.
+Search stays visible. **Filters** contains Pipeline, Publication, Severity and Order; its count indicates
+non-default Pipeline, Publication and Severity filters even when the panel is closed. Closing the panel
+retains filters. Findings use one board: there is no Queue/Board switch, selection checkbox or width preference.
+Open a card to read evidence and make an individual decision in a modal, with **Previous** and **Next** controls.
+The modal's navigation order is captured from the matching findings when opened. Save or discard an unsaved
+reason before moving to another finding; closing a dirty modal asks before discarding it.
 
 Snippets use a contrasting, scrollable code panel. The location header is the stored file anchor; gutter numbers
 are explicitly snippet-relative and do not claim a file-line mapping. Suggestions retain their original text and
 whitespace. Snippets and suggestions are encoded text, not evaluated HTML or Markdown. Verification evidence,
 original/accepted payload details and provenance are expandable. Blocking validation/verification evidence opens
 by default. **Decision history** loads only on request, inside the focused finding, not under a different finding.
-The execution timeline aligns stage/outcome, elapsed-time interval, duration and token columns. Bars share
-one scale: their position is the start offset and their length is the measured duration, not completion progress.
-Missing/partial timing stays explicitly unavailable. The layout reflows when the stage pane is narrow, and
-failed-stage navigation appears only when there are recorded failures.
-Execution's stage inspector and transcript session usage show exact token counts as visible text, without
-DOM-mutating tooltip enhancement; timeline and table totals retain compact units.
 
-### Queue or decision board
+### Decision board
 
-Findings open in **Queue** by default. Choose **View → Board** to group the same filtered findings into
-Pending, Approved, Deferred, and Rejected columns. Pipeline and publication state remain
-separate labels. Both views share the evidence inspector, history, selection, filters and
-unsaved reasons; switching views or run sections retains that context and run-local scroll.
+Draft findings are grouped into Pending, Approved, Rejected and Deferred columns. Pipeline acceptance,
+verification and publication remain separate labels; approval is not proof of technical validity.
+Ordinary and Resolve runs are read-only and instead use Accepted, Filtered out and Unavailable columns
+for pipeline outcomes, not human decisions.
 
-Use a card's **Move to** select with keyboard, mouse or touch, or drag one card to a column.
-A move always targets that card, not the selected group. Rejected opens the existing required-reason
-composer for that one card; cancel writes nothing. Use the explicit selected actions for a batch.
-On phones, **Show column on phone** switches columns without precision dragging.
+Use a card's **Move to…** select with keyboard, mouse or touch, or drag one card to a column.
+A move targets only that card. Rejected opens the required-reason composer for that one card;
+cancel writes nothing. On phones, **Column** switches the visible column without precision dragging.
 
 Placement changes only after authoritative data confirms the versioned decision. During a save,
 the original placement remains visible. Conflicts keep current placement and unsaved reasons;
 review the current version before submitting again. Approval and dragging never publish comments,
-and moving a posted finding never retracts its thread. Ordinary and resolve runs remain read-only.
-Real-browser drag, focus, touch, reflow and assistive-technology validation remain release gates.
+and moving a posted finding never retracts its thread. Real-browser drag, focus, touch, reflow
+and assistive-technology validation remain release gates.
 
 ### Keyboard, preferences, and focus
 
-In the findings queue or board, focus a row/card: Up/Down moves focus, Enter opens evidence,
-Space toggles selection, and Shift+Up/Down extends a range. Escape returns from evidence
-before clearing selection; it does not discard reason drafts. `/` focuses loaded-finding search.
-Use the **?** control (Commands and keyboard help) or Ctrl/Cmd+K for the scoped command dialog and ordinary
-button alternatives. Commands do not capture typing, IME composition, inputs, textareas,
-selects, contenteditable, unrelated native controls, or an open dialog.
+On a focused board card, Up/Down and Home/End navigate matching findings; Enter opens details.
+Escape closes commands or finding details without silently discarding an unsaved reason.
+`/` focuses loaded-finding search. **Commands** or Ctrl/Cmd+K opens a searchable, scoped command
+palette with ordinary button alternatives and reasons for unavailable actions. Enter in palette search
+runs the first available matching command. Commands include individual decisions, matching-Pending
+batches, posting approved findings, and New review / New draft review / New normal review.
 
-Single-letter shortcuts are **off by default**. Enable them in the command dialog for J/K
-navigation, A approve, R reject, D defer, and ? help. **Advance to next pending after a
-confirmed individual save** is on by default; turn it off to stay. Advancement waits for a
-confirmed save and successful authoritative refresh, follows the current filtered order,
-and announces completion without changing filters. Bulk saves never advance through items.
+Single-letter shortcuts are **off by default**. Enable them in Commands for J/K navigation,
+A approve, R reject, D defer, N New review (not publication), and ? help. Letter commands do not
+capture typing or IME composition in editable fields. Ctrl/Cmd+K remains the explicit palette chord.
+Scopes are modal-aware: finding commands can run within their own details modal, but an unrelated
+confirmation or rejection dialog blocks background commands; palette typing does not trigger actions.
 
-Color theme defaults to System, with immediate Light/Dark overrides. Browser storage contains
-only theme, shortcut/advance preferences and queue width (25–65%, under **View**), not findings, selections,
-reasons, profiling payloads or credentials. Run-local drafts, focus, selection and scroll stay
-in circuit memory across reads and run-section/view changes, not durable cross-device storage.
-On phones, inspect a finding then use **Return to findings**; Board also offers a column picker
-and **Move to** instead of precision dragging. Real-browser focus and touch checks remain open.
+**Advance after a confirmed save** is on by default; turn it off to stay. Advancement waits for a
+confirmed individual save and successful authoritative refresh, follows the modal's frozen matching order,
+and announces completion without changing filters. Bulk saves and card moves do not advance through items.
 
-### Selected decisions
+Color theme defaults to System, with immediate Light/Dark overrides. Browser storage contains only
+theme and shortcut/advance preferences plus the selected price model and cached public rates, not finding content, reasons, run-cost payloads or credentials.
+Run-local filters, focus and drafts stay in circuit memory across reads and run-section changes,
+not durable cross-device storage. Real-browser focus, modal restoration and touch checks remain open.
 
-Select findings with their checkboxes, a Shift range, or **Select all matching**. Selection
-includes loaded findings hidden by subsequent filters. The contextual bulk bar appears only with selection and
-reports the hidden count. **Approve selected**, **More → Defer selected**, and **More → Reset selected to pending** save internal
-decisions for the entire selection, not just visible rows. Review unsaved individual drafts
-first. Bulk actions never advance the focused finding or post external comments.
+### Pending bulk decisions
 
-The batch request contains `headSha` and a nonempty `selections` array (maximum 500).
-Each selection contains `findingId`, `expectedVersion`, `state`, and `reason`. IDs must be
-unique and belong to the run. Only successful completed draft runs are editable. The API
-also accepts rejection when every rejected item supplies its own nonblank effective reason;
-the dashboard's shared/override rejection composer pins those reasons and versions before submission.
+The Pending column offers **Approve pending (N)** and **Reject pending (N)**, labeled
+**matching pending** when search or filters are active. They cover eligible Pending cards matching
+the current filters, including offscreen cards, not Approved/Rejected/Deferred cards or hidden
+nonmatching cards. There is no selection step or bulk defer/reset action. Unsaved individual drafts
+are excluded. Only successful completed draft runs are editable. More than 500 eligible matches
+blocks the batch; narrow the filters. Bulk actions never advance the focused finding or post comments.
 
-Choose **Reject selected with reasons** to preview the pinned titles/locations and effective
-reason for each finding. A nonblank override wins over the shared reason; clearing the override
-restores the shared reason. Every effective reason must contain 1–2,000 characters after trimming.
-The confirmation freezes identities, expected versions and reasons; later selection changes cannot
-add items to that request. Cancel or leaving the run warns before discarding edited reasons.
+Approval opens a preview with titles/locations and exclusions. It freezes IDs, reviewed head and
+expected decision versions; later filtering or refreshes cannot add findings. If versions change,
+cancel and review a new preview rather than applying the stale request.
+
+Rejection opens a composer pinned to the original eligible IDs and versions. Enter a shared reason
+and optional per-finding overrides. A nonblank override wins; clearing it restores the shared reason.
+Every effective reason must contain 1–2,000 characters after trimming. Confirmation freezes the reasons
+with the IDs and versions. Cancel or leaving the run warns before discarding edited reasons.
 Confirmed saves leave the composer; unresolved items keep their reasons and original versions.
 Review current decisions, explicitly discard the unresolved draft, and compose a new batch to retry.
+
+The batch API still requires `headSha` and a nonempty `selections` array (maximum 500).
+Each selection contains `findingId`, `expectedVersion`, `state`, and `reason`. IDs must be unique
+and belong to the run; each rejection must supply its own nonblank effective reason.
 
 Read `errorCode` and every entry in `items`, even with HTTP 200: operational failures can
 return a structured partial response. `Saved` confirms a new immutable version; `Conflict`
@@ -340,9 +342,9 @@ means the version was stale; `Invalid` means the member/state/version/reason was
 `NotAttempted` means no append was started; `Unknown` means an append might have saved.
 Envelope, authentication, eligibility and reviewed-head failures write nothing. A stale item
 or invalid reason does not block valid peers. Claim loss, cancellation or storage failure
-stops further processing. No automatic retry occurs. The UI removes only confirmed saves
-from selection and retains unresolved items, including hidden ones. After an unconfirmed
-transport outcome, refresh authoritative data and inspect decisions before another save.
+stops further processing. No automatic retry occurs. Confirmed saves are retained; unresolved
+items require inspection rather than an automatic resubmission. After an unconfirmed transport
+outcome, refresh authoritative data and inspect decisions before another save.
 
 A human approval cannot override failed anchor validation, verifier rejection, or a failed
 verification outcome. Unverified findings are eligible for publication after explicit human
@@ -360,6 +362,10 @@ missing verdicts, malformed output or provider errors. `Unverified` reasons dist
 `context-unavailable`, `prompt-budget`, and model `insufficient-context`. A failed draft remains
 read-only and cannot be made publishable by a human approval.
 
+**Excluded approved findings** and the publication confirmation explain omissions: already posted,
+unknown publication outcome, technical ineligibility or an unsaved decision draft. Only an eligible,
+approved, unpublished finding enters the frozen request; visible filters cannot narrow that run-wide scope.
+
 Publication can partially succeed. Inspect each finding's posted, already-posted, failed,
 unknown, or not-attempted result. Unknown means reconciliation is needed, not that no external
 write occurred. Use **Reconcile unknown findings** to inspect existing PR threads without
@@ -370,9 +376,58 @@ stays unavailable. A known failure before the host call clears that intent, allo
 retry. If the process stops or intent cleanup cannot be persisted, the intent remains conservative
 and requires reconciliation rather than another post.
 
-The collapsed **Automatic publication (advanced)** action on the start page is separate. It
-confirms an ordinary review that can publish and apply configured author-authorized fixes without
-this draft approval workflow. Ordinary draft-PR and other safety gates remain in effect.
+### Summary and execution
+
+**Summary** replaces the old Context tab. It presents the review conclusion, verification and
+limitations, open questions, and acceptance-criteria status/evidence where captured. PR summary and
+technical provenance are expandable. Identity, reviewed/latest-observed heads and durable candidate
+counts are shown separately. Rulebook version, review depth, provider/model/tier provenance,
+source/target revisions and file counts are captured evidence, not inferred configuration.
+Missing legacy data stays unavailable; bounded context truncation is labeled.
+
+**Execution** is a stage profiler, not a conversation explorer. Switch between **Timeline** and
+**Duration table**; the table can sort chronologically or slowest/fastest first. Bars share one
+elapsed-time axis: position is start offset and length is observed duration, not completion progress.
+Select a stage for outcome, duration, token usage and cost details. Up/Down and Home/End navigate stage
+rows; previous/next failed-stage controls appear only for recorded failures. Human-readable units
+are used by default; **Technical details** exposes exact counts, milliseconds, timestamps, failure
+codes and run/trace correlation. Missing or partial timing/usage stays unavailable, not zero.
+Planned stages are separate and do not prove execution.
+
+### Aggregate token-cost estimates
+
+Open **Estimate token costs** in Execution. Click **Load model prices**, then choose an OpenAI
+text model to prefill **Input USD per 1M tokens** and **Output USD per 1M tokens**, or enter rates
+manually. **Refresh prices** fetches the latest catalog on request; opening a run uses cached prices
+without a network request. The Razor view calculates:
+
+```text
+(input tokens / 1,000,000 × input rate) + (output tokens / 1,000,000 × output rate)
+```
+
+The same rates apply to the run summary and stage waterfall/table/inspector. Calculations use
+existing recorded input/output counts, not prompt sizes or total tokens substituted for input.
+Missing rates or counts show **Cost unavailable**; known zero remains zero. The run amount sums
+only stages with valid input/output counts and shows how many recorded stages were priced.
+Failed stages and underlying call capture may still be partial.
+
+This is an **approximate API-equivalent token value, not a bill**. One rate pair applies to all
+stages: mixed models, cached-input discounts, service tiers, context pricing, tools, images,
+taxes, negotiated discounts and subscription allowances are not accounted for. Choose rates
+accordingly; the chosen model is a pricing assumption for every run, not inferred historical model identity.
+
+The browser fetches `https://models.dev/api.json` directly without credentials or a referrer.
+Only bounded OpenAI text-model input/output prices enter the picker. This community-maintained
+catalog is not a billing authority; cached fetch time is visible. A failed refresh keeps cached
+prices with a warning and does not change review execution.
+
+The selected model and public catalog are stored in this origin's browser storage, surviving run
+navigation, page reloads and service restarts (a restart still requires login). This is not a shared
+server setting. Manual edits clear the remembered model; manual overrides and run estimates are
+not saved. If storage is blocked, selection works for the current page with a warning. Historical
+runs are recalculated using the selected or entered rates, without pinned historical pricing.
+No review-worker, agent, provider-adapter, diagnostic-schema or server persistence changes are
+needed. Detailed profiling and transcript capture remain disabled.
 
 ## Reading the run worklist
 

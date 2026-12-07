@@ -6,6 +6,14 @@ runs without a stored metadata profile report profiling unavailable rather than 
 zero-call summary. Operational telemetry and stage diagnostics remain separate. The description
 below records the legacy capture/storage contract and does not enable new profiling capture.
 
+## Dashboard token-cost calculator
+
+The dashboard can estimate existing stage usage using manual rates or a browser-selected OpenAI
+model from models.dev. Browser storage remembers the selection and catalog; no prices/amounts
+are persisted with runs, and no new usage/model metadata is captured. These approximate
+API-equivalent values are separate from legacy provider-reported monetary fields below and do
+not restore detailed profiling. See [calculator assumptions](dashboard.md#aggregate-token-cost-estimates).
+
 ## Capture and privacy
 
 Before transcript replacement, Review, ReviewDraft and Resolve executions collected bounded metadata in a per-run Core collector. Execution-context-local immutable scopes carry the collector, stable stage name and agent profile. Shared transports hold no current-run fields. The physical-call wrapper sits inside the process-wide governor and below application retries, task-done guards and function invocation. Synthetic task-done responses do not count.
