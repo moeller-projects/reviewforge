@@ -1,0 +1,286 @@
+@using Microsoft.JSInterop
+@using ReviewForge.Core.Domain
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+
+<div class="findings-workbench" data-command-scope="findings" data-shortcut-keys="@DashboardCommand.Keys(DashboardCommand.Findings)" data-disabled-commands="@DisabledCommands" @ref="_Root">
+    @if (_Message is not null) { <p class="notice" role="status">@_Message</p> }
+    @if (State.Complete) { <p role="status">No pending findings remain in this filtered order.</p> }
+    <div class="queue-primary-filters hstack">
+        <label class="queue-search"><span class="sr-only">Search loaded findings</span><input type="search" data-queue-search aria-label="Search loaded findings" placeholder="Search findings, files, rules…" @bind="State.Search" @bind:event="oninput" @bind:after="FiltersChanged" /></label>
+        <button type="button" data-toggle-filters aria-expanded="@_FiltersOpen.ToString().ToLowerInvariant()" @onclick="() => _FiltersOpen = !_FiltersOpen">Filters (@FilterCount)</button>
+        <button type="button" class="command-help" @onclick='() => ExecuteCommand("commands")'>Commands <kbd>Ctrl/⌘ K</kbd></button>
+    </div>
+    <div class="queue-advanced-filters" hidden="@(!_FiltersOpen)">
+        <label>Pipeline<select aria-label="Pipeline filter" @bind="State.Pipeline" @bind:after="FiltersChanged"><option value="all">All pipeline states</option><option>Pipeline-accepted</option><option>Pipeline-rejected</option><option>Unavailable</option></select></label>
+        <label>Publication<select aria-label="Publication filter" @bind="State.Publication" @bind:after="FiltersChanged"><option value="all">All publication states</option><option>Unpublished</option><option>Posted</option><option>Unknown</option><option>Previously known</option></select></label>
+        <label>Severity<select aria-label="Severity filter" @bind="State.Severity" @bind:after="FiltersChanged"><option value="all">All severities</option>@foreach (var severity in new[] { "critical", "high", "medium", "low", "info" }) { <option>@severity</option> }</select></label>
+        <label>Order<select aria-label="Finding order" @bind="State.Sort" @bind:after="FiltersChanged"><option value="severity">Severity, then file</option><option value="file">File, then location</option></select></label>
+    </div>
+    <FindingBoard State="State" Findings="Matching" ReadOnly="ReadOnly" Disabled="@(Disabled || _Saving)" MovingId="@_MovingId" RovingId="@RovingId"
+        BlockReason="MoveBlockReason" OnMove="MoveCard" OnChanged="OnChanged" OnInspect="Inspect" PendingCount="PendingCount"
+        BulkReason="@BulkReason" Filtered="Filtered" OnBulk="command => ExecuteCommand(command)" />
+
+    @if (_Approval is { } approval)
+    {
+        <WorkbenchDialog Label="Approve pending findings" ReturnFocusId="pending-column-actions">
+            <h2>Approve @approval.Selections.Count @(Filtered ? "matching " : "")pending findings?</h2>
+            <p>@_ApprovalScope. Only the findings listed here will be approved. Nothing will be posted.</p>
+            <ul>@foreach (var item in _Preview) { <li><strong>@item.Title</strong> · @item.Location @if (item.ExclusionReason is not null) { <span>— excluded: @item.ExclusionReason</span> }</li> }</ul>
+            <button type="button" data-dialog-cancel autofocus disabled="@Submitting" @onclick="() => _Approval = null">Cancel</button>
+            <button type="button" data-confirm-approval class="primary-action" disabled="@(Disabled || Submitting)" @onclick="ConfirmApproval">Approve @approval.Selections.Count findings</button>
+        </WorkbenchDialog>
+    }
+    @if (State.Rejection is { } rejection)
+    {
+        <RejectionComposer Composer="rejection" Findings="Findings" Excluded="_Preview.Where(p => p.ExclusionReason is not null).ToArray()" HeadSha="@HeadSha" Disabled="Disabled" Submitting="Submitting" OnChanged="OnChanged" OnSave="OnBatch" OnDismiss="DismissRejection" />
+    }
+    @if ((_Inspecting || _CommandsOpen) && !Hidden)
+    {
+        <WorkbenchDialog Id="finding-details" Label="@(_CommandsOpen ? "Finding commands" : "Finding details")" CssClass="finding-details-dialog" data-command-scope="findings" data-disabled-commands="@DisabledCommands">
+            @if (_CommandsOpen)
+            {
+                <CommandPalette Commands="DashboardCommand.Findings" BlockReason="Unavailable" OnCommand="PaletteCommand" />
+                <label><input type="checkbox" aria-label="Single-letter shortcuts" checked="@_SingleLetter" @onchange="LettersChanged" /> Enable J/K, A approve, R reject, D defer, N new review</label>
+                <label><input type="checkbox" aria-label="Advance after saving" checked="@State.Advance" @onchange="AdvanceChanged" /> Advance after a confirmed save</label>
+            }
+            else if (Findings.FirstOrDefault(f => f.FindingId == State.FocusedId) is { } focused)
+            {
+                <header class="finding-modal-header hstack">
+                    <span>@(_Order.IndexOf(focused.FindingId) + 1) of @_Order.Count findings</span>
+                    <button type="button" data-previous-finding disabled="@(Unavailable("previous") is not null)" @onclick='() => ExecuteCommand("previous")'>Previous <kbd>K</kbd></button>
+                    <button type="button" data-next-finding disabled="@(Unavailable("next") is not null)" @onclick='() => ExecuteCommand("next")'>Next <kbd>J</kbd></button>
+                    <button type="button" @onclick='() => ExecuteCommand("commands")'>Commands</button>
+                </header>
+                <RunFindingCard @key="focused.FindingId" Finding="focused" HeadSha="@HeadSha" Disabled="@(Disabled || _Saving)" BrowserUrl="@BrowserUrl" PublicationUnknown="Unknown.Contains(focused.FindingId)" CurrentHeadSha="@CurrentHeadSha" Drafts="State.Drafts" OnSave="SaveGuarded" OnHistory="OnHistory" OnChanged="OnChanged"
+                    History="@(HistoryFindingId == focused.FindingId ? History : null)" HistoryLoading="@(HistoryFindingId == focused.FindingId && HistoryLoading)" OnCommand="command => ExecuteCommand(command)" CommandBlockReason="Unavailable" />
+            }
+            @if (_DiscardWarning)
+            {
+                <p role="alert">Discard unsaved decision reasons? Saved decisions will not be undone.</p>
+                <button type="button" data-keep-draft @onclick="() => _DiscardWarning = false">Keep editing</button>
+                <button type="button" data-discard-draft @onclick="DiscardAndClose">Discard unsaved reasons</button>
+            }
+            <button type="button" data-dialog-cancel disabled="@(_Saving || Submitting)" @onclick="RequestClose">@(_CommandsOpen ? "Close commands" : "Close finding")</button>
+        </WorkbenchDialog>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public FindingWorkspaceState State { get; set; } = default!;
+    [Parameter] public IReadOnlyList<RunFindingDto> Findings { get; set; } = [];
+    [Parameter] public string HeadSha { get; set; } = "";
+    [Parameter] public string? BrowserUrl { get; set; }
+    [Parameter] public string? CurrentHeadSha { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public bool Submitting { get; set; }
+    [Parameter] public bool Hidden { get; set; }
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public HashSet<string> Unknown { get; set; } = [];
+    [Parameter] public EventCallback<SetFindingDecisionRequest> OnSave { get; set; }
+    [Parameter] public EventCallback<BatchFindingDecisionRequest> OnBatch { get; set; }
+    [Parameter] public EventCallback<string> OnHistory { get; set; }
+    [Parameter] public EventCallback OnPublish { get; set; }
+    [Parameter] public string? PublicationBlockReason { get; set; }
+    [Parameter] public string? HistoryFindingId { get; set; }
+    [Parameter] public FindingDecisionHistoryResponse? History { get; set; }
+    [Parameter] public bool HistoryLoading { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+    public sealed record CommandPreferences(bool SingleLetter = false, bool Advance = true);
+    private IReadOnlyList<RunFindingDto> EffectiveFindings => Findings.Select(f => Unknown.Contains(f.FindingId) ? f with { PublicationUnknown = true } : f).ToArray();
+    private IReadOnlyList<RunFindingDto> Matching => State.Matching(EffectiveFindings);
+    private bool Filtered => FilterCount > 0 || !string.IsNullOrWhiteSpace(State.Search);
+    private int FilterCount => (State.Pipeline != "all" ? 1 : 0) + (State.Publication != "all" ? 1 : 0) + (State.Severity != "all" ? 1 : 0);
+    private int PendingCount => State.Pending(EffectiveFindings).Count(f => State.PendingExclusion(f, HeadSha) is null);
+    private string? BulkReason => State.PendingBlockReason(EffectiveFindings, HeadSha, Disabled || _Saving || ReadOnly);
+    private string? RovingId => Matching.Any(f => f.FindingId == State.FocusedId) ? State.FocusedId : Matching.FirstOrDefault()?.FindingId;
+    private string DisabledCommands => string.Join(" ", DashboardCommand.Findings.Where(c => Unavailable(c.Id) is not null).Select(c => c.Id));
+    private ElementReference _Root;
+    private IJSObjectReference? _Commands, _Board, _Focus;
+    private DotNetObjectReference<FindingWorkspace>? _Callback;
+    private bool _Disposed, _Inspecting, _CommandsOpen, _SingleLetter, _FiltersOpen, _Saving, _DiscardWarning;
+    private string? _Message, _MovingId, _PendingFocus;
+    private List<string> _Order = [];
+    private BatchFindingDecisionRequest? _Approval;
+    private IReadOnlyList<PublicationPreviewItem> _Preview = [];
+    private string _ApprovalScope = "";
+    private bool Dirty => State.FocusedId is { } id && State.Drafts.GetValueOrDefault(id)?.Dirty == true;
+    private void FiltersChanged()
+    {
+        State.Complete = false;
+        if (!_Inspecting) { State.FocusedId = RovingId; _Order = Matching.Select(f => f.FindingId).ToList(); }
+    }
+    protected override void OnParametersSet()
+    {
+        if (!_Inspecting) State.FocusedId = RovingId;
+        if (!_Inspecting) _Order = Matching.Select(f => f.FindingId).ToList();
+        else _Order.RemoveAll(id => !Findings.Any(f => f.FindingId == id));
+        if (!Dirty) _DiscardWarning = false;
+    }
+    private string? Unavailable(string command)
+    {
+        if (command == "commands") return null;
+        if (command is "search" or "publish" or "batch-approve" or "batch-reject" && Dirty) return "Save or discard the current draft first.";
+        if (command == "search") return null;
+        if (command.StartsWith("new-", StringComparison.Ordinal)) return Dirty ? "Save or discard the current draft first." : null;
+        if (command == "publish") return ReadOnly || !OnPublish.HasDelegate ? "No draft publication action is available." : PublicationBlockReason;
+        if (command.StartsWith("batch-", StringComparison.Ordinal)) return BulkReason;
+        if (command is "next" or "previous" or "first" or "last") return _Order.Count == 0 ? "No matching findings." : Dirty ? "Save or discard the current draft before navigating." : _Saving || Submitting ? "A save is in progress." : null;
+        if (command == "inspect") return RovingId is null ? "No matching findings." : null;
+        var finding = Findings.FirstOrDefault(f => f.FindingId == State.FocusedId && (_Inspecting ? _Order.Contains(f.FindingId) : Matching.Any(m => m.FindingId == f.FindingId)));
+        return finding is null ? "Choose a finding in the current filtered board." : ReadOnly ? "This run is read-only."
+            : State.DecisionBlockReason(finding, HeadSha, Disabled || _Saving)
+                ?? (Dirty ? "Save or review the unsaved decision draft first." : null);
+    }
+    private Task PaletteCommand(string command) { _CommandsOpen = false; _PendingFocus = _Inspecting ? "inspector" : "card"; return ExecuteCommand(command); }
+    [JSInvokable]
+    public async Task ExecuteCommand(string command, bool range = false)
+    {
+        if (_Disposed || Hidden || State.Rejection is not null || _Approval is not null) return;
+        _Message = null;
+        if (command is "escape" or "return") { await RequestClose(); await InvokeAsync(StateHasChanged); return; }
+        if (command == "commands")
+        {
+            _CommandsOpen = !_CommandsOpen;
+            _PendingFocus = _CommandsOpen ? "palette" : _Inspecting ? "inspector" : "card";
+            if (_CommandsOpen && _Commands is not null)
+            {
+                try
+                {
+                    var preferences = await _Commands.InvokeAsync<CommandPreferences?>("scopePreferences", _Root);
+                    if (preferences is not null) { _SingleLetter = preferences.SingleLetter; State.Advance = preferences.Advance; }
+                }
+                catch (JSDisconnectedException) { }
+            }
+        }
+        else if (command == "edit-reason") _PendingFocus = "reason";
+        else if (Unavailable(command) is { } reason) _Message = reason;
+        else if (command.StartsWith("new-", StringComparison.Ordinal)) Navigation.NavigateTo(command == "new-review" ? "/dashboard/start" : $"/dashboard/start?mode={(command == "new-normal" ? "normal" : "draft")}");
+        else if (command == "publish") { _Inspecting = false; await OnPublish.InvokeAsync(); }
+        else if (command == "search") { if (!Dirty) _Inspecting = false; _PendingFocus = "search"; }
+        else if (command is "batch-approve" or "batch-reject")
+        {
+            _Inspecting = false;
+            var snapshot = State.SnapshotPending(EffectiveFindings, HeadSha, Disabled || ReadOnly);
+            if (snapshot is not null)
+            {
+                var pending = State.Pending(EffectiveFindings);
+                _Preview = pending.Select(f => PublicationPreviewItem.From(f, State.PendingExclusion(f, HeadSha))).ToArray();
+                if (command == "batch-reject") { State.Rejection = new(HeadSha, pending.Where(f => State.PendingExclusion(f, HeadSha) is null).ToArray()); await OnChanged.InvokeAsync(); }
+                else { _Approval = snapshot; _ApprovalScope = Filtered ? "Matching Pending column at the time this preview opened" : "All Pending findings at the time this preview opened"; }
+            }
+        }
+        else if (command == "inspect") await Inspect(_Inspecting ? State.FocusedId! : RovingId!);
+        else if (command is "next" or "previous" or "first" or "last")
+        {
+            var current = _Order.IndexOf(State.FocusedId ?? "");
+            var index = command == "first" ? 0 : command == "last" ? _Order.Count - 1 : Math.Clamp(current + (command == "next" ? 1 : -1), 0, _Order.Count - 1);
+            if (_Order.Count > 0) { State.FocusedId = _Order[index]; _PendingFocus = _Inspecting ? "inspector" : "card"; }
+        }
+        else if (command is "approve" or "reject" or "defer" or "reset" && Findings.FirstOrDefault(f => f.FindingId == State.FocusedId) is { } finding)
+        {
+            if (command == "reject")
+            {
+                State.Drafts[finding.FindingId] = new(finding.DecisionVersion, FindingDecisionState.Rejected, "") { Dirty = true };
+                _Inspecting = true; _PendingFocus = "reason";
+                await OnChanged.InvokeAsync();
+            }
+            else await SaveGuarded(new(finding.FindingId, HeadSha, command == "approve" ? FindingDecisionState.Approved : command == "defer" ? FindingDecisionState.Deferred : FindingDecisionState.Pending, null, finding.DecisionVersion));
+        }
+        await InvokeAsync(StateHasChanged);
+    }
+    private async Task ConfirmApproval()
+    {
+        if (_Approval is not { } request || Disabled || Submitting) return;
+        if (request.HeadSha != HeadSha || request.Selections.Any(s => !Findings.Any(f => f.FindingId == s.FindingId && f.DecisionVersion == s.ExpectedVersion && State.PendingExclusion(f, HeadSha) is null)))
+        { _Message = "The decisions changed. Cancel and review a new preview; nothing was saved."; return; }
+        _Approval = null;
+        await OnBatch.InvokeAsync(request);
+    }
+    private Task Inspect(string id)
+    {
+        if (Dirty && State.FocusedId != id) { _Message = "Save or discard the current draft first."; return Task.CompletedTask; }
+        if (!_Inspecting) _Order = Matching.Select(f => f.FindingId).ToList();
+        State.ReviewOrder = _Order.ToArray();
+        State.FocusedId = id; _Inspecting = true; _PendingFocus = "inspector";
+        return Task.CompletedTask;
+    }
+    private string? MoveBlockReason(RunFindingDto finding) => ReadOnly ? "Read-only run." : _MovingId is not null ? "A decision is awaiting confirmation."
+        : State.DecisionBlockReason(finding, HeadSha, Disabled || _Saving) ?? (State.Drafts.GetValueOrDefault(finding.FindingId)?.Dirty == true ? "Unsaved decision draft" : null);
+    [JSInvokable]
+    public async Task MoveCard(string id, string target)
+    {
+        if (_Disposed || Hidden || _Inspecting || _CommandsOpen || State.Rejection is not null || _Approval is not null || !Enum.TryParse<FindingDecisionState>(target, out var decision) || !Enum.IsDefined(decision)) return;
+        var finding = Matching.FirstOrDefault(f => f.FindingId == id);
+        if (finding is null || MoveBlockReason(finding) is not null || decision == (finding.Decision?.State ?? FindingDecisionState.Pending)) return;
+        if (decision == FindingDecisionState.Rejected) { _Preview = []; State.Rejection = new(HeadSha, [finding]); await OnChanged.InvokeAsync(); }
+        else
+        {
+            _MovingId = id;
+            var advance = State.Advance; State.Advance = false;
+            try { await SaveGuarded(new(id, HeadSha, decision, null, finding.DecisionVersion)); }
+            finally { State.Advance = advance; _MovingId = null; _PendingFocus = "card"; }
+        }
+        await InvokeAsync(StateHasChanged);
+    }
+    private async Task SaveGuarded(SetFindingDecisionRequest request)
+    {
+        var finding = Findings.FirstOrDefault(f => f.FindingId == request.FindingId);
+        if (_Disposed || Hidden || _Saving || ReadOnly || finding is null || State.DecisionBlockReason(finding, HeadSha, Disabled) is not null || request.HeadSha != HeadSha || request.ExpectedVersion != finding.DecisionVersion || (request.State == FindingDecisionState.Rejected && string.IsNullOrWhiteSpace(request.Reason))) return;
+        _Saving = true;
+        try { await OnSave.InvokeAsync(request); }
+        finally { _Saving = false; }
+        _PendingFocus = _Inspecting ? "inspector" : "card";
+    }
+    private Task RequestClose()
+    {
+        if (_Saving || Submitting) return Task.CompletedTask;
+        if (_CommandsOpen) { _CommandsOpen = false; _PendingFocus = _Inspecting ? "inspector" : "card"; }
+        else if (Dirty) _DiscardWarning = true;
+        else { _Inspecting = false; State.ReviewOrder = null; _PendingFocus = "card"; }
+        return Task.CompletedTask;
+    }
+    private void DiscardAndClose() { if (State.FocusedId is { } id) State.Drafts.Remove(id); State.ReviewOrder = null; _DiscardWarning = false; _Inspecting = false; _PendingFocus = "card"; }
+    private async Task DismissRejection() { if (!Submitting) { State.Rejection = null; _PendingFocus = "card"; await OnChanged.InvokeAsync(); } }
+    private async Task LettersChanged(ChangeEventArgs e) { _SingleLetter = e.Value is true; await StorePreferences(); }
+    private async Task AdvanceChanged(ChangeEventArgs e) { State.Advance = e.Value is true; await StorePreferences(); }
+    private async Task StorePreferences()
+    {
+        try { if (_Commands is not null) await _Commands.InvokeVoidAsync("savePreferences", _Root, _SingleLetter, State.Advance); }
+        catch (JSDisconnectedException) { /* Optional preferences are not replayed after disconnect. */ }
+    }
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            if (firstRender)
+            {
+                _Callback = DotNetObjectReference.Create(this);
+                _Commands = await JS.InvokeAsync<IJSObjectReference>("import", "./dashboard-commands.js");
+                if (_Disposed) { await _Commands.DisposeAsync(); return; }
+                var preferences = await _Commands.InvokeAsync<CommandPreferences?>("attach", _Root, _Callback);
+                if (preferences is not null) { _SingleLetter = preferences.SingleLetter; State.Advance = preferences.Advance; }
+                _Board = await JS.InvokeAsync<IJSObjectReference>("import", "./dashboard-board.js");
+                await _Board.InvokeVoidAsync("attach", _Root, _Callback);
+                _Focus = await JS.InvokeAsync<IJSObjectReference>("import", "./dashboard-findings.js");
+            }
+            if (_Disposed || Hidden || _PendingFocus is not { } focus || _Focus is null) return;
+            _PendingFocus = null;
+            await _Focus.InvokeVoidAsync("focus", _Root, focus, State.FocusedId);
+        }
+        catch (JSDisconnectedException) { /* Retired circuits never replay commands. */ }
+    }
+    public async ValueTask DisposeAsync()
+    {
+        if (_Disposed) return;
+        _Disposed = true;
+        try
+        {
+            foreach (var module in new[] { _Commands, _Board }) if (module is not null) { await module.InvokeVoidAsync("detach", _Root); await module.DisposeAsync(); }
+            if (_Focus is not null) await _Focus.DisposeAsync();
+        }
+        catch (JSDisconnectedException) { /* The disconnected document owns focus cleanup. */ }
+        finally { _Callback?.Dispose(); }
+    }
+}

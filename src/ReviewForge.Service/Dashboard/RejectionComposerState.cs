@@ -23,6 +23,7 @@ public sealed class RejectionComposerState(string headSha, IReadOnlyList<RunFind
     public string? BlockReason(IReadOnlyList<RunFindingDto> current, string headSha, bool disabled)
     {
         if (disabled) return "Actions are unavailable while busy, stale or signed out.";
+        if (Entries.Count > FindingDecisionService.MaxBatchSize) return "At most 500 findings per batch. Narrow the filters.";
         if (Attempted) return "Submission ended. Inspect unresolved outcomes; close and explicitly compose a new batch after reviewing current decisions. Nothing is retried automatically.";
         if (headSha != HeadSha || Entries.Any(e => !current.Any(f => f.FindingId == e.FindingId && f.DecisionVersion == e.DecisionVersion && f.CanDecide)))
             return "Authoritative decisions changed. Reasons and original versions are retained; review before composing a new batch.";

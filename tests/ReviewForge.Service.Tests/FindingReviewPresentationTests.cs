@@ -25,16 +25,15 @@ public sealed class FindingReviewPresentationTests
         await using var c = new BunitContext();
         c.JSInterop.Mode = JSRuntimeMode.Loose;
         var state = new FindingWorkspaceState { FocusedId = "a", Sort = "file" };
-        state.Selected.Add("b");
-        var view = c.Render<FindingQueue>(p => p.Add(x => x.State, state).Add(x => x.HeadSha, "head")
+        var view = c.Render<FindingWorkspace>(p => p.Add(x => x.State, state).Add(x => x.HeadSha, "head")
             .Add(x => x.Findings, new[] { Finding(severity: severity), Finding("b", path: "src/Two/File.cs") }));
-        var rows = view.FindAll(".finding-row");
+        var rows = view.FindAll(".board-card");
         Assert.Contains("severity-" + expected, rows[0].ClassList);
         Assert.Contains("focused", rows[0].ClassList);
         Assert.DoesNotContain("selected", rows[0].ClassList);
-        Assert.Contains("selected", rows[1].ClassList);
-        Assert.Equal("src/One/File.cs:80", rows[0].QuerySelector(".finding-location .sr-only")!.TextContent);
-        Assert.Equal("src/Two/File.cs:80", rows[1].QuerySelector(".finding-location .sr-only")!.TextContent);
+        Assert.DoesNotContain("focused", rows[1].ClassList);
+        Assert.Equal("src/One/File.cs:80", rows[0].QuerySelector(".finding-location")!.TextContent);
+        Assert.Equal("src/Two/File.cs:80", rows[1].QuerySelector(".finding-location")!.TextContent);
         Assert.Contains("File.cs:80", rows[0].TextContent);
         Assert.DoesNotContain("Technically eligible", rows[0].TextContent);
     }
@@ -76,10 +75,10 @@ public sealed class FindingReviewPresentationTests
     public async Task Colliding_path_suffixes_keep_the_full_distinguishing_path_visible()
     {
         await using var c = new BunitContext(); c.JSInterop.Mode = JSRuntimeMode.Loose;
-        var view = c.Render<FindingQueue>(p => p.Add(x => x.State, new FindingWorkspaceState { FocusedId = "a" })
+        var view = c.Render<FindingWorkspace>(p => p.Add(x => x.State, new FindingWorkspaceState { FocusedId = "a" })
             .Add(x => x.HeadSha, "head").Add(x => x.Findings, new[] {
                 Finding(path: "src/Auth/Models/User.cs"), Finding("b", path: "src/Billing/Models/User.cs") }));
-        var locations = view.FindAll(".finding-location [aria-hidden='true']");
+        var locations = view.FindAll(".finding-location");
         Assert.Contains("Auth/Models/User.cs", locations[0].TextContent);
         Assert.Contains("Billing/Models/User.cs", locations[1].TextContent);
     }
@@ -90,12 +89,12 @@ public sealed class FindingReviewPresentationTests
         await using var c = new BunitContext();
         c.JSInterop.Mode = JSRuntimeMode.Loose;
         var row = Finding() with { Candidate = null, Evidence = null, Published = null, PublicationUnknown = true, PreviouslyKnown = true };
-        var view = c.Render<FindingQueue>(p => p.Add(x => x.State, new FindingWorkspaceState { FocusedId = "a" })
+        var view = c.Render<FindingWorkspace>(p => p.Add(x => x.State, new FindingWorkspaceState { FocusedId = "a" })
             .Add(x => x.HeadSha, "head").Add(x => x.Findings, new[] { row }));
-        Assert.Contains("severity-unknown", view.Find(".finding-row").ClassList);
-        Assert.Contains("Finding payload unavailable", view.Find(".finding-row").TextContent);
-        Assert.Contains("Unknown", view.Find(".finding-row").TextContent);
-        Assert.Contains("Previously known", view.Find(".finding-row").TextContent);
-        Assert.DoesNotContain("Unpublished", view.Find(".finding-row").TextContent);
+        Assert.Contains("severity-unknown", view.Find(".board-card").ClassList);
+        Assert.Contains("Finding payload unavailable", view.Find(".board-card").TextContent);
+        Assert.Contains("Unknown", view.Find(".board-card").TextContent);
+        Assert.Contains("Previously known", view.Find(".board-card").TextContent);
+        Assert.DoesNotContain("Unpublished", view.Find(".board-card").TextContent);
     }
 }

@@ -1,8 +1,12 @@
 @using ReviewForge.Core.Domain
-<WorkbenchDialog Label="Reject selected findings">
+<WorkbenchDialog Label="Reject findings">
     <div class="rejection-composer">
-        <h2>Reject selected findings</h2>
+        <h2>Reject @Composer.Entries.Count findings</h2>
         <p>Internal decisions only. No comments are published, retracted or closed. This batch keeps its original findings and versions.</p>
+        @if (Excluded.Count > 0)
+        {
+            <details><summary>Excluded findings (@Excluded.Count)</summary><ul>@foreach (var entry in Excluded) { <li>@entry.Title: @entry.ExclusionReason</li> }</ul></details>
+        }
         <label>Shared rejection reason
             <textarea aria-label="Shared rejection reason" rows="3" disabled="@Composer.Attempted" @bind="Composer.SharedReason" @bind:event="oninput" @bind:after="NotifyChanged"></textarea>
         </label>
@@ -18,10 +22,12 @@
             <section class="rejection-entry" data-rejection-entry="@id" @key="id">
                 <h3>@(payload?.Title ?? id)</h3>
                 <p>@(payload?.Anchor?.FilePath ?? "Location unavailable"):@payload?.Anchor?.StartLine · Original decision version @entry.DecisionVersion</p>
-                <label>Optional override
-                    <textarea aria-label="@($"Override reason for {id}")" aria-invalid="@(error is not null ? "true" : null)" rows="2" disabled="@Composer.Attempted"
-                        value="@Composer.Overrides.GetValueOrDefault(id, "")" @oninput="e => OverrideChanged(id, e)"></textarea>
-                </label>
+                <details><summary>Override shared reason for this finding</summary>
+                    <label>Optional override
+                        <textarea aria-label="@($"Override reason for {id}")" aria-invalid="@(error is not null ? "true" : null)" rows="2" disabled="@Composer.Attempted"
+                            value="@Composer.Overrides.GetValueOrDefault(id, "")" @oninput="e => OverrideChanged(id, e)"></textarea>
+                    </label>
+                </details>
                 <p class="effective-reason"><strong>Effective reason:</strong> @Composer.EffectiveReason(id)</p>
                 @if (error is not null) { <p class="notice">@error</p> }
             </section>
@@ -52,6 +58,7 @@
 @code {
     [Parameter, EditorRequired] public RejectionComposerState Composer { get; set; } = default!;
     [Parameter] public IReadOnlyList<RunFindingDto> Findings { get; set; } = [];
+    [Parameter] public IReadOnlyList<PublicationPreviewItem> Excluded { get; set; } = [];
     [Parameter] public string HeadSha { get; set; } = "";
     [Parameter] public bool Disabled { get; set; }
     [Parameter] public bool Submitting { get; set; }

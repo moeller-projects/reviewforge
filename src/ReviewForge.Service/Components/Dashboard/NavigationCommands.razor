@@ -1,0 +1,87 @@
+@using Microsoft.JSInterop
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+<div data-command-scope="navigation" data-shortcut-keys="@DashboardCommand.Keys(DashboardCommand.NewReviews)" @ref="_Root">
+    @ChildContent
+    @if (_Open)
+    {
+        <WorkbenchDialog Label="Navigation commands" data-command-scope="navigation">
+            <CommandPalette Commands="DashboardCommand.NewReviews" OnCommand="Choose" />
+            <label><input type="checkbox" aria-label="Enable navigation letter shortcuts" checked="@_Letters" @onchange="LettersChanged" /> Enable N to open New review</label>
+            <button type="button" data-dialog-cancel @onclick="() => _Open = false">Close commands</button>
+        </WorkbenchDialog>
+    }
+</div>
+@code {
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    private ElementReference _Root;
+    private IJSObjectReference? _Module;
+    private DotNetObjectReference<NavigationCommands>? _Callback;
+    private bool _Open, _Letters, _Disposed;
+    private Task Choose(string command) { _Open = false; return ExecuteCommand(command); }
+    [JSInvokable]
+    public async Task ExecuteCommand(string command, bool range = false)
+    {
+        if (_Disposed) return;
+        if (command == "commands")
+        {
+            _Open = !_Open;
+            if (_Open && _Module is not null)
+            {
+                try
+                {
+                    var preferences = await _Module.InvokeAsync<FindingWorkspace.CommandPreferences?>("scopePreferences", _Root);
+                    if (preferences is not null) _Letters = preferences.SingleLetter;
+                }
+                catch (JSDisconnectedException) { }
+            }
+        }
+        else if (command == "search")
+        {
+            try { if (_Module is not null) await _Module.InvokeVoidAsync("focusSearch", _Root); }
+            catch (JSDisconnectedException) { }
+        }
+        else if (command.StartsWith("new-", StringComparison.Ordinal))
+        {
+            var path = command switch { "new-draft" => "/dashboard/start?mode=draft", "new-normal" => "/dashboard/start?mode=normal", _ => "/dashboard/start" };
+            Navigation.NavigateTo(path);
+        }
+        else if (command == "escape") _Open = false;
+        await InvokeAsync(StateHasChanged);
+    }
+    private async Task LettersChanged(ChangeEventArgs args)
+    {
+        _Letters = args.Value is true;
+        try
+        {
+            if (_Module is not null)
+            {
+                var preferences = await _Module.InvokeAsync<FindingWorkspace.CommandPreferences?>("scopePreferences", _Root);
+                await _Module.InvokeVoidAsync("savePreferences", _Root, _Letters, preferences?.Advance ?? true);
+            }
+        }
+        catch (JSDisconnectedException) { }
+    }
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            _Module = await JS.InvokeAsync<IJSObjectReference>("import", "./dashboard-commands.js");
+            if (_Disposed) { await _Module.DisposeAsync(); return; }
+            _Callback = DotNetObjectReference.Create(this);
+            var preferences = await _Module.InvokeAsync<FindingWorkspace.CommandPreferences?>("attach", _Root, _Callback, "navigation");
+            _Letters = preferences?.SingleLetter == true;
+        }
+        catch (JSDisconnectedException) { }
+    }
+    public async ValueTask DisposeAsync()
+    {
+        if (_Disposed) return;
+        _Disposed = true;
+        try { if (_Module is not null) { await _Module.InvokeVoidAsync("detach", _Root); await _Module.DisposeAsync(); } }
+        catch (JSDisconnectedException) { }
+        finally { _Callback?.Dispose(); }
+    }
+}

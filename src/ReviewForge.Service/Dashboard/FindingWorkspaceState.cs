@@ -2,11 +2,11 @@ using ReviewForge.Core.Domain;
 
 namespace ReviewForge.Service;
 
-/// <summary>Run-local identity seam shared by queue, inspector and future command surfaces. Never persisted in browser storage.</summary>
+/// <summary>Run-local board/filter/draft state. Never persisted in browser storage.</summary>
 public sealed class FindingWorkspaceState
 {
     public string? FocusedId { get; set; }
-    public string? RangeAnchor { get; private set; }
+    public IReadOnlyList<string>? ReviewOrder { get; set; }
     public bool Advance { get; set; } = true;
     public bool Complete { get; set; }
     public RejectionComposerState? Rejection { get; set; }
@@ -30,26 +30,22 @@ public sealed class FindingWorkspaceState
         Complete = !matching.Any(f => (f.Decision?.State ?? FindingDecisionState.Pending) == FindingDecisionState.Pending);
         if (next is not null) FocusedId = next;
     }
-    public string? BatchBlockReason(IReadOnlyList<RunFindingDto> findings, string headSha, bool disabled)
+    public IReadOnlyList<RunFindingDto> Pending(IReadOnlyList<RunFindingDto> findings) => Matching(findings)
+        .Where(f => (f.Decision?.State ?? FindingDecisionState.Pending) == FindingDecisionState.Pending).ToArray();
+    public string? PendingExclusion(RunFindingDto finding, string headSha) => DecisionBlockReason(finding, headSha, false)
+        ?? (Drafts.GetValueOrDefault(finding.FindingId)?.Dirty == true ? "Unsaved decision draft" : null);
+    public string? PendingBlockReason(IReadOnlyList<RunFindingDto> findings, string headSha, bool disabled)
     {
         if (disabled) return "Actions are unavailable while busy, stale or signed out.";
-        if (Selected.Count is < 1 or > FindingDecisionService.MaxBatchSize) return "Select between 1 and 500 findings.";
-        foreach (var id in Selected)
-        {
-            var finding = findings.FirstOrDefault(f => f.FindingId == id);
-            if (finding is null || DecisionBlockReason(finding, headSha, false) is not null) return "Selection contains an unavailable or changed finding. Review before saving.";
-            if (Drafts.GetValueOrDefault(id)?.Dirty == true) return "Save or review unsaved decision drafts before a batch action.";
-        }
-        return null;
+        var count = Pending(findings).Count(f => PendingExclusion(f, headSha) is null);
+        return count == 0 ? "No matching pending findings can be decided."
+            : count > FindingDecisionService.MaxBatchSize ? "At most 500 findings per batch. Narrow the filters." : null;
     }
-    public BatchFindingDecisionRequest? SnapshotBatch(IReadOnlyList<RunFindingDto> findings, string headSha, FindingDecisionState state, bool disabled)
-    {
-        if (state is not (FindingDecisionState.Approved or FindingDecisionState.Deferred or FindingDecisionState.Pending)
-            || BatchBlockReason(findings, headSha, disabled) is not null) return null;
-        return new(headSha, Array.AsReadOnly(findings.Where(f => Selected.Contains(f.FindingId))
-            .Select(f => new BatchFindingDecisionSelection(f.FindingId, f.DecisionVersion, state, null)).ToArray()));
-    }
-    public HashSet<string> Selected { get; } = new(StringComparer.Ordinal);
+    public BatchFindingDecisionRequest? SnapshotPending(IReadOnlyList<RunFindingDto> findings, string headSha, bool disabled) =>
+        PendingBlockReason(findings, headSha, disabled) is not null ? null : new(headSha, Array.AsReadOnly(Pending(findings)
+            .Where(f => PendingExclusion(f, headSha) is null)
+            .Select(f => new BatchFindingDecisionSelection(f.FindingId, f.DecisionVersion, FindingDecisionState.Approved, null)).ToArray()));
+
     public Dictionary<string, FindingEditorDraft> Drafts { get; } = new(StringComparer.Ordinal);
     public string Search { get; set; } = "";
     public string Pipeline { get; set; } = "all";
@@ -72,19 +68,8 @@ public sealed class FindingWorkspaceState
         .ThenBy(f => Payload(f)?.Anchor?.StartLine ?? 0)
         .ThenBy(f => f.FindingId, StringComparer.Ordinal).ToArray();
     private static int SeverityRank(string? severity) => severity?.ToLowerInvariant() switch { "critical" => 0, "high" => 1, "medium" => 2, "low" => 3, _ => 4 };
-    public void Select(string id, bool selected, bool range, IReadOnlyList<RunFindingDto> matching)
-    {
-        var ids = matching.Select(f => f.FindingId).ToList();
-        var start = RangeAnchor is null ? -1 : ids.IndexOf(RangeAnchor);
-        var end = ids.IndexOf(id);
-        if (range && start >= 0 && end >= 0)
-            foreach (var key in ids.Skip(Math.Min(start, end)).Take(Math.Abs(end - start) + 1)) { if (selected) Selected.Add(key); else Selected.Remove(key); }
-        else { if (selected) Selected.Add(id); else Selected.Remove(id); }
-        RangeAnchor = id;
-    }
     public void Reconcile(IReadOnlyList<RunFindingDto> findings)
     {
-        Selected.RemoveWhere(id => !findings.Any(f => f.FindingId == id));
         if (!findings.Any(f => f.FindingId == FocusedId)) FocusedId = findings.FirstOrDefault()?.FindingId;
     }
 }

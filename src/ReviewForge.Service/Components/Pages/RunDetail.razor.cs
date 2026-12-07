@@ -15,7 +15,6 @@ public partial class RunDetail
     private CancellationTokenSource? _Route;
     private readonly List<Task> _Retired = [];
     private FindingWorkspaceState _Workspace = new();
-    private HashSet<string> _Selected => _Workspace.Selected;
     private readonly HashSet<string> _Unknown = new(StringComparer.Ordinal);
     private PublishSelectedDraftRequest? _Confirmation;
     private IReadOnlyList<PublicationPreviewItem> _PublicationPreview = [];
@@ -37,11 +36,14 @@ public partial class RunDetail
     private bool HeadChanged => !string.IsNullOrWhiteSpace(_Details?.ReviewedHeadSha)
         && !string.IsNullOrWhiteSpace(_Details?.Source?.CurrentHeadSha)
         && !string.Equals(_Details.ReviewedHeadSha, _Details.Source.CurrentHeadSha, StringComparison.OrdinalIgnoreCase);
-    private int EligibleSelected => _Details?.Findings.Count(f => _Selected.Contains(f.FindingId) && CanSelect(f)) ?? 0;
+    private int EligibleSelected => _Details?.Findings.Count(CanSelect) ?? 0;
+    private string? PublicationBlockReason => Busy || _Stale || _AuthenticationExpired ? "Refresh or wait for the current operation before posting."
+        : HeadChanged ? "The reviewed head changed. Start a new draft." : EligibleSelected == 0 ? "No eligible approved findings to post." : null;
     private bool CanSelect(RunFindingDto f) => PublicationExclusion(f) is null;
     private string? PublicationExclusion(RunFindingDto f) => HeadChanged ? "Reviewed head changed"
         : string.IsNullOrWhiteSpace(_Details?.ReviewedHeadSha) ? "Reviewed head unavailable"
         : _Details.Status.Kind != RunKind.ReviewDraft || _Details.Status.State != RunState.Completed ? "Read-only run"
+        : _Workspace.Drafts.GetValueOrDefault(f.FindingId)?.Dirty == true ? "Unsaved decision draft"
         : PublicationPreviewItem.Exclusion(f, _Unknown.Contains(f.FindingId));
 
     protected override void OnParametersSet()
@@ -55,7 +57,6 @@ public partial class RunDetail
         _Route = new();
         _Refresh = null;
         _Details = null;
-        _Selected.Clear();
         _Unknown.Clear();
         _Confirmation = null;
         _PublicationPreview = [];
@@ -63,7 +64,7 @@ public partial class RunDetail
         _Batch = null;
         _History = null;
         _HistoryId = _Message = _ProfileStage = null;
-        _Section = string.Equals(InitialSection, "execution", StringComparison.OrdinalIgnoreCase) ? "Execution" : "Findings";
+        _Section = InitialSection?.ToLowerInvariant() switch { "execution" => "Execution", "summary" or "context" => "Summary", _ => "Findings" };
         _Workspace = new();
         _Loading = true;
         _Saving = _Posting = _HistoryLoading = _Reconciling = _Comparing = _Stale = _AuthenticationExpired = false;
@@ -94,7 +95,9 @@ public partial class RunDetail
         _Loading = false;
         if (result.Outcome == BrowserOutcome.Ok && result.Value is { } value)
         {
+            var firstSnapshot = _Details is null;
             _Details = value;
+            if (firstSnapshot && string.IsNullOrWhiteSpace(InitialSection) && value.Status.State is RunState.Queued or RunState.Running or RunState.Failed) _Section = "Execution";
             _Stale = false;
             _Workspace.Reconcile(value.Findings);
             foreach (var finding in value.Findings.Where(f => f.PublicationUnknown)) _Unknown.Add(finding.FindingId);
@@ -144,10 +147,10 @@ public partial class RunDetail
     private void PreparePublication()
     {
         if (Busy || _Stale || _AuthenticationExpired || HeadChanged || _Details is null) return;
-        var selection = _Details.Findings.Where(f => _Selected.Contains(f.FindingId) && CanSelect(f))
+        var selection = _Details.Findings.Where(CanSelect)
             .Select(f => new PublishFindingSelection(f.FindingId, f.DecisionVersion)).ToArray();
         if (selection.Length == 0 || string.IsNullOrWhiteSpace(_Details.ReviewedHeadSha)) return;
-        _PublicationPreview = _Details.Findings.Where(f => _Selected.Contains(f.FindingId))
+        _PublicationPreview = _Details.Findings.Where(f => f.Decision?.State == FindingDecisionState.Approved)
             .Select(f => PublicationPreviewItem.From(f, PublicationExclusion(f))).ToArray();
         _Confirmation = new(_Details.ReviewedHeadSha, Array.AsReadOnly(selection));
     }
@@ -160,7 +163,7 @@ public partial class RunDetail
         if (finding is null || _Workspace.DecisionBlockReason(finding, _Details.ReviewedHeadSha ?? "", false) is not null
             || request.HeadSha != _Details.ReviewedHeadSha || request.ExpectedVersion != finding.DecisionVersion
             || (request.State == FindingDecisionState.Rejected && string.IsNullOrWhiteSpace(request.Reason))) return;
-        var order = _Workspace.Matching(_Details.Findings).Select(f => f.FindingId).ToArray();
+        var order = _Workspace.ReviewOrder ?? _Workspace.Matching(_Details.Findings).Select(f => f.FindingId).ToArray();
         var generation = _Generation;
         var id = RunId;
         _Saving = true;
@@ -217,13 +220,12 @@ public partial class RunDetail
         {
             var submitted = request.Selections.First(s => s.FindingId == item.FindingId);
             if (item.Status == BatchFindingDecisionStatus.Saved && item.CurrentVersion == submitted.ExpectedVersion + 1)
-            { _Selected.Remove(item.FindingId); _Workspace.Drafts.Remove(item.FindingId); }
+            { _Workspace.Drafts.Remove(item.FindingId); }
             else
             {
                 // A malformed success is not confirmation of a write.
                 if (item.Status == BatchFindingDecisionStatus.Saved)
                     _Batch = _Batch with { Items = _Batch.Items.Select(i => i.FindingId == item.FindingId ? i with { Status = BatchFindingDecisionStatus.Unknown } : i).ToArray() };
-                _Selected.Add(item.FindingId);
             }
         }
         if (request.Selections.All(s => s.State == FindingDecisionState.Rejected)) _Workspace.Rejection?.Apply(_Batch!);
@@ -237,7 +239,6 @@ public partial class RunDetail
         else
         {
             Fail(result.Outcome, "Batch decisions could not be confirmed. Refresh authoritative data before editing again. Nothing is retried automatically.");
-            _Selected.UnionWith(request.Selections.Select(s => s.FindingId));
             _Stale = true;
         }
     }

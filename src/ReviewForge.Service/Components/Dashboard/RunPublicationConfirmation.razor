@@ -1,7 +1,8 @@
 <WorkbenchDialog Label="Confirm publication" ReturnFocusId="@ReturnFocusId">
 <section class="publication-confirmation">
     <h2 id="publication-title">Confirm publication</h2>
-    <p>Post only these @(Request.Selections!.Count) approved findings to the PR at reviewed head <code>@Request.HeadSha</code>?</p>
+    <p>Post these @(Request.Selections!.Count) approved findings to the PR at reviewed head <code>@Request.HeadSha</code>?</p>
+    <p>All approved findings in this run; board filters do not apply.</p>
     <h3>Eligible approved selection</h3>
     <ul>@foreach (var selection in Request.Selections!)
     {
@@ -15,7 +16,7 @@
         { <li><strong>@item.Title</strong> · @item.Location · <code>@item.FindingId</code>: @item.ExclusionReason</li> }</ul>
     }
     <p>This writes external comments. Approval alone never posts.</p>
-    <button type="button" class="compact-action confirm-publication" disabled="@(Disabled || Request.Selections is not { Count: > 0 })" @onclick="OnConfirm">Confirm post selected findings</button>
+    <button type="button" class="compact-action confirm-publication" disabled="@(Disabled || Request.Selections is not { Count: > 0 })" @onclick="OnConfirm">Post @Request.Selections!.Count findings</button>
     <button type="button" class="compact-action" data-dialog-cancel autofocus disabled="@Disabled" @onclick="OnCancel">Cancel</button>
 </section>
 </WorkbenchDialog>

@@ -11,11 +11,9 @@ public sealed class RejectionComposerStateTests
     {
         var original = Finding("a");
         var workspace = new FindingWorkspaceState();
-        workspace.Selected.Add("a");
         workspace.Rejection = new("head", [original]);
         var composer = workspace.Rejection;
         composer.SharedReason = " shared ";
-        workspace.Selected.Clear(); workspace.Selected.Add("b");
         workspace.Search = "hidden"; workspace.Reconcile([original, Finding("b")]);
         var request = Assert.IsType<BatchFindingDecisionRequest>(composer.Confirm([original, Finding("b")], "head", false));
         composer.SharedReason = "changed after confirmation";

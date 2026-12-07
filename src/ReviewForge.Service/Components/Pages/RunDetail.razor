@@ -41,11 +41,11 @@
         </div>
         @if (_Details is not null)
         {
-            <div class="run-publication" hidden="@(_Section != "Findings")">
+            <div class="run-publication" hidden="@(_Section != "Findings" || _Details.Status.Kind != RunKind.ReviewDraft)">
                 <span id="publication-action" class="publication-action" tabindex="-1" aria-label="Publication actions">
-                    <button type="button" class="primary-action compact-action post-selected" aria-describedby="publication-selection-summary" disabled="@(Busy || EligibleSelected == 0 || HeadChanged || _Stale || _AuthenticationExpired)" @onclick="PreparePublication">Review publication (@EligibleSelected)</button>
+                    <button type="button" class="primary-action compact-action post-selected" aria-describedby="publication-selection-summary" disabled="@(Busy || EligibleSelected == 0 || HeadChanged || _Stale || _AuthenticationExpired)" @onclick="PreparePublication">Post approved to Azure DevOps (@EligibleSelected)</button>
                 </span>
-                <small id="publication-selection-summary">@if (_Selected.Count > 0) { <span>@EligibleSelected eligible approved selected · @(_Selected.Count - EligibleSelected) excluded</span> } else { <span>Select approved findings to post.</span> }</small>
+                <small id="publication-selection-summary">All approved findings in this run; board filters do not apply.</small>
                 @if (_Details.Status.Kind == RunKind.ReviewDraft && _Details.Status.State == RunState.Completed)
                 {
                     <button type="button" class="compact-action compare-findings" disabled="@(Busy || !CanCompare || _Stale || _AuthenticationExpired)" @onclick="CompareAsync">Compare with current threads</button>
@@ -62,9 +62,9 @@
     @if (_Details is { } details)
     {
         @if (details.Status.Detail is not null) { <p class="notice">@details.Status.Detail</p> }
-        @if (HeadChanged || string.IsNullOrWhiteSpace(details.Source?.CurrentHeadSha) || details.Source?.Warning is not null)
+        @if (_Section == "Findings" && details.Status.Kind == RunKind.ReviewDraft && (HeadChanged || string.IsNullOrWhiteSpace(details.Source?.CurrentHeadSha) || details.Source?.Warning is not null))
         {
-            <details class="notice run-guardrail" role="@(HeadChanged ? "alert" : null)">
+            <details class="@(HeadChanged ? "notice run-guardrail" : "source-status run-guardrail")" role="@(HeadChanged ? "alert" : null)">
                 <summary>@(HeadChanged ? "The latest observed PR head changed. Publication is disabled; start a new draft." : string.IsNullOrWhiteSpace(details.Source?.CurrentHeadSha) ? "Current head is unknown. Publication will check the head on the server." : "Source metadata needs attention.") <span>Details</span></summary>
                 @if (details.Source?.Warning is { } warning) { <p>@warning</p> }
                 <p>Observed metadata is not a publication-time guarantee. The server checks the reviewed head again before posting.</p>
@@ -72,25 +72,25 @@
         }
         <div class="run-navigation hstack">
             <nav class="run-sections hstack" aria-label="Run sections">
-                @foreach (var section in new[] { "Findings", "Execution", "Context" })
+                @foreach (var section in new[] { "Findings", "Execution", "Summary" })
                 { <button type="button" class="compact-action" aria-pressed="@((_Section == section).ToString().ToLowerInvariant())" @onclick="() => _Section = section">@section</button> }
             </nav>
             <span class="run-decision-counts" aria-label="Human decision counts">
-                @if (details.ObservationsAvailable)
+                @if (details.ObservationsAvailable && details.Status.Kind == RunKind.ReviewDraft && _Section == "Findings")
                 {
                     @foreach (var state in Enum.GetValues<ReviewForge.Core.Domain.FindingDecisionState>())
                     { <span>@details.Findings.Count(f => (f.Decision?.State ?? ReviewForge.Core.Domain.FindingDecisionState.Pending) == state) @state.ToString().ToLowerInvariant()</span> }
                 }
-                else { <span>Counts unavailable</span> }
+                else if (details.Status.Kind == RunKind.ReviewDraft && _Section == "Findings") { <span>Counts unavailable</span> }
             </span>
         </div>
         <div hidden="@(_Section != "Findings")">
             @if (!details.ObservationsAvailable) { <p class="notice">Candidate observations and counts are unavailable (legacy or not yet captured). Unknown publication state is not proof that a finding was never posted.</p> }
-            @if (_Selected.Count > EligibleSelected)
+            @if (details.Findings.Any(f => f.Decision?.State == FindingDecisionState.Approved && !CanSelect(f)))
             {
                 <details class="publication-exclusions">
-                    <summary>Why selected findings are excluded (@(_Selected.Count - EligibleSelected))</summary>
-                    <ul>@foreach (var finding in details.Findings.Where(f => _Selected.Contains(f.FindingId) && !CanSelect(f)))
+                    <summary>Excluded approved findings</summary>
+                    <ul>@foreach (var finding in details.Findings.Where(f => f.Decision?.State == FindingDecisionState.Approved && !CanSelect(f)))
                     {
                         var item = PublicationPreviewItem.From(finding, PublicationExclusion(finding));
                         <li><strong>@item.Title</strong> · @item.Location · <code>@item.FindingId</code>: @item.ExclusionReason</li>
@@ -120,21 +120,20 @@
                             <li>@(title ?? item.FindingId) · <code>@item.FindingId</code>: <strong>@item.Status</strong> @if (item.CurrentVersion is { } version) { <span>· version @version</span> }</li>
                         }
                     </ul>
-                    <p>Saved items leave the selection. Conflict, invalid, not-attempted and unknown items remain selected, including hidden findings. Unknown means a write may have saved. Refresh and inspect before deciding again; nothing is retried automatically.</p>
+                    <p>Confirmed saves are retained. Conflict, invalid, not-attempted and unknown outcomes need inspection. Unknown means a write may have saved. Refresh before deciding again; nothing is retried automatically.</p>
                 </section>
             }
-            <FindingQueue @key="RunId" State="_Workspace" Findings="details.Findings" HeadSha="@(details.ReviewedHeadSha ?? "")"
+            <FindingWorkspace @key="RunId" State="_Workspace" Findings="details.Findings" HeadSha="@(details.ReviewedHeadSha ?? "")"
                 Disabled="@(Busy || _Stale || _AuthenticationExpired)" Submitting="_Saving" Hidden="@(_Section != "Findings")" Unknown="_Unknown" BrowserUrl="@(details.Source?.BrowserUrl)" CurrentHeadSha="@(details.Source?.CurrentHeadSha)"
                 OnChanged="StateHasChanged" OnSave="SaveAsync" OnBatch="SaveBatchAsync" OnHistory="HistoryAsync"
-                HistoryFindingId="@_HistoryId" History="@_History" HistoryLoading="@_HistoryLoading" />
+                HistoryFindingId="@_HistoryId" History="@_History" HistoryLoading="@_HistoryLoading" ReadOnly="@(details.Status.Kind != RunKind.ReviewDraft)" OnPublish="PreparePublication" PublicationBlockReason="@PublicationBlockReason" />
         </div>
         <div hidden="@(_Section != "Execution")">
-            <h2>Execution</h2>
             <RunExecutionView Status="details.Status" Diagnostics="details.Diagnostics" SelectedStage="@_ProfileStage" StageSelected="SelectProfileStage" />
         </div>
-        @if (_Section == "Context")
+        @if (_Section == "Summary")
         {
-            <h2>Context</h2>
+            <h2>Summary</h2>
             <p>@details.Status.Pr.Org / @details.Status.Pr.Project / @details.Status.Pr.RepositoryId / PR @details.Status.Pr.PrId</p>
             <p>Reviewed revision: <code>@(details.ReviewedHeadSha ?? "unavailable")</code></p>
             <p>Latest observed head: <code>@(details.Source?.CurrentHeadSha ?? "unavailable")</code> · Observed @(details.Source?.ObservedAt?.ToString("u") ?? "unavailable")</p>

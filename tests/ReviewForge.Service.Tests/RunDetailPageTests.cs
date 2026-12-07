@@ -14,7 +14,7 @@ public sealed class RunDetailPageTests
     private static readonly Guid Id = Guid.NewGuid();
     private static RunFindingDto Finding(string id = "finding", FindingDecisionState state = FindingDecisionState.Approved,
         bool published = false, bool eligible = true) => new(id,
-        new("rule", "<script>title</script>", "high", "bug", "Claim", "<script>snippet</script>", "Suggestion", new("file.cs", 1, 2), false),
+        new("rule", "<script>title</script> " + id, "high", "bug", "Claim", "<script>snippet</script>", "Suggestion", new("file.cs", 1, 2), false),
         eligible ? new("rule", "Accepted", "high", "bug", "Accepted claim", "snippet", null, new("file.cs", 2, 3), false) : null,
         new(eligible ? FindingValidationStatus.Accepted : FindingValidationStatus.Rejected, "validation reason", "validator",
             eligible ? FindingVerificationStatus.Confirmed : FindingVerificationStatus.Rejected, "verification reason", null, "lightweight"),
@@ -32,14 +32,35 @@ public sealed class RunDetailPageTests
             .SetResult(new(status, JsonSerializer.SerializeToElement(details)));
         return c;
     }
+    private static void OpenFinding(IRenderedComponent<RunDetail> page)
+    {
+        page.WaitForAssertion(() => Assert.NotEmpty(page.FindAll(".board-card > button")));
+        page.Find(".board-card > button").Click();
+    }
+
+    [Fact]
+    public async Task Publication_automatically_freezes_all_run_wide_approved_findings_without_selection()
+    {
+        await using var c = Context(Details(Finding("approved"), Finding("hidden"), Finding("pending", FindingDecisionState.Pending), Finding("posted", published: true)));
+        var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
+        page.WaitForAssertion(() => Assert.False(page.Find(".post-selected").HasAttribute("disabled")));
+        page.Find("input[type=search]").Input("nothing");
+        page.Find(".post-selected").Click();
+        var preview = page.FindComponent<RunPublicationConfirmation>();
+        Assert.Equal(new[] { "approved", "hidden" }, preview.Instance.Request.Selections!.Select(s => s.FindingId));
+        Assert.Contains("board filters do not apply", preview.Markup);
+        Assert.Contains(preview.Instance.Preview, item => item.FindingId == "posted" && item.ExclusionReason is not null);
+        Assert.DoesNotContain(c.JSInterop.Invocations, i => i.Identifier == "send" && Equals(i.Arguments[2], $"/reviews/{Id:D}/publish"));
+    }
+
     [Fact]
     public async Task Duplicate_assessment_is_visible_without_an_override_action()
     {
         var finding = Finding() with { Comparison = new("head", FindingComparisonStatus.Duplicate, [42], "Same underlying defect", DateTimeOffset.UtcNow) };
         await using var c = Context(Details(finding));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
-        page.Find(".finding-row button").Click();
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".board-card")));
+        page.Find(".board-card button").Click();
         Assert.Contains("Duplicate", page.Find("[data-comparison-status]").TextContent);
         Assert.Contains("42", page.Find(".finding-comparison").TextContent);
         Assert.Contains("Same underlying defect", page.Find(".finding-comparison").TextContent);
@@ -53,7 +74,7 @@ public sealed class RunDetailPageTests
         var http = c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!;
         var response = http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/compare"));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".board-card")));
         Assert.False(page.Find(".compare-findings").HasAttribute("disabled"));
         page.Find(".compare-findings").Click();
         page.WaitForAssertion(() => Assert.True(page.Find(".compare-findings").HasAttribute("disabled")));
@@ -74,7 +95,7 @@ public sealed class RunDetailPageTests
         if (!posted) details = details with { Source = details.Source! with { CurrentHeadSha = "changed" } };
         await using var c = Context(details);
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".board-card")));
         Assert.True(page.Find(".compare-findings").HasAttribute("disabled"));
     }
 
@@ -87,7 +108,7 @@ public sealed class RunDetailPageTests
         var http = c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!;
         http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/compare")).SetResult(new(status, null));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".board-card")));
         page.Find(".compare-findings").Click();
         page.WaitForAssertion(() => Assert.Contains(status == 401 ? "Session expired" : "Comparison could not be completed", page.Markup));
         Assert.Single(http.Invocations, i => i.Identifier == "send" && Equals(i.Arguments[2], $"/reviews/{Id:D}/compare"));
@@ -95,46 +116,18 @@ public sealed class RunDetailPageTests
     }
 
     [Fact]
-    public async Task Compact_filters_disclose_advanced_state_and_bulk_actions_follow_selection()
-    {
-        await using var c = Context(Details(Finding("a"), Finding("b")));
-        var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".finding-row").Count));
-        Assert.True(page.Find(".queue-selection").HasAttribute("hidden"));
-        Assert.Single(page.FindAll(".queue-primary-filters select"));
-        Assert.True(page.Find(".queue-advanced-filters").HasAttribute("hidden"));
-        Assert.Single(page.FindAll("details.view-settings [data-pane-size]"));
-        page.Find(".finding-row input").Change(true);
-        Assert.False(page.Find(".queue-selection").HasAttribute("hidden"));
-        page.Find(".finding-row button").Click();
-        page.Find("[data-toggle-filters]").Click();
-        Assert.Equal("true", page.Find("[data-toggle-filters]").GetAttribute("aria-expanded"));
-        page.Find("[aria-label='Publication filter']").Change("Posted");
-        page.Find("[aria-label='Finding order']").Change("file");
-        page.Find("[data-toggle-filters]").Click();
-        Assert.True(page.Find(".queue-advanced-filters").HasAttribute("hidden"));
-        Assert.Contains("Filters (2)", page.Find("[data-toggle-filters]").TextContent);
-        Assert.Contains("1 selected · 1 hidden", page.Find(".queue-selection").TextContent);
-        page.Find("[data-clear-selection]").Click();
-        Assert.True(page.Find(".queue-selection").HasAttribute("hidden"));
-        Assert.Empty(page.FindAll(".finding-workspace.inspecting"));
-        Assert.Contains(c.JSInterop.Invocations, i => i.Identifier == "returnToRow");
-        Assert.Equal("Posted", page.Find("[aria-label='Publication filter']").GetAttribute("value"));
-    }
-
-    [Fact]
     public async Task Compact_header_keeps_full_metadata_and_refresh_in_run_info()
     {
         await using var c = Context(Details(Finding()));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".board-card")));
         Assert.Equal("PR title", page.Find(".dashboard-header h1").TextContent);
         var info = page.Find("details.run-info");
         Assert.Single(info.QuerySelectorAll(".run-info-body"));
         Assert.Contains(Id.ToString(), info.TextContent);
         Assert.Contains("head", info.TextContent);
         Assert.Single(info.QuerySelectorAll("[data-refresh-run]"));
-        Assert.Contains("Review publication", page.Find(".dashboard-header .post-selected").TextContent);
+        Assert.Contains("Post approved to Azure DevOps", page.Find(".dashboard-header .post-selected").TextContent);
         Assert.Equal("-1", page.Find("#publication-action").GetAttribute("tabindex"));
         Assert.Empty(page.FindAll(".finding-toolbar .post-selected"));
     }
@@ -144,14 +137,14 @@ public sealed class RunDetailPageTests
     {
         await using var c = Context(Details(Finding()));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
-        page.Find(".finding-row input").Change(true);
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".board-card")));
+
         page.FindAll(".run-sections button")[1].Click();
         Assert.True(page.Find(".run-publication").HasAttribute("hidden"));
         page.FindAll(".run-sections button")[0].Click();
         Assert.False(page.Find(".run-publication").HasAttribute("hidden"));
         Assert.False(page.Find(".post-selected").HasAttribute("disabled"));
-        Assert.Contains("1 eligible approved selected", page.Markup);
+        Assert.Contains("board filters do not apply", page.Markup);
     }
 
     [Fact]
@@ -160,12 +153,12 @@ public sealed class RunDetailPageTests
         var details = Details(Finding()) with { Source = new(null, null, null, null, null, true, "PR is not in the retrieved inventory.") };
         await using var c = Context(details);
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".board-card")));
         var notice = Assert.Single(page.FindAll(".run-guardrail"));
         Assert.Contains("Current head is unknown", notice.TextContent);
         Assert.Contains("PR is not in the retrieved inventory", notice.TextContent);
         Assert.Equal("PR #1", page.Find(".dashboard-header h1").TextContent);
-        page.Find(".finding-row input").Change(true);
+
         Assert.False(page.Find(".post-selected").HasAttribute("disabled"));
     }
 
@@ -175,7 +168,7 @@ public sealed class RunDetailPageTests
         await using var c = Context(Details(Finding("a"), Finding("b", FindingDecisionState.Pending),
             Finding("c", FindingDecisionState.Deferred), Finding("d", FindingDecisionState.Rejected)));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Equal(4, page.FindAll(".finding-row").Count));
+        page.WaitForAssertion(() => Assert.Equal(4, page.FindAll(".board-card").Count));
         Assert.Contains("Completed", page.Find(".run-summary").TextContent);
         var progress = page.Find(".run-decision-counts").TextContent;
         Assert.Contains("1 pending", progress);
@@ -217,13 +210,13 @@ public sealed class RunDetailPageTests
     [InlineData("boundary", "", true, "boundary")]
     public async Task Rejection_validates_trimmed_effective_reasons(string shared, string individual, bool valid, string expected)
     {
-        await using var c = Context(Details(Finding("a")));
+        await using var c = Context(Details(Finding("a", FindingDecisionState.Pending)));
         var http = c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!;
         http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/decisions/batch"))
             .SetResult(new(200, JsonSerializer.SerializeToElement(new BatchFindingDecisionResponse(null, [new("a", BatchFindingDecisionStatus.Saved, 4)]))));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
-        page.Find(".finding-row input").Change(true); page.Find("[data-command='batch-reject']").Click();
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".board-card")));
+         page.Find("[data-command='batch-reject']").Click();
         page.Find("[aria-label='Shared rejection reason']").Input(shared == "long" ? new string('x', 2001) : shared == "boundary" ? " " + new string('x', 2000) + " " : shared);
         page.Find("[aria-label='Override reason for a']").Input(individual == "long" ? new string('x', 2001) : individual);
         Assert.Equal(!valid, page.Find("[data-rejection-save]").HasAttribute("disabled"));
@@ -239,11 +232,11 @@ public sealed class RunDetailPageTests
     [InlineData(false)]
     public async Task Rejection_navigation_warning_remains_active_in_other_run_sections(bool discard)
     {
-        await using var c = Context(Details(Finding("a")));
+        await using var c = Context(Details(Finding("a", FindingDecisionState.Pending)));
         c.JSInterop.Setup<bool>("confirm", _ => true).SetResult(discard);
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
-        page.Find(".finding-row input").Change(true); page.Find("[data-command='batch-reject']").Click();
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".board-card")));
+         page.Find("[data-command='batch-reject']").Click();
         page.Find("[aria-label='Shared rejection reason']").Input("keep this");
         page.FindAll(".run-sections button")[1].Click();
         var nav = c.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>();
@@ -260,11 +253,11 @@ public sealed class RunDetailPageTests
     [InlineData(true)]
     public async Task Rejection_registers_direct_navigation_warning_as_soon_as_reasons_change(bool useOverride)
     {
-        await using var c = Context(Details(Finding("a")));
+        await using var c = Context(Details(Finding("a", FindingDecisionState.Pending)));
         c.JSInterop.Setup<bool>("confirm", _ => true).SetResult(false);
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
-        page.Find(".finding-row input").Change(true);
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".board-card")));
+
         page.Find("[data-command='batch-reject']").Click();
         page.WaitForAssertion(() => Assert.Single(page.FindComponents<Microsoft.AspNetCore.Components.Routing.NavigationLock>()));
         Assert.False(page.FindComponent<Microsoft.AspNetCore.Components.Routing.NavigationLock>().Instance.ConfirmExternalNavigation);
@@ -283,12 +276,12 @@ public sealed class RunDetailPageTests
     [InlineData(403)]
     public async Task Rejection_failure_allows_warned_dismissal_but_submission_does_not(int status)
     {
-        await using var c = Context(Details(Finding("a")));
+        await using var c = Context(Details(Finding("a", FindingDecisionState.Pending)));
         var http = c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!;
         var response = http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/decisions/batch"));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
-        page.Find(".finding-row input").Change(true);
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".board-card")));
+
         page.Find("[data-command='batch-reject']").Click();
         page.Find("[aria-label='Shared rejection reason']").Input("retain this reason");
         page.Find("[data-rejection-save]").Click();
@@ -307,12 +300,12 @@ public sealed class RunDetailPageTests
     [Fact]
     public async Task Rejection_freezes_membership_preserves_drafts_on_reads_and_warns_before_discard()
     {
-        await using var c = Context(Details(Finding("a"), Finding("b")));
+        await using var c = Context(Details(Finding("a", FindingDecisionState.Pending), Finding("b", FindingDecisionState.Pending)));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".finding-row").Count));
-        page.Find(".finding-row input").Change(true); page.Find("[data-command='batch-reject']").Click();
+        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".board-card").Count));
+         page.Find("input[aria-label='Search loaded findings']").Input("a"); page.Find("[data-command='batch-reject']").Click();
         page.Find("[aria-label='Shared rejection reason']").Input("keep this");
-        page.FindAll(".finding-row input")[1].Change(true);
+
         page.Find("input[aria-label='Search loaded findings']").Input("unmatched");
         page.Find(".dashboard-header button").Click();
         page.WaitForAssertion(() => Assert.False(page.Find(".dashboard-header button").HasAttribute("disabled")));
@@ -328,12 +321,12 @@ public sealed class RunDetailPageTests
     [Fact]
     public async Task Rejection_unknown_outcome_retains_reasons_without_replay()
     {
-        await using var c = Context(Details(Finding("a")));
+        await using var c = Context(Details(Finding("a", FindingDecisionState.Pending)));
         var http = c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!;
         http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/decisions/batch")).SetResult(new(500, null));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
-        page.Find(".finding-row input").Change(true); page.Find("[data-command='batch-reject']").Click();
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".board-card")));
+         page.Find("[data-command='batch-reject']").Click();
         page.Find("[aria-label='Shared rejection reason']").Input("do not lose");
         page.Find("[data-rejection-save]").Click();
         page.WaitForAssertion(() => Assert.Contains("Unknown", page.Find("[aria-label='Rejection outcomes']").TextContent));
@@ -345,14 +338,14 @@ public sealed class RunDetailPageTests
     [Fact]
     public async Task Batch_rejection_previews_effective_reasons_and_preserves_only_unresolved_entries()
     {
-        await using var c = Context(Details(Finding("a"), Finding("b")));
+        await using var c = Context(Details(Finding("a", FindingDecisionState.Pending), Finding("b", FindingDecisionState.Pending)));
         var http = c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!;
         http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/decisions/batch"))
             .SetResult(new(200, JsonSerializer.SerializeToElement(new BatchFindingDecisionResponse(null,
                 [new("a", BatchFindingDecisionStatus.Saved, 4), new("b", BatchFindingDecisionStatus.Conflict, 4)]))));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".finding-row").Count));
-        page.Find("[data-select-matching]").Click();
+        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".board-card").Count));
+
         page.Find("[data-command='batch-reject']").Click();
         Assert.True(page.Find("[data-rejection-save]").HasAttribute("disabled"));
         page.Find("[aria-label='Shared rejection reason']").Input(" shared reason ");
@@ -380,26 +373,26 @@ public sealed class RunDetailPageTests
     {
         var details = Details(Finding("a") with { CanDecide = false }); details = details with { Status = details.Status with { Kind = kind, State = runState } };
         await using var c = Context(details); var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
-        page.Find(".finding-row input").Change(true); Assert.True(page.Find("[data-command='batch-approve']").HasAttribute("disabled"));
-        await page.InvokeAsync(() => page.FindComponent<ReviewForge.Service.Components.Dashboard.FindingQueue>().Instance.OnBatch.InvokeAsync(new BatchFindingDecisionRequest("head", [new("a", 3, FindingDecisionState.Approved, null)])));
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".board-card")));
+         if (kind == RunKind.ReviewDraft) Assert.True(page.Find("[data-command='batch-approve']").HasAttribute("disabled")); else Assert.Empty(page.FindAll("[data-command='batch-approve']"));
+        await page.InvokeAsync(() => page.FindComponent<ReviewForge.Service.Components.Dashboard.FindingWorkspace>().Instance.OnBatch.InvokeAsync(new BatchFindingDecisionRequest("head", [new("a", 3, FindingDecisionState.Approved, null)])));
         Assert.DoesNotContain(c.JSInterop.Invocations, i => i.Identifier == "send" && Equals(i.Arguments[1], "POST"));
     }
 
     [Fact]
     public async Task Bulk_freezes_explicit_versions_including_hidden_selection_retains_unresolved_and_never_advances()
     {
-        await using var c = Context(Details(Finding("a", FindingDecisionState.Pending), Finding("b", FindingDecisionState.Deferred), Finding("c", FindingDecisionState.Deferred)));
+        await using var c = Context(Details(Finding("a", FindingDecisionState.Pending), Finding("b", FindingDecisionState.Pending), Finding("c", FindingDecisionState.Pending)));
         var http = c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!;
         http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/decisions/batch"))
             .SetResult(new(200, JsonSerializer.SerializeToElement(new BatchFindingDecisionResponse("storage-failure",
                 [new("a", BatchFindingDecisionStatus.Saved, 4), new("b", BatchFindingDecisionStatus.Conflict, 4), new("c", BatchFindingDecisionStatus.Unknown)]))));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Equal(3, page.FindAll(".finding-row").Count));
-        page.Find("[data-select-matching]").Click();
-        page.Find("select[aria-label='Decision filter']").Change("Pending");
-        page.Find("[data-command='batch-approve']").Click();
-        page.WaitForAssertion(() => Assert.Contains("2 selected · 2 hidden", page.Markup));
+        page.WaitForAssertion(() => Assert.Equal(3, page.FindAll(".board-card").Count));
+
+
+        page.Find("[data-command='batch-approve']").Click(); page.Find("[data-confirm-approval]").Click();
+        page.WaitForAssertion(() => Assert.Contains("Batch stopped", page.Markup));
         var request = Assert.IsType<BatchFindingDecisionRequest>(Assert.Single(http.Invocations, i => i.Identifier == "send" && Equals(i.Arguments[2], $"/reviews/{Id:D}/decisions/batch")).Arguments[3]);
         Assert.Equal(new[] { "a", "b", "c" }, request.Selections.Select(i => i.FindingId));
         Assert.All(request.Selections, i => { Assert.Equal(3, i.ExpectedVersion); Assert.Equal(FindingDecisionState.Approved, i.State); });
@@ -407,22 +400,6 @@ public sealed class RunDetailPageTests
         Assert.Contains("Conflict", page.Markup); Assert.Contains("Unknown", page.Markup);
         Assert.Equal("a", page.Find("[aria-current='true']").GetAttribute("data-finding-id"));
         Assert.DoesNotContain(http.Invocations, i => i.Identifier == "send" && Equals(i.Arguments[2], $"/reviews/{Id:D}/publish"));
-    }
-
-    [Theory]
-    [InlineData("batch-defer", FindingDecisionState.Deferred)]
-    [InlineData("batch-reset", FindingDecisionState.Pending)]
-    public async Task Unconfirmed_bulk_retains_selection_reports_unknown_and_does_not_replay(string command, FindingDecisionState state)
-    {
-        await using var c = Context(Details(Finding("a")));
-        var http = c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!;
-        http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/decisions/batch")).SetResult(new(500, null));
-        var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id)); page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
-        page.Find(".finding-row input").Change(true); page.Find($"[data-command='{command}']").Click();
-        page.WaitForAssertion(() => Assert.Contains("Unknown", page.Markup)); Assert.Contains("1 selected", page.Markup);
-        var call = Assert.Single(http.Invocations, i => i.Identifier == "send" && Equals(i.Arguments[2], $"/reviews/{Id:D}/decisions/batch"));
-        Assert.Equal(state, Assert.Single(Assert.IsType<BatchFindingDecisionRequest>(call.Arguments[3]).Selections).State);
-        Assert.True(page.Find($"[data-command='{command}']").HasAttribute("disabled"));
     }
 
     [Theory]
@@ -438,8 +415,8 @@ public sealed class RunDetailPageTests
         http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/decisions"))
             .SetResult(new(status, JsonSerializer.SerializeToElement(new FindingDecisionResponse(response, version, null))));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".finding-row").Count));
-        page.Find(".finding-row button").Click();
+        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".board-card").Count));
+        page.Find(".board-card button").Click();
         page.Find("[data-command='approve']").Click();
         page.WaitForAssertion(() => Assert.Contains(advances ? "Decision saved" : status == 409 ? "decision changed" : "not confirmed", page.Markup));
         Assert.Equal(advances ? "b" : "a", page.Find("[aria-current='true']").GetAttribute("data-finding-id"));
@@ -458,33 +435,33 @@ public sealed class RunDetailPageTests
         http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/decisions"))
             .SetResult(new(200, JsonSerializer.SerializeToElement(new FindingDecisionResponse(FindingDecisionStatus.Saved, 4, null))));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".finding-row").Count));
+        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".board-card").Count));
         if (stay)
         {
             page.Find(".command-help").Click(); page.Find("[aria-label='Advance after saving']").Change(false);
-            await page.InvokeAsync(page.FindComponent<WorkbenchDialog>().Instance.OnNativeClose);
+            page.Find("[data-dialog-cancel]").Click();
         }
         reads.SetResult(failedRefresh ? new(500, null) : new(200, JsonSerializer.SerializeToElement(Details(Finding("a"), Finding("b")))));
-        page.Find("[data-command='approve']").Click();
+        OpenFinding(page); page.Find("[data-command='approve']").Click();
         page.WaitForAssertion(() => Assert.Contains("Decision saved", page.Markup));
         Assert.Equal("a", page.Find("[aria-current='true']").GetAttribute("data-finding-id"));
         if (failedRefresh) Assert.Contains("refresh failed", page.Markup);
-        Assert.Equal(!stay && !failedRefresh, page.Markup.Contains("Review complete"));
-        Assert.Equal("all", page.Find("select[aria-label='Decision filter']").GetAttribute("value"));
+        Assert.Equal(!stay && !failedRefresh, page.Markup.Contains("No pending findings remain"));
+        Assert.Empty(page.FindAll("select[aria-label='Decision filter']"));
     }
     [Fact]
     public async Task Individual_drafts_warn_on_navigation_and_queue_survives_section_changes()
     {
         await using var c = Context(Details(Finding("a"), Finding("b")));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".finding-row").Count));
+        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".board-card").Count)); OpenFinding(page);
         page.Find("textarea").Input("retained individual reason");
         var navigation = page.FindComponent<Microsoft.AspNetCore.Components.Routing.NavigationLock>();
         Assert.True(navigation.Instance.ConfirmExternalNavigation);
-        var queue = page.FindComponent<ReviewForge.Service.Components.Dashboard.FindingQueue>().Instance;
+        var queue = page.FindComponent<ReviewForge.Service.Components.Dashboard.FindingWorkspace>().Instance;
         Assert.DoesNotContain("Latest observed head:", page.Markup);
         page.FindAll(".run-sections button")[1].Click();
-        Assert.Same(queue, page.FindComponent<ReviewForge.Service.Components.Dashboard.FindingQueue>().Instance);
+        Assert.Same(queue, page.FindComponent<ReviewForge.Service.Components.Dashboard.FindingWorkspace>().Instance);
         page.FindAll(".run-sections button")[0].Click();
         Assert.Equal("retained individual reason", page.Find("textarea").GetAttribute("value"));
         c.JSInterop.Setup<bool>("confirm", _ => true).SetResult(false);
@@ -504,8 +481,8 @@ public sealed class RunDetailPageTests
             .Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/publish"))
             .SetResult(new(200, JsonSerializer.SerializeToElement(new PublishSelectedDraftResult(true, null, [new("approved", PublishFindingStatus.Posted)]))));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Equal(3, page.FindAll(".finding-row").Count));
-        page.Find("[data-select-matching]").Click();
+        page.WaitForAssertion(() => Assert.Equal(3, page.FindAll(".board-card").Count));
+
         page.Find("input[type=search]").Input("no match");
         page.Find("button.post-selected").Click();
         var preview = page.Find("dialog[aria-label='Confirm publication']");
@@ -514,11 +491,11 @@ public sealed class RunDetailPageTests
         Assert.Contains("file.cs:2", preview.TextContent);
         Assert.DoesNotContain("file.cs:1", preview.TextContent);
         Assert.Contains("approval version 3", preview.TextContent);
-        Assert.Contains("Not approved", preview.TextContent);
+        Assert.DoesNotContain("Not approved", preview.TextContent);
         Assert.Contains("Unknown publication outcome", preview.TextContent);
         page.Find("button.confirm-publication").Click();
         page.WaitForAssertion(() => Assert.Empty(page.FindAll("dialog")));
-        Assert.Contains("3 selected · 3 hidden", page.Markup);
+        Assert.Empty(page.FindAll(".queue-selection"));
     }
 
     [Theory]
@@ -533,17 +510,17 @@ public sealed class RunDetailPageTests
         http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{next:D}/details"))
             .SetResult(new(200, JsonSerializer.SerializeToElement(Details(Finding("new-run")))));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".board-card")));
         if (publication)
-        { page.Find(".finding-row input").Change(true); page.Find("button.post-selected").Click(); page.Find("button.confirm-publication").Click(); }
-        else page.Find(".finding-decision-editor button").Click();
+        {  page.Find("button.post-selected").Click(); page.Find("button.confirm-publication").Click(); }
+        else { OpenFinding(page); page.Find("[data-command='approve']").Click(); }
         page.Render(p => p.Add(x => x.RunId, next));
-        page.WaitForAssertion(() => Assert.Contains("new-run", page.Find("article.finding-card").TextContent));
+        page.WaitForAssertion(() => Assert.Contains("new-run", page.Find(".board-card").TextContent));
         response.SetResult(new(200, JsonSerializer.SerializeToElement(publication ? (object)new PublishSelectedDraftResult(true, null, [new("finding", PublishFindingStatus.Unknown)])
             : new FindingDecisionResponse(FindingDecisionStatus.Saved, 4, null))));
         Assert.DoesNotContain("Publication outcomes", page.Markup);
         Assert.DoesNotContain("Decision saved", page.Markup);
-        Assert.Contains("0 selected · 0 hidden", page.Markup);
+        Assert.Empty(page.FindAll(".queue-selection"));
         Assert.Contains(http.Invocations, i => i.Identifier == "abort");
     }
 
@@ -559,102 +536,20 @@ public sealed class RunDetailPageTests
             .Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/publish"))
             .SetResult(new(status, null));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row")));
-        page.Find("textarea").Input("keep my reason");
-        page.Find(".finding-row input").Change(true);
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".board-card")));
+
         page.Find("button.post-selected").Click(); page.Find("button.confirm-publication").Click();
         page.WaitForAssertion(() => Assert.Empty(page.FindAll("dialog")));
-        Assert.Contains("1 selected · 0 hidden", page.Markup);
-        Assert.Equal("keep my reason", page.Find("textarea").GetAttribute("value"));
+        Assert.Empty(page.FindAll(".queue-selection"));
         Assert.Single(page.FindAll("button.reconcile-publication"));
         Assert.True(page.Find("button.post-selected").HasAttribute("disabled"));
         if (status >= 429)
         {
             page.Find("header button").Click();
             page.WaitForAssertion(() => Assert.False(page.Find("header button").HasAttribute("disabled")));
-            Assert.Contains("Unknown", page.Find("article.finding-card").TextContent);
+            OpenFinding(page); Assert.Contains("Unknown", page.Find("article.finding-card").TextContent);
         }
         Assert.Single(c.JSInterop.Invocations, i => i.Identifier == "send" && Equals(i.Arguments[1], "POST"));
-    }
-
-    [Fact]
-    public async Task Saving_one_finding_retains_other_drafts_hidden_selection_and_stable_editor()
-    {
-        await using var c = Context(Details(Finding("a"), Finding("b")));
-        c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!
-            .Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/decisions"))
-            .SetResult(new(200, JsonSerializer.SerializeToElement(new FindingDecisionResponse(FindingDecisionStatus.Saved, 4, null))));
-        var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".finding-row").Count));
-        page.Find("textarea").Input("a unsaved");
-        page.Find(".finding-row input").Change(true);
-        page.FindAll(".finding-row button")[1].Click();
-        page.Find("input[type=search]").Input("no match");
-        var editor = page.FindComponent<ReviewForge.Service.Components.Dashboard.FindingDecisionEditor>().Instance;
-        page.Find(".finding-decision-editor button").Click();
-        page.WaitForAssertion(() => Assert.Contains("Decision saved", page.Markup));
-        Assert.Same(editor, page.FindComponent<ReviewForge.Service.Components.Dashboard.FindingDecisionEditor>().Instance);
-        Assert.Contains("1 selected · 1 hidden", page.Markup);
-        page.Find("input[type=search]").Input(""); page.FindAll(".finding-row button")[0].Click();
-        Assert.Equal("a unsaved", page.Find("textarea").GetAttribute("value"));
-    }
-
-    [Fact]
-    public async Task Queue_mounts_only_focused_evidence_and_keeps_general_selection_across_filters()
-    {
-        await using var c = Context(Details(Finding("a", FindingDecisionState.Pending), Finding("b", FindingDecisionState.Deferred)));
-        var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".finding-row").Count));
-        Assert.Single(page.FindAll("article.finding-card"));
-        page.FindAll(".finding-row input")[0].Change(true);
-        page.Find("select[aria-label='Decision filter']").Change("Deferred");
-        Assert.Contains("1 selected · 1 hidden", page.Markup);
-        Assert.True(page.Find("button.post-selected").HasAttribute("disabled"));
-        page.Find(".finding-row button").Click();
-        Assert.Contains("b", page.Find("article.finding-card").TextContent);
-        page.Find(".return-to-queue").Click();
-        Assert.Contains(c.JSInterop.Invocations, i => i.Identifier == "returnToRow" && Equals(i.Arguments[1], "b"));
-        await page.InvokeAsync(() => page.Instance.DisposeAsync().AsTask());
-    }
-
-    [Fact]
-    public async Task Inspector_and_filtered_return_handoff_focus_after_the_destination_render()
-    {
-        await using var c = Context(Details(Finding("a"), Finding("b", eligible: false)));
-        var module = c.JSInterop.SetupModule("./dashboard-queue.js");
-        module.SetupVoid("attach", _ => true).SetVoidResult();
-        module.SetupVoid("enterInspector", _ => true).SetVoidResult();
-        module.SetupVoid("returnToRow", _ => true).SetVoidResult();
-        var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".finding-row").Count));
-        Assert.DoesNotContain("Technically eligible", page.FindAll(".finding-row")[0].TextContent);
-        Assert.Contains("Technically eligible", page.Find(".finding-inspector").TextContent);
-        Assert.DoesNotContain(module.Invocations, i => i.Identifier == "enterInspector");
-        page.Find(".finding-row button").Click();
-        page.WaitForAssertion(() => Assert.Single(module.Invocations["enterInspector"]));
-        Assert.Single(page.FindAll(".finding-workspace.inspecting"));
-        Assert.Equal("-1", page.Find("[data-inspector-focus]").GetAttribute("tabindex"));
-        page.Find("input[type=search]").Input("no matching finding");
-        Assert.Empty(page.FindAll(".finding-row"));
-        page.Find(".return-to-queue").Click();
-        page.WaitForAssertion(() => Assert.Single(module.Invocations["returnToRow"]));
-        Assert.Empty(page.FindAll(".finding-workspace.inspecting"));
-        Assert.Single(page.FindAll("[data-queue-search]"));
-    }
-
-    [Fact]
-    public async Task Select_all_matching_is_general_but_publication_snapshots_only_eligible_approved()
-    {
-        await using var c = Context(Details(Finding("approved"), Finding("pending", FindingDecisionState.Pending), Finding("unknown") with { PublicationUnknown = true }));
-        var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Equal(3, page.FindAll(".finding-row").Count));
-        page.Find("[data-select-matching]").Click();
-        Assert.Contains("3 selected · 0 hidden", page.Markup);
-        Assert.Contains("1 eligible approved selected · 2 excluded", page.Markup);
-        page.Find("button.post-selected").Click();
-        var confirmation = page.FindComponent<ReviewForge.Service.Components.Dashboard.RunPublicationConfirmation>();
-        Assert.Equal("approved", Assert.Single(confirmation.Instance.Request.Selections!).FindingId);
-        Assert.DoesNotContain(c.JSInterop.Invocations, i => i.Identifier == "send" && Equals(i.Arguments[1], "POST"));
     }
 
     [Fact]
@@ -662,19 +557,20 @@ public sealed class RunDetailPageTests
     {
         await using var c = Context(Details(Enumerable.Range(0, 300).Select(i => Finding($"f{i:D3}")).ToArray()));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Equal(300, page.FindAll(".finding-row").Count));
+        page.WaitForAssertion(() => Assert.Equal(300, page.FindAll(".board-card").Count));
+        Assert.Empty(page.FindAll("textarea"));
+        OpenFinding(page);
         Assert.Single(page.FindAll("textarea"));
         page.Find("textarea").Input("unsaved");
-        page.FindAll(".finding-row button")[1].Click();
-        page.Find("textarea").Input("other draft");
-        page.FindAll(".finding-row button")[0].Click();
+        page.FindAll(".board-card button")[1].Click();
+        Assert.Equal("f000", page.FindComponent<RunFindingCard>().Instance.Finding.FindingId);
         Assert.Equal("unsaved", page.Find("textarea").GetAttribute("value"));
-        page.Find("header button").Click();
-        page.WaitForAssertion(() => Assert.False(page.Find("header button").HasAttribute("disabled")));
+        page.Find("[data-refresh-run]").Click();
+        page.WaitForAssertion(() => Assert.False(page.Find("[data-refresh-run]").HasAttribute("disabled")));
         Assert.Equal("unsaved", page.Find("textarea").GetAttribute("value"));
         page.Find("input[type=search]").Input("no match");
-        Assert.Empty(page.FindAll(".finding-row"));
-        Assert.Contains("hidden by the current filters", page.Markup);
+        Assert.Empty(page.FindAll(".board-card"));
+        Assert.Single(page.FindAll("article.finding-card"));
     }
 
     [Fact]
@@ -682,17 +578,17 @@ public sealed class RunDetailPageTests
     {
         await using var c = Context(Details(Finding(), Finding("rejected", FindingDecisionState.Rejected, eligible: false), Finding("posted", published: true)));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll("article.finding-card")));
+        page.WaitForAssertion(() => Assert.NotEmpty(page.FindAll(".board-card"))); page.Find(".board-card > button").Click();
         Assert.Empty(page.FindAll("script"));
         Assert.Contains("&lt;script&gt;", page.Markup);
         Assert.Contains("validation reason", page.Markup);
         page.Find("select[aria-label='Pipeline filter']").Change("Pipeline-rejected");
-        page.Find(".finding-row button").Click();
+        page.Find(".board-card button").Click();
         Assert.Contains("human reason", page.Markup);
         Assert.Single(page.FindAll("article.finding-card"));
         page.Find("select[aria-label='Pipeline filter']").Change("all");
         page.Find("select[aria-label='Publication filter']").Change("Posted");
-        page.Find(".finding-row button").Click();
+        page.Find(".board-card button").Click();
         Assert.Contains("discussionId=12", page.Markup);
         Assert.DoesNotContain(c.JSInterop.Invocations, i => i.Identifier == "send" && Equals(i.Arguments[1], "POST"));
     }
@@ -703,9 +599,9 @@ public sealed class RunDetailPageTests
         c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/publish"))
             .SetResult(new(200, JsonSerializer.SerializeToElement(new PublishSelectedDraftResult(true, null, [new("finding", PublishFindingStatus.Unknown)]))));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll(".finding-row input")));
-        Assert.True(page.Find("button.post-selected").HasAttribute("disabled"));
-        page.Find("input[type=checkbox]").Change(true);
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".board-card")));
+        Assert.False(page.Find("button.post-selected").HasAttribute("disabled"));
+
         page.Find("button.post-selected").Click();
         Assert.DoesNotContain(c.JSInterop.Invocations, i => i.Identifier == "send" && Equals(i.Arguments[1], "POST"));
         Assert.Contains("head", page.Find("dialog[aria-label='Confirm publication']").TextContent);
@@ -731,8 +627,8 @@ public sealed class RunDetailPageTests
             .SetResult(new(200, JsonSerializer.SerializeToElement(new PublishSelectedDraftResult(true, null,
                 [new("finding", PublishFindingStatus.Posted)]))));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll("input[type=checkbox]")));
-        page.Find("input[type=checkbox]").Change(true);
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".board-card")));
+
         var target = page.Find(".publication-action");
         var returnId = target.Id;
         Assert.False(string.IsNullOrWhiteSpace(returnId));
@@ -765,11 +661,11 @@ public sealed class RunDetailPageTests
         module.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/reconcile"))
             .SetResult(new(200, JsonSerializer.SerializeToElement(new PublishSelectedDraftResult(true, null, [new("finding", PublishFindingStatus.AlreadyPosted, 12)]))));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll("input[type=checkbox]")));
-        page.Find("input[type=checkbox]").Change(true);
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".board-card")));
+
         page.Find("button.post-selected").Click();
         page.Find("button.confirm-publication").Click();
-        page.WaitForAssertion(() => Assert.Contains("Publication: Unknown", page.Find("article.finding-card").TextContent));
+        OpenFinding(page); page.WaitForAssertion(() => Assert.Contains("Publication: Unknown", page.Find("article.finding-card").TextContent));
         Assert.True(page.Find("button.post-selected").HasAttribute("disabled"));
         get.SetResult(new(200, JsonSerializer.SerializeToElement(Details(Finding(published: true)))));
         page.Find("button.reconcile-publication").Click();
@@ -897,7 +793,7 @@ public sealed class RunDetailPageTests
         page.Find("button.reconcile-publication").Click();
         page.WaitForAssertion(() => Assert.Single(http.Invocations, i => i.Identifier == "send" && Equals(i.Arguments[2], $"/reviews/{Id:D}/reconcile")));
         page.Render(p => p.Add(x => x.RunId, next));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll("article.finding-card")));
+        page.WaitForAssertion(() => Assert.NotEmpty(page.FindAll(".board-card"))); page.Find(".board-card > button").Click();
         pending.SetResult(new(200, JsonSerializer.SerializeToElement(new PublishSelectedDraftResult(true, null,
             findings.Take(100).Select(f => new PublishFindingOutcome(f.FindingId, PublishFindingStatus.AlreadyPosted, 12)).ToArray()))));
         await page.InvokeAsync(() => Task.CompletedTask);
@@ -912,8 +808,8 @@ public sealed class RunDetailPageTests
     {
         await using var c = Context(Details(Finding() with { Published = null, PublicationUnknown = true }));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Contains("Publication: Unknown", page.Find("article.finding-card").TextContent));
-        Assert.False(page.Find("input[type=checkbox]").HasAttribute("disabled"));
+        OpenFinding(page); page.WaitForAssertion(() => Assert.Contains("Publication: Unknown", page.Find("article.finding-card").TextContent));
+        Assert.Empty(page.FindAll(".board-card input"));
         Assert.True(page.Find("button.post-selected").HasAttribute("disabled"));
         Assert.Single(page.FindAll("button.reconcile-publication"));
         Assert.DoesNotContain(c.JSInterop.Invocations, i => i.Identifier == "send" && Equals(i.Arguments[1], "POST"));
@@ -925,32 +821,14 @@ public sealed class RunDetailPageTests
         await using var c = Context(Details(Finding()) with { Source = new(null, null, "javascript:alert(1)", "changed", null, false, null) });
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
         page.WaitForAssertion(() => Assert.Contains("new draft", page.Markup));
-        Assert.False(page.Find("input[type=checkbox]").HasAttribute("disabled"));
-        page.Find("input[type=checkbox]").Change(true);
+        Assert.Empty(page.FindAll(".board-card input"));
+
         Assert.True(page.Find("button.post-selected").HasAttribute("disabled"));
         Assert.Contains("Reviewed head changed", page.Find(".publication-exclusions").TextContent);
         Assert.DoesNotContain("javascript:", page.Markup);
         await using var legacy = Context(Details() with { ReviewedHeadSha = null, ObservationsAvailable = false, Source = null });
         var old = legacy.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
         old.WaitForAssertion(() => Assert.Contains("unavailable", old.Markup));
-    }
-    [Fact]
-    public async Task General_selection_includes_all_states_while_evidence_stays_focused()
-    {
-        var rows = new[] { Finding(), Finding("pending", FindingDecisionState.Pending), Finding("deferred", FindingDecisionState.Deferred),
-            Finding("rejected", FindingDecisionState.Rejected), Finding("ineligible", eligible: false), Finding("posted", published: true), Finding("unknown") with { Published = null } };
-        await using var c = Context(Details(rows));
-        var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll("select[aria-label='Decision filter']")));
-        var checks = page.FindAll("input[type=checkbox]");
-        Assert.Equal(7, checks.Count);
-        Assert.False(checks[0].HasAttribute("disabled"));
-        Assert.All(checks, box => Assert.False(box.HasAttribute("disabled")));
-        page.Find("select[aria-label='Decision filter']").Change("Rejected");
-        Assert.Single(page.FindAll(".finding-row"));
-        Assert.Single(page.FindAll("article.finding-card"));
-        page.Find("select[aria-label='Decision filter']").Change("all");
-        Assert.Equal(7, page.FindAll(".finding-row").Count);
     }
     [Theory]
     [InlineData("javascript:alert(1)", false)]
@@ -963,7 +841,7 @@ public sealed class RunDetailPageTests
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
         page.WaitForAssertion(() => Assert.Single(page.FindAll("select[aria-label='Publication filter']")));
         page.Find("select[aria-label='Publication filter']").Change("Posted");
-        var links = page.FindAll("article a");
+        OpenFinding(page); var links = page.FindAll("article a");
         Assert.Equal(linked ? 1 : 0, links.Count);
         if (linked)
         {
@@ -978,17 +856,17 @@ public sealed class RunDetailPageTests
         var module = c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!;
         var response = module.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/decisions/history?findingId=a"));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".finding-row").Count));
+        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".board-card").Count)); OpenFinding(page);
         Assert.DoesNotContain(module.Invocations, i => i.Identifier == "send" && i.Arguments[2]?.ToString()?.Contains("history?") == true);
         page.Find("button.finding-history").Click();
         page.WaitForAssertion(() => Assert.Contains("Loading decision history", page.Find("article.finding-card").TextContent));
-        page.FindAll(".finding-row button")[1].Click();
+        page.FindAll(".board-card button")[1].Click();
         page.WaitForAssertion(() => Assert.Equal("b", page.FindComponent<RunFindingCard>().Instance.Finding.FindingId));
         response.SetResult(new(200, JsonSerializer.SerializeToElement(new FindingDecisionHistoryResponse([
             new(Id, "a", "head", FindingDecisionState.Approved, "history for a only", "dashboard-session", DateTimeOffset.UtcNow, 3)]))));
-        page.WaitForAssertion(() => Assert.False(page.FindComponent<FindingQueue>().Instance.Disabled));
+        page.WaitForAssertion(() => Assert.False(page.FindComponent<FindingWorkspace>().Instance.Disabled));
         Assert.DoesNotContain("history for a only", page.Find("article.finding-card").TextContent);
-        page.FindAll(".finding-row button")[0].Click();
+        page.FindAll(".board-card button")[0].Click();
         page.WaitForAssertion(() => Assert.Equal("a", page.FindComponent<RunFindingCard>().Instance.Finding.FindingId));
         page.Find("button.finding-history").Click();
         page.WaitForAssertion(() => Assert.Contains("history for a only", page.Find("article.finding-card .decision-history").TextContent));
@@ -1005,7 +883,7 @@ public sealed class RunDetailPageTests
         module.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/decisions"))
             .SetResult(new(409, JsonSerializer.SerializeToElement(new FindingDecisionResponse(FindingDecisionStatus.Conflict, 4, null))));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll("button.finding-history")));
+        OpenFinding(page);
         Assert.DoesNotContain(c.JSInterop.Invocations, i => i.Identifier == "send" && i.Arguments[2]?.ToString()?.Contains("history?") == true);
         page.Find("button.finding-history").Click();
         page.WaitForAssertion(() => Assert.Contains("No saved decisions", page.Markup));
@@ -1027,10 +905,10 @@ public sealed class RunDetailPageTests
         c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/publish"))
             .SetResult(new(200, JsonSerializer.SerializeToElement(new PublishSelectedDraftResult(true, null, [new("finding", outcome)]))));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll("input[type=checkbox]")));
-        page.Find("input[type=checkbox]").Change(true);
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".board-card")));
+
         page.Find("button.post-selected").Click();
-        Assert.True(page.Find(".finding-decision-editor button").HasAttribute("disabled"));
+        Assert.True(page.Find("button.post-selected").HasAttribute("disabled"));
         page.Find("button.confirm-publication").Click();
         page.WaitForAssertion(() => Assert.Contains(outcome.ToString(), page.Find("section[aria-label='Publication outcomes']").TextContent));
         Assert.Single(c.JSInterop.Invocations, i => i.Identifier == "send" && Equals(i.Arguments[1], "POST"));
@@ -1042,7 +920,7 @@ public sealed class RunDetailPageTests
         c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/decisions"))
             .SetResult(new(200, JsonSerializer.SerializeToElement(new FindingDecisionResponse(FindingDecisionStatus.Saved, 4, null))));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll("textarea")));
+        OpenFinding(page);
         page.Find("select[aria-label='Finding decision']").Change("Rejected");
         page.Find("textarea").Input("");
         Assert.True(page.Find(".finding-decision-editor button").HasAttribute("disabled"));
@@ -1081,7 +959,7 @@ public sealed class RunDetailPageTests
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, old));
         page.WaitForAssertion(() => Assert.Contains("Loading run", page.Markup));
         page.Render(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll("article.finding-card")));
+        page.WaitForAssertion(() => Assert.NotEmpty(page.FindAll(".board-card"))); page.Find(".board-card > button").Click();
         pending.SetResult(new(200, JsonSerializer.SerializeToElement(Details() with { ReviewedHeadSha = "late-old-head" })));
         Assert.DoesNotContain("late-old-head", page.Markup);
         Assert.Contains(c.JSInterop.Invocations, i => i.Identifier == "abort");
@@ -1106,7 +984,7 @@ public sealed class RunDetailPageTests
         page.FindAll("nav button").Single(b => b.TextContent == "Execution").Click();
         Assert.Contains("Reasoning", page.Markup);
         Assert.Contains("Durable execution history unavailable", page.Markup);
-        page.FindAll("nav button").Single(b => b.TextContent == "Context").Click();
+        page.FindAll("nav button").Single(b => b.TextContent == "Summary").Click();
         Assert.Contains("Candidates 2", page.Markup);
         Assert.Contains("Run context provenance unavailable", page.Markup);
     }
@@ -1116,8 +994,8 @@ public sealed class RunDetailPageTests
         await using var c = Context(Details(Finding()) with { Source = new(null, null, null, null, null, true, "Metadata unavailable") });
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
         page.WaitForAssertion(() => Assert.Contains("Current head is unknown", page.Markup));
-        Assert.False(page.Find("input[type=checkbox]").HasAttribute("disabled"));
-        page.Find("input[type=checkbox]").Change(true);
+        Assert.Empty(page.FindAll(".board-card input"));
+
         Assert.False(page.Find("button.post-selected").HasAttribute("disabled"));
     }
     [Fact]
@@ -1140,7 +1018,7 @@ public sealed class RunDetailPageTests
         c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{next:D}/details"))
             .SetResult(new(404, null));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Single(page.FindAll("article.finding-card")));
+        page.WaitForAssertion(() => Assert.NotEmpty(page.FindAll(".board-card"))); page.Find(".board-card > button").Click();
         page.Render(p => p.Add(x => x.RunId, next));
         page.WaitForAssertion(() => Assert.Contains("Run not found", page.Markup));
         Assert.Empty(page.FindAll("article.finding-card"));
