@@ -2136,7 +2136,7 @@ public class CommentFormatterTests
             Suggestion = "fix it", Anchor = new FindingAnchor("f.cs", 3, 3), AnchorDowngraded = true,
         };
         var text = CommentFormatter.FormatFinding(finding);
-        Assert.Contains("### 🔴 t", text);
+        Assert.Contains("### 😨 t", text);
         Assert.Contains("(<small>`high` / `r` / `bug`</small>)", text);
         Assert.Contains("**Suggested fix**", text);
         Assert.Contains("fix it", text);
@@ -2175,7 +2175,7 @@ public class CommentFormatterTests
 
         var text = CommentFormatter.FormatFinding(finding);
 
-        Assert.Contains("### 🔴 ⚠️ regressed: t", text);
+        Assert.Contains("### 😨 ⚠️ regressed: t", text);
     }
 
     [Fact]
@@ -2222,7 +2222,7 @@ public class CommentFormatterTests
         Assert.Contains("### Verification", text);
         Assert.Contains("verified", text);
         Assert.Contains("### Findings", text);
-        Assert.Contains("🟠 **1 medium**", text);
+        Assert.Contains("😟 **1 medium**", text);
 
         Assert.Contains("follow-up review", text);
         Assert.Contains("✅", text);

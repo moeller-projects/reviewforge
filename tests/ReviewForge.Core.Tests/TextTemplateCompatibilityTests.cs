@@ -20,7 +20,7 @@ public sealed class TextTemplateCompatibilityTests
             AnchorDowngraded = true, Anchor = new("src/A.cs", 3, 3),
         };
         Assert.Equal("<small>🤖 *Automated review*</small>", CommentFormatter.BotPreamble);
-        Assert.Equal(CommentFormatter.BotPreamble + "\n\n### 🔴 ⚠️ regressed: title (<small>`high` / `r` / `bug`</small>)\n\ndescription\n\n"
+        Assert.Equal(CommentFormatter.BotPreamble + "\n\n### 😨 ⚠️ regressed: title (<small>`high` / `r` / `bug`</small>)\n\ndescription\n\n"
             + "**Suggested fix**\n\ncorrection\n\n> **Location could not be verified**\n>\n"
             + "> `src/A.cs:3` was not found in the latest PR iteration.\n"
             + "> This finding was posted as a general comment.\n", CommentFormatter.FormatFinding(finding));
