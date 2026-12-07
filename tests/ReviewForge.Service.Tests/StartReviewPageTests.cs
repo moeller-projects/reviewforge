@@ -50,9 +50,9 @@ public sealed class StartReviewPageTests
         => context.JSInterop.Invocations.Where(i => i.Identifier == "send" && Equals(i.Arguments[1], "POST"));
 
     [Fact]
-    public void Start_layout_separates_pr_selection_from_settings_and_rerun()
+    public async Task Start_layout_separates_pr_selection_from_settings_and_rerun()
     {
-        using var context = Context();
+        await using var context = Context();
         var page = RenderReady(context);
         Assert.Equal("false", page.Find("main").GetAttribute("aria-busy"));
         Assert.Single(page.FindAll(".start-review-layout > .draft-pr-picker"));
