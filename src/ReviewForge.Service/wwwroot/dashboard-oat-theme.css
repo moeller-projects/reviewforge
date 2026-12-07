@@ -1,9 +1,12 @@
 /* Unlayered RF token/density boundary outranks Oat's named layers.
    Oat owns semantic primitives; dashboard.css owns product layout. */
+@font-face { font-family: 'IBM Plex Sans'; src: url('fonts/IBMPlexSans-Variable.ttf') format('truetype'); font-weight: 100 700; font-style: normal; font-display: swap; }
+@font-face { font-family: 'IBM Plex Mono'; src: url('fonts/IBMPlexMono-Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; font-display: swap; }
 :root {
+    font-size: .9375rem;
     color-scheme: light;
     --rf-ground: #f5f6f8; --rf-surface: #ffffff; --rf-raised: #eef0f4;
-    --rf-ink: #20232b; --rf-muted: #596170; --rf-line: #ccd1db;
+    --rf-ink: #20232b; --rf-muted: #596170; --rf-line: #ccd1db; --rf-control-line: #7b8493;
     --rf-accent: #3357bf; --rf-on-accent: #ffffff; --rf-focus: #3357bf;
     --rf-selected: #e4ebff; --rf-error: #a32732; --rf-error-bg: #fcecee;
     --rf-warning: #735207; --rf-warning-bg: #fff5d9;
@@ -14,20 +17,20 @@
     --secondary: var(--rf-raised); --secondary-foreground: var(--rf-ink);
     --muted: var(--rf-raised); --muted-foreground: var(--rf-muted);
     --faint: var(--rf-surface); --faint-foreground: var(--rf-muted);
-    --accent: var(--rf-selected); --border: var(--rf-line); --input: var(--rf-line); --ring: var(--rf-focus);
+    --accent: var(--rf-selected); --border: var(--rf-line); --input: var(--rf-control-line); --ring: var(--rf-focus);
     --danger: var(--rf-error); --danger-foreground: var(--rf-surface);
     --warning: var(--rf-warning); --warning-foreground: var(--rf-surface);
     --success: var(--rf-success); --success-foreground: var(--rf-surface);
-    --font-sans: system-ui, sans-serif; --font-mono: ui-monospace, Consolas, monospace;
-    --text-regular: .875rem; --text-1: 1.5rem; --text-2: 1.125rem; --text-3: .9375rem;
-    --text-4: .9375rem; --text-5: .875rem; --text-6: .875rem; --text-7: .8125rem; --text-8: .75rem;
+    --font-sans: 'IBM Plex Sans', system-ui, sans-serif; --font-mono: 'IBM Plex Mono', ui-monospace, Consolas, monospace;
+    --text-regular: 1rem; --text-1: 1.8667rem; --text-2: 1.2rem; --text-3: 1.0667rem;
+    --text-4: 1rem; --text-5: 1rem; --text-6: 1rem; --text-7: .8667rem; --text-8: .8rem;
     --radius-small: 4px; --radius-medium: 5px; --radius-large: 12px;
     --shadow-small: none; --shadow-large: none;
 }
 :root[data-theme="dark"] {
     color-scheme: dark;
     --rf-ground: #17191e; --rf-surface: #20232a; --rf-raised: #2a2e38;
-    --rf-ink: #e9ebf2; --rf-muted: #afb7c8; --rf-line: #454d5c;
+    --rf-ink: #e9ebf2; --rf-muted: #afb7c8; --rf-line: #363c48; --rf-control-line: #697386;
     --rf-accent: #a6baff; --rf-on-accent: #17244b; --rf-focus: #a6baff;
     --rf-selected: #303f66; --rf-error: #ffb5bc; --rf-error-bg: #432b33;
     --rf-warning: #f4d182; --rf-warning-bg: #3e3524;

@@ -5,45 +5,48 @@ const root = new URL('../../src/ReviewForge.Service/', import.meta.url);
 const css = await readFile(new URL('wwwroot/dashboard.css', root), 'utf8');
 const read = file => readFile(new URL(`Components/${file}.razor`, root), 'utf8');
 
-test('workbench shares Oat stack/card/badge primitives rather than custom copies', async () => {
+test('board-only workbench retains Oat primitives without duplicate base tables or states', async () => {
     assert.match(await read('Pages/Dashboard'), /class="dashboard-header hstack"/);
     assert.match(await read('Dashboard/RunExecutionView'), /class="execution-toolbar hstack"/);
-    assert.match(await read('Dashboard/RunWorklist'), /class="run-worklist card"/);
-    assert.match(await read('Dashboard/RunPresentation'), /badge state state-/);
+    assert.match(await read('Dashboard/FindingWorkspace'), /<FindingBoard/);
+    assert.doesNotMatch(await read('Dashboard/FindingWorkspace'), /data-view=|data-pane-size|class="finding-queue/);
     assert.doesNotMatch(css, /\.state\s*\{[^}]*display:/);
     assert.doesNotMatch(css, /\.execution-table\s*\{[^}]*border-collapse:/);
 });
-
-test('run details inherit the application palette and content rows reset action-button centering', async () => {
+test('content buttons explicitly use left aligned full tracks instead of centered action geometry', () => {
+    assert.match(css, /\.board-card > button\s*\{[^}]*justify-content:\s*stretch/);
+    assert.match(css, /\.execution-timeline button\s*\{[^}]*justify-content:\s*stretch/);
+    assert.match(css, /\.worklist-pr-toggle, \.worklist-revision-toggle, \.draft-pr-choice\s*\{[^}]*justify-content:\s*flex-start/);
+});
+test('modal and responsive board keep readable evidence, stable actions and viewport containment', () => {
+    assert.match(css, /\.finding-details-dialog\s*\{[^}]*1120px/);
+    assert.match(css, /\.finding-prose\s*\{[^}]*max-width:\s*72ch/);
+    assert.match(css, /\.finding-decision-editor\s*\{[^}]*position:\s*sticky/);
+    assert.match(css, /\.board-column:not\(\.phone-active\)\s*\{[^}]*display:\s*none/);
+    assert.match(css, /\.decision-more\s*\{[^}]*overflow:\s*visible/);
+    assert.match(css, /\.snippet-body\s*\{[^}]*overflow:\s*auto/);
+    assert.match(css, /prefers-reduced-motion:\s*reduce/);
+});
+test('local fonts are licensed and rates/identifiers use tabular data figures', async () => {
     const theme = await readFile(new URL('wwwroot/dashboard-oat-theme.css', root), 'utf8');
-    const overrides = [...theme.matchAll(/(?:^|\})\s*(?::root\[data-theme="dark"\]\s+)?\.run-detail\s*\{([^}]*)\}/g)];
-    for (const [, declarations] of overrides) {
-        assert.doesNotMatch(declarations, /--rf-(?:ground|surface|raised|ink|muted|line|accent|focus|on-accent|selected|success|warning|error)\s*:/);
-        assert.doesNotMatch(declarations, /#[\da-f]{3,8}\b/i);
+    assert.match(theme, /font-display:\s*swap/);
+    assert.match(theme, /IBM Plex Sans/);
+    assert.doesNotMatch(theme, /url\(['"]?https?:/);
+    assert.match(await readFile(new URL('wwwroot/fonts/OFL-Sans.txt', root), 'utf8'), /SIL OPEN FONT LICENSE/);
+    assert.match(css, /font-variant-numeric:\s*tabular-nums/);
+});
+
+test('text, status, focus and control tokens meet contrast on both shipped theme surfaces', async () => {
+    const theme=await readFile(new URL('wwwroot/dashboard-oat-theme.css',root),'utf8');
+    const light=theme.split(':root[data-theme="dark"]')[0], dark=theme.split(':root[data-theme="dark"]')[1];
+    const tokens=s=>Object.fromEntries([...s.matchAll(/--rf-([a-z-]+):\s*(#[0-9a-f]{6})/gi)].map(m=>[m[1],m[2]]));
+    const luminance=hex=>{const rgb=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);return rgb[0]*.2126+rgb[1]*.7152+rgb[2]*.0722};
+    const ratio=(a,b)=>{const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
+    for(const palette of [tokens(light),tokens(dark)]) {
+        for(const surface of ['ground','surface','raised']) for(const text of ['ink','muted','accent'])
+            assert.ok(ratio(palette[text],palette[surface])>=4.5,`${text} on ${surface}`);
+        assert.ok(ratio(palette['control-line'],palette.surface)>=3,'control boundary');
+        assert.ok(ratio(palette.focus,palette.surface)>=3,'focus ring');
+        for(const status of ['error','warning','success']) assert.ok(ratio(palette[status],palette[status+'-bg'])>=4.5,status);
     }
-    for (const token of ['success', 'warning', 'error']) assert.match(theme, new RegExp(`--rf-${token}:`));
-    assert.match(css, /\.finding-row button,\s*\.board-card > button,\s*\.execution-timeline button\s*\{[^}]*justify-content:\s*stretch/);
-});
-
-test('product exceptions preserve compact action groups, modal/footer spacing and dense evidence', async () => {
-    assert.match(css, /\.theme-picker select[^}]*width:\s*auto/);
-    assert.match(css, /\.workbench-dialog > footer/);
-    assert.match(css, /\.notice\.error, \[role="alert"\][^}]*border-left-width:\s*1px/);
-    assert.match(css, /\.execution-table[^}]*table-layout:\s*fixed/);
-    assert.match(css, /\.finding-inspector[^}]*min-width:\s*0/);
-    assert.match(css, /\.run-detail \.run-publication:not\(\[hidden\]\)[^}]*display:\s*grid/);
-    assert.match(css, /@media \(min-width: 561px\)\s*\{[^@]*\.run-detail \.finding-workspace\.inspecting \.finding-queue\s*\{\s*display:\s*block/);
-    assert.match(css, /\.run-detail \.view-settings\s*\{[^}]*overflow:\s*visible/);
-    assert.match(css, /\.run-detail \.decision-more\s*\{[^}]*overflow:\s*visible/);
-});
-
-test('narrow inspectors expand the decision menu inline while preserving desktop popups and pane scrolling', () => {
-    const narrow = css.match(/@container finding-inspector \(max-width: 500px\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
-    assert.match(narrow, /\.run-detail \.decision-more\[open\]\s*\{[^}]*flex-basis:\s*100%/);
-    const menu = narrow.match(/\.run-detail \.decision-more\[open\] \.decision-menu\s*\{([^}]*)\}/)?.[1] ?? '';
-    assert.match(menu, /position:\s*static\s*;/);
-    assert.match(menu, /min-width:\s*0\s*;/);
-    assert.match(menu, /margin:\s*0\s*;/);
-    assert.match(css, /\.run-detail \.decision-more\[open\] \.decision-menu\s*\{[^}]*position:\s*absolute/);
-    assert.match(css, /\.finding-queue, \.finding-inspector\s*\{[^}]*overflow:\s*auto/);
 });
