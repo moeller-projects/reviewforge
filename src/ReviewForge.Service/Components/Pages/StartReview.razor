@@ -1,20 +1,21 @@
 @page "/dashboard/start"
 @attribute [Authorize]
 @inject DashboardBrowserClient Browser
+@inject DashboardConfirmation Confirmation
 @inject NavigationManager Navigation
 @using Microsoft.AspNetCore.Authorization
 @using ReviewForge.Core.Domain
 @implements IAsyncDisposable
 
-<PageTitle>Start a draft review · ReviewForge</PageTitle>
-<main class="dashboard" aria-busy="@(_Loading || _Submitting).ToString().ToLowerInvariant()">
+<PageTitle>Start review · ReviewForge</PageTitle>
+<main class="dashboard" aria-busy="@(_Loading || Busy).ToString().ToLowerInvariant()">
     <header class="dashboard-header hstack">
-        <div><a href="/dashboard">← Runs</a><h1>Start a draft review</h1></div>
-        <button type="button" class="compact-action" disabled="@(_Loading || _Submitting || _AuthenticationExpired)" @onclick="RefreshAsync">Refresh PRs</button>
+        <div><a href="/dashboard">← Runs</a><h1>Start review</h1></div>
+        <button type="button" class="compact-action" disabled="@(_Loading || Busy || AuthenticationExpired)" @onclick="RefreshAsync">Refresh PRs</button>
     </header>
     @if (_Error is not null)
     {
-        <p class="notice error" role="alert">@_Error @if (_AuthenticationExpired) { <a href="/dashboard/login">Log in again</a> }</p>
+        <p class="notice error" role="alert">@_Error @if (AuthenticationExpired) { <a href="/dashboard/login">Log in again</a> } else { <a href="/dashboard">Check run history</a> }</p>
     }
     @if (_Loading && _Inventory is null) { <p role="status">Loading pull requests…</p> }
     @if (_Inventory is { } inventory)
@@ -26,41 +27,76 @@
                 <p>Selection is advisory. Submission checks the PR claim again.</p>
             </details>
         }
-        <DraftPrPicker Rows="inventory.Rows" VerificationEnabled="@(_Capability?.Available == true && !_AuthenticationExpired && !_Loading)" OnSelected="StartDraftAsync" />
-        <details class="advanced-review">
-            <summary>Automatic publication (advanced)</summary>
-            <p>This starts an ordinary review that can post findings and perform configured author-authorized fixes without this draft approval workflow.</p>
-            <label>Pull request
-                <select aria-label="Select PR for automatic publication" @onchange="SelectOrdinary">
-                    <option value="">Select a pull request</option>
-                    @for (var index = 0; index < inventory.Rows.Count; index++)
-                    {
-                        var row = inventory.Rows[index];
-                        <option value="@index">@row.PullRequest.RepositoryName #@row.PullRequest.Candidate.Key.PrId · @row.PullRequest.Candidate.Pr.Title</option>
-                    }
-                </select>
-            </label>
-            @if (OrdinaryRow is { } selected)
+        <PrPicker Rows="inventory.Rows" Disabled="@(_Loading || Busy || AuthenticationExpired)" SelectedKey="_SelectedKey" OnSelected="SelectPr" />
+        <fieldset disabled="@(_Loading || Busy || AuthenticationExpired)">
+            <legend>Review mode</legend>
+            <label><input type="radio" name="review-mode" value="draft" checked="@(_Mode == "draft")" disabled="@(_Loading || Busy || AuthenticationExpired)" @onchange='() => SelectMode("draft")' /> Draft review</label>
+            <p>Read-only investigation. Nothing is posted automatically; decide and publish approved findings manually later.</p>
+            <label><input type="radio" name="review-mode" value="normal" checked="@(_Mode == "normal")" disabled="@(_Loading || Busy || AuthenticationExpired)" @onchange='() => SelectMode("normal")' /> Normal review</label>
+            <p>Can publish findings and apply configured, author-authorized fixes without the draft approval workflow.</p>
+        </fieldset>
+        @if (_Capability?.Available != true)
+        {
+            <p class="notice" role="status" data-draft-availability>@(_DraftUnavailable ?? "Draft reviews require finding verification to be enabled.") Normal review remains separately available unless your session expired.</p>
+        }
+        @if (SelectedRow is { } selected)
+        {
+            <p>Selected: @selected.PullRequest.RepositoryName #@selected.PullRequest.Candidate.Key.PrId · @selected.PullRequest.Candidate.Pr.Title</p>
+            @if (_Mode == "normal")
             {
-                <RerunReviewButton Row="selected" State="_Reruns" OnRunAccepted="OrdinaryAccepted" />
+                <p data-submission-reason>Normal reviews keep the usual gates: Azure DevOps Draft PRs skip; an already-reviewed head may skip. Use the separately confirmed rerun below to force a same-head review. Claims and authorization still apply.</p>
             }
-        </details>
+        }
+        @if (BlockedReason is { } blocked)
+        {
+            <p class="notice" role="status">@blocked</p>
+        }
+        <button id="enqueue-review" type="button" class="primary-action" data-enqueue disabled="@(BlockedReason is not null)" @onclick="SubmitAsync">Enqueue @_Mode review</button>
+        @if (SelectedRow is { } rerunRow)
+        {
+            <details>
+                <summary>Same-head rerun</summary>
+                <p>This separate action forces an ordinary review even if the head was already reviewed. It can publish externally and requires confirmation.</p>
+                <RerunReviewButton Row="rerunRow" State="_Reruns" OnRunAccepted="RunAccepted" />
+            </details>
+        }
     }
 </main>
 
 @code {
+    [SupplyParameterFromQuery(Name = "mode")] public string? Mode { get; set; }
     private DashboardResponse? _Inventory;
     private DraftCapabilityResponse? _Capability;
     private readonly DashboardRerunState _Reruns = new();
     private readonly CancellationTokenSource _Lifetime = new();
-    private bool _Loading = true, _Submitting, _AuthenticationExpired, _Disposed;
-    private string? _Error;
-    private int? _OrdinaryIndex;
-    private Task _Work = Task.CompletedTask;
-    private DashboardRow? OrdinaryRow => _Inventory is not null && _OrdinaryIndex is { } i && i >= 0 && i < _Inventory.Rows.Count ? _Inventory.Rows[i] : null;
+    private bool _Loading = true, _Submitting, _AuthenticationExpired, _Disposed, _Accepted;
+    private string? _Error, _DraftUnavailable, _LastQueryMode;
+    private string _Mode = "draft";
+    private PrKey? _SelectedKey;
+    private Task _Work = Task.CompletedTask, _Submission = Task.CompletedTask;
+    private DashboardRow? SelectedRow => _Inventory?.Rows.FirstOrDefault(r => r.PullRequest.Candidate.Key == _SelectedKey);
+    private bool AuthenticationExpired => _AuthenticationExpired || _Reruns.AuthenticationExpired;
+    // A rerun acquires its shared state before confirmation; normal/draft also reserve it when available.
+    private bool Busy => _Submitting || _Accepted || _Reruns.AwaitingAccepted ||
+        (SelectedRow is { CanRerun: true, ActiveBlocker: null } row && !_Reruns.CanBegin(row));
+    private string? BlockedReason => AuthenticationExpired ? "Session expired or access denied. Log in again."
+        : Busy ? "Confirmation or submission pending, or a run was already accepted."
+        : _Loading ? "Loading pull requests and review availability."
+        : SelectedRow is not { } row ? "Select a pull request before enqueuing."
+        : row.ActiveBlocker is not null ? "A run is already in flight for this PR. Refresh before retrying."
+        : _Mode == "draft" && _Capability?.Available != true ? _DraftUnavailable ?? "Draft reviews require finding verification to be enabled."
+        : null;
 
+    protected override void OnInitialized() => _Reruns.Changed += RerunsChanged;
+    protected override void OnParametersSet()
+    {
+        if (string.Equals(Mode, _LastQueryMode, StringComparison.Ordinal)) return;
+        _LastQueryMode = Mode;
+        if (!Busy) _Mode = string.Equals(Mode, "normal", StringComparison.OrdinalIgnoreCase) ? "normal" : "draft";
+    }
+    private void RerunsChanged() { if (!_Disposed) _ = InvokeAsync(StateHasChanged); }
     protected override Task OnAfterRenderAsync(bool firstRender) => firstRender ? RefreshAsync() : Task.CompletedTask;
-    private Task RefreshAsync() => _Disposed ? Task.CompletedTask : !_Work.IsCompleted ? _Work : _Work = LoadAsync();
+    private Task RefreshAsync() => _Disposed || Busy || AuthenticationExpired ? Task.CompletedTask : !_Work.IsCompleted ? _Work : _Work = LoadAsync();
     private async Task LoadAsync()
     {
         _Loading = true;
@@ -79,36 +115,59 @@
             _Inventory = inventory.Value;
             _Reruns.Reconcile(_Inventory);
             _Capability = capability.Outcome == BrowserOutcome.Ok ? capability.Value : null;
-            if (capability.Outcome != BrowserOutcome.Ok) Fail(capability.Outcome, "Could not confirm draft availability. Refresh before starting a review.");
+            _DraftUnavailable = _Capability?.Available == true ? null : "Could not confirm draft availability. Refresh before starting a draft review.";
+            if (_Capability is { Available: false, UnavailableReason: "verification-disabled" })
+                _DraftUnavailable = "Draft reviews require finding verification to be enabled.";
+            if (capability.Outcome is BrowserOutcome.Unauthenticated or BrowserOutcome.Forbidden)
+                Fail(capability.Outcome, "Could not confirm draft availability.");
             else _Error = null;
         }
         finally { if (!_Disposed) { _Loading = false; StateHasChanged(); } }
     }
 
-    private async Task StartDraftAsync(PrKey key)
+    private void SelectPr(PrKey key)
     {
-        if (_Disposed || _Submitting || _AuthenticationExpired || _Capability?.Available != true) return;
+        if (_Disposed || Busy || _Loading || AuthenticationExpired) return;
+        if (_Inventory?.Rows.Any(r => r.PullRequest.Candidate.Key == key && r.ActiveBlocker is null) == true) _SelectedKey = key;
+    }
+    private void SelectMode(string mode)
+    {
+        if (!_Disposed && !Busy && !_Loading && !AuthenticationExpired) _Mode = mode;
+    }
+    private Task SubmitAsync() => _Disposed || BlockedReason is not null ? Task.CompletedTask : _Submission = EnqueueAsync();
+    private async Task EnqueueAsync()
+    {
+        var row = SelectedRow!;
+        var key = row.PullRequest.Candidate.Key;
+        var mode = _Mode;
         _Submitting = true;
+        _Reruns.TryBegin(row);
         _Error = null;
         try
         {
-            var result = await Browser.SubmitDraftAsync(new(key.Org, key.Project, key.RepositoryId, key.PrId), _Lifetime.Token);
+            if (mode == "normal" && !await Confirmation.ConfirmAsync($"Enqueue normal review for {row.PullRequest.RepositoryName} #{key.PrId}? This can publish findings and apply configured, author-authorized fixes. Draft-PR, same-head, claim and authorization gates still apply.", _Lifetime.Token, "enqueue-review")) return;
+            if (_Disposed || AuthenticationExpired) return;
+            var request = new SubmitReviewRequest(key.Org, key.Project, key.RepositoryId, key.PrId, ForceReview: false);
+            var result = mode == "draft" ? await Browser.SubmitDraftAsync(request, _Lifetime.Token)
+                : await Browser.SubmitReviewAsync(request, _Lifetime.Token);
             if (_Disposed || result.Outcome == BrowserOutcome.Cancelled) return;
             if (result.Outcome == BrowserOutcome.Accepted && result.Value is { } accepted)
             {
-                Navigation.NavigateTo($"/dashboard/runs/{accepted.RunId}");
+                _Reruns.Accepted(key, accepted.RunId);
+                await RunAccepted(accepted);
                 return;
             }
             Fail(result.Outcome, result.Outcome switch
             {
                 BrowserOutcome.Conflict => "A run is already in flight for this PR. Refresh before retrying.",
-                BrowserOutcome.Invalid => "The draft request was invalid. Refresh the PR list before retrying.",
+                BrowserOutcome.Invalid => "The review request was invalid. Refresh the PR list before retrying.",
                 BrowserOutcome.RateLimited => "Too many requests. Wait a moment before retrying.",
-                BrowserOutcome.Unavailable => "Draft reviews or the queue are unavailable. Refresh before retrying.",
-                _ => "Could not confirm submission. The request may have reached the server. Check the runs dashboard before retrying.",
+                BrowserOutcome.Unavailable => "This review mode or the queue is unavailable. Refresh before retrying.",
+                _ => "Could not confirm submission. The request may have reached the server. Check run history before retrying; no automatic retry was made.",
             });
         }
-        finally { _Submitting = false; }
+        catch (OperationCanceledException) when (_Lifetime.IsCancellationRequested) { }
+        finally { _Reruns.End(key); _Submitting = false; }
     }
 
     private void Fail(BrowserOutcome outcome, string message)
@@ -121,17 +180,18 @@
         }
         else _Error = message;
     }
-    private void SelectOrdinary(ChangeEventArgs args) => _OrdinaryIndex = int.TryParse(args.Value?.ToString(), out var index) ? index : null;
-    private Task OrdinaryAccepted(SubmitReviewResponse accepted)
+    private Task RunAccepted(SubmitReviewResponse accepted)
     {
+        _Accepted = true;
         Navigation.NavigateTo($"/dashboard/runs/{accepted.RunId}");
         return Task.CompletedTask;
     }
     public async ValueTask DisposeAsync()
     {
         _Disposed = true;
+        _Reruns.Changed -= RerunsChanged;
         _Lifetime.Cancel();
-        await _Work;
+        await Task.WhenAll(_Work, _Submission);
         _Lifetime.Dispose();
     }
 }
