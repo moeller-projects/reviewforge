@@ -44,6 +44,15 @@ jobs:
             exit 1
           fi
 
+      - name: Setup Node for dashboard tests
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Dashboard JavaScript tests
+        shell: bash
+        run: node --test tests/ReviewForge.Service.Tests/dashboard-*.test.mjs
+
       # -warnaserror: any compiler/analyzer warning fails the build.
       - name: Build
         run: dotnet build ReviewForge.slnx --no-restore --configuration Release -warnaserror
