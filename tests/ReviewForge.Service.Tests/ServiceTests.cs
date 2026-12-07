@@ -322,7 +322,13 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
             var secondPr = new PrKey("o", "p", "r", 52);
             _Factory.Source.PullRequestsByKey[firstPr] = new PullRequest(51, "one", null, "head-one", "base", "url", false, "creator-1", "PR Author");
             _Factory.Source.PullRequestsByKey[secondPr] = new PullRequest(52, "two", null, "head-two", "base", "url", false, "creator-1", "PR Author");
-            _Factory.Git.CloneDelay = TimeSpan.FromMilliseconds(150);
+            var cloning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var arrivals = 0;
+            _Factory.Git.BeforeClone = async ct =>
+            {
+                if (Interlocked.Increment(ref arrivals) == 2) cloning.TrySetResult();
+                await cloning.Task.WaitAsync(ct);
+            };
             try
             {
                 var client = _Factory.CreateClient();
@@ -333,6 +339,7 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
                 var firstBody = await first.Content.ReadFromJsonAsync<SubmitReviewResponse>(cancellationToken: TestContext.Current.CancellationToken);
                 var secondBody = await second.Content.ReadFromJsonAsync<SubmitReviewResponse>(cancellationToken: TestContext.Current.CancellationToken);
 
+                await cloning.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
                 var statuses = await Task.WhenAll(
                     WaitForState(firstBody!.RunId, RunState.Completed),
                     WaitForState(secondBody!.RunId, RunState.Completed));
@@ -343,7 +350,8 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
             finally
             {
                 _Factory.Source.PullRequestsByKey.Clear();
-                _Factory.Git.CloneDelay = TimeSpan.Zero;
+                cloning.TrySetResult();
+                _Factory.Git.BeforeClone = null;
             }
         }
 

@@ -677,7 +677,8 @@ public class FakeGitOps : IGitOps
 
     public List<(string MirrorPath, string Base, string Head)> Warmups { get; } = [];
     public TimeSpan CloneDelay { get; set; }
-    public int MaxConcurrentClones => _MaxConcurrentClones;
+    public Func<CancellationToken, Task>? BeforeClone { get; set; }
+    public int MaxConcurrentClones => Volatile.Read(ref _MaxConcurrentClones);
 
     // ---- Write surface (CommitOnHead) ----
 
@@ -778,13 +779,13 @@ public class FakeGitOps : IGitOps
             }
         }
 
-        if (CloneDelay > TimeSpan.Zero)
+        try
         {
-            await Task.Delay(CloneDelay, ct).ConfigureAwait(false);
+            if (BeforeClone is not null) await BeforeClone(ct).ConfigureAwait(false);
+            if (CloneDelay > TimeSpan.Zero) await Task.Delay(CloneDelay, ct).ConfigureAwait(false);
+            return workDir;
         }
-
-        Interlocked.Decrement(ref _ActiveClones);
-        return workDir;
+        finally { Interlocked.Decrement(ref _ActiveClones); }
     }
 
     public virtual Task CheckoutAsync(string repoPath, string commitSha, CancellationToken ct)
