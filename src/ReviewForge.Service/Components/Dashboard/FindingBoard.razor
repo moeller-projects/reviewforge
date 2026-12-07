@@ -36,9 +36,15 @@
                     </button>
                     @if (!ReadOnly)
                     {
-                        <label class="card-move">Decision<select @key="(finding.DecisionVersion, _MoveAttempt)" aria-label="@($"Move {payload?.Title ?? finding.FindingId} to")" value="" disabled="@(blocked is not null)" aria-description="@blocked" @onchange="e => Move(finding.FindingId, e.Value?.ToString() ?? string.Empty)">
-                            <option value="">Move to…</option>@foreach (var target in DecisionColumns) { <option>@target</option> }
-                        </select></label>
+                        <details class="card-decisions" @key="(finding.DecisionVersion, _MoveAttempt)" draggable="false">
+                            <summary aria-label="@($"Decision actions for {payload?.Title ?? finding.FindingId}")" title="Decision actions">⋯</summary>
+                            <div class="card-decision-menu">
+                                @foreach (var target in DecisionColumns)
+                                {
+                                    <button type="button" aria-label="@($"Move {payload?.Title ?? finding.FindingId} to {target}")" disabled="@(blocked is not null)" aria-description="@blocked" @onclick="() => Move(finding.FindingId, target)">@target</button>
+                                }
+                            </div>
+                        </details>
                         @if (blocked is not null) { <small>@blocked</small> }
                         @if (MovingId == finding.FindingId) { <small role="status">Saving decision…</small> }
                     }

@@ -31,6 +31,14 @@ test('unconfirmed circuit failures are visible and late completions do not touch
   assert.match(status.textContent, /awaiting confirmation/); board.detach(f.root); status.textContent = 'retired';
   complete(); await pending; assert.equal(status.textContent, 'retired');
 });
+test('decision menu interactions never start a card drag', async () => {
+  const f = fixture(); board.attach(f.root, f.callback);
+  const target = { closest: s => s === '[data-board-card]' ? f.card : s.includes('.card-decisions') ? {} : null };
+  f.handlers.dragstart(f.event(target));
+  await f.handlers.drop(f.event(f.column));
+  assert.deepEqual(f.calls, []);
+  board.detach(f.root);
+});
 test('blocked cards, external drags, canceled drags and detached handlers never write', async () => {
   assert.equal(typeof board.attach, 'function');
   const f = fixture(true); board.attach(f.root, f.callback);

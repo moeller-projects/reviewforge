@@ -23,7 +23,8 @@ test('modal and responsive board keep readable evidence, stable actions and view
     assert.match(css, /\.finding-prose\s*\{[^}]*max-width:\s*72ch/);
     assert.match(css, /\.finding-decision-editor\s*\{[^}]*position:\s*sticky/);
     assert.match(css, /\.board-column:not\(\.phone-active\)\s*\{[^}]*display:\s*none/);
-    assert.match(css, /\.decision-more\s*\{[^}]*overflow:\s*visible/);
+    assert.match(css, /\.finding-tab-content\s*\{[^}]*overflow:\s*auto/);
+    assert.match(css, /\.finding-details-dialog > \.finding-modal-header\s*\{[^}]*flex-direction:\s*row/);
     assert.match(css, /\.snippet-body\s*\{[^}]*overflow:\s*auto/);
     assert.match(css, /prefers-reduced-motion:\s*reduce/);
 });

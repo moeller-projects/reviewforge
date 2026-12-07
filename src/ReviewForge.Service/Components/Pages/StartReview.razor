@@ -8,7 +8,7 @@
 @implements IAsyncDisposable
 
 <PageTitle>Start review · ReviewForge</PageTitle>
-<main class="dashboard" aria-busy="@(_Loading || Busy).ToString().ToLowerInvariant()">
+<main class="dashboard start-review" aria-busy="@((_Loading || Busy).ToString().ToLowerInvariant())">
     <header class="dashboard-header hstack">
         <div><a href="/dashboard">← Runs</a><h1>Start review</h1></div>
         <button type="button" class="compact-action" disabled="@(_Loading || Busy || AuthenticationExpired)" @onclick="RefreshAsync">Refresh PRs</button>
@@ -27,39 +27,48 @@
                 <p>Selection is advisory. Submission checks the PR claim again.</p>
             </details>
         }
-        <PrPicker Rows="inventory.Rows" Disabled="@(_Loading || Busy || AuthenticationExpired)" SelectedKey="_SelectedKey" OnSelected="SelectPr" />
-        <fieldset disabled="@(_Loading || Busy || AuthenticationExpired)">
-            <legend>Review mode</legend>
-            <label><input type="radio" name="review-mode" value="draft" checked="@(_Mode == "draft")" disabled="@(_Loading || Busy || AuthenticationExpired)" @onchange='() => SelectMode("draft")' /> Draft review</label>
-            <p>Read-only investigation. Nothing is posted automatically; decide and publish approved findings manually later.</p>
-            <label><input type="radio" name="review-mode" value="normal" checked="@(_Mode == "normal")" disabled="@(_Loading || Busy || AuthenticationExpired)" @onchange='() => SelectMode("normal")' /> Normal review</label>
-            <p>Can publish findings and apply configured, author-authorized fixes without the draft approval workflow.</p>
-        </fieldset>
-        @if (_Capability?.Available != true)
-        {
-            <p class="notice" role="status" data-draft-availability>@(_DraftUnavailable ?? "Draft reviews require finding verification to be enabled.") Normal review remains separately available unless your session expired.</p>
-        }
-        @if (SelectedRow is { } selected)
-        {
-            <p>Selected: @selected.PullRequest.RepositoryName #@selected.PullRequest.Candidate.Key.PrId · @selected.PullRequest.Candidate.Pr.Title</p>
-            @if (_Mode == "normal")
-            {
-                <p data-submission-reason>Normal reviews keep the usual gates: Azure DevOps Draft PRs skip; an already-reviewed head may skip. Use the separately confirmed rerun below to force a same-head review. Claims and authorization still apply.</p>
-            }
-        }
-        @if (BlockedReason is { } blocked)
-        {
-            <p class="notice" role="status">@blocked</p>
-        }
-        <button id="enqueue-review" type="button" class="primary-action" data-enqueue disabled="@(BlockedReason is not null)" @onclick="SubmitAsync">Enqueue @_Mode review</button>
-        @if (SelectedRow is { } rerunRow)
-        {
-            <details>
-                <summary>Same-head rerun</summary>
-                <p>This separate action forces an ordinary review even if the head was already reviewed. It can publish externally and requires confirmation.</p>
-                <RerunReviewButton Row="rerunRow" State="_Reruns" OnRunAccepted="RunAccepted" />
-            </details>
-        }
+        <div class="start-review-layout">
+            <PrPicker Rows="inventory.Rows" Disabled="@(_Loading || Busy || AuthenticationExpired)" SelectedKey="_SelectedKey" OnSelected="SelectPr" />
+            <section class="review-setup" aria-labelledby="review-setup-heading">
+                <h2 id="review-setup-heading">Review settings</h2>
+                @if (SelectedRow is { } selected)
+                {
+                    <div class="review-selection">
+                        <span class="worklist-muted">@selected.PullRequest.RepositoryName #@selected.PullRequest.Candidate.Key.PrId</span>
+                        <strong>@selected.PullRequest.Candidate.Pr.Title</strong>
+                    </div>
+                }
+                else { <p class="worklist-muted">Choose a pull request to get started.</p> }
+                <fieldset class="review-modes" disabled="@(_Loading || Busy || AuthenticationExpired)">
+                    <legend>Review mode</legend>
+                    <label><input type="radio" name="review-mode" value="draft" checked="@(_Mode == "draft")" disabled="@(_Loading || Busy || AuthenticationExpired)" @onchange='() => SelectMode("draft")' /> Draft review</label>
+                    <p>Nothing is posted automatically. Review findings and publish approved ones later.</p>
+                    <label><input type="radio" name="review-mode" value="normal" checked="@(_Mode == "normal")" disabled="@(_Loading || Busy || AuthenticationExpired)" @onchange='() => SelectMode("normal")' /> Normal review</label>
+                    <p>Can publish findings and apply configured, author-authorized fixes without draft approval.</p>
+                </fieldset>
+                @if (_Capability?.Available != true)
+                {
+                    <p class="notice" role="status" data-draft-availability>@(_DraftUnavailable ?? "Draft reviews require finding verification to be enabled.") Normal review remains separately available unless your session expired.</p>
+                }
+                @if (SelectedRow is not null && _Mode == "normal")
+                {
+                    <p class="worklist-muted" data-submission-reason>Draft PRs and already-reviewed heads may skip. Use the separate rerun to force a same-head review. Claims and authorization still apply.</p>
+                }
+                @if (BlockedReason is { } blocked)
+                {
+                    <p class="review-block-reason" role="status">@blocked</p>
+                }
+                <button id="enqueue-review" type="button" class="primary-action" data-enqueue disabled="@(BlockedReason is not null)" @onclick="SubmitAsync">Enqueue @_Mode review</button>
+                @if (SelectedRow is { } rerunRow)
+                {
+                    <details class="review-rerun">
+                        <summary>Same-head rerun</summary>
+                        <p>Forces a normal review even if this head was already reviewed. Can publish externally and requires confirmation.</p>
+                        <RerunReviewButton Row="rerunRow" State="_Reruns" OnRunAccepted="RunAccepted" />
+                    </details>
+                }
+            </section>
+        </div>
     }
 </main>
 

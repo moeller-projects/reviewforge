@@ -22,13 +22,9 @@
         <small class="worklist-muted">Rejection stays internal and applies only to this reviewed revision.</small>
     </div>
     <div class="decision-footer-actions hstack" aria-label="Finding decision commands">
-        @foreach (var command in new[] { ("approve", "Approve"), ("reject", "Reject…") })
+        @foreach (var command in new[] { ("approve", "Approve"), ("reject", "Reject…"), ("defer", "Defer"), ("reset", "Reset to pending") })
         { <button type="button" class="@(command.Item1 == "approve" ? "primary-action" : "compact-action")" data-command="@command.Item1" disabled="@CommandDisabled(command.Item1)" aria-description="@CommandBlockReason?.Invoke(command.Item1)" @onclick="() => RunCommandAsync(command.Item1)">@command.Item2</button> }
-        <details class="decision-more"><summary>More</summary><div class="decision-menu">
-            @foreach (var command in new[] { ("defer", "Defer"), ("reset", "Reset to pending") })
-            { <button type="button" data-command="@command.Item1" disabled="@CommandDisabled(command.Item1)" aria-description="@CommandBlockReason?.Invoke(command.Item1)" @onclick="() => RunCommandAsync(command.Item1)">@command.Item2</button> }
-            <button type="button" data-edit-reason aria-controls="@_ReasonId" aria-expanded="@ReasonOpen.ToString().ToLowerInvariant()" disabled="@CannotEdit" @onclick="EditReasonAsync">Edit decision / reason</button>
-        </div></details>
+        <button type="button" data-edit-reason aria-controls="@_ReasonId" aria-expanded="@ReasonOpen.ToString().ToLowerInvariant()" disabled="@CannotEdit" @onclick="EditReasonAsync">Edit reason</button>
         <small class="worklist-muted">Approval does not post.</small>
     </div>
 </div>

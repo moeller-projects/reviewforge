@@ -8,7 +8,7 @@ export function attach(root, callback) {
     scope.start = event => {
         const card = event.target.closest?.('[data-board-card]');
         scope.id = null;
-        if (!valid(card) || card.dataset.boardBlocked === 'true' || event.target.closest?.('input, select, textarea, label')) return;
+        if (!valid(card) || card.dataset.boardBlocked === 'true' || event.target.closest?.('input, select, textarea, label, .card-decisions')) return;
         scope.id = card.dataset.boardCard;
         event.dataTransfer.setData('text/plain', 'finding');
         event.dataTransfer.effectAllowed = 'move';

@@ -39,6 +39,16 @@
     @if ((_Inspecting || _CommandsOpen) && !Hidden)
     {
         <WorkbenchDialog Id="finding-details" Label="@(_CommandsOpen ? "Finding commands" : "Finding details")" CssClass="finding-details-dialog" data-command-scope="findings" data-disabled-commands="@DisabledCommands">
+            <header class="finding-modal-header">
+                <span>@(_CommandsOpen ? "Finding commands" : $"{_Order.IndexOf(State.FocusedId ?? "") + 1} of {_Order.Count} findings")</span>
+                @if (!_CommandsOpen)
+                {
+                    <button type="button" data-previous-finding disabled="@(Unavailable("previous") is not null)" @onclick='() => ExecuteCommand("previous")' aria-label="Previous finding">Previous <kbd>K</kbd></button>
+                    <button type="button" data-next-finding disabled="@(Unavailable("next") is not null)" @onclick='() => ExecuteCommand("next")' aria-label="Next finding">Next <kbd>J</kbd></button>
+                    <button type="button" @onclick='() => ExecuteCommand("commands")'>Commands</button>
+                }
+                <button type="button" data-dialog-cancel disabled="@(_Saving || Submitting)" @onclick="RequestClose">@(_CommandsOpen ? "Close commands" : "Close finding")</button>
+            </header>
             @if (_CommandsOpen)
             {
                 <CommandPalette Commands="DashboardCommand.Findings" BlockReason="Unavailable" OnCommand="PaletteCommand" />
@@ -47,12 +57,6 @@
             }
             else if (Findings.FirstOrDefault(f => f.FindingId == State.FocusedId) is { } focused)
             {
-                <header class="finding-modal-header hstack">
-                    <span>@(_Order.IndexOf(focused.FindingId) + 1) of @_Order.Count findings</span>
-                    <button type="button" data-previous-finding disabled="@(Unavailable("previous") is not null)" @onclick='() => ExecuteCommand("previous")'>Previous <kbd>K</kbd></button>
-                    <button type="button" data-next-finding disabled="@(Unavailable("next") is not null)" @onclick='() => ExecuteCommand("next")'>Next <kbd>J</kbd></button>
-                    <button type="button" @onclick='() => ExecuteCommand("commands")'>Commands</button>
-                </header>
                 <RunFindingCard @key="focused.FindingId" Finding="focused" HeadSha="@HeadSha" Disabled="@(Disabled || _Saving)" BrowserUrl="@BrowserUrl" PublicationUnknown="Unknown.Contains(focused.FindingId)" CurrentHeadSha="@CurrentHeadSha" Drafts="State.Drafts" OnSave="SaveGuarded" OnHistory="OnHistory" OnChanged="OnChanged"
                     History="@(HistoryFindingId == focused.FindingId ? History : null)" HistoryLoading="@(HistoryFindingId == focused.FindingId && HistoryLoading)" OnCommand="command => ExecuteCommand(command)" CommandBlockReason="Unavailable" />
             }
@@ -62,7 +66,6 @@
                 <button type="button" data-keep-draft @onclick="() => _DiscardWarning = false">Keep editing</button>
                 <button type="button" data-discard-draft @onclick="DiscardAndClose">Discard unsaved reasons</button>
             }
-            <button type="button" data-dialog-cancel disabled="@(_Saving || Submitting)" @onclick="RequestClose">@(_CommandsOpen ? "Close commands" : "Close finding")</button>
         </WorkbenchDialog>
     }
 </div>

@@ -50,6 +50,21 @@ public sealed class StartReviewPageTests
         => context.JSInterop.Invocations.Where(i => i.Identifier == "send" && Equals(i.Arguments[1], "POST"));
 
     [Fact]
+    public void Start_layout_separates_pr_selection_from_settings_and_rerun()
+    {
+        using var context = Context();
+        var page = RenderReady(context);
+        Assert.Equal("false", page.Find("main").GetAttribute("aria-busy"));
+        Assert.Single(page.FindAll(".start-review-layout > .draft-pr-picker"));
+        Assert.Single(page.FindAll(".start-review-layout > .review-setup"));
+        Assert.Single(page.FindAll(".review-setup input[value='draft']"));
+        Assert.Single(page.FindAll(".review-setup [data-enqueue]"));
+        SelectFirst(page);
+        Assert.False(page.Find(".review-rerun").HasAttribute("open"));
+        Assert.NotNull(page.Find(".review-selection"));
+    }
+
+    [Fact]
     public async Task Selection_and_mode_are_inert_and_draft_requires_final_enqueue()
     {
         await using var context = Context(inventory: Inventory(draftPr: true));

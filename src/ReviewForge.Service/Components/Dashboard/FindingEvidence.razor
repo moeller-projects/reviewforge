@@ -1,7 +1,7 @@
 @if (Payload is { } payload)
 {
     <section class="finding-evidence severity-@DashboardPresentation.SeverityClass(payload.Severity)" aria-label="@Label">
-        <div class="finding-eyebrow"><span class="badge finding-severity">@payload.Severity</span><span>@payload.Category</span><span>@Label</span></div>
+        <div class="finding-eyebrow"><span class="badge finding-severity">@payload.Severity</span><span>@payload.Category</span><code data-triggering-rule aria-label="Triggering rule">@payload.RuleId</code><span>@Label</span></div>
         @if (Primary) { <h2 tabindex="-1" data-inspector-focus>@payload.Title</h2> }
         else { <h3>@Label · @payload.Title</h3> }
         <p class="finding-prose">@payload.Description</p>

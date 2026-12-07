@@ -1,11 +1,52 @@
 @using System.Globalization
 @using Microsoft.AspNetCore.WebUtilities
 <article class="finding-card">
-    <div class="finding-main">
-        <div class="finding-content">
+    <aside class="finding-status" aria-label="Finding review status">
+        <p class="finding-signal"><span class="finding-status-label">Verification: </span><strong data-verification-status class="verification-@Finding.Evidence?.Verification">@(Finding.Evidence?.Verification.ToString() ?? "Unavailable")</strong></p>
+        <p class="finding-signal"><span class="finding-status-label">Decision: </span><strong data-decision-status class="decision-@(Finding.Decision?.State ?? ReviewForge.Core.Domain.FindingDecisionState.Pending)">@(Finding.Decision?.State.ToString() ?? "Pending")</strong></p>
+        <p class="finding-signal"><span class="finding-status-label">Publication: </span><strong data-publication-status>
+            @if (!PublicationUnknown && !Finding.PublicationUnknown && Finding.Published == true && ThreadUrl is { } link)
+            {
+                <a href="@link" target="_blank" rel="noopener noreferrer">Posted</a>
+            }
+            else
+            {
+                @((PublicationUnknown || Finding.PublicationUnknown) ? "Unknown — reconcile before any retry" : Finding.Published switch { true => "Posted", false => "Unpublished", null => "Unknown / legacy" })
+            }
+        </strong>
+            @if (Finding.PreviouslyKnown) { <span> · Previously known</span> }
+        </p>
+        <p class="finding-signal"><span class="finding-status-label">PR discussion: </span><strong data-comparison-status>@(Finding.Comparison?.Status.ToString() ?? "Unavailable")</strong></p>
+    </aside>
+    <div class="finding-tabs" role="tablist" aria-label="Finding information">
+        @for (var i = 0; i < TabNames.Length; i++)
+        {
+            var index = i;
+            <button type="button" role="tab" id="@($"{_TabPrefix}-tab-{index}")" data-finding-tab="@TabNames[index]" class="@(index == 2 ? "finding-history" : null)"
+                aria-selected="@((_ActiveTab == index).ToString().ToLowerInvariant())" aria-controls="@($"{_TabPrefix}-panel-{index}")" tabindex="@(_ActiveTab == index ? 0 : -1)"
+                @ref="_TabButtons[index]" @onclick="() => SelectTabAsync(index)" @onkeydown="e => NavigateTabAsync(e, index)">@TabNames[index]</button>
+        }
+    </div>
+    <div class="finding-content finding-tab-content">
+        <section role="tabpanel" id="@($"{_TabPrefix}-panel-0")" aria-labelledby="@($"{_TabPrefix}-tab-0")" tabindex="0" hidden="@(_ActiveTab != 0)">
             <FindingEvidence Label="Candidate" Payload="Finding.Candidate" Primary="true" />
-            <details class="verification-evidence" open="@(Finding.Evidence?.Validation == ReviewForge.Core.Domain.FindingValidationStatus.Rejected || Finding.Evidence?.Verification is ReviewForge.Core.Domain.FindingVerificationStatus.Failed or ReviewForge.Core.Domain.FindingVerificationStatus.Rejected)">
-                <summary>Verification evidence · @(Finding.Evidence?.Verification.ToString() ?? "Unavailable")</summary>
+            @if (Finding.Comparison is { } comparison)
+            {
+                <section class="finding-comparison" aria-label="PR discussion comparison">
+                    <h3>Already discussed?</h3>
+                    <p class="worklist-muted">Checked @comparison.CheckedAt.ToString("u")</p>
+                    <p>@comparison.Reason</p>
+                    @if (comparison.ThreadIds.Count > 0) { <p>Matching thread IDs: @string.Join(", ", comparison.ThreadIds)</p> }
+                    @if (comparison.Status == ReviewForge.Core.Domain.FindingComparisonStatus.Duplicate)
+                    {
+                        <p>No repeated finding comment or automatic fix. Draft publication checks again; normal approval cannot override a duplicate.</p>
+                    }
+                </section>
+            }
+        </section>
+        <section role="tabpanel" id="@($"{_TabPrefix}-panel-1")" aria-labelledby="@($"{_TabPrefix}-tab-1")" tabindex="0" hidden="@(_ActiveTab != 1)">
+            <section class="verification-evidence">
+                <h3>Verification</h3>
                 @if (Finding.Evidence is { } evidence)
                 {
                     <p>Validation: @evidence.Validation · @evidence.ValidationReason <small>(@evidence.ValidationProvenance)</small></p>
@@ -14,55 +55,36 @@
                 }
                 else { <p>Validation and verification unavailable.</p> }
                 <p class="worklist-muted">Bounded read-only investigation, not a confidence score.</p>
-            </details>
-            <details><summary>Original candidate, accepted evidence &amp; provenance</summary>
+            </section>
+            <section class="finding-status-details">
+                <h3>Publication checks</h3>
+                <p class="finding-eligibility">@(Finding.PublicationEligible ? "Technically eligible" : "Not technically eligible") · Approval and current-head checks remain separate.</p>
+                <dl class="finding-revision"><dt>Reviewed head</dt><dd><code>@(string.IsNullOrWhiteSpace(HeadSha) ? "unavailable" : HeadSha)</code></dd>
+                    <dt>Current head</dt><dd><code>@(CurrentHeadSha ?? "unknown")</code></dd></dl>
+                <p class="worklist-muted">The current head is checked again on the server before posting.</p>
+                <p>Decision reason: @(Finding.Decision?.Reason ?? "No reason recorded") · version @Finding.DecisionVersion</p>
+            </section>
+            <section>
+                <h3>Source evidence</h3>
                 <p>Finding: <code>@Finding.FindingId</code> · Candidate rule: <code>@(Finding.Candidate?.RuleId ?? "unavailable")</code></p>
                 <p>Accepted rule: <code>@(Finding.AcceptedFinding?.RuleId ?? "unavailable")</code></p>
                 <FindingEvidence Label="Accepted" Payload="Finding.AcceptedFinding" />
-            </details>
-            <section class="decision-history" aria-label="Decision history">
-                <button type="button" class="compact-action finding-history" aria-expanded="@_HistoryOpen.ToString().ToLowerInvariant()" aria-controls="@_HistoryRegionId" disabled="@(Disabled && !_HistoryOpen)" @onclick="ToggleHistoryAsync">Decision history</button>
-                <div id="@_HistoryRegionId" hidden="@(!_HistoryOpen)">
-                    @if (HistoryLoading || _RequestingHistory) { <p role="status">Loading decision history…</p> }
-                    else if (History is { } history)
-                    {
-                        @if (history.Events.Count == 0) { <p>No saved decisions.</p> }
-                        else { <ol>@foreach (var item in history.Events) { <li>Version @item.Version · @item.State · @item.Reason · @item.DecidedAt.ToString("u") · @item.Actor</li> }</ol> }
-                        <p>Newest first; at most 100 immutable events for this finding and revision.</p>
-                    }
-                    else { <p>Decision history is unavailable. No history has been inferred.</p> }
-                </div>
             </section>
-        </div>
-        @if (!Finding.CanDecide || string.IsNullOrWhiteSpace(HeadSha)) { <p class="finding-readonly">Read-only: decisions require a successful completed draft run and an available reviewed revision.</p> }
-        <FindingDecisionEditor Finding="Finding" HeadSha="@HeadSha" Disabled="Disabled" Drafts="Drafts" OnSave="OnSave" OnChanged="OnChanged" OnCommand="OnCommand" CommandBlockReason="CommandBlockReason" />
+        </section>
+        <section class="decision-history" role="tabpanel" id="@($"{_TabPrefix}-panel-2")" aria-labelledby="@($"{_TabPrefix}-tab-2")" tabindex="0" hidden="@(_ActiveTab != 2)">
+            <h3>Decision history</h3>
+            @if (HistoryLoading || _RequestingHistory) { <p role="status">Loading decision history…</p> }
+            else if (History is { } history)
+            {
+                @if (history.Events.Count == 0) { <p>No saved decisions.</p> }
+                else { <ol>@foreach (var item in history.Events) { <li>Version @item.Version · @item.State · @item.Reason · @item.DecidedAt.ToString("u") · @item.Actor</li> }</ol> }
+                <p class="worklist-muted">Newest first; at most 100 saved decisions for this finding and revision.</p>
+            }
+            else { <p>Decision history is unavailable. No history has been inferred.</p> }
+        </section>
     </div>
-    <aside class="finding-status" aria-label="Finding review status">
-        <p class="finding-signal"><span class="finding-status-label">Verification: </span><strong data-verification-status class="verification-@Finding.Evidence?.Verification">@(Finding.Evidence?.Verification.ToString() ?? "Unavailable")</strong></p>
-        <p class="finding-signal"><span class="finding-status-label">Human decision: </span><strong data-decision-status class="decision-@(Finding.Decision?.State ?? ReviewForge.Core.Domain.FindingDecisionState.Pending)">@(Finding.Decision?.State.ToString() ?? "Pending")</strong></p>
-        <p class="finding-signal"><span class="finding-status-label">Publication: </span><strong data-publication-status>@((PublicationUnknown || Finding.PublicationUnknown) ? "Unknown — reconcile before any retry" : Finding.Published switch { true => "Posted", false => "Unpublished", null => "Unknown / legacy" })</strong>
-            @if (ThreadUrl is { } link) { <a href="@link" target="_blank" rel="noopener noreferrer">Open thread</a> }
-            @if (Finding.PreviouslyKnown) { <span> · Previously known</span> }
-        </p>
-        @if (Finding.Comparison is { } comparison)
-        {
-            <section class="finding-comparison" aria-label="PR discussion comparison">
-                <p>PR discussion: <strong data-comparison-status>@comparison.Status</strong> · Checked @comparison.CheckedAt.ToString("u")</p>
-                <p>@comparison.Reason</p>
-                @if (comparison.ThreadIds.Count > 0) { <p>Matching thread IDs: @string.Join(", ", comparison.ThreadIds)</p> }
-                @if (comparison.Status == ReviewForge.Core.Domain.FindingComparisonStatus.Duplicate)
-                {
-                    <p>No repeated finding comment or automatic fix. Draft publication checks again; normal approval cannot override a duplicate.</p>
-                }
-            </section>
-        }
-        <details class="finding-status-details"><summary>Eligibility &amp; revision</summary>
-            <p class="finding-eligibility">@(Finding.PublicationEligible ? "Technically eligible" : "Not technically eligible") · Approval and current-head checks remain separate.</p>
-            <p>Reviewed head: <code>@(string.IsNullOrWhiteSpace(HeadSha) ? "unavailable" : HeadSha)</code></p>
-            <p>Current head: <code>@(CurrentHeadSha ?? "unknown")</code>. Rechecked on the server before posting.</p>
-            <p>Human decision reason: @(Finding.Decision?.Reason ?? "No reason recorded") · version @Finding.DecisionVersion</p>
-        </details>
-    </aside>
+    @if (!Finding.CanDecide || string.IsNullOrWhiteSpace(HeadSha)) { <p class="finding-readonly">Read-only: decisions require a successful completed draft run and an available reviewed revision.</p> }
+    <FindingDecisionEditor Finding="Finding" HeadSha="@HeadSha" Disabled="Disabled" Drafts="Drafts" OnSave="OnSave" OnChanged="OnChanged" OnCommand="OnCommand" CommandBlockReason="CommandBlockReason" />
 </article>
 
 @code {
@@ -80,17 +102,26 @@
     [Parameter] public EventCallback<string> OnHistory { get; set; }
     [Parameter] public FindingDecisionHistoryResponse? History { get; set; }
     [Parameter] public bool HistoryLoading { get; set; }
-    private readonly string _HistoryRegionId = "finding-history-" + Guid.NewGuid().ToString("N");
-    private bool _HistoryOpen, _RequestingHistory;
-    private async Task ToggleHistoryAsync()
+    private static readonly string[] TabNames = ["Finding", "Evidence", "History"];
+    private readonly string _TabPrefix = "finding-tabs-" + Guid.NewGuid().ToString("N");
+    private readonly ElementReference[] _TabButtons = new ElementReference[3];
+    private int _ActiveTab;
+    private bool _RequestingHistory;
+    private async Task SelectTabAsync(int tab)
     {
-        if (_HistoryOpen) { _HistoryOpen = false; return; }
-        if (Disabled) return;
-        _HistoryOpen = true;
-        if (History is not null || HistoryLoading) return;
+        var previous = _ActiveTab;
+        _ActiveTab = tab;
+        if (tab != 2 || previous == tab || Disabled || History is not null || HistoryLoading || _RequestingHistory) return;
         _RequestingHistory = true;
         try { await OnHistory.InvokeAsync(Finding.FindingId); }
         finally { _RequestingHistory = false; }
+    }
+    private async Task NavigateTabAsync(KeyboardEventArgs e, int index)
+    {
+        var next = e.Key switch { "ArrowRight" => (index + 1) % TabNames.Length, "ArrowLeft" => (index + TabNames.Length - 1) % TabNames.Length, "Home" => 0, "End" => TabNames.Length - 1, _ => -1 };
+        if (next < 0) return;
+        await _TabButtons[next].FocusAsync(preventScroll: true);
+        await SelectTabAsync(next);
     }
     private string? ThreadUrl
     {

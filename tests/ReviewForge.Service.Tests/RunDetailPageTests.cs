@@ -562,7 +562,7 @@ public sealed class RunDetailPageTests
         OpenFinding(page);
         Assert.Single(page.FindAll("textarea"));
         page.Find("textarea").Input("unsaved");
-        page.FindAll(".board-card button")[1].Click();
+        page.FindAll(".board-card > button")[1].Click();
         Assert.Equal("f000", page.FindComponent<RunFindingCard>().Instance.Finding.FindingId);
         Assert.Equal("unsaved", page.Find("textarea").GetAttribute("value"));
         page.Find("[data-refresh-run]").Click();
@@ -860,13 +860,13 @@ public sealed class RunDetailPageTests
         Assert.DoesNotContain(module.Invocations, i => i.Identifier == "send" && i.Arguments[2]?.ToString()?.Contains("history?") == true);
         page.Find("button.finding-history").Click();
         page.WaitForAssertion(() => Assert.Contains("Loading decision history", page.Find("article.finding-card").TextContent));
-        page.FindAll(".board-card button")[1].Click();
+        page.FindAll(".board-card > button")[1].Click();
         page.WaitForAssertion(() => Assert.Equal("b", page.FindComponent<RunFindingCard>().Instance.Finding.FindingId));
         response.SetResult(new(200, JsonSerializer.SerializeToElement(new FindingDecisionHistoryResponse([
             new(Id, "a", "head", FindingDecisionState.Approved, "history for a only", "dashboard-session", DateTimeOffset.UtcNow, 3)]))));
         page.WaitForAssertion(() => Assert.False(page.FindComponent<FindingWorkspace>().Instance.Disabled));
         Assert.DoesNotContain("history for a only", page.Find("article.finding-card").TextContent);
-        page.FindAll(".board-card button")[0].Click();
+        page.FindAll(".board-card > button")[0].Click();
         page.WaitForAssertion(() => Assert.Equal("a", page.FindComponent<RunFindingCard>().Instance.Finding.FindingId));
         page.Find("button.finding-history").Click();
         page.WaitForAssertion(() => Assert.Contains("history for a only", page.Find("article.finding-card .decision-history").TextContent));

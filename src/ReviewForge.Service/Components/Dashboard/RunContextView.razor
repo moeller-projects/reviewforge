@@ -2,37 +2,87 @@
 <section class="review-summary-document" aria-label="Captured run summary">
     @if (Context is { } context)
     {
-        @if (context.ReviewSummary is { } summary) { <h3>Review conclusion</h3><p>@summary</p> }
-        @if (context.VerificationSummary is { } verification) { <h3>Verification and limitations</h3><p>@verification</p> }
-        @if (context.Uncertainties.Count > 0)
-        {
-            <h3>Open questions</h3>
-            @foreach (var item in context.Uncertainties)
-            { <details><summary>@item.Topic</summary><p>@item.Question</p>@if (!string.IsNullOrWhiteSpace(item.Context)) { <p>@item.Context</p> }</details> }
-        }
-        @if (context.AcceptanceCriteria.Count > 0)
-        {
-            <h3>Acceptance criteria</h3>
-            @foreach (var item in context.AcceptanceCriteria)
+        <div class="summary-tabs" role="tablist" aria-label="Review summary sections">
+            @for (var i = 0; i < Sections.Length; i++)
             {
-                <section class="acceptance-criterion"><span class="badge state">@item.Status</span> <span>#@item.WorkItemId</span><p>@item.Criterion</p>
-                    <details><summary>Evidence</summary><p>@item.Evidence</p></details>
-                </section>
+                var index = i;
+                <button type="button" role="tab" id="@($"{_TabPrefix}-tab-{index}")" data-summary-tab="@Sections[index]"
+                    aria-selected="@((_Section == index).ToString().ToLowerInvariant())" aria-controls="@($"{_TabPrefix}-panel-{index}")" tabindex="@(_Section == index ? 0 : -1)"
+                    @ref="_TabButtons[index]" @onclick="() => _Section = index" @onkeydown="e => NavigateTabAsync(e, index)">
+                    @Sections[index]
+                    @if (index == 1) { <span class="summary-tab-count">@context.AcceptanceCriteria.Count</span> }
+                    @if (index == 2) { <span class="summary-tab-count">@context.Uncertainties.Count</span> }
+                </button>
             }
-        }
-        @if (context.PrSummary is { } prSummary) { <details><summary>Pull request summary</summary><p>@prSummary</p></details> }
-        <details><summary>Technical provenance</summary>
-            <dl class="run-context-metadata">
-                <dt>Rulebook</dt><dd>@(context.RuleBookVersion ?? "unavailable")</dd>
-                <dt>Review depth</dt><dd>@(context.ReviewDepth ?? "unavailable")</dd>
-                <dt>Model provenance</dt><dd>@context.ModelProvenance</dd>
-                <dt>Source / target</dt><dd><code>@(context.SourceRevision ?? "unavailable")</code> / <code>@(context.TargetRevision ?? "unavailable")</code></dd>
-                <dt>Changed / reviewable files</dt><dd>@ReadableUnits.Count(context.ChangedFileCount) / @ReadableUnits.Count(context.ReviewableFileCount)</dd>
-            </dl>
-        </details>
+        </div>
+        <div class="summary-panels">
+            <section class="summary-overview" role="tabpanel" id="@($"{_TabPrefix}-panel-0")" aria-labelledby="@($"{_TabPrefix}-tab-0")" tabindex="0" hidden="@(_Section != 0)">
+                <h2>Review conclusion</h2>
+                <p>@(context.ReviewSummary ?? "No review conclusion captured.")</p>
+                <h3>Verification and limitations</h3>
+                <p>@(context.VerificationSummary ?? "No verification summary captured.")</p>
+                @if (context.PrSummary is { } prSummary) { <h3>Pull request summary</h3><p>@prSummary</p> }
+            </section>
+            <section role="tabpanel" id="@($"{_TabPrefix}-panel-1")" aria-labelledby="@($"{_TabPrefix}-tab-1")" tabindex="0" hidden="@(_Section != 1)">
+                <div class="criteria-header">
+                    <h2>Acceptance criteria</h2>
+                    @if (context.AcceptanceCriteria.Any(item => item.Status == AcStatus.Met))
+                    {
+                        <button type="button" data-show-all-criteria aria-pressed="@_ShowAllCriteria.ToString().ToLowerInvariant()" @onclick="() => _ShowAllCriteria = !_ShowAllCriteria">@(_ShowAllCriteria ? "Hide met" : "Show all")</button>
+                    }
+                </div>
+                @if (context.AcceptanceCriteria.Count == 0) { <p class="worklist-muted">No acceptance criteria captured.</p> }
+                else if (!_ShowAllCriteria && context.AcceptanceCriteria.All(item => item.Status == AcStatus.Met))
+                {
+                    <p class="worklist-muted">All captured criteria are met. Select Show all to view them and their evidence.</p>
+                }
+                @foreach (var item in context.AcceptanceCriteria.Where(item => _ShowAllCriteria || item.Status != AcStatus.Met))
+                {
+                    <section class="acceptance-criterion">
+                        <div class="criterion-description"><div class="criterion-meta"><span class="badge state">@item.Status</span><span class="worklist-muted">#@item.WorkItemId</span></div><p>@item.Criterion</p></div>
+                        <div class="criterion-evidence"><h3>Evidence</h3><p>@item.Evidence</p></div>
+                    </section>
+                }
+            </section>
+            <section role="tabpanel" id="@($"{_TabPrefix}-panel-2")" aria-labelledby="@($"{_TabPrefix}-tab-2")" tabindex="0" hidden="@(_Section != 2)">
+                <h2>Open questions</h2>
+                @if (context.Uncertainties.Count == 0) { <p class="worklist-muted">No open questions captured.</p> }
+                @foreach (var item in context.Uncertainties)
+                {
+                    <section class="summary-question"><h3>@item.Topic</h3><p>@item.Question</p>
+                        @if (!string.IsNullOrWhiteSpace(item.Context)) { <p class="worklist-muted">@item.Context</p> }
+                    </section>
+                }
+            </section>
+            <section role="tabpanel" id="@($"{_TabPrefix}-panel-3")" aria-labelledby="@($"{_TabPrefix}-tab-3")" tabindex="0" hidden="@(_Section != 3)">
+                <h2>Run details</h2>
+                <dl class="run-context-metadata">
+                    <dt>Rulebook</dt><dd>@(context.RuleBookVersion ?? "unavailable")</dd>
+                    <dt>Review depth</dt><dd>@(context.ReviewDepth ?? "unavailable")</dd>
+                    <dt>Model</dt><dd>@context.ModelProvenance</dd>
+                    <dt>Source revision</dt><dd><code>@(context.SourceRevision ?? "unavailable")</code></dd>
+                    <dt>Target revision</dt><dd><code>@(context.TargetRevision ?? "unavailable")</code></dd>
+                    <dt>Changed / reviewable files</dt><dd>@ReadableUnits.Count(context.ChangedFileCount) / @ReadableUnits.Count(context.ReviewableFileCount)</dd>
+                </dl>
+                <p class="worklist-muted">Only captured provenance is shown. Missing model/configuration information is not inferred.</p>
+            </section>
+        </div>
         @if (context.CollectionsTruncated) { <p class="notice">Captured context was truncated to bounded diagnostic limits.</p> }
     }
     else { <p>Run context provenance unavailable for this legacy or not-yet-captured run.</p> }
-    <p class="worklist-muted">Only captured provenance is shown. Missing model/configuration information is not inferred.</p>
 </section>
-@code { [Parameter] public RunContextDiagnostic? Context { get; set; } }
+@code {
+    [Parameter] public RunContextDiagnostic? Context { get; set; }
+    private static readonly string[] Sections = ["Overview", "Criteria", "Questions", "Run details"];
+    private readonly string _TabPrefix = "summary-tabs-" + Guid.NewGuid().ToString("N");
+    private readonly ElementReference[] _TabButtons = new ElementReference[4];
+    private int _Section;
+    private bool _ShowAllCriteria;
+    private async Task NavigateTabAsync(KeyboardEventArgs e, int index)
+    {
+        var next = e.Key switch { "ArrowRight" => (index + 1) % Sections.Length, "ArrowLeft" => (index + Sections.Length - 1) % Sections.Length, "Home" => 0, "End" => Sections.Length - 1, _ => -1 };
+        if (next < 0) return;
+        await _TabButtons[next].FocusAsync(preventScroll: true);
+        _Section = next;
+    }
+}

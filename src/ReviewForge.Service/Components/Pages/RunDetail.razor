@@ -22,7 +22,7 @@
                 <section class="run-summary" aria-label="Selected run">
                     <div class="run-eyebrow"><strong>PR #@summary.Status.Pr.PrId</strong><span>@summary.Status.Kind</span><span class="badge state state-@summary.Status.State">@summary.Status.State</span></div>
                     <h1>@(summary.Source?.Title ?? $"PR #{summary.Status.Pr.PrId}")</h1>
-                    <div class="run-meta"><span>@(summary.Source?.RepositoryName ?? summary.Status.Pr.RepositoryId)</span><span>Head <code class="short-sha">@(summary.ReviewedHeadSha ?? "unavailable")</code></span><span>Updated @summary.Status.UpdatedAt.ToString("u")</span></div>
+                    <div class="run-meta"><span>@(summary.Source?.RepositoryName ?? summary.Status.Pr.RepositoryId)</span><span>Head <code>@(summary.ReviewedHeadSha ?? "unavailable")</code></span><span>Updated @summary.Status.UpdatedAt.ToString("u")</span></div>
                 </section>
             }
             else { <h1>Run details</h1> }

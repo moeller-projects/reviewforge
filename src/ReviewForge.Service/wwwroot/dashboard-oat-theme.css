@@ -42,7 +42,7 @@ h1 { letter-spacing: -.025em; margin: 0 0 12px; }
 h2 { margin: 24px 0 8px; }
 h3 { margin: 20px 0 8px; }
 p { margin: 8px 0; }
-:is(button, select, input:not([type="checkbox"]):not([type="hidden"]):not([type="range"]), textarea) { min-height: 40px; }
+:is(button, select, input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"]), textarea) { min-height: 40px; }
 /* Existing neutral actions remain neutral; explicit primary actions retain RF blue. */
 button:not(.primary-action) { --primary: var(--rf-surface); --primary-foreground: var(--rf-ink); }
 button { white-space: normal; }

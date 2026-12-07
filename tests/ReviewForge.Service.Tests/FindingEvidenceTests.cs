@@ -18,6 +18,7 @@ public sealed class FindingEvidenceTests
     {
         await using var c = new BunitContext();
         var view = c.Render<FindingEvidence>(p => p.Add(x => x.Payload, Payload(snippet, new("src/File.cs", 80, 81))));
+        Assert.Equal("RULE", view.Find(".finding-eyebrow [data-triggering-rule]").TextContent);
         Assert.Equal(numbers, view.Find(".snippet-gutter").TextContent);
         Assert.Equal("true", view.Find(".snippet-gutter").GetAttribute("aria-hidden"));
         Assert.Contains("Snippet-relative", view.Find(".snippet-caption").TextContent);
