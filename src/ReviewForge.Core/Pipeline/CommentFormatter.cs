@@ -89,10 +89,10 @@ public static class CommentFormatter
     private static string SeverityIcon(string severity)
         => severity.ToLowerInvariant() switch
         {
-            "critical" => "🛑",
-            "high" => "🔴",
-            "medium" => "🟠",
-            "low" => "🟡",
-            _ => "🔵",
+            "critical" => "😱",
+            "high" => "😨",
+            "medium" => "😟",
+            "low" => "🤔",
+            _ => "😌",
         };
 }
