@@ -50,7 +50,7 @@ public class DashboardComponentTests
         var returned = c.Render<Dashboard>();
         returned.WaitForAssertion(() => Assert.Equal("Project", returned.Find("input[aria-label='Search runs']").GetAttribute("value")));
         Assert.Equal(2, returned.FindAll(".worklist-pr-toggle").Count);
-        Assert.Equal("false", returned.Find(".worklist-pr-toggle").GetAttribute("aria-expanded"));
+        Assert.Equal("true", returned.Find(".worklist-pr-toggle").GetAttribute("aria-expanded"));
         Assert.Contains("this circuit", returned.Markup);
         Assert.All(c.JSInterop.Invocations.Where(i => i.Identifier == "send"), i => Assert.Equal("GET", i.Arguments[1]));
     }
@@ -159,7 +159,7 @@ public class DashboardComponentTests
         page.Find("button[aria-label='Refresh dashboard']").Click();
         page.WaitForAssertion(() => Assert.Contains("Changed", page.Markup));
         Assert.Equal(2, page.FindAll(".worklist-pr-toggle").Count);
-        Assert.Equal("false", page.FindAll(".worklist-pr-toggle").Single(b => b.TextContent.Contains("Changed")).GetAttribute("aria-expanded"));
+        Assert.Equal("true", page.FindAll(".worklist-pr").Single(b => b.TextContent.Contains("Changed")).QuerySelector(".worklist-pr-toggle")!.GetAttribute("aria-expanded"));
         Assert.Equal("Project", page.Find("input[aria-label='Search runs']").GetAttribute("value"));
     }
 

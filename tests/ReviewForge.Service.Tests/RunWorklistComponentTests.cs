@@ -34,6 +34,7 @@ public sealed class RunWorklistComponentTests
         var item = Item("new", Now, pending: 1);
         var component = context.Render<RunWorklist>(p => p.Add(x => x.Items, [item]));
         component.Find(".worklist-pr-toggle").Click();
+        component.Find(".worklist-pr-toggle").Click();
 
         component.Render(p => p.Add(x => x.Items, [item with { PendingDecisions = 2 }]));
 
@@ -51,8 +52,8 @@ public sealed class RunWorklistComponentTests
         var component = context.Render<RunWorklist>(p => p.Add(x => x.Items, [item]).Add(x => x.AttentionOnly, false));
 
         Assert.Contains("PR #42", component.Markup);
-        Assert.Contains("org / project / repo", component.Markup);
         component.Find(".worklist-pr-toggle").Click();
+        Assert.Contains("org / project / repo", component.Markup);
         Assert.Contains("Unknown revision", component.Markup);
         component.Find(".worklist-revision-toggle").Click();
         Assert.Single(component.FindAll(".worklist-run-link"));
@@ -68,6 +69,9 @@ public sealed class RunWorklistComponentTests
         var component = context.Render<RunWorklist>(p => p.Add(x => x.Items, [item]).Add(x => x.AttentionOnly, false));
         Assert.Equal("false", component.Find(".worklist-pr-toggle").GetAttribute("aria-expanded"));
         component.Render(p => p.Add(x => x.Items, [item with { PendingDecisions = 1 }]));
+        Assert.Contains("Review 1 findings", component.Markup);
+        Assert.Empty(component.FindAll(".worklist-run-link"));
+        component.Find(".worklist-pr-toggle").Click();
         Assert.Single(component.FindAll(".worklist-run-link"));
         component.Find(".worklist-pr-toggle").Click();
         component.Render(p => p.Add(x => x.Items, [item with { PendingDecisions = 2 }]));
@@ -80,6 +84,7 @@ public sealed class RunWorklistComponentTests
         await using var context = new BunitContext();
         var item = Item("new", Now, pending: 1);
         var component = context.Render<RunWorklist>(p => p.Add(x => x.Items, [item]));
+        component.Find(".worklist-pr-toggle").Click();
         component.Find(".worklist-revision-toggle").Click();
         component.Render(p => p.Add(x => x.Items, []));
         component.Render(p => p.Add(x => x.Items, [item]).Add(x => x.AttentionOnly, false));
@@ -120,11 +125,10 @@ public sealed class RunWorklistComponentTests
         var component = context.Render<RunWorklist>(p => p.Add(x => x.Items, [draft, failed]));
         Assert.Contains("2 pending decisions", component.Markup);
         Assert.Contains("3 approved unpublished", component.Markup);
-        Assert.Contains("Eligibility unavailable", component.Markup);
-        Assert.Contains("Reconciliation status unavailable", component.Markup);
-        Assert.Contains("Execution failed", component.Markup);
-        Assert.Contains(component.FindAll("a"), a => a.TextContent.Contains("Continue review") && a.GetAttribute("href") == $"/dashboard/runs/{draft.Run.RunId}");
-        Assert.Contains(component.FindAll("a"), a => a.TextContent.Contains("Open execution") && a.GetAttribute("href") == $"/dashboard/runs/{failed.Run.RunId}?section=execution");
+        Assert.DoesNotContain("Eligibility unavailable", component.Markup);
+        Assert.Contains("Inspect failure", component.Markup);
+        Assert.Contains(component.FindAll("a"), a => a.TextContent.Contains("Review 2 findings") && a.GetAttribute("href") == $"/dashboard/runs/{draft.Run.RunId}");
+        Assert.Contains(component.FindAll("a"), a => a.TextContent.Contains("Inspect failure") && a.GetAttribute("href") == $"/dashboard/runs/{failed.Run.RunId}?section=execution");
         Assert.DoesNotContain("ready to post", component.Markup);
     }
 
@@ -136,7 +140,7 @@ public sealed class RunWorklistComponentTests
         var incomplete = draft with { Run = draft.Run with { RunId = Guid.NewGuid(), State = null, IsClaimed = true, IsIncomplete = true } };
         var component = context.Render<RunWorklist>(p => p.Add(x => x.Items, [draft, incomplete]).Add(x => x.AttentionOnly, false));
         Assert.Contains("Decisions unavailable", component.Markup);
-        Assert.Contains("Reconciliation status unavailable", component.Markup);
+        Assert.Contains("Publication status unavailable", component.Markup);
         Assert.Contains("Execution incomplete", component.Markup);
         Assert.Contains("Active or awaiting worker", component.Markup);
         Assert.DoesNotContain("0 pending", component.Markup);

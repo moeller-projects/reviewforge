@@ -8,14 +8,15 @@
 @inject TimeProvider Clock
 @inject DashboardWorklistState Context
 @inject IJSRuntime JS
+@inject NavigationManager Navigation
 @implements IAsyncDisposable
 <PageTitle>ReviewForge dashboard</PageTitle>
-<main class="dashboard technician-dashboard" tabindex="-1" @ref="_Root" aria-busy="@_Loading.ToString().ToLowerInvariant()">
+<main class="dashboard technician-dashboard" data-shortcut-keys="@DashboardCommand.Keys(DashboardCommand.NewReviews)" tabindex="-1" @ref="_Root" aria-busy="@_Loading.ToString().ToLowerInvariant()">
     <span class="sr-only" role="status" aria-live="polite">@_Announcement</span>
     <header class="dashboard-header hstack">
         <div><h1>Runs needing attention</h1></div>
         <div class="dashboard-actions hstack">
-            <a class="button dashboard-start" href="/dashboard/start">Start draft review</a>
+            <a class="button dashboard-start" href="/dashboard/start">New review</a>
             <button type="button" @onclick="RequestRefreshAsync" disabled="@(_Loading || _AuthExpired)" aria-label="Refresh dashboard">Refresh</button>
             <form method="post" action="/dashboard/logout"><AntiforgeryToken /><button type="submit">Log out</button></form>
         </div>
@@ -23,17 +24,16 @@
     <span id="dashboard-command-entry" tabindex="-1"><button type="button" @onclick="() => _CommandsOpen = true">Commands &amp; keyboard help <kbd>Ctrl/⌘ K</kbd></button></span>
     @if (_CommandsOpen)
     {
-        <WorkbenchDialog Id="worklist-commands-help" Label="Worklist commands and keyboard help" ReturnFocusId="dashboard-command-entry" OnDismiss="() => _CommandsOpen = false">
+        <WorkbenchDialog Id="worklist-commands-help" Label="Worklist commands and keyboard help" data-command-scope="worklist" ReturnFocusId="dashboard-command-entry" OnDismiss="() => _CommandsOpen = false">
             <h2>Worklist commands</h2>
             <p>Up/Down moves between visible rows. Home/End moves to the first/last row. Left/Right collapses or expands groups. Enter opens a run; Enter or Space toggles a group. Tab reaches every action.</p>
             <p>Search covers loaded history only. Navigation never starts a review or posts comments.</p>
-            <button type="button" @onclick='() => ExecuteCommand("search")'>Search loaded history /</button>
-            <a href="/dashboard/start">Start read-only draft review</a>
+            <CommandPalette Commands="@([new DashboardCommand("search", "Search loaded runs", "/"), .. DashboardCommand.NewReviews])" OnCommand="command => ExecuteCommand(command)" />
             <button type="button" commandfor="worklist-commands-help" command="close" autofocus>Close commands</button>
         </WorkbenchDialog>
     }
     <section class="worklist-toolbar hstack" aria-label="Filter runs">
-        <label>Search<input data-queue-search type="search" value="@_Search" @oninput="SearchChanged" placeholder="Title, PR ID, repository or project" aria-label="Search runs" /></label>
+        <label>Search loaded runs<input data-queue-search type="search" value="@_Search" @oninput="SearchChanged" placeholder="Title, PR ID, repository or project" aria-label="Search runs" /></label>
         <div class="worklist-view" aria-label="Run view">
             <button type="button" aria-pressed="@_AttentionOnly.ToString().ToLowerInvariant()" aria-label="Show runs needing attention" @onclick="() => SetViewAsync(true)">Needs attention</button>
             <button type="button" aria-pressed="@((!_AttentionOnly).ToString().ToLowerInvariant())" aria-label="Show all recent runs" @onclick="() => SetViewAsync(false)">All recent</button>
@@ -68,9 +68,9 @@
             {
                 <button type="button" aria-label="Load more runs" @onclick="LoadMoreAsync" disabled="@(_Loading || _AuthExpired)">Load more runs</button>
             }
-            <span>Search applies to loaded history, not the server archive. Changing view starts a new bounded window. Up to @MaxItems runs per view. Your search, expansion, loaded window and scroll are kept in this circuit; a new session may reload.</span>
+            <span>Showing loaded history, not the full archive. Up to @MaxItems runs per view.</span>
         </div>
-        <DiscoveryRecoverySummary Summary="data.Discovery" />
+        <details class="service-status"><summary>Service status and discovery recovery</summary><DiscoveryRecoverySummary Summary="data.Discovery" /></details>
         <details class="worklist-metadata">
             <summary>Snapshot and source information@((data.InventoryStale || !data.InventoryComplete || data.SourceWarnings.Count > 0) ? " · warnings" : "")</summary>
             <p>Revisions are ordered by newest observed run, not provider revision numbers. Older revisions stay collapsed unless they need attention.</p>
@@ -115,6 +115,11 @@
         {
             _CommandsOpen = false;
             _FocusSearch = true;
+        }
+        else if (command.StartsWith("new-", StringComparison.Ordinal))
+        {
+            _CommandsOpen = false;
+            Navigation.NavigateTo(command == "new-review" ? "/dashboard/start" : $"/dashboard/start?mode={(command == "new-normal" ? "normal" : "draft")}");
         }
         StateHasChanged();
         return Task.CompletedTask;
