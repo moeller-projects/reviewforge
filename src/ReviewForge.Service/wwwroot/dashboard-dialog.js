@@ -13,7 +13,12 @@ export function open(element, returnFocusId, nativeClosed) {
     const touch = event => {
         if (event.target === element) event.stopPropagation();
     };
-    const state = { previous, cancel, touch, active: true, notified: false };
+    const click = event => {
+        if (event.target !== element) return;
+        if (nativeClosed) element.close();
+        else cancel(event);
+    };
+    const state = { previous, cancel, touch, click, active: true, notified: false };
     state.closed = async () => {
         if (!state.active || state.notified) return;
         state.notified = true;
@@ -32,6 +37,7 @@ export function open(element, returnFocusId, nativeClosed) {
     if (nativeClosed) element.addEventListener('close', state.closed);
     else element.addEventListener('cancel', cancel);
     element.addEventListener('touchstart', touch);
+    element.addEventListener('click', click);
     element.showModal();
     (element.querySelector('[autofocus]') ?? element).focus();
 }
@@ -42,6 +48,7 @@ export function close(element) {
     element.removeEventListener('close', state.closed);
     element.removeEventListener('cancel', state.cancel);
     element.removeEventListener('touchstart', state.touch);
+    element.removeEventListener('click', state.click);
     if (element.open) element.close();
     dialogs.delete(element);
     if (state.previous?.isConnected) state.previous.focus();

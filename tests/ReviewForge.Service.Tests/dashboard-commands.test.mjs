@@ -6,7 +6,7 @@ const { attach, detach, preferences, savePreferences, focusSearch, focusReason }
 function fixture() {
   const listeners = new Map(), calls = [];
   const row = { closest: selector => selector === '[data-finding-id]' ? row : null, isContentEditable: false };
-  const root = { isConnected: true, contains: target => target !== 'outside', ownerDocument: { querySelector: () => null },
+  const root = { isConnected: true, dataset: { shortcutKeys: JSON.stringify({j:'next',k:'previous',a:'approve',r:'reject',d:'defer',n:'new-review','?':'commands'}) }, contains: target => target !== 'outside', ownerDocument: { querySelector: () => null },
     addEventListener: (n, f) => listeners.set(n, f), removeEventListener: (n, f) => { if (listeners.get(n) === f) listeners.delete(n); } };
   const callback = { invokeMethodAsync: (...args) => { calls.push(args); return Promise.resolve(); } };
   const fire = (key, extra = {}) => { let prevented = false; listeners.get('keydown')?.({ key, target: row, preventDefault: () => prevented = true, ...extra }); return prevented; };
@@ -15,12 +15,12 @@ function fixture() {
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 test('scoped default navigation, range, inspect, selection, search, palette and escape; letters opt in', () => {
   const f = fixture(); attach(f.root, f.callback);
-  for (const [key, extra, command] of [['ArrowDown', {}, 'next'], ['ArrowUp', { shiftKey: true }, 'previous'], ['Enter', {}, 'inspect'], [' ', {}, 'select'], ['/', {}, 'search'], ['k', { ctrlKey: true }, 'commands'], ['K', { metaKey: true }, 'commands'], ['Escape', {}, 'escape']]) {
+  for (const [key, extra, command] of [['ArrowDown', {}, 'next'], ['ArrowUp', { shiftKey: true }, 'previous'], ['Enter', {}, 'inspect'], ['Home', {}, 'first'], ['End', {}, 'last'], ['/', {}, 'search'], ['k', { ctrlKey: true }, 'commands'], ['K', { metaKey: true }, 'commands'], ['Escape', {}, 'escape']]) {
     assert.equal(f.fire(key, extra), true); assert.deepEqual(f.calls.at(-1), ['ExecuteCommand', command, !!extra.shiftKey]);
   }
   for (const key of ['j', 'k', 'a', 'r', 'd', '?']) assert.equal(f.fire(key), false);
   savePreferences(f.root, true, false);
-  for (const [key, command] of [['j', 'next'], ['k', 'previous'], ['a', 'approve'], ['r', 'reject'], ['d', 'defer'], ['?', 'commands']]) { assert.equal(f.fire(key), true); assert.equal(f.calls.at(-1)[1], command); }
+  for (const [key, command] of [['j', 'next'], ['k', 'previous'], ['a', 'approve'], ['r', 'reject'], ['d', 'defer'], ['n', 'new-review'], ['?', 'commands']]) { assert.equal(f.fire(key), true); assert.equal(f.calls.at(-1)[1], command); }
   detach(f.root); assert.equal(f.listeners.size, 0); assert.equal(f.fire('ArrowDown'), false);
 });
 test('typing, IME, repeat, modifiers, native controls, wrong scope and unrelated modals stay native', () => {
@@ -28,7 +28,7 @@ test('typing, IME, repeat, modifiers, native controls, wrong scope and unrelated
   for (const extra of [{ repeat: true }, { isComposing: true }, { keyCode: 229 }, { altKey: true }, { ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { target: 'outside' }, { defaultPrevented: true }]) assert.equal(f.fire('Enter', extra), false);
   for (const selector of ['input', 'textarea', 'select', '[contenteditable]', 'button', 'a[href]']) {
     const target = { closest: s => s.includes(selector) ? {} : null };
-    assert.equal(f.fire('ArrowDown', { target }), false); assert.equal(f.fire('k', { target, ctrlKey: true }), false);
+    assert.equal(f.fire('ArrowDown', { target }), false);
   }
   f.root.ownerDocument.querySelector = () => ({}); assert.equal(f.fire('/', {}), false);
   f.root.ownerDocument.querySelector = () => null; f.root.isConnected = false; assert.equal(f.fire('ArrowDown'), false);

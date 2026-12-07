@@ -13,6 +13,9 @@ test('native modal owns containment, Escape cancels and disposal returns focus a
     open(element); open(element); assert.equal(element.open, true); assert.equal(focused, 1);
     listeners.get('cancel')({ preventDefault() { prevented++; } });
     assert.equal(prevented, 1); assert.equal(cancelled, 1);
+    listeners.get('click')({ target: element, preventDefault() { prevented++; } });
+    listeners.get('click')({ target: {}, preventDefault() { assert.fail('content clicks stay native'); } });
+    assert.equal(cancelled, 2);
     close(element); close(element); assert.equal(element.open, false); assert.equal(returned, 1); assert.equal(listeners.size, 0);
 });
 test('exact-dialog touch guard is installed before showModal, preserves control touches and is removed', () => {

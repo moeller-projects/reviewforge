@@ -1,7 +1,7 @@
 @inject IJSRuntime JS
 @using Microsoft.JSInterop
 @implements IAsyncDisposable
-<dialog @ref="_Dialog" id="@Id" class="workbench-dialog" aria-label="@Label" tabindex="-1">
+<dialog @ref="_Dialog" id="@Id" class="workbench-dialog @CssClass" aria-label="@Label" tabindex="-1" @attributes="Attributes">
     @ChildContent
 </dialog>
 @code {
@@ -9,6 +9,8 @@
     [Parameter] public RenderFragment? ChildContent { get; set; }
     [Parameter] public string? ReturnFocusId { get; set; }
     [Parameter] public string? Id { get; set; }
+    [Parameter] public string? CssClass { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? Attributes { get; set; }
     // Only read-only help opts into native/Oat dismissal. Guarded dialogs keep their cancel gate.
     [Parameter] public EventCallback OnDismiss { get; set; }
     private DotNetObjectReference<WorkbenchDialog>? _Callback;

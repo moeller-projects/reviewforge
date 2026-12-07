@@ -1,5 +1,12 @@
-// Route-owned listener: no document/global key handlers, no finding data in storage.
+// Route-owned command scopes; only harmless keyboard preferences enter storage.
 const scopes = new WeakMap();
+const activeScopes = new Set();
+function ownsEvent(scope, target, doc) {
+    const candidates = [...activeScopes].filter(s => s.root.isConnected && s.root.ownerDocument === doc
+        && !s.root.closest?.('[hidden]') && (target === doc.body || s.root.contains(target)));
+    // The innermost visible page/modal scope wins, independent of listener registration order.
+    return candidates.find(s => !candidates.some(other => other !== s && s.root.contains(other.root))) === scope;
+}
 const key = 'reviewforge.commands';
 export function preferences() {
     try {
@@ -7,28 +14,39 @@ export function preferences() {
         return { singleLetter: value?.singleLetter === true, advance: value?.advance !== false };
     } catch { return { singleLetter: false, advance: true }; }
 }
+export function scopePreferences(root) { return scopes.get(root)?.preferences ?? preferences(); }
 export function savePreferences(root, singleLetter, advance) {
     const value = { singleLetter: singleLetter === true, advance: advance !== false };
-    const scope = scopes.get(root);
-    if (scope) scope.preferences = value;
-    try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Optional presentation preferences only. */ }
+    for (const scope of activeScopes)
+        if (scope.root.ownerDocument === root.ownerDocument) scope.preferences = value;
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Optional presentation preference. */ }
 }
 export function attach(root, callback, mode = 'findings') {
     detach(root);
-    const scope = { preferences: preferences() };
+    const scope = { root, preferences: preferences() };
     scope.keydown = event => {
-        const target = event.target;
-        if (!root.isConnected || !root.contains(target) || event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 || event.altKey
-            || root.ownerDocument.querySelector('dialog[open]') || target?.isContentEditable
-            || target?.closest?.('input, textarea, select, [contenteditable]')) return;
+        const target = event.target, doc = root.ownerDocument;
+        if (!root.isConnected || root.closest?.('[hidden]') || (!root.contains(target) && target !== doc.body)
+            || event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 || event.altKey || !ownsEvent(scope, target, doc)) return;
+        const dialog = doc.querySelectorAll ? [...doc.querySelectorAll('dialog[open]')].at(-1) : doc.querySelector('dialog[open]');
+        if (dialog && (!root.contains(dialog) || dialog.dataset?.commandScope !== mode || !dialog.contains?.(target))) return;
+        const palette = (event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'k';
         const worklist = mode === 'worklist';
         const row = target?.closest?.(worklist ? '[data-worklist-row]' : '[data-finding-id]');
-        // Worklist controls keep native activation; only row navigation/expansion is intercepted.
-        const palette = (event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'k';
-        if (!row && target?.closest?.('button, a[href], summary, [role="button"]') && !(worklist && palette)) return;
+        const commandPalette = dialog?.querySelector?.('.command-palette');
+        if (commandPalette && !palette) {
+            if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.shiftKey && target?.closest?.('[data-palette-search]')) {
+                event.preventDefault();
+                // Interactive-server filtering may still be in flight; never execute an old result.
+                if (commandPalette.dataset?.paletteQuery === target.value?.trim())
+                    commandPalette.querySelector('[data-palette-command]:not(:disabled)')?.click();
+            }
+            return;
+        }
+        if (!palette && (target?.isContentEditable || target?.closest?.('input, textarea, select, [contenteditable]'))) return;
+        if (!palette && !row && target?.closest?.('button, a[href], summary, [role="button"]') && !['j', 'k', 'a', 'r', 'd', 'n', '?', '/'].includes(event.key)) return;
         if (worklist && row && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-            const rows = [...root.querySelectorAll('[data-worklist-row]')];
-            const index = rows.indexOf(row);
+            const rows = [...root.querySelectorAll('[data-worklist-row]')], index = rows.indexOf(row);
             let next;
             if (event.key === 'ArrowDown') next = Math.min(rows.length - 1, index + 1);
             else if (event.key === 'ArrowUp') next = Math.max(0, index - 1);
@@ -41,32 +59,43 @@ export function attach(root, callback, mode = 'findings') {
             }
         }
         let command;
-        if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'k') command = 'commands';
+        if (palette) command = 'commands';
         else if (event.ctrlKey || event.metaKey) return;
-        else if (!worklist && event.key === 'ArrowDown' && row) command = 'next';
-        else if (!worklist && event.key === 'ArrowUp' && row) command = 'previous';
-        else if (!event.shiftKey) {
-            command = worklist ? ({ '/': 'search' })[event.key]
-                : ({ Enter: row ? 'inspect' : undefined, ' ': row ? 'select' : undefined, Escape: 'escape', '/': 'search' })[event.key];
-            if (!worklist && !command && scope.preferences.singleLetter) command = ({ j: 'next', k: 'previous', a: 'approve', r: 'reject', d: 'defer', '?': 'commands' })[event.key];
-        } else if (!worklist && event.key === '?' && scope.preferences.singleLetter) command = 'commands';
-        if (!command || root.dataset?.disabledCommands?.split(' ').includes(command)) return;
+        else if (!worklist && row && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key))
+            command = { ArrowDown: 'next', ArrowUp: 'previous', Home: 'first', End: 'last' }[event.key];
+        else if (!event.shiftKey || event.key === '?') {
+            if (event.key === 'Enter' && row && !worklist) command = 'inspect';
+            else if (event.key === 'Escape' && !worklist) command = 'escape';
+            else if (event.key === '/') command = 'search';
+            else if (scope.preferences.singleLetter) {
+                try { command = JSON.parse(root.dataset?.shortcutKeys ?? '{}')[event.key]; }
+                catch { return; }
+            }
+        }
+        const disabled = (dialog?.dataset?.disabledCommands ?? root.dataset?.disabledCommands ?? '').split(' ');
+        if (!command || disabled.includes(command)) return;
         event.preventDefault();
-        callback.invokeMethodAsync('ExecuteCommand', command, !!event.shiftKey);
+        Promise.resolve(callback.invokeMethodAsync('ExecuteCommand', command, !!event.shiftKey)).catch(() => {
+            const feedback = root.querySelector?.('[data-board-status]');
+            if (root.isConnected && feedback) feedback.textContent = 'Command could not be confirmed. Refresh before retrying; nothing is replayed automatically.';
+        });
     };
     scopes.set(root, scope);
+    activeScopes.add(scope);
     root.addEventListener('keydown', scope.keydown);
+    root.ownerDocument.addEventListener?.('keydown', scope.keydown);
     return scope.preferences;
 }
 export function detach(root) {
     const scope = scopes.get(root);
     if (scope) {
         root.removeEventListener('keydown', scope.keydown);
+        root.ownerDocument.removeEventListener?.('keydown', scope.keydown);
         if (scope.scroll) scope.window.removeEventListener('scroll', scope.scroll);
         scopes.delete(root);
+        activeScopes.delete(scope);
     }
 }
-// Only circuit memory receives scroll; no payload or session storage is involved.
 export function attachWorklist(root, callback, scrollY) {
     attach(root, callback, 'worklist');
     const scope = scopes.get(root);
