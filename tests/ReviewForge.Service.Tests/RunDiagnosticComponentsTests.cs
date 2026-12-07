@@ -1,4 +1,5 @@
 using Bunit;
+using Microsoft.AspNetCore.Components.Web;
 using ReviewForge.Core.Domain;
 using ReviewForge.Service.Components.Dashboard;
 using Xunit;
@@ -86,7 +87,7 @@ public sealed class RunDiagnosticComponentsTests
     {
         await using var c = new BunitContext(); c.JSInterop.Mode = JSRuntimeMode.Loose;
         var component = c.Render<RunContextView>(p => p.Add(x => x.Context, Context()));
-        await component.Find("[role='tab'][aria-selected='true']").KeyDownAsync(new() { Key = key });
+        await component.Find("[role='tab'][aria-selected='true']").KeyDownAsync(new KeyboardEventArgs { Key = key });
         Assert.Equal(expected, component.Find("[role='tab'][aria-selected='true']").GetAttribute("data-summary-tab"));
     }
 

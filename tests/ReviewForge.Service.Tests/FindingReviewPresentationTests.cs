@@ -1,4 +1,5 @@
 using Bunit;
+using Microsoft.AspNetCore.Components.Web;
 using ReviewForge.Core.Domain;
 using ReviewForge.Service.Components.Dashboard;
 using Xunit;
@@ -161,7 +162,7 @@ public sealed class FindingReviewPresentationTests
     {
         await using var c = new BunitContext(); c.JSInterop.Mode = JSRuntimeMode.Loose;
         var view = c.Render<RunFindingCard>(p => p.Add(x => x.Finding, Finding()));
-        await view.Find("[role='tab'][aria-selected='true']").KeyDownAsync(new() { Key = key });
+        await view.Find("[role='tab'][aria-selected='true']").KeyDownAsync(new KeyboardEventArgs { Key = key });
         Assert.Equal(expected, view.Find("[role='tab'][aria-selected='true']").TextContent.Trim());
         Assert.Equal("0", view.Find("[role='tab'][aria-selected='true']").GetAttribute("tabindex"));
     }
