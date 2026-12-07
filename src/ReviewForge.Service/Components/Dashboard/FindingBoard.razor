@@ -37,7 +37,7 @@
                     @if (!ReadOnly)
                     {
                         <details class="card-decisions" @key="(finding.DecisionVersion, _MoveAttempt)" draggable="false">
-                            <summary aria-label="@($"Decision actions for {payload?.Title ?? finding.FindingId}")" title="Decision actions">⋯</summary>
+                            <summary aria-label="@($"Decision actions for {payload?.Title ?? finding.FindingId}")">⋯</summary>
                             <div class="card-decision-menu">
                                 @foreach (var target in DecisionColumns)
                                 {
