@@ -11,7 +11,7 @@ public sealed class TextTemplateRendererTests
     public void Embedded_templates_are_named_by_purpose_and_role()
     {
         ITextTemplateRenderer renderer = new ScribanTextTemplateRenderer();
-        Assert.Contains("senior code reviewer", renderer.Render("Prompts/review-system"));
+        Assert.Contains("senior code reviewer", renderer.Render("Prompts/review-system", new { HasOrgContext = false }));
         Assert.Contains("constrained fix-pass", renderer.Render("Prompts/fix-system"));
         Assert.Contains("resolve-triage agent", renderer.Render("Prompts/resolve-triage-system"));
         Assert.Contains("skeptical senior reviewer", renderer.Render("Prompts/verify-findings-instructions"));

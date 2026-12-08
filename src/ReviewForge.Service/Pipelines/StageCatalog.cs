@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Options;
 using ReviewForge.Core.AutoFix;
+using ReviewForge.Core.OrgContext;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Pipeline.Stages;
 using ReviewForge.Core.Ports;
@@ -40,6 +41,7 @@ public sealed class StageCatalog
     private readonly DiffBudget _DiffBudget;
     private readonly string _FindingsDir;
     private readonly IChatClientFactory _ChatClientFactory;
+    private readonly OrgContextToolFactory? _OrgContext;
 
     public StageCatalog(
         IPullRequestSource source,
@@ -57,8 +59,10 @@ public sealed class StageCatalog
         IGitOps? gitOps,
         IProcessRunner processRunner,
         PushCredentials pushCredentials,
-        IChatClientFactory chatClientFactory)
+        IChatClientFactory chatClientFactory,
+        OrgContextToolFactory? orgContext = null)
     {
+        _OrgContext = orgContext;
         _ChatClientFactory = chatClientFactory;
         _Source = source;
         _Store = store;
@@ -125,7 +129,7 @@ public sealed class StageCatalog
                 _ReviewOptions.MaxDiffCharsPerFile,
                 _FindingsDir,
                 trivialDiffSkipEnabled: _ReviewOptions.TrivialDiffSkipEnabled,
-                logger: _LoggerFactory.CreateLogger<ExecuteReasoningStage>()),
+                logger: _LoggerFactory.CreateLogger<ExecuteReasoningStage>(), orgContext: _OrgContext),
             StageId.ValidateFindings => new ValidateFindingsStage(
                 _LoggerFactory.CreateLogger<ValidateFindingsStage>()),
             StageId.VerifyFindings => new VerifyFindingsStage(

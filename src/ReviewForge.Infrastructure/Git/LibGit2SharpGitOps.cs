@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using LibGit2Sharp;
@@ -110,17 +111,34 @@ public sealed class LibGit2SharpGitOps : IGitOps
             return true;
         }, ct);
 
-    public Task<string?> GetRemoteTipAsync(
+    public async Task<string?> GetRemoteTipAsync(
         string repoPath, string cloneUrl, string remoteBranch, string? pat, CancellationToken ct)
-        => _Scheduler.RunAsync(() =>
+    {
+        using var gate = await _MirrorLocks.AcquireAsync(repoPath, ct).ConfigureAwait(false)
+                         ?? throw new InvalidOperationException("mirror lock acquisition returned no lease");
+        return await _Scheduler.RunAsync(() =>
         {
+            InitializeMissingMirror(repoPath, cloneUrl);
             using var repo = new Repository(repoPath);
             var remote = AuthoritativeRemote(repo, cloneUrl);
-            var canonical = $"refs/heads/{remoteBranch}";
+            var canonical = remoteBranch.StartsWith("refs/heads/", StringComparison.Ordinal)
+                ? remoteBranch : $"refs/heads/{remoteBranch}";
             return repo.Network.ListReferences(remote, Credentials(pat))
                 .FirstOrDefault(reference => string.Equals(reference.CanonicalName, canonical, StringComparison.Ordinal))
                 ?.TargetIdentifier;
-        }, ct);
+        }, ct).ConfigureAwait(false);
+    }
+
+    private static void InitializeMissingMirror(string mirrorPath, string cloneUrl)
+    {
+        if (Repository.IsValid(mirrorPath)) return;
+        if (Directory.Exists(mirrorPath) && Directory.EnumerateFileSystemEntries(mirrorPath).Any())
+            throw new InvalidOperationException("Refusing to initialize a mirror over a non-empty invalid repository.");
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(mirrorPath))!);
+        Repository.Init(mirrorPath, isBare: true);
+        using var repo = new Repository(mirrorPath);
+        repo.Network.Remotes.Add("origin", cloneUrl);
+    }
 
     public Task<IReadOnlySet<string>> GetCommitsOnRemoteBranchAsync(
         string repoPath, string cloneUrl, string remoteBranch, IReadOnlyCollection<string> commitShas,
@@ -162,6 +180,129 @@ public sealed class LibGit2SharpGitOps : IGitOps
 
     private const string AuthoritativeRemoteName = "reviewforge-origin";
 
+    public Task<GitBlobRead?> ReadBlobAsync(string repoPath, string commitSha, string path, long maxBytes, CancellationToken ct)
+        => _Scheduler.RunAsync<GitBlobRead?>(() =>
+        {
+            GitTreePath.ValidateCommitSha(commitSha);
+            ArgumentOutOfRangeException.ThrowIfNegative(maxBytes);
+            var normalized = GitTreePath.Normalize(path);
+            using var repo = new Repository(repoPath);
+            var commit = repo.Lookup<Commit>(commitSha)
+                         ?? throw new InvalidOperationException($"commit {commitSha} not found");
+            if (normalized.Length == 0) return null;
+            var entry = FindTreeEntry(commit.Tree, normalized, out var blocked);
+            if (entry is null || blocked || EntryKind(entry) != GitTreeEntryKind.File) return null;
+            return ReadBlob((Blob)entry.Target, maxBytes, ct);
+        }, ct);
+
+    public Task<IReadOnlyList<GitTreeEntry>> ListTreeAsync(string repoPath, string commitSha, string? directory, CancellationToken ct)
+        => _Scheduler.RunAsync<IReadOnlyList<GitTreeEntry>>(() =>
+        {
+            GitTreePath.ValidateCommitSha(commitSha);
+            var normalized = GitTreePath.Normalize(directory ?? "");
+            using var repo = new Repository(repoPath);
+            var commit = repo.Lookup<Commit>(commitSha)
+                         ?? throw new InvalidOperationException($"commit {commitSha} not found");
+            var tree = commit.Tree;
+            if (normalized.Length != 0)
+            {
+                var entry = FindTreeEntry(tree, normalized, out var blocked);
+                if (entry is null) return [];
+                if (blocked || EntryKind(entry) != GitTreeEntryKind.Directory) return [];
+                tree = (Tree)entry.Target;
+            }
+            var entries = new List<GitTreeEntry>();
+            foreach (var child in tree)
+            {
+                ct.ThrowIfCancellationRequested();
+                var kind = EntryKind(child);
+                var childPath = normalized.Length == 0 ? child.Name : normalized + "/" + child.Name;
+                entries.Add(new GitTreeEntry(childPath, kind,
+                    kind == GitTreeEntryKind.File ? ((Blob)child.Target).Size : null));
+            }
+            return entries.OrderBy(e => e.Path, StringComparer.Ordinal).ToArray();
+        }, ct);
+
+    // Return the blocking ancestor itself, never resolve a symlink target or gitlink.
+    private static TreeEntry? FindTreeEntry(Tree tree, string path, out bool blocked)
+    {
+        blocked = false;
+        var parts = path.Split('/');
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var entry = tree[parts[i]];
+            if (entry is null || i == parts.Length - 1) return entry;
+            if (EntryKind(entry) != GitTreeEntryKind.Directory)
+            {
+                blocked = true;
+                return entry;
+            }
+            tree = (Tree)entry.Target;
+        }
+        return null;
+    }
+
+    private static GitTreeEntryKind EntryKind(TreeEntry entry) => entry.Mode switch
+    {
+        Mode.SymbolicLink => GitTreeEntryKind.Symlink,
+        Mode.GitLink => GitTreeEntryKind.Submodule,
+        Mode.Directory => GitTreeEntryKind.Directory,
+        _ => GitTreeEntryKind.File,
+    };
+
+    private static GitBlobRead ReadBlob(Blob blob, long maxBytes, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var length = Math.Min(blob.Size, Math.Max(maxBytes, 8192));
+        if (length > Array.MaxLength) throw new ArgumentOutOfRangeException(nameof(maxBytes), "Requested blob prefix exceeds managed buffer capacity.");
+        var bytes = new byte[(int)length];
+        using var stream = blob.GetContentStream();
+        stream.ReadExactly(bytes);
+        ct.ThrowIfCancellationRequested();
+        return GitBlobRead.FromBytes(bytes, maxBytes, blob.Size);
+    }
+
+    public Task<GitTreeGrepResult> GrepTreeAsync(string repoPath, string commitSha, string pattern,
+        string? directory, string? glob, GitGrepBudget budget, CancellationToken ct)
+        => _Scheduler.RunAsync(() =>
+        {
+            GitTreePath.ValidateCommitSha(commitSha);
+            var normalized = GitTreePath.Normalize(directory ?? "");
+            using var repo = new Repository(repoPath);
+            var commit = repo.Lookup<Commit>(commitSha)
+                         ?? throw new InvalidOperationException($"commit {commitSha} not found");
+            var tree = commit.Tree;
+            if (normalized.Length != 0)
+            {
+                var entry = FindTreeEntry(tree, normalized, out var blocked);
+                if (entry is null || blocked || EntryKind(entry) != GitTreeEntryKind.Directory)
+                    return GitTreeGrep.Search([], pattern, glob, budget, ct);
+                tree = (Tree)entry.Target;
+            }
+            var clock = Stopwatch.StartNew();
+            return GitTreeGrep.Search(Walk(tree, normalized, clock, budget.WallTimeMs, ct), pattern, glob, budget, ct, clock);
+        }, ct);
+
+    private static IEnumerable<(string Path, long Size, Func<long, GitBlobRead> Read)> Walk(
+        Tree tree, string prefix, Stopwatch clock, int wallTimeMs, CancellationToken ct)
+    {
+        foreach (var entry in tree.OrderBy(e => e.Name, StringComparer.Ordinal))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (clock.ElapsedMilliseconds >= wallTimeMs) yield break;
+            var path = prefix.Length == 0 ? entry.Name : prefix + "/" + entry.Name;
+            if (EntryKind(entry) == GitTreeEntryKind.Directory)
+            {
+                foreach (var file in Walk((Tree)entry.Target, path, clock, wallTimeMs, ct)) yield return file;
+            }
+            else if (EntryKind(entry) == GitTreeEntryKind.File)
+            {
+                var blob = (Blob)entry.Target;
+                yield return (path, blob.Size, max => ReadBlob(blob, max, ct));
+            }
+        }
+    }
+
     public Task CheckoutAsync(string repoPath, string commitSha, CancellationToken ct)
         => _Scheduler.RunAsync(() =>
         {
@@ -182,7 +323,7 @@ public sealed class LibGit2SharpGitOps : IGitOps
     public Task EnsureCommitsAsync(string repoPath, string cloneUrl, string baseSha, string headSha, string? pat, CancellationToken ct)
         => _Scheduler.RunAsync(() =>
         {
-            EnsureCommitsCore(repoPath, cloneUrl, baseSha, headSha, pat);
+            EnsureCommitsCore(repoPath, cloneUrl, baseSha, headSha, pat, requireCommits: true);
             return true;
         }, ct);
 
@@ -203,7 +344,15 @@ public sealed class LibGit2SharpGitOps : IGitOps
                 Repository.Clone(cloneUrl, mirrorPath, new CloneOptions(FetchOptions(pat)) {IsBare = true});
             }
 
-            EnsureCommitsCore(mirrorPath, cloneUrl, baseSha, headSha, pat);
+            // GetRemoteTipAsync can leave a valid but empty bare mirror. Non-targeted
+            // warmup must fetch too; validity alone does not mean the objects are present.
+            if (!_TargetedFetch)
+            {
+                using var repo = new Repository(mirrorPath);
+                var remote = AuthoritativeRemote(repo, cloneUrl);
+                Commands.Fetch(repo, remote.Name, ["+refs/heads/*:refs/remotes/origin/*"], FetchOptions(pat), null);
+            }
+            EnsureCommitsCore(mirrorPath, cloneUrl, baseSha, headSha, pat, requireCommits: true);
             return true;
         }, ct).ConfigureAwait(false);
     }
@@ -248,9 +397,9 @@ public sealed class LibGit2SharpGitOps : IGitOps
         return workDir;
     }
 
-    private void EnsureCommitsCore(string repoPath, string cloneUrl, string baseSha, string headSha, string? pat)
+    private void EnsureCommitsCore(string repoPath, string cloneUrl, string baseSha, string headSha, string? pat, bool requireCommits = false)
     {
-        if (!_TargetedFetch)
+        if (!_TargetedFetch && !requireCommits)
         {
             return;
         }

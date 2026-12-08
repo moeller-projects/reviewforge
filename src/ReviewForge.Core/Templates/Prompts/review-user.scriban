@@ -1,4 +1,4 @@
-{{ if is_full }}# Task: full code review of this pull request{{ else }}# Task: follow-up review — the PR changed since the last review; focus on the delta and open threads{{ end }}{{ nl -}}
+{{ if has_org_context }}{{ org_context_summary }}{{ nl }}{{ end }}{{ if is_full }}# Task: full code review of this pull request{{ else }}# Task: follow-up review — the PR changed since the last review; focus on the delta and open threads{{ end }}{{ nl -}}
 {{ nl -}}
 ## Pull request{{ nl -}}
 <pr-supplied-data>{{ nl -}}

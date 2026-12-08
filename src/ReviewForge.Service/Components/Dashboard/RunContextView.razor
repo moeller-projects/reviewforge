@@ -19,6 +19,10 @@
             <section class="summary-overview" role="tabpanel" id="@($"{_TabPrefix}-panel-0")" aria-labelledby="@($"{_TabPrefix}-tab-0")" tabindex="0" hidden="@(_Section != 0)">
                 <h2>Review conclusion</h2>
                 <p>@(context.ReviewSummary ?? "No review conclusion captured.")</p>
+                @if (context.OrgContext is { } org && (org.Searches > 0 || org.Reads > 0))
+                {
+                    <p class="org-context-summary">@org.Summary</p>
+                }
                 <h3>Verification and limitations</h3>
                 <p>@(context.VerificationSummary ?? "No verification summary captured.")</p>
                 @if (context.PrSummary is { } prSummary) { <h3>Pull request summary</h3><p>@prSummary</p> }

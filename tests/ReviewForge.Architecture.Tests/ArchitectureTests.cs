@@ -62,6 +62,13 @@ public sealed class ArchitectureTests
             .GetResult());
 
     [Fact]
+    public void OrgContext_is_a_self_contained_feature()
+        => AssertRule(Types.InAssembly(Core)
+            .That().ResideInNamespaceStartingWith("ReviewForge.Core.OrgContext")
+            .ShouldNot().HaveDependencyOnAny("ReviewForge.Core.Resolve", "ReviewForge.Core.AutoFix")
+            .GetResult());
+
+    [Fact]
     public void AutoFix_does_not_depend_on_Resolve()
         => AssertRule(Types.InAssembly(Core)
             .That().ResideInNamespaceStartingWith("ReviewForge.Core.AutoFix")
@@ -147,6 +154,8 @@ public sealed class ArchitectureTests
         var approvedValueTypes = new HashSet<string>(StringComparer.Ordinal)
         {
             "ChatTier", "DiffBudget", "EnqueueTrigger",
+            "RepositoryInfo", "RepositoryCatalog", "OrgSearchQuery", "OrgSearchHit", "OrgSearchResult",
+            "GitBlobRead", "GitTreeEntry", "GitTreeEntryKind", "GitGrepBudget", "GitTreeGrepHit", "GitTreeGrepResult",
             "PushedFix", "ReviewRequest", "QueueRunSnapshot", "EnqueueResult", "TipCommitInfo", "ProcessRunResult",
             // Bounded scalar projections returned by the global history port (no adapter entities).
             "RunHistoryItem", "RunHistoryPage", "ModelProfilePage",

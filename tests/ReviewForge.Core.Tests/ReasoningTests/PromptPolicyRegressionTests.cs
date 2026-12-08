@@ -14,6 +14,19 @@ namespace ReviewForge.Core.Tests.ReasoningTests;
 public sealed class PromptPolicyRegressionTests
 {
     [Theory]
+    [InlineData("never bare `Id`")]
+    [InlineData("Problems inside other repositories go to `record_uncertainty`")]
+    [InlineData("Findings MUST stay on this PR's changed lines")]
+    [InlineData("not necessarily deployed code")]
+    public void Organization_evidence_policy_is_review_only_and_opt_in(string clause)
+    {
+        Assert.Contains(clause, SystemPromptComposer.Compose(hasOrgContext: true), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("search_org_code", SystemPromptComposer.Compose());
+        Assert.DoesNotContain("search_org_code", SystemPromptComposer.ComposeTriage());
+        Assert.DoesNotContain("search_org_code", SystemPromptComposer.ComposeFixPass());
+    }
+
+    [Theory]
     [InlineData("A rule match is a hypothesis")]
     [InlineData("retrieve its full description")]
     [InlineData("Repository reads may come before rule lookup")]

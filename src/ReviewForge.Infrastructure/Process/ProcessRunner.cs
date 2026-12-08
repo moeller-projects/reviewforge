@@ -121,7 +121,8 @@ public sealed class ProcessRunner : IProcessRunner
             timedOut ? -1 : process.ExitCode,
             stdout.IsCompletedSuccessfully ? stdout.Result : string.Empty,
             stderr.IsCompletedSuccessfully ? stderr.Result : string.Empty,
-            timedOut);
+            timedOut,
+            outputBudget.Truncated);
     }
 
     /// <summary>Bounded grace drain after a tree kill: the pipes close with the dead
@@ -202,6 +203,8 @@ public sealed class ProcessRunner : IProcessRunner
     private sealed class OutputBudget(int maximum)
     {
         private int _Remaining = maximum;
+        private int _Truncated;
+        public bool Truncated => Volatile.Read(ref _Truncated) != 0;
 
         public int Reserve(int requested)
         {
@@ -210,12 +213,14 @@ public sealed class ProcessRunner : IProcessRunner
                 var current = Volatile.Read(ref _Remaining);
                 if (current == 0)
                 {
+                    Interlocked.Exchange(ref _Truncated, 1);
                     return 0;
                 }
 
                 var granted = Math.Min(current, requested);
                 if (Interlocked.CompareExchange(ref _Remaining, current - granted, current) == current)
                 {
+                    if (granted < requested) Interlocked.Exchange(ref _Truncated, 1);
                     return granted;
                 }
             }

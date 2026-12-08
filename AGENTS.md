@@ -22,14 +22,16 @@ src/
                                RuleBook + embedded rule-pack JSONs, embedded system prompts
     AutoFix/                   FindingFixerRegistry + deterministic fixers, FixPromptBuilder,
                                AppliedFixPersistence
+    OrgContext/                catalog sync planning, atomic manifest, pinned evidence tools and budgets
     Workspaces/                RepoCheckoutPool (per-head checkout leases, idle eviction)
     Pipeline/                  ReviewPipeline, Stages/ (one class per stage), CommentFormatter
                                CompareFindingsStage (tool-free; fresh discussions never replace processed threads)
     Ports/                     IPullRequestSource, IFindingStore, IGitOps, IChatClientFactory,
-                               IContextEnricher, IReviewQueue, IWorkspaceFs
+                               IContextEnricher, IReviewQueue, IWorkspaceFs, IRepositoryCatalog, IOrgCodeSearch
   ReviewForge.Infrastructure/  adapters: Ado/ (ADO SDK + retry), Git/ (LibGit2Sharp + scheduler),
                                Codex/ (OAuth file), Chat/ (OpenAI/Codex clients + LLM governor),
-                               Persistence/ (SQLite via EF Core), Filesystem/ (IWorkspaceFs)
+                               Persistence/ (SQLite via EF Core), Filesystem/ (IWorkspaceFs),
+                               Search/ (host-owned bounded ripgrep candidate search)
   ReviewForge.Service/         host: Endpoints, Queue/ (ReviewQueue + RunTracker, InFlightClaims,
                                ClaimHeartbeat), Security/ (API-key filter),
                                hosted workers (ReviewWorker, DiscoverySweepWorker,
@@ -92,7 +94,11 @@ with their existing implementations.
    Resolve runs use the same `HashLineEditor` discipline in a private run-scoped checkout,
    with each writable set computed from triaged, commenter-authorized, anchored comments.
    Their triage pass is structurally read-only: no edit or finding-recording tools are registered.
-   The agent never invokes external processes.
+   The agent never invokes external processes. The host may run ripgrep over `org/trees`
+   for `search_org_code` with fixed argv built by `RipgrepArgs`; the agent supplies typed
+   query values, never flags, filesystem roots or a shell. File content shown to the agent
+   is read from the shared mirror at the run's pinned SHA. Organization tools are available
+   only to review/review-draft passes, never verification, resolve or auto-fix passes.
 7. **Codex auth file** is rewritten atomically (temp + move) on token rotation. Any mount
    or path you introduce must preserve that (directory mount, read-write).
 8. **Auto-fix discipline.** A fix is only published when (a) the author is allowlisted and
@@ -128,7 +134,8 @@ with their existing implementations.
   Experimental APIs suppressed centrally (`MAAI001`, `OPENAI001`, `MEAI001`).
 - Options are typed records/classes with DataAnnotations, validated fail-fast at startup.
   Config sections: `Ado`, `Reasoning`, `Review`, `Workspace`, `Persistence`, `Git`, `Host`, `Api`,
-  `ApiDocs`, `AutoFix`, `Resolve`, `VerifyFindings`, `Enrichment`, `Discovery`, `RepoReadTools`.
+  `ApiDocs`, `AutoFix`, `Resolve`, `VerifyFindings`, `Enrichment`, `Discovery`, `RepoReadTools`,
+  `OrgContext` (disabled by default; sync and tool exposure are separate switches).
   Environment overrides use double underscore, e.g. `Review__MaxIterations=50`.
 - Tests: xUnit, no mocking framework — hand-written fakes live in `ReviewForge.Testing`.
   Service tests run the real host in-process via `WebApplicationFactory<Program>` with
@@ -211,6 +218,8 @@ for certificate setup, client trust and deployment verification gaps.
 
 - New PR host (GitHub/GitLab): `IPullRequestSource` — pipeline untouched.
 - New reasoning provider: `IChatClientFactory` (see `ChatClientFactory`).
+- Alternative organization search: `IOrgCodeSearch`; only candidates come from the backend,
+  evidence is always reread from immutable mirror objects.
 - Prompt tuning: `Review:PromptOverridePath` → markdown file; default is the embedded
   resource `ReviewForge.Core.Templates.Prompts.review-system.scriban`.
 - Finding identity: `DedupeKey` = ruleId + file + normalized snippet (no line numbers —

@@ -20,7 +20,8 @@ public sealed record ProcessRunResult(
     int ExitCode,
     string StandardOutput,
     string StandardError,
-    bool TimedOut)
+    bool TimedOut,
+    bool OutputTruncated = false)
 {
     public bool Succeeded => !TimedOut && ExitCode == 0;
 }

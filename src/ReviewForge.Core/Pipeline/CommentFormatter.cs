@@ -49,7 +49,8 @@ public static class CommentFormatter
         ReviewKind kind,
         int appliedFixCount = 0,
         ITextTemplateRenderer? renderer = null,
-        int duplicateCount = 0)
+        int duplicateCount = 0,
+        OrgContextDiagnostic? orgContext = null)
         => (renderer ?? ScribanTextTemplateRenderer.Default).Render("Comments/review-summary", new
         {
             Preamble = BotPreamble,
@@ -60,6 +61,8 @@ public static class CommentFormatter
             AppliedFixCount = appliedFixCount,
             PrSummary = Present(result.Narrative.PrSummary),
             ReviewSummary = Present(result.Narrative.ReviewSummary),
+            HasOrgContextUsage = orgContext is { Searches: > 0 } or { Reads: > 0 },
+            OrgContextSummary = orgContext?.Summary,
             VerificationSummary = Present(result.Narrative.VerificationSummary),
             SeverityCounts = new[] { "critical", "high", "medium", "low", "info" }
                 .Select(severity => new

@@ -27,6 +27,10 @@ public class CheckoutEvictionWorkerTests
     private sealed class FailingDeleteFs(string? failOnPrefix) : IWorkspaceFs
     {
         private readonly FakeWorkspaceFs _Inner = new();
+        public bool FileExists(string path) => _Inner.FileExists(path);
+        public Task<string> ReadAllTextAsync(string path, CancellationToken ct) => _Inner.ReadAllTextAsync(path, ct);
+        public Task WriteAllTextAsync(string path, string content, CancellationToken ct) => _Inner.WriteAllTextAsync(path, content, ct);
+        public void MoveFile(string source, string destination, bool overwrite) => _Inner.MoveFile(source, destination, overwrite);
 
         public void CreateDirectory(string path) => _Inner.CreateDirectory(path);
 
@@ -66,6 +70,10 @@ public class CheckoutEvictionWorkerTests
     private sealed class EnumerateThrowingFs : IWorkspaceFs
     {
         private readonly FakeWorkspaceFs _Inner = new();
+        public bool FileExists(string path) => _Inner.FileExists(path);
+        public Task<string> ReadAllTextAsync(string path, CancellationToken ct) => _Inner.ReadAllTextAsync(path, ct);
+        public Task WriteAllTextAsync(string path, string content, CancellationToken ct) => _Inner.WriteAllTextAsync(path, content, ct);
+        public void MoveFile(string source, string destination, bool overwrite) => _Inner.MoveFile(source, destination, overwrite);
 
         public void CreateDirectory(string path) => _Inner.CreateDirectory(path);
 

@@ -18,6 +18,21 @@ public sealed class FileSystemWorkspaceFsTests : IDisposable
     }
 
     [Fact]
+    public async Task Manifest_file_primitives_read_write_and_atomically_replace()
+    {
+        var fs = new FileSystemWorkspaceFs();
+        var destination = Path.Combine(_Root, "manifest.json");
+        var temporary = destination + ".tmp";
+        Assert.False(fs.FileExists(destination));
+        await fs.WriteAllTextAsync(destination, "old", TestContext.Current.CancellationToken);
+        await fs.WriteAllTextAsync(temporary, "new", TestContext.Current.CancellationToken);
+        fs.MoveFile(temporary, destination, overwrite: true);
+        Assert.True(fs.FileExists(destination));
+        Assert.False(fs.FileExists(temporary));
+        Assert.Equal("new", await fs.ReadAllTextAsync(destination, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public void DeleteDirectory_clears_read_only_attributes_recursively()
     {
         var fs = new FileSystemWorkspaceFs();

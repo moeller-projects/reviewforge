@@ -9,6 +9,18 @@ namespace ReviewForge.Service.Tests;
 public sealed class RunDiagnosticComponentsTests
 {
     [Fact]
+    public async Task Organization_context_shows_usage_and_escapes_repository_names()
+    {
+        await using var c = new BunitContext();
+        var component = c.Render<RunContextView>(p => p.Add(x => x.Context, Context() with {
+            OrgContext = new(3, DateTimeOffset.UtcNow, 2, 4, 1, ["Project/<script>repo</script>"])
+        }));
+        Assert.Contains("Organization context: searched 2 times", component.Markup);
+        Assert.Contains("&lt;script&gt;", component.Markup);
+        Assert.Empty(component.FindAll("script"));
+    }
+
+    [Fact]
     public async Task Execution_shows_actual_outcomes_durations_failure_codes_and_trace_separately_from_plan()
     {
         await using var c = new BunitContext();
