@@ -16,7 +16,8 @@ namespace ReviewForge.Core.Pipeline.Stages;
 /// "reply then status" is the unit that must never tear mid-shutdown, the claim guard is
 /// re-checked before every write, and the remaining work is bounded. The publish stages
 /// apply the same policy.</remarks>
-public sealed class TriageThreadsStage(IPullRequestSource source, ILogger<TriageThreadsStage> logger) : IReviewStage
+public sealed class TriageThreadsStage(IPullRequestSource source, ILogger<TriageThreadsStage> logger,
+    PlausibilityOptions? plausibility = null) : IReviewStage
 {
     public string Name => "triage-threads";
 
@@ -63,13 +64,18 @@ public sealed class TriageThreadsStage(IPullRequestSource source, ILogger<Triage
             UnansweredThreads = ThreadTriage.Unanswered(botThreads, agentActions),
         };
         var duplicates = ctx.Validation.AcceptedFindings.Where(f => f.IsDuplicate).ToArray();
+        var theoreticalKeys = ctx.Validation.AcceptedFindings.Where(f => plausibility?.IsTheoretical(f) == true)
+            .Select(f => f.DedupeKey).ToHashSet(StringComparer.Ordinal);
+        var theoreticalThreads = botThreads.Where(t => theoreticalKeys.Contains(t.DedupeKey))
+            .Select(t => t.Id).ToHashSet();
         var protectedThreads = duplicates.SelectMany(f => f.Comparison!.ThreadIds).ToHashSet();
         var duplicateKeys = duplicates.Select(f => f.DedupeKey).ToHashSet(StringComparer.Ordinal);
         var suppressedRegressions = botThreads.Where(t => duplicateKeys.Contains(t.DedupeKey)
             && t.Status is ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed).Select(t => t.Id).ToHashSet();
         // Keep the covering discussion open; do not surface a second report by reopening another thread.
         ctx.Triage = ctx.Triage with { Plan = ctx.Triage.Plan.Where(op =>
-            (!protectedThreads.Contains(op.ThreadId) || op.NewStatus is not (ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed))
+            !theoreticalThreads.Contains(op.ThreadId)
+            && (!protectedThreads.Contains(op.ThreadId) || op.NewStatus is not (ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed))
             && (!suppressedRegressions.Contains(op.ThreadId) || op.Op != TriageOp.Reopen)).ToArray() };
         var effectiveActions = agentActions.Where(a => ctx.Triage.Plan.Any(op => op.ThreadId == a.ThreadId && op.Op != TriageOp.None)).ToArray();
         ctx.Triage = ctx.Triage with { UnansweredThreads = ThreadTriage.Unanswered(botThreads, effectiveActions) };
