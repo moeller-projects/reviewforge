@@ -59,8 +59,14 @@ Additional static inspection corrected required ReviewResult fixture members, pr
 - `dotnet test --no-build --no-restore -p:CollectCoverage=true`: full solution passed, including architecture checks and the enabled-health endpoint. All production assembly line gates passed: Core **95.62%**, Infrastructure **95.65%**, Service **97.66%**. The `-p:` spelling avoids Git Bash rewriting `/p:` as a path.
 - `git diff --check`: passed.
 
-Container image build could not run because Docker is not installed here. Live ADO organization sync, model-assisted review drafts, Linux execution and O13 rollout were not performed. Feature defaults remain disabled. Preserve the existing host-owned worktree for PR feedback.
+Container image build could not run because Docker is not installed here. Live ADO organization sync, model-assisted review drafts, full-solution Linux execution and O13 rollout were not performed. Feature defaults remain disabled. Preserve the existing host-owned worktree for PR feedback.
 
-A final fresh-context post-verification review returned **approve**, with no findings. Sync cancellation checkpoint coverage also passed its targeted run and the subsequent full solution run.
+## Linux CI follow-up
+
+Linux CI reported a bUnit stale-handler race in `StartReviewPageTests.Normal_confirmation_cancel_then_accept_is_nonforce_and_freezes_choices`: the confirmation continuation can queue a render between a DOM lookup and event dispatch. The pending-event blocks in that test and the equivalent pending-draft test now run inside `page.InvokeAsync`, preserving all frozen-choice and single-submission assertions. No production behavior changed.
+
+Verified using the already-cached Linux Alpine .NET 11 SDK image through Podman, with an isolated source snapshot (Windows build artifacts untouched): StartReviewPage tests passed, both pending-submission scenarios passed 20 repeated runs, and the complete Service suite passed in Release with **97.65%** line coverage. Ubuntu CI remains the authoritative check for that runner.
+
+A final fresh-context post-verification review of the feature returned **approve**, with no findings. Sync cancellation checkpoint coverage also passed its targeted run and the subsequent full solution run.
 
 Single-PR handoff targets `main`: this worktree's starting HEAD exactly matched both local main and origin/main, and origin/HEAD points to origin/main. No history rewrite or cleanup is planned.
