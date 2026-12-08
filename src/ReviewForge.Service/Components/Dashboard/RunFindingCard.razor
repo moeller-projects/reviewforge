@@ -3,6 +3,10 @@
 <article class="finding-card">
     <aside class="finding-status" aria-label="Finding review status">
         <p class="finding-signal"><span class="finding-status-label">Verification: </span><strong data-verification-status class="verification-@Finding.Evidence?.Verification">@(Finding.Evidence?.Verification.ToString() ?? "Unavailable")</strong></p>
+        @if (Finding.Evidence is { } likelihoodEvidence)
+        {
+            <p class="finding-signal"><span class="finding-status-label">Likelihood: </span><strong data-likelihood>@likelihoodEvidence.Likelihood</strong></p>
+        }
         <p class="finding-signal"><span class="finding-status-label">Decision: </span><strong data-decision-status class="decision-@(Finding.Decision?.State ?? ReviewForge.Core.Domain.FindingDecisionState.Pending)">@(Finding.Decision?.State.ToString() ?? "Pending")</strong></p>
         <p class="finding-signal"><span class="finding-status-label">Publication: </span><strong data-publication-status>
             @if (!PublicationUnknown && !Finding.PublicationUnknown && Finding.Published == true && ThreadUrl is { } link)
@@ -52,6 +56,7 @@
                     <p>Validation: @evidence.Validation · @evidence.ValidationReason <small>(@evidence.ValidationProvenance)</small></p>
                     <p>Verification: @evidence.Verification · @evidence.VerificationReason <small>(@evidence.VerificationProvenance)</small></p>
                     @if (!string.IsNullOrWhiteSpace(evidence.VerificationExplanation)) { <p>@evidence.VerificationExplanation</p> }
+                    @if (!string.IsNullOrWhiteSpace(evidence.Trigger)) { <p data-finding-trigger>Trigger: @evidence.Trigger</p> }
                 }
                 else { <p>Validation and verification unavailable.</p> }
                 <p class="worklist-muted">Bounded read-only investigation, not a confidence score.</p>

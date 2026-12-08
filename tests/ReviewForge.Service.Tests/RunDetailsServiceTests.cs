@@ -23,7 +23,8 @@ public sealed class RunDetailsServiceTests
         var query = new RunDetailsService(runs, store, store);
         var finding = new RichFinding { RuleId = "r", Title = "title", Severity = "high", Category = "bug", Description = "claim", DedupeKey = "key" };
         var o = FindingObservation.Create(finding) with { Validation = FindingValidationStatus.Accepted,
-            Verification = FindingVerificationStatus.Confirmed, VerificationReason = "evidence", VerificationProvenance = "lightweight-verifier/fast", NewlyPosted = true };
+            Verification = FindingVerificationStatus.Confirmed, VerificationReason = "evidence", VerificationProvenance = "lightweight-verifier/fast", NewlyPosted = true,
+            Likelihood = FindingLikelihood.Theoretical, Trigger = "No caller found." };
         var run = new ReviewRun(Guid.NewGuid(), new("o", "p", "r", 1), "head", ReviewKind.Full, DateTimeOffset.UtcNow,
             DateTimeOffset.UtcNow, success, [new("key", "r", "high", "title", null, null, 42,
                 FindingJson: JsonSerializer.Serialize(finding, new JsonSerializerOptions(JsonSerializerDefaults.Web)), Published: true)], Pipeline: pipeline, FindingObservations: [o]);
@@ -35,6 +36,8 @@ public sealed class RunDetailsServiceTests
         Assert.Equal("claim", row.Candidate!.Description);
         Assert.Equal("claim", row.AcceptedFinding!.Description);
         Assert.Equal("lightweight-verifier/fast", row.Evidence!.VerificationProvenance);
+        Assert.Equal(FindingLikelihood.Theoretical, row.Evidence.Likelihood);
+        Assert.Equal("No caller found.", row.Evidence.Trigger);
         Assert.True(row.Published);
         Assert.Equal(42, row.ThreadId);
         Assert.Equal(1, row.DecisionVersion);

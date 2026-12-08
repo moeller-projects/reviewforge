@@ -30,6 +30,32 @@ public sealed class FindingEvidenceTests
         Assert.Empty(view.FindAll(".finding-suggestion pre"));
     }
 
+    [Theory]
+    [InlineData(FindingLikelihood.Unknown, FindingDecisionState.Pending)]
+    [InlineData(FindingLikelihood.Expected, FindingDecisionState.Pending)]
+    [InlineData(FindingLikelihood.Plausible, FindingDecisionState.Pending)]
+    [InlineData(FindingLikelihood.Theoretical, FindingDecisionState.Deferred)]
+    public async Task Likelihood_is_visible_and_theoretical_defaults_to_unsaved_skip(FindingLikelihood likelihood, FindingDecisionState expected)
+    {
+        await using var c = new BunitContext();
+        var evidence = new FindingEvidenceDto(FindingValidationStatus.Accepted, "valid", "validator",
+            FindingVerificationStatus.Confirmed, "confirmed", "Verified claim", "verifier", likelihood, "Input <script>literal</script>");
+        var finding = new RunFindingDto("finding", Payload(null), Payload(null), evidence, false, null, 0, false, null, true, true);
+        var drafts = new Dictionary<string, FindingEditorDraft>();
+        var view = c.Render<RunFindingCard>(p => p.Add(x => x.Finding, finding).Add(x => x.HeadSha, "head").Add(x => x.Drafts, drafts));
+        Assert.Equal(likelihood.ToString(), view.Find("[data-likelihood]").TextContent);
+        Assert.Contains("Input <script>literal</script>", view.Find("[data-finding-trigger]").TextContent);
+        Assert.Empty(view.FindAll("script"));
+        Assert.Equal(expected, drafts["finding"].State);
+        Assert.False(drafts["finding"].Dirty);
+        Assert.True(finding.PublicationEligible);
+
+        var decision = new FindingDecisionDto(Guid.NewGuid(), "finding", "head", FindingDecisionState.Approved, null,
+            "dashboard-session", DateTimeOffset.UtcNow, 1);
+        view.Render(p => p.Add(x => x.Finding, finding with { Decision = decision, DecisionVersion = 1 }));
+        Assert.Equal(FindingDecisionState.Approved, drafts["finding"].State);
+    }
+
     [Fact]
     public async Task Missing_snippets_and_downgraded_locations_remain_explicit()
     {

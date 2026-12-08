@@ -24,6 +24,8 @@ public sealed record DraftFindingResult(
     string? VerificationExplanation)
 {
     public FindingComparison? Comparison { get; init; }
+    public FindingLikelihood Likelihood { get; init; }
+    public string? Trigger { get; init; }
 }
 
 public sealed record DraftFindingsResult(
@@ -92,7 +94,11 @@ public sealed class DraftReviewService(
                 finding.Description, finding.Snippet, finding.Suggestion, finding.Anchor,
                 finding.AnchorDowngraded, row.Published, row.ThreadId,
                 resolved.Observation?.Verification, resolved.Observation?.VerificationExplanation)
-                { Comparison = resolved.Observation?.Comparison ?? finding.Comparison });
+                {
+                    Comparison = resolved.Observation?.Comparison ?? finding.Comparison,
+                    Likelihood = resolved.Observation?.Likelihood ?? FindingLikelihood.Unknown,
+                    Trigger = resolved.Observation?.Trigger,
+                });
         }
 
         return new DraftFindingsResult(true, null, run.HeadSha, findings);
