@@ -18,6 +18,7 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <EmbeddedResource Include="ReasoningTests/Fixtures/legacy-verifier-prompt.txt" LogicalName="ReviewForge.Core.Tests.LegacyVerifierPrompt.txt"/>
         <EmbeddedResource Include="ReasoningTests/Fixtures/review-policy-cases.json" LogicalName="ReviewForge.Core.Tests.ReviewPolicyCases.json"/>
         <EmbeddedResource Include="ReasoningTests/Fixtures/review-policy-counterexamples.json" LogicalName="ReviewForge.Core.Tests.ReviewPolicyCounterexamples.json"/>
     </ItemGroup>

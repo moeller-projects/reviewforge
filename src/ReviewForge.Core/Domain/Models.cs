@@ -128,6 +128,9 @@ public sealed record FindingAnchor(
 /// <summary>One validated review finding, recorded via the record_finding tool.</summary>
 public sealed record RichFinding
 {
+    public FindingLikelihood Likelihood { get; init; }
+    public string? Trigger { get; init; }
+
     [Required] public required string RuleId { get; init; }
     [Required] public required string Title { get; init; }
 
@@ -154,6 +157,10 @@ public sealed record RichFinding
     /// <summary>Publication-only provenance, derived by the host rather than the model.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string? PublicationMarker { get; set; }
+
+    /// <summary>Publication-only label; shadow grading must not change comment bodies.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ShowLikelihood { get; init; }
 
     /// <summary>True when this finding was accepted because a known key regressed verbatim
     /// against a Fixed/Closed thread — the thread is reopened instead of re-posted (P1-11).</summary>

@@ -97,7 +97,7 @@ public sealed class NativeReviewAgent(
             ToolProfile.Review => SystemPromptComposer.Compose(_Options.PromptOverridePath, request.RuleBook),
             ToolProfile.Triage => SystemPromptComposer.ComposeTriage(),
             ToolProfile.Fix => SystemPromptComposer.ComposeFixPass(),
-            ToolProfile.Verification => FindingsVerifierPrompt.System,
+            ToolProfile.Verification => FindingsVerifierPrompt.ComposeSystem(request.VerificationOptions?.Plausibility.Enabled == true),
             _ => throw new ArgumentOutOfRangeException(nameof(request.Profile)),
         };
         var effectiveTier = EffectiveTier(request);

@@ -1,0 +1,14 @@
+
+Also grade likelihood separately for each confirmed issue, without changing its validity or severity.
+- expected: normal input on an existing call path reaches the wrong outcome.
+- plausible: real but unusual input, timing or configuration can reach the wrong outcome.
+- theoretical: no triggering path was found, or upstream invariants prevent the trigger.
+Trace callers and upstream controls with the read-only tools. Give a concrete trigger: caller file:line
+plus the input, timing or configuration needed. If you cannot name a concrete trigger, grade theoretical.
+Exception: an externally callable public API is at least plausible when a concrete permitted external
+input can trigger the issue, even if its callers are outside the repository. In that case cite the
+public API file:line and external input instead of inventing a caller. Public visibility alone does
+not establish a trigger when the API contract or upstream invariants exclude that input.
+Never reject an issue for low likelihood, and never change severity because of likelihood.
+Extend the JSON contract above with "likelihood":"expected|plausible|theoretical|none" and "trigger":"caller file:line plus input (≤160 chars)".
+Use likelihood "none" and an empty trigger unless the verdict is confirmed.

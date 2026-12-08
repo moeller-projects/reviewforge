@@ -7,6 +7,27 @@ namespace ReviewForge.Core.Tests.ReasoningTests;
 
 public sealed class FindingsVerifierPromptTests
 {
+    [Fact]
+    public void Likelihood_instructions_are_opt_in_and_leave_legacy_prompt_byte_identical()
+    {
+        var legacy = ReviewForge.Core.Templates.ScribanTextTemplateRenderer.Default.Render("Prompts/verify-findings-instructions");
+        using var snapshot = new StreamReader(typeof(FindingsVerifierPromptTests).Assembly.GetManifestResourceStream("ReviewForge.Core.Tests.LegacyVerifierPrompt.txt")!);
+        Assert.Equal(snapshot.ReadToEnd(), legacy);
+        Assert.Equal(legacy, FindingsVerifierPrompt.System);
+        Assert.Equal(legacy, FindingsVerifierPrompt.ComposeSystem(false));
+        var enabled = FindingsVerifierPrompt.ComposeSystem(true);
+        Assert.StartsWith(legacy, enabled);
+        Assert.Contains("expected", enabled);
+        Assert.Contains("plausible", enabled);
+        Assert.Contains("theoretical", enabled);
+        Assert.Contains("public API", enabled);
+        Assert.Contains("caller file:line", enabled);
+        Assert.Contains("\"likelihood\"", enabled);
+        Assert.Contains("\"trigger\"", enabled);
+        Assert.Contains("Never reject an issue for low likelihood", enabled);
+        Assert.Contains("Use likelihood \"none\" and an empty trigger", enabled);
+    }
+
     private static RichFinding Finding(string key, string severity = "high")
         => new()
         {
@@ -150,6 +171,60 @@ public sealed class FindingsVerifierPromptTests
 
 public sealed class VerdictParserTests
 {
+    [Theory]
+    [InlineData("expected", FindingLikelihood.Expected)]
+    [InlineData("PLAUSIBLE", FindingLikelihood.Plausible)]
+    [InlineData("theoretical", FindingLikelihood.Theoretical)]
+    [InlineData("unknown", FindingLikelihood.Unknown)]
+    [InlineData("impossible", FindingLikelihood.Unknown)]
+    [InlineData(null, FindingLikelihood.Unknown)]
+    public void Parse_grades_only_confirmed_verdicts(string? likelihood, FindingLikelihood expected)
+    {
+        foreach (var issue in new[] { "confirmed", "rejected", "insufficient-context" })
+        {
+            var json = JsonSerializer.Serialize(new[] { new { key = "k", verdict = issue, likelihood, trigger = new string('x', 400) } });
+            var result = Assert.Single(VerdictParser.Parse(json)!).Value;
+            var grade = issue == "confirmed" ? expected : FindingLikelihood.Unknown;
+            Assert.Equal(grade, result.Likelihood);
+            Assert.Equal(grade == FindingLikelihood.Unknown ? null : new string('x', 300), result.Trigger);
+        }
+    }
+
+    [Theory]
+    [InlineData("123")]
+    [InlineData("{}")]
+    [InlineData("[]")]
+    [InlineData("true")]
+    public void Parse_invalid_grade_types_do_not_drop_valid_verdict(string grade)
+    {
+        var result = Assert.Single(VerdictParser.Parse("[{\"key\":\"k\",\"verdict\":\"confirmed\",\"likelihood\":" + grade + ",\"trigger\":123}]")!).Value;
+        Assert.Equal(FindingsVerifierPrompt.IssueVerdict.Confirmed, result.Issue);
+        Assert.Equal(FindingLikelihood.Unknown, result.Likelihood);
+        Assert.Null(result.Trigger);
+    }
+
+    [Fact]
+    public void Optional_grade_defaults_preserve_legacy_contract()
+    {
+        var verdict = new FindingsVerifierPrompt.Verdict(FindingsVerifierPrompt.IssueVerdict.Confirmed, "ok");
+        Assert.Equal(FindingLikelihood.Unknown, verdict.Likelihood);
+        Assert.Null(verdict.Trigger);
+        Assert.Equal(verdict, Assert.Single(VerdictParser.Parse("""[{"key":"k","verdict":"confirmed","reason":"ok"}]""")!).Value);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("123")]
+    [InlineData("{}")]
+    [InlineData("[]")]
+    public void Parse_known_grade_tolerates_absent_or_invalid_trigger(string trigger)
+    {
+        var verdict = Assert.Single(VerdictParser.Parse("[{\"key\":\"k\",\"verdict\":\"confirmed\",\"likelihood\":\"expected\",\"trigger\":" + trigger + "}]")!).Value;
+        Assert.Equal(FindingLikelihood.Expected, verdict.Likelihood);
+        Assert.Null(verdict.Trigger);
+        Assert.Null(Assert.Single(VerdictParser.Parse("""[{"key":"k","verdict":"confirmed","likelihood":"expected"}]""")!).Value.Trigger);
+    }
+
     [Fact]
     public void Parse_extracts_verdicts_by_key()
     {

@@ -166,7 +166,9 @@ public sealed class VerifyFindingsStage(
                     },
                     verdict.Issue == FindingsVerifierPrompt.IssueVerdict.InsufficientContext ? "insufficient-context" : verdict.Reason,
                     VerifierProvenance,
-                    verdict.Issue == FindingsVerifierPrompt.IssueVerdict.InsufficientContext ? verdict.Reason : null);
+                    verdict.Issue == FindingsVerifierPrompt.IssueVerdict.InsufficientContext ? verdict.Reason : null,
+                    options.Plausibility.Enabled ? verdict.Likelihood : FindingLikelihood.Unknown,
+                    options.Plausibility.Enabled ? verdict.Trigger : null);
             else
                 Observe(ctx, [finding], FindingVerificationStatus.Unverified, "missing-verdict", VerifierProvenance);
         }
@@ -191,10 +193,23 @@ public sealed class VerifyFindingsStage(
             .Where(f => f.DedupeKey is { } k && verdicts.TryGetValue(k, out var v)
                         && v.Issue == FindingsVerifierPrompt.IssueVerdict.Confirmed && v.SuggestionRejected)
             .ToHashSet();
+        var grades = candidates.Where(f => options.Plausibility.Enabled && f.DedupeKey is { } k
+                && verdicts.TryGetValue(k, out var v) && v.Issue == FindingsVerifierPrompt.IssueVerdict.Confirmed)
+            .ToDictionary(f => f.DedupeKey!, f => verdicts[f.DedupeKey!], StringComparer.Ordinal);
+        foreach (var finding in candidates.Where(f => f.DedupeKey is { } k && grades.ContainsKey(k)))
+        {
+            var grade = grades[finding.DedupeKey!];
+            FindingsTelemetry.FindingsLikelihood.Add(1, new TagList
+            {
+                { "likelihood", grade.Likelihood.ToString().ToLowerInvariant() }, { "rule", finding.RuleId },
+            });
+        }
         ctx.Validation = ctx.Validation with
         {
             AcceptedFindings = ctx.Validation.AcceptedFindings.Except(rejected)
-                .Select(f => rejectedSuggestions.Contains(f) ? f with { Suggestion = null } : f).ToList(),
+                .Select(f => rejectedSuggestions.Contains(f) ? f with { Suggestion = null } : f)
+                .Select(f => f.DedupeKey is { } k && grades.TryGetValue(k, out var grade)
+                    ? f with { Likelihood = grade.Likelihood, Trigger = grade.Trigger } : f).ToList(),
         };
         logger?.LogDebug("finding verification completed for {Pr}: rejected={RejectedCount}, remaining={RemainingCount}",
             ctx.Pr, rejected.Count, ctx.Validation.AcceptedFindings.Count);

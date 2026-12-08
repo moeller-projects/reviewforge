@@ -4,6 +4,9 @@ namespace ReviewForge.Core.Telemetry;
 
 public static class FindingsTelemetry
 {
+    public static readonly Counter<long> FindingsLikelihood =
+        ReviewForgeTelemetry.Meter.CreateCounter<long>("reviewforge.findings.likelihood"); // tags: likelihood, rule
+
     public static readonly Counter<long> FindingsAccepted =
         ReviewForgeTelemetry.Meter.CreateCounter<long>("reviewforge.findings.accepted_total");
 

@@ -113,12 +113,15 @@ public sealed class ReviewContext(PrKey pr, DateTimeOffset startedAt, Guid? runI
                 ? "validation-rejected" : o.VerificationReason,
         });
 
-    public void ObserveVerification(RichFinding finding, FindingVerificationStatus status, string reason, string provenance, string? explanation = null)
+    public void ObserveVerification(RichFinding finding, FindingVerificationStatus status, string reason, string provenance, string? explanation = null,
+        FindingLikelihood likelihood = FindingLikelihood.Unknown, string? trigger = null)
         => UpdateObservation(finding, o => o with
         {
             Verification = status, VerificationReason = reason.Length > 1000 ? reason[..1000] : reason,
             VerificationProvenance = provenance,
             VerificationExplanation = explanation is { Length: > 1000 } ? explanation[..1000] : explanation,
+            Likelihood = likelihood,
+            Trigger = trigger is { Length: > 1000 } ? trigger[..1000] : trigger,
         });
 
     public void ObserveComparison(RichFinding finding, FindingComparison comparison)

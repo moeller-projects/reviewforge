@@ -1,4 +1,5 @@
 using System.Text.Json;
+using ReviewForge.Core.Domain;
 
 namespace ReviewForge.Core.Reasoning;
 
@@ -61,12 +62,25 @@ public static class VerdictParser
                 _ => null,
             };
             if (issue is null) continue;
+            var likelihood = issue == FindingsVerifierPrompt.IssueVerdict.Confirmed && entry.Likelihood.ValueKind == JsonValueKind.String
+                ? entry.Likelihood.GetString()?.ToLowerInvariant() switch
+                {
+                    "expected" => FindingLikelihood.Expected,
+                    "plausible" => FindingLikelihood.Plausible,
+                    "theoretical" => FindingLikelihood.Theoretical,
+                    _ => FindingLikelihood.Unknown,
+                }
+                : FindingLikelihood.Unknown;
+            var trigger = likelihood != FindingLikelihood.Unknown && entry.Trigger.ValueKind == JsonValueKind.String
+                ? entry.Trigger.GetString() : null;
             verdicts[key] = new FindingsVerifierPrompt.Verdict(issue.Value, entry.Reason ?? string.Empty,
-                string.Equals(entry.SuggestionVerdict, "rejected", StringComparison.OrdinalIgnoreCase));
+                string.Equals(entry.SuggestionVerdict, "rejected", StringComparison.OrdinalIgnoreCase),
+                likelihood, trigger is { Length: > 300 } ? trigger[..300] : trigger);
         }
 
         return verdicts;
     }
 
-    private sealed record Entry(string? Key, string? Verdict, string? Reason, string? SuggestionVerdict);
+    private sealed record Entry(string? Key, string? Verdict, string? Reason, string? SuggestionVerdict,
+        JsonElement Likelihood, JsonElement Trigger);
 }

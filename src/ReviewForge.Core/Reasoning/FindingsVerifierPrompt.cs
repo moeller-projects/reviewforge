@@ -9,12 +9,16 @@ public static class FindingsVerifierPrompt
 {
     public enum IssueVerdict { Confirmed, Rejected, InsufficientContext }
 
-    public sealed record Verdict(IssueVerdict Issue, string Reason, bool SuggestionRejected = false);
+    public sealed record Verdict(IssueVerdict Issue, string Reason, bool SuggestionRejected = false,
+        FindingLikelihood Likelihood = FindingLikelihood.Unknown, string? Trigger = null);
     public sealed record SkippedCandidate(string? Key, string Reason);
     public sealed record BuildResult(string Text, IReadOnlySet<string?> SubmittedKeys, IReadOnlyList<SkippedCandidate> Skipped);
 
     // Native verification sessions use these fixed instructions; PR data stays in the user prompt.
     public static string System => ScribanTextTemplateRenderer.Default.Render("Prompts/verify-findings-instructions");
+    public static string ComposeSystem(bool gradeLikelihood) => gradeLikelihood
+        ? System + Environment.NewLine + ScribanTextTemplateRenderer.Default.Render("Prompts/verify-findings-likelihood")
+        : System;
 
     /// <summary>Includes each complete cleaned claim, suggestion and usable local slice or
     /// skips it with a reason. Submission identity comes from the manifest, never rendered text.</summary>

@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using ReviewForge.Core.Domain;
 
 namespace ReviewForge.Core.Pipeline;
 
@@ -11,6 +12,7 @@ public sealed class VerifyFindingsOptions
     public const string SectionName = "VerifyFindings";
 
     public bool Enabled { get; init; } = false;
+    public PlausibilityOptions Plausibility { get; init; } = new();
 
     /// <summary>Maximum findings verified per run; the rest pass unverified. Highest-severity first.</summary>
     [Range(1, 50)]
@@ -40,4 +42,20 @@ public sealed class VerifyFindingsOptions
     /// <summary>Hard cap on the assembled prompt; file slices are dropped beyond it.</summary>
     [Range(4_000, 100_000)]
     public int MaxPromptChars { get; init; } = 100_000;
+}
+
+public enum TheoreticalMode { Summary, Inline, Drop }
+
+/// <summary>Likelihood grading is opt-in. Routing is a separate opt-in policy.</summary>
+public sealed class PlausibilityOptions
+{
+    public bool Enabled { get; init; }
+    public bool Route { get; init; }
+    public TheoreticalMode TheoreticalMode { get; init; } = TheoreticalMode.Summary;
+    public bool PlausibleBlocks { get; init; }
+    public ReviewerVote NonBlockingVote { get; init; } = ReviewerVote.ApprovedWithSuggestions;
+
+    public bool IsTheoretical(RichFinding finding) => Enabled && Route
+        && !finding.RuleId.StartsWith("homoglyph/", StringComparison.Ordinal)
+        && finding.Likelihood == FindingLikelihood.Theoretical;
 }
