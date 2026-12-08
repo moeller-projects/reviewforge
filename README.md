@@ -486,13 +486,55 @@ Stage diagnostics expose per-stage outcomes, timings and provider-reported token
   "MaxToolCalls": 12,     // aggregate repository/context calls
   "MaxTokens": 100000,    // aggregate input/output tokens or conservative estimates
   "TimeoutSeconds": 60,   // shared by the entire verification session
-  "MaxPromptChars": 24000 // finding-context cap; complete sections only
+  "MaxPromptChars": 24000, // finding-context cap; complete sections only
+  "Plausibility": {
+    "Enabled": false,    // grade confirmed findings in the existing verifier call
+    "Route": false,      // false = shadow mode; publication and voting unchanged
+    "TheoreticalMode": "Summary", // Summary | Inline | Drop
+    "PlausibleBlocks": false,
+    "NonBlockingVote": "ApprovedWithSuggestions" // NoResponse | Approved | ApprovedWithSuggestions
+  }
 }
 ```
 
 The per-rule rejection counter (`reviewforge.findings.verifier_rejected_total`) records model
 rejection decisions, not a measured false-positive rate. Deterministic `homoglyph/*` findings
 and trivial-diff runs skip the verifier entirely.
+
+### Finding likelihood and routing
+
+Likelihood is independent of severity: `Expected` means a normal reachable trigger;
+`Plausible` means a real but unusual input, timing or configuration; `Theoretical` means
+bounded investigation found no trigger, or upstream invariants prevent it. The verifier
+records the concrete trigger alongside its evidence. Public APIs with external callers
+are at least plausible. Low likelihood never rejects a finding or lowers its severity.
+Missing/invalid grades, capped findings and skipped verification stay `Unknown`.
+
+Enable `VerifyFindings:Plausibility:Enabled` for shadow grading first. Publication and
+votes remain unchanged until `Route=true`, which also requires `VerifyFindings:Enabled=true`.
+With routing enabled:
+
+- Expected, unknown (including low/info), and deterministic `homoglyph/*` findings block as before.
+- Plausible findings post inline with an **Edge case** trigger label; `PlausibleBlocks` controls blocking.
+- Theoretical findings do not block. `Summary` puts them in a collapsed summary list;
+  `Inline` posts them normally; `Drop` omits them from PR comments but retains accepted history.
+  Critical theoretical findings always post inline. Existing theoretical threads are left alone,
+  including triage replies/status changes; unanswered human questions still count. Automatic
+  registered fixers skip theoretical findings when routing is enabled, preventing hidden
+  commits and delayed announcement retries. Explicit author `/fixit` commands remain separate.
+- Unmet acceptance criteria and open questions still block. Otherwise remaining non-blocking
+  findings keep the summary active and use `NonBlockingVote`; a clean review keeps the existing clean-run vote.
+
+Dashboard evidence shows likelihood and trigger. Drafts initially select **Defer** (skip)
+for theoretical findings without saving a human decision or changing publication eligibility;
+explicit approval can still publish them. The counter `reviewforge.findings.likelihood`
+has `likelihood` and `rule` tags for confirmed graded findings.
+
+Roll out in shadow mode for 1–2 weeks and compare theoretical grades with dashboard decisions.
+Enable routing only after at least 80% are rejected or ignored and no theoretical finding
+has proved to be a real bug. Check the summary's `<details>` rendering in your ADO organization
+before rollout; use a plain list if unsupported. The existing Fast-tier verifier remains unchanged;
+consider a different tier or per-rule policy only if observed grading quality calls for it.
 
 ## Rulebook
 
