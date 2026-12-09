@@ -1,5 +1,6 @@
 using ReviewForge.Core.AutoFix;
 using ReviewForge.Core.Domain;
+using ReviewForge.Testing;
 using Xunit;
 
 namespace ReviewForge.Core.Tests;
@@ -35,10 +36,4 @@ public sealed class FindingFixerRegistryTests
         Assert.Equal(42, sourceThreadId);
     }
 
-    private sealed class StubFixer(string ruleId) : IFindingFixer
-    {
-        public string RuleId { get; } = ruleId;
-
-        public FixProposal? TryPropose(FixContext context) => null;
-    }
 }

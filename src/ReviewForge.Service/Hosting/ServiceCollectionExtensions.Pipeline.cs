@@ -19,10 +19,6 @@ public static partial class ServiceCollectionExtensions
 
         services.AddSingleton<IFindingFixer>(_ => new HomoglyphIdentifierFixer("homoglyph/mixed-script-identifier"));
         services.AddSingleton<IFindingFixer>(_ => new HomoglyphIdentifierFixer("homoglyph/confusable-keyword"));
-        services.AddSingleton<IFindingFixer, BashUnquotedVarsFixer>();
-        services.AddSingleton<IFindingFixer, BashSetEMissingFixer>();
-        services.AddSingleton<IFindingFixer, PythonMutableDefaultArgFixer>();
-        services.AddSingleton<IFindingFixer, DockerAddToCopyFixer>();
         services.AddSingleton<IFindingFixer[]>(sp => sp.GetServices<IFindingFixer>().ToArray());
 
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<DiscoveryOptions>>().Value);

@@ -2,7 +2,6 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using ReviewForge.Core.Analysis;
 using ReviewForge.Core.AutoFix;
-using ReviewForge.Core.AutoFix.Fixers;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Editing;
 using ReviewForge.Core.Pipeline;
@@ -79,9 +78,13 @@ public sealed class AutoFixStageCommitTests : IDisposable
     private static AutoFixFindingsStage Stage(
         AutoFixOptions options,
         IChatClient? chat = null,
-        Func<RepoPathGuard, IReadOnlySet<string>, HashLineEditor>? editorFactory = null)
+        Func<RepoPathGuard, IReadOnlySet<string>, HashLineEditor>? editorFactory = null,
+        IFindingFixer? fixer = null)
     {
-        var registry = new FindingFixerRegistry([new BashUnquotedVarsFixer()]);
+        var registry = new FindingFixerRegistry([fixer ?? new StubFixer("bash.unquoted-vars", new Dictionary<string, string>
+        {
+            ["echo $name"] = "echo \"$name\"",
+        })]);
         var agent = new NativeReviewAgent(new FakeChatClientFactory(chat ?? new ScriptedChatClient()));
         return new AutoFixFindingsStage(
             registry, agent, options, NullLogger<AutoFixFindingsStage>.Instance,
@@ -145,6 +148,34 @@ public sealed class AutoFixStageCommitTests : IDisposable
                 })),
             ScriptedChatClient.FunctionCalls((
                 "TaskDone", new Dictionary<string, object?> {["reviewSummary"] = "quoted the variable."})));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Multiline_fixture_proposal_preserves_insertion_and_publication_mode(bool commit)
+    {
+        var abs = WriteFile("script.sh", "#!/bin/sh", "echo hi");
+        var ctx = Ctx();
+        ctx.Validation = ctx.Validation with { AcceptedFindings = [Finding("fixture/insertion", "script.sh", 1, "insert")] };
+        var options = new AutoFixOptions
+        {
+            Enabled = true,
+            AllowedAuthors = ["creator-1"],
+            AllowedRuleIds = ["fixture/insertion"],
+            PublishMode = commit ? AutoFixOptions.ModeCommitOnHead : AutoFixOptions.ModeSuggestion,
+        };
+        var fixer = new StubFixer("fixture/insertion", new Dictionary<string, string>
+        {
+            ["#!/bin/sh"] = "#!/bin/sh\nset -e",
+        });
+
+        await Stage(options, fixer: fixer).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+
+        var fix = Assert.Single(ctx.AutoFix.AppliedFixes);
+        Assert.Equal("#!/bin/sh\nset -e", fix.Proposal.Replacement);
+        Assert.Equal(commit, fix.AppliedToTree);
+        Assert.Equal(commit ? "#!/bin/sh\nset -e\necho hi\n" : "#!/bin/sh\necho hi\n", File.ReadAllText(abs));
     }
 
     [Fact]

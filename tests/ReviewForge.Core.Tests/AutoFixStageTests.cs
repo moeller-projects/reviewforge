@@ -2,7 +2,6 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using ReviewForge.Core.Analysis;
 using ReviewForge.Core.AutoFix;
-using ReviewForge.Core.AutoFix.Fixers;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Editing;
 using ReviewForge.Core.Pipeline;
@@ -66,7 +65,17 @@ public sealed class AutoFixStageTests : IDisposable
         Func<string, string[]>? lineReader = null)
     {
         var registry = new FindingFixerRegistry(
-            [new BashUnquotedVarsFixer(), new BashSetEMissingFixer(), new DockerAddToCopyFixer()]);
+            [new StubFixer("bash.unquoted-vars", new Dictionary<string, string>
+            {
+                ["echo $name"] = "echo \"$name\"",
+                ["echo $one"] = "echo \"$one\"",
+                ["echo $two"] = "echo \"$two\"",
+                ["echo $three"] = "echo \"$three\"",
+                ["echo $x"] = "echo \"$x\"",
+            }), new StubFixer("docker.add-vs-copy", new Dictionary<string, string>
+            {
+                ["ADD app.txt /app/"] = "COPY app.txt /app/",
+            })]);
         var agent = new NativeReviewAgent(new FakeChatClientFactory(chat ?? new ScriptedChatClient()));
         return new AutoFixFindingsStage(
             registry, agent, options,
@@ -313,7 +322,7 @@ public sealed class AutoFixStageTests : IDisposable
     [Fact]
     public async Task Fixer_decline_leaves_plain_finding()
     {
-        var abs = WriteFile("script.sh", "echo \"$name\""); // already quoted → decline
+        var abs = WriteFile("script.sh", "echo \"$name\""); // unmapped fixture → decline
         var before = File.ReadAllBytes(abs);
         var ctx = Ctx();
         ctx.Validation = ctx.Validation with {AcceptedFindings = [Finding("bash.unquoted-vars", "script.sh", 1, "k1")]};

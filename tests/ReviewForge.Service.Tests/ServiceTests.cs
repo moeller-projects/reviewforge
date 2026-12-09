@@ -32,6 +32,7 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
 {
     private readonly EnvironmentVariableScope _Environment = new();
     private bool _WithoutWorkers;
+    private bool _UseAutoFixStub;
     private readonly bool _UseSqliteQueue;
     private List<string>? _LogSink;
 
@@ -115,9 +116,10 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
         return this;
     }
 
-    /// <summary>Enables the suggestion-only auto-fix feature for end-to-end tests.</summary>
-    public ReviewForgeFactory WithAutoFix(bool threadCommands = false)
+    /// <summary>Enables suggestion orchestration with an explicit fixture fixer, not production parsing.</summary>
+    public ReviewForgeFactory WithAutoFix(bool threadCommands = false, bool deterministicStub = true)
     {
+        _UseAutoFixStub = deterministicStub;
         _Environment.Set("AutoFix__Enabled", "true");
         _Environment.Set("AutoFix__AllowedAuthors__0", "creator-1");
         _Environment.Set("AutoFix__AllowedRuleIds__0", "bash.unquoted-vars");
@@ -160,6 +162,12 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
                 services.AddSingleton<InMemoryReviewQueue>();
                 services.AddSingleton<IReviewQueue>(sp => sp.GetRequiredService<InMemoryReviewQueue>());
             }
+
+            if (_UseAutoFixStub)
+                services.AddSingleton<IFindingFixer>(new StubFixer("bash.unquoted-vars", new Dictionary<string, string>
+                {
+                    ["echo $name"] = "echo \"$name\"",
+                }));
 
             services.RemoveAll<IPullRequestSource>();
             services.RemoveAll<IFindingStore>();
@@ -223,6 +231,20 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
             }
 
             throw new TimeoutException($"run {runId} did not reach {string.Join("/", final)}");
+        }
+
+        [Fact]
+        public void Production_registers_only_homoglyph_deterministic_fixers()
+        {
+            var registry = new FindingFixerRegistry(_Factory.Services.GetRequiredService<IFindingFixer[]>());
+            Assert.Equal(
+                ["homoglyph/confusable-keyword", "homoglyph/mixed-script-identifier"],
+                registry.RegisteredRuleIds.Order());
+            foreach (var rule in new[] { "bash.unquoted-vars", "bash.set-e-missing", "py.mutable-default-arg", "docker.add-vs-copy" })
+            {
+                Assert.False(registry.TryGet(rule, out var fixer));
+                Assert.Null(fixer);
+            }
         }
 
         [Fact]
@@ -729,10 +751,14 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
             Assert.Equal(originalScript, File.ReadAllBytes(scriptPath));
         }
 
-        [Fact]
-        public async Task AutoFix_enabled_publishes_suggestion_for_allowlisted_rule()
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task AutoFix_enabled_publishes_suggestion_only_for_registered_rule(bool deterministicStub)
         {
-            await using var factory = new ReviewForgeFactory().WithAutoFix();
+            var logs = new List<string>();
+            await using var factory = new ReviewForgeFactory()
+                .WithAutoFix(deterministicStub: deterministicStub).WithLogCollector(logs);
             var pr = new PrKey("o", "p", "r", 42);
             factory.Source.ChangedFiles = [new ChangedFile("script.sh", ChangedFileType.Edit)];
             factory.Git.Diff = "+++ b/script.sh\n@@ -1,1 +2,1 @@\n+echo $name\n";
@@ -780,6 +806,19 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
 
             var posted = Assert.Single(factory.Source.PostedFindings);
             Assert.Equal(2, posted.Finding.Anchor!.StartLine); // anchored at the fix range
+            if (!deterministicStub)
+            {
+                Assert.Contains(logs, message => message.Contains("bash.unquoted-vars") && message.Contains("has no registered fixer"));
+                Assert.Contains(logs, message => message.Contains("bash.set-e-missing") && message.Contains("has no registered fixer"));
+                Assert.Null(posted.Finding.AppliedFix);
+                Assert.DoesNotContain("```suggestion", factory.Source.PostedFindingBodies[0]);
+                Assert.DoesNotContain("**Fix available**", factory.Source.PostedFindingBodies[0]);
+                Assert.Empty(factory.Source.PostedSuggestions);
+                Assert.DoesNotContain(factory.Source.GeneralComments, c => c.Contains("Auto-fixes"));
+                Assert.Equal("echo $name", File.ReadAllLines(scriptPath)[1]);
+                Assert.All(Assert.Single(factory.Store.Runs).Findings, f => Assert.Null(f.AppliedFixJson));
+                return;
+            }
             Assert.Contains("**Fix available**", factory.Source.PostedFindingBodies[0]);
             Assert.Contains("```suggestion", factory.Source.PostedFindingBodies[0]);
             Assert.Empty(factory.Source.PostedSuggestions);
