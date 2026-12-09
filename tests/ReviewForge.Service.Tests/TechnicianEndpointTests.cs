@@ -151,6 +151,7 @@ public sealed class TechnicianEndpointTests
         using var client = factory.CreateClient();
         var id = Guid.NewGuid();
         var pr = new PrKey("o", "p", "r", 4);
+        factory.Source.Pr = factory.Source.Pr with { Id = pr.PrId };
         var store = factory.Services.GetRequiredService<IFindingStore>();
         var f = new RichFinding { RuleId = "r", Title = "title", Severity = "high", Category = "bug", Description = "claim", DedupeKey = "key", Anchor = new("code.cs", 1, 1) };
         var observation = FindingEvidence.Model(f);
@@ -190,6 +191,7 @@ public sealed class TechnicianEndpointTests
         using var client = factory.CreateClient();
         var runId = Guid.NewGuid();
         var pr = new PrKey("o", "p", "r", 9);
+        factory.Source.Pr = factory.Source.Pr with { Id = pr.PrId };
         var finding = new RichFinding { RuleId = "bug", Title = "Issue", Severity = "high", Category = "bug", Description = "claim", DedupeKey = "key", Anchor = new("code.cs", 1, 1) };
         var observation = FindingEvidence.Model(finding);
         var id = observation.Id.ToString("N");
@@ -216,7 +218,16 @@ public sealed class TechnicianEndpointTests
         Assert.NotNull(row.PublicationIntent);
         Assert.Equal(update ? 7 : null, row.PublicationIntent.Target.ExistingThreadId);
         Assert.Empty(factory.Source.Replies);
-        if (update) Assert.Empty(factory.Source.PostedFindings);
+        if (update)
+        {
+            Assert.Empty(factory.Source.PostedFindings);
+            Assert.Equal("target-changed", row.PublicationRetiredReason);
+            var retired = await HttpClientJsonExtensions.PostAsJsonAsync(client, $"/reviews/{runId}/reconcile", new ReconcileDraftRequest([id]), Ct);
+            var result = (await retired.Content.ReadFromJsonAsync<PublishSelectedDraftResult>(Ct))!;
+            Assert.Equal("publication-retired", result.ErrorCode);
+            Assert.Equal(1, result.NotAttemptedCount);
+            Assert.Empty(factory.Source.Replies);
+        }
         else
         {
             Assert.Single(factory.Source.PostedFindings);

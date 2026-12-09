@@ -41,7 +41,9 @@ public sealed class FindingPublisher(IFindingStore store, IPullRequestSource sou
                 if (!guard()) return new(false, "busy", outcomes);
                 var row = Row(run, id) ?? throw new InvalidOperationException("Publication finding is missing.");
                 var thread = FindReceipt(run, row, threads, writer.Id);
-                if (row.Published) outcomes.Add(new(id, PublishFindingStatus.AlreadyPosted, row.ThreadId));
+                if (row.PublicationRetiredReason is not null || await RetireDriftAsync(run, row, guard, ct).ConfigureAwait(false))
+                    outcomes.Add(new(id, PublishFindingStatus.NotAttempted));
+                else if (row.Published) outcomes.Add(new(id, PublishFindingStatus.AlreadyPosted, row.ThreadId));
                 else if (thread is not null)
                 {
                     await ReceiptAsync(run.Id, row, thread.Id).ConfigureAwait(false);
@@ -50,7 +52,14 @@ public sealed class FindingPublisher(IFindingStore store, IPullRequestSource sou
                 else outcomes.Add(new(id, PublishFindingStatus.Unknown));
             }
             return new(outcomes.All(o => o.Status == PublishFindingStatus.AlreadyPosted),
+                outcomes.Any(o => o.Status == PublishFindingStatus.NotAttempted) ? "publication-retired" :
                 outcomes.Any(o => o.Status == PublishFindingStatus.Unknown) ? "publication-not-observed" : null, outcomes);
+        }
+        catch (PublicationAuditConflictException)
+        {
+            outcomes.Add(new(ids[outcomes.Count], PublishFindingStatus.Unknown));
+            outcomes.AddRange(ids.Skip(outcomes.Count).Select(id => new PublishFindingOutcome(id, PublishFindingStatus.NotAttempted)));
+            return new(false, "publication-audit-conflict", outcomes);
         }
         catch (Exception) when (!ct.IsCancellationRequested)
         {
@@ -65,8 +74,11 @@ public sealed class FindingPublisher(IFindingStore store, IPullRequestSource sou
         var outcomes = selections.Select(s => new PublishFindingOutcome(s.FindingId, PublishFindingStatus.NotAttempted)).ToArray();
         var index = 0;
         var externalStarted = false;
+        var attemptAuditUncertain = false;
         string? attemptKey = null;
         int? observedThread = null;
+        FindingPublicationIntent? activeIntent = null;
+        string? driftReason = null;
         async Task ClearPrewriteAsync()
         {
             if (attemptKey is null || externalStarted) return;
@@ -82,6 +94,24 @@ public sealed class FindingPublisher(IFindingStore store, IPullRequestSource sou
             {
                 outcomes[index] = new(selections[index].FindingId, PublishFindingStatus.Unknown);
                 error = "publication-unknown";
+                return new(false, error, outcomes);
+            }
+            if (!externalStarted && activeIntent is not null && driftReason is not null && guard() && !ct.IsCancellationRequested)
+            {
+                try
+                {
+                    var current = await store.GetRunAsync(runId, ct).ConfigureAwait(false)
+                        ?? throw new InvalidOperationException("Publication run is missing.");
+                    var row = current.Findings.Single(f => f.DedupeKey == activeIntent.DedupeKey);
+                    if (row.PublicationIntent != activeIntent || row.Published || Attempted(current, row))
+                        throw new PublicationAuditConflictException();
+                    await RetireDriftAsync(current, row, guard, ct, driftReason).ConfigureAwait(false);
+                }
+                catch (Exception failure) when (!throwOnFailure)
+                {
+                    outcomes[index] = new(selections[index].FindingId, PublishFindingStatus.Unknown);
+                    return new(false, failure is PublicationAuditConflictException ? "publication-audit-conflict" : "publication-retirement-unavailable", outcomes);
+                }
             }
             return new(error is null, error, outcomes);
         }
@@ -91,7 +121,7 @@ public sealed class FindingPublisher(IFindingStore store, IPullRequestSource sou
                 return await ResultAsync("invalid-selection").ConfigureAwait(false);
             for (; index < selections.Count; index++)
             {
-                externalStarted = false; attemptKey = null; observedThread = null;
+                externalStarted = false; attemptAuditUncertain = false; attemptKey = null; observedThread = null; activeIntent = null; driftReason = null;
                 var selection = selections[index];
                 if (!guard()) return await ResultAsync("busy").ConfigureAwait(false);
                 var run = await store.GetRunAsync(runId, ct).ConfigureAwait(false);
@@ -99,6 +129,9 @@ public sealed class FindingPublisher(IFindingStore store, IPullRequestSource sou
                     return await ResultAsync("head-changed").ConfigureAwait(false);
                 var row = Row(run, selection.FindingId);
                 if (row is null) return await ResultAsync("invalid-selection").ConfigureAwait(false);
+                activeIntent = row.PublicationIntent;
+                if (row.PublicationRetiredReason is not null || await RetireDriftAsync(run, row, guard, ct).ConfigureAwait(false))
+                    return await ResultAsync("publication-retired").ConfigureAwait(false);
                 if (row.Published)
                 {
                     outcomes[index] = new(selection.FindingId, PublishFindingStatus.AlreadyPosted, row.ThreadId);
@@ -122,8 +155,13 @@ public sealed class FindingPublisher(IFindingStore store, IPullRequestSource sou
                 if (await AuthorityErrorAsync(runId, headSha, selection, ct).ConfigureAwait(false) is { } authorityError)
                     return await ResultAsync(authorityError).ConfigureAwait(false);
                 var currentPr = await source.GetPullRequestAsync(run.Pr, ct).ConfigureAwait(false);
+                if (currentPr.Id != run.Pr.PrId || string.IsNullOrWhiteSpace(currentPr.SourceCommitSha))
+                    throw new InvalidOperationException("Publication PR identity or head is unavailable.");
                 if (!string.Equals(currentPr.SourceCommitSha, headSha, StringComparison.OrdinalIgnoreCase))
+                {
+                    driftReason = "head-changed";
                     return await ResultAsync("head-changed").ConfigureAwait(false);
+                }
                 var finding = FindingEligibility.ReadPayload(row.FindingJson)!;
                 var intent = row.PublicationIntent;
                 if (intent is null)
@@ -169,6 +207,7 @@ public sealed class FindingPublisher(IFindingStore store, IPullRequestSource sou
                     await ValidateTargetAsync(run.Pr, intent, guard, ct).ConfigureAwait(false);
                     intent = await store.CreateFindingPublicationIntentAsync(runId, intent, ct).ConfigureAwait(false);
                 }
+                activeIntent = intent;
                 intent.Validate();
                 if (intent.HeadSha != headSha || intent.FindingId != selection.FindingId || intent.DedupeKey != row.DedupeKey ||
                     !intent.Target.NewBody.Contains(FindingPublication.Marker(runId, headSha, finding), StringComparison.Ordinal))
@@ -178,16 +217,24 @@ public sealed class FindingPublisher(IFindingStore store, IPullRequestSource sou
                     return await ResultAsync(changed).ConfigureAwait(false);
                 if (!guard()) return await ResultAsync("busy").ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
-                attemptKey = row.DedupeKey;
+                attemptAuditUncertain = true;
                 using (var audit = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
                     await store.AttemptFindingPublicationAsync(runId, intent, audit.Token).ConfigureAwait(false);
+                attemptAuditUncertain = false;
+                // A failed/unknown audit await is not proof that the durable attempt was never stored.
+                attemptKey = row.DedupeKey;
                 if (await AuthorityErrorAsync(runId, headSha, selection, ct).ConfigureAwait(false) is { } finalAuthority)
                     return await ResultAsync(finalAuthority).ConfigureAwait(false);
                 await ValidateTargetAsync(run.Pr, intent, guard, ct).ConfigureAwait(false);
                 // Final HEAD follows every awaited target/store read; original claim+lease immediately precedes write.
                 var pinned = await source.GetPullRequestAsync(run.Pr, ct).ConfigureAwait(false);
+                if (pinned.Id != run.Pr.PrId || string.IsNullOrWhiteSpace(pinned.SourceCommitSha))
+                    throw new InvalidOperationException("Publication PR identity or head is unavailable.");
                 if (!string.Equals(pinned.SourceCommitSha, headSha, StringComparison.OrdinalIgnoreCase))
+                {
+                    driftReason = "head-changed";
                     return await ResultAsync("head-changed").ConfigureAwait(false);
+                }
                 if (!guard()) return await ResultAsync("busy").ConfigureAwait(false);
                 externalStarted = true;
                 int threadId;
@@ -210,14 +257,42 @@ public sealed class FindingPublisher(IFindingStore store, IPullRequestSource sou
             }
             return await ResultAsync(outcomes.Any(o => o.Status == PublishFindingStatus.Unknown) ? "publication-unknown" : null).ConfigureAwait(false);
         }
-        catch (Exception)
+        catch (Exception error)
         {
-            if (throwOnFailure) throw;
+            if (error is PublicationDriftException drift) driftReason = drift.Reason;
+            if (throwOnFailure)
+            {
+                await ResultAsync("publication-failed").ConfigureAwait(false);
+                throw;
+            }
+            var auditConflict = error is PublicationAuditConflictException;
             if (index < outcomes.Length)
-                outcomes[index] = new(selections[index].FindingId, externalStarted ? PublishFindingStatus.Unknown : PublishFindingStatus.Failed, observedThread);
-            return await ResultAsync(externalStarted ? "publication-unknown" : "publication-failed").ConfigureAwait(false);
+                outcomes[index] = new(selections[index].FindingId, externalStarted || attemptAuditUncertain || auditConflict ? PublishFindingStatus.Unknown : PublishFindingStatus.Failed, observedThread);
+            return await ResultAsync(auditConflict ? "publication-audit-conflict" : externalStarted || attemptAuditUncertain ? "publication-unknown" : "publication-failed").ConfigureAwait(false);
         }
         finally { await ClearPrewriteAsync().ConfigureAwait(false); }
+    }
+
+    private async Task<bool> RetireDriftAsync(ReviewRun run, StoredFinding row, Func<bool> guard, CancellationToken ct, string? provenReason = null)
+    {
+        if (row.PublicationIntent is not { } intent || row.Published || Attempted(run, row)) return false;
+        if (!guard()) throw new InvalidOperationException("Publication guard lost.");
+        var writer = await source.GetCurrentUserAsync(ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(writer.Id)) throw new InvalidOperationException("Publication writer is unavailable.");
+        var threads = await source.GetThreadsAsync(run.Pr, ct).ConfigureAwait(false);
+        if (intent.FindReceipt(threads, intent.WriterId) is not null) throw new PublicationAuditConflictException();
+        var pr = await source.GetPullRequestAsync(run.Pr, ct).ConfigureAwait(false);
+        if (pr.Id != run.Pr.PrId || string.IsNullOrWhiteSpace(pr.SourceCommitSha))
+            throw new InvalidOperationException("Publication PR identity or head is unavailable.");
+        var reason = provenReason ?? (!string.Equals(pr.SourceCommitSha, intent.HeadSha, StringComparison.OrdinalIgnoreCase) ? "head-changed"
+            : writer.Id != intent.WriterId ? "writer-changed"
+            : intent.Target.ExistingThreadId is not null && !threads.Any(t => intent.MatchesTarget(t) && t.Status == intent.ExistingStatus)
+                ? "target-changed" : null);
+        if (reason is null) return false;
+        ct.ThrowIfCancellationRequested();
+        if (!guard()) throw new InvalidOperationException("Publication guard lost.");
+        await store.RetireFindingPublicationAsync(run.Id, intent, reason, ct).ConfigureAwait(false);
+        return true;
     }
 
     private async Task<string?> AuthorityErrorAsync(Guid runId, string head, PublishFindingSelection selection, CancellationToken ct)
@@ -234,13 +309,21 @@ public sealed class FindingPublisher(IFindingStore store, IPullRequestSource sou
     {
         if (!guard()) throw new InvalidOperationException("Publication guard lost.");
         var writer = await source.GetCurrentUserAsync(ct).ConfigureAwait(false);
-        if (writer.Id != intent.WriterId) throw new InvalidOperationException("Publication writer changed.");
+        if (string.IsNullOrWhiteSpace(writer.Id)) throw new InvalidOperationException("Publication writer is unavailable.");
+        if (writer.Id != intent.WriterId) throw new PublicationDriftException("writer-changed");
         if (intent.Target.ExistingThreadId is not null)
         {
             var threads = await source.GetThreadsAsync(pr, ct).ConfigureAwait(false);
             if (!threads.Any(t => intent.MatchesTarget(t) && t.Status == intent.ExistingStatus))
-                throw new InvalidOperationException("Original finding update target changed.");
+                throw new PublicationDriftException("target-changed");
         }
+    }
+
+    private sealed class PublicationAuditConflictException : InvalidOperationException { }
+
+    private sealed class PublicationDriftException(string reason) : InvalidOperationException("Original publication identity changed.")
+    {
+        public string Reason { get; } = reason;
     }
 
     private static StoredFinding? Row(ReviewRun run, string id)

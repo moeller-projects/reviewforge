@@ -44,6 +44,9 @@ partial class FindingStoreDbContextModelSnapshot : ModelSnapshot
                 b.Property<int?>("Line")
                     .HasColumnType("INTEGER");
 
+                b.Property<string>("PublicationRetiredReason")
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("PublicationIntentJson")
                     .HasColumnType("TEXT");
 

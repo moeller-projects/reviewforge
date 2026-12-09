@@ -67,13 +67,13 @@ public sealed class SqliteMigrationsTests : IDisposable
             .UseSqlite(ConnectionString).ReplaceService<IMigrationsAssembly, FutureMigrationsAssembly>().Options);
         Execute("CREATE TABLE MigrationProbe (Value TEXT); INSERT INTO MigrationProbe VALUES ('preserve')");
         await Assert.ThrowsAsync<SqliteException>(() => db.Database.MigrateAsync(ct));
-        Assert.Equal(7, (await db.Database.GetAppliedMigrationsAsync(ct)).Count());
+        Assert.Equal(db.Database.GetMigrations().Count() - 1, (await db.Database.GetAppliedMigrationsAsync(ct)).Count());
         Execute("DROP TABLE MigrationProbe");
 
         await db.Database.MigrateAsync(ct);
         await db.Database.MigrateAsync(ct);
 
-        Assert.Equal(8, (await db.Database.GetAppliedMigrationsAsync(ct)).Count());
+        Assert.Equal(db.Database.GetMigrations().Count(), (await db.Database.GetAppliedMigrationsAsync(ct)).Count());
     }
 
     [Fact]
@@ -130,7 +130,7 @@ public sealed class SqliteMigrationsTests : IDisposable
         await db.GetService<IMigrator>().MigrateAsync("0", TestContext.Current.CancellationToken);
         Assert.Empty(await db.Database.GetAppliedMigrationsAsync(TestContext.Current.CancellationToken));
         await InitializeAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(7, (await db.Database.GetAppliedMigrationsAsync(TestContext.Current.CancellationToken)).Count());
+        Assert.Equal(db.Database.GetMigrations().Count(), (await db.Database.GetAppliedMigrationsAsync(TestContext.Current.CancellationToken)).Count());
     }
 
     [Fact]
@@ -277,6 +277,7 @@ public sealed class SqliteMigrationsTests : IDisposable
             ["20261208135932_AddFixThreadScope"] = typeof(AddFixThreadScope).GetTypeInfo(),
             ["20261208135933_AddDecisionOrigin"] = typeof(AddDecisionOrigin).GetTypeInfo(),
             ["20261208135934_AddFindingPublicationIntent"] = typeof(AddFindingPublicationIntent).GetTypeInfo(),
+            ["20261208135935_AddSourcePublication"] = typeof(AddSourcePublication).GetTypeInfo(),
             ["20261208135935_Probe"] = typeof(ProbeMigration).GetTypeInfo(),
         };
         public ModelSnapshot ModelSnapshot { get; } = new FutureSnapshot();

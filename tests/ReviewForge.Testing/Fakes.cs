@@ -408,7 +408,8 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
                     .Concat(g.Reverse().Where(r => r.CompletedAt is not null && r.Success).Take(1).Select(r => r.Id)))
                 .ToHashSet();
             var removed = Runs.Where(r => r.StartedAt < olderThan && !retained.Contains(r.Id) && !LiveQueuedRunIds.Contains(r.Id)
-                && !r.Findings.Any(f => f.PublicationIntent is not null && !f.Published)
+                && !r.Findings.Any(f => (f.PublicationIntent is not null || f.PublicationAttempted) && !f.Published && f.PublicationRetiredReason is null)
+                && (!_SourcePublications.TryGetValue(r.Id, out var envelope) || envelope.IsComplete)
                 && (!_FixContinuations.TryGetValue(r.Id, out var continuation) || continuation.IsComplete)
                 && !PushedFixes.Any(f => f.RunId == r.Id && !f.ReplyPosted)
                 && !ResolveActions.Any(a => a.RunId == r.Id && !a.ReplyPosted))
@@ -416,7 +417,7 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
             Runs.RemoveAll(r => removed.Contains(r.Id));
             RecentRuns.RemoveAll(r => removed.Contains(r.Id));
             _FindingDecisions.RemoveAll(d => removed.Contains(d.RunId));
-            foreach (var id in removed) _FixContinuations.Remove(id);
+            foreach (var id in removed) { _FixContinuations.Remove(id); _SourcePublications.Remove(id); }
             PushedFixes.RemoveAll(f => removed.Contains(f.RunId));
             ResolveActions.RemoveAll(a => removed.Contains(a.RunId));
             return Task.FromResult(removed.Count);
@@ -462,6 +463,7 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
 
     public virtual Task SaveRunAsync(ReviewRun run, CancellationToken ct)
     {
+        foreach (var finding in run.Findings) FindingPublicationRetirement.Validate(finding);
         if (ThrowOnSave is { } error)
         {
             return Task.FromException(error);
@@ -469,10 +471,13 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
 
         lock (Runs)
         {
+            if (_SourcePublications.TryGetValue(run.Id, out var source)) source.ValidateStoredRun(run);
             // Match SQLite's upsert: existing rows retain durable publication backfills
             // and fix attribution; finalize only adds newly relevant finding rows.
             if (Runs.FirstOrDefault(r => r.Id == run.Id) is { } existing)
             {
+                if (source is not null && existing.CompletedAt is not null && (run.CompletedAt is null || existing.Success))
+                    run = run with { CompletedAt = existing.CompletedAt, Success = existing.Success };
                 var knownKeys = existing.Findings.Select(f => f.DedupeKey).ToHashSet(StringComparer.Ordinal);
                 run = run with
                 {
@@ -516,6 +521,8 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
         ct.ThrowIfCancellationRequested();
         lock (Runs)
         {
+            if (Runs.SingleOrDefault(r => r.Id == runId)?.Findings.Any(f => f.DedupeKey == dedupeKey && f.PublicationRetiredReason is not null) == true)
+                throw new InvalidOperationException("Publication operation is retired.");
             if (threadId is { } id)
                 ThreadIdBackfills.Add((runId, dedupeKey, id));
             UpdateFinding(runId, dedupeKey, f => f with {Published = true, ThreadId = threadId ?? f.ThreadId});
@@ -547,6 +554,25 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
         return Task.FromResult(result);
     }
 
+    public Task RetireFindingPublicationAsync(Guid runId, FindingPublicationIntent intent, string reason, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        FindingPublicationRetirement.ValidateReason(reason);
+        intent.Validate();
+        if ((ThrowOnPublicationIntent ?? ThrowOnSave) is { } error) return Task.FromException(error);
+        lock (Runs)
+        {
+            var run = Runs.Single(r => r.Id == runId);
+            var row = run.Findings.Single(f => f.DedupeKey == intent.DedupeKey);
+            if (run.HeadSha != intent.HeadSha || row.PublicationIntent != intent || row.Published || row.PublicationAttempted
+                || run.FindingObservations?.Any(o => o.DedupeKey == intent.DedupeKey && o.PublicationAttempted) == true
+                || row.PublicationRetiredReason is { } previous && previous != reason)
+                throw new InvalidOperationException("Publication retirement conflicts with durable state.");
+            UpdateFinding(runId, intent.DedupeKey, f => f with { PublicationRetiredReason = reason });
+        }
+        return Task.CompletedTask;
+    }
+
     public Exception? ThrowOnPublicationIntent { get; set; }
     public Action<Guid, string, bool>? AfterFindingPublicationAttempted { get; set; }
 
@@ -570,6 +596,8 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
             var run = Runs.SingleOrDefault(r => r.Id == runId);
             if (run is null || !run.Findings.Any(f => f.DedupeKey == dedupeKey))
                 return Task.FromException(new InvalidOperationException("Publication finding is not stored in this run."));
+            if (run.Findings.Any(f => f.DedupeKey == dedupeKey && (f.PublicationRetiredReason is not null || !attempted && f.Published)))
+                throw new InvalidOperationException("Publication operation is retired.");
             UpdateFinding(runId, dedupeKey, f => f with { PublicationAttempted = attempted });
             foreach (var records in new[] { Runs, RecentRuns })
             {
@@ -594,7 +622,7 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
                 throw new InvalidOperationException("Publication finding is not stored in this run.");
             if (run.Findings.Single(f => f.DedupeKey == dedupeKey) is { PublicationIntent: { } intent } row)
             {
-                if (!row.PublicationAttempted || row.Published && row.ThreadId != threadId ||
+                if (row.PublicationRetiredReason is not null || !row.PublicationAttempted || row.Published && row.ThreadId != threadId ||
                     intent.Target.ExistingThreadId is { } target && target != threadId)
                     throw new InvalidOperationException("Receipt does not match an attempted operation.");
                 newlyPosted = intent.Target.ExistingThreadId is null;
@@ -636,7 +664,9 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
     public virtual Task<ReviewRun?> GetRunAsync(Guid runId, CancellationToken ct)
     {
         BeforeGetRun?.Invoke(runId);
-        return Task.FromResult(Runs.FirstOrDefault(r => r.Id == runId));
+        var run = Runs.FirstOrDefault(r => r.Id == runId);
+        if (run is not null) foreach (var finding in run.Findings) FindingPublicationRetirement.Validate(finding);
+        return Task.FromResult(run);
     }
 
     public virtual Task PingAsync(CancellationToken ct)

@@ -46,7 +46,8 @@ public interface IFindingStore
     /// merge any missing finding rows, keep backfilled thread ids). Non-null
     /// FindingObservations replaces the run-scoped snapshot independently of finding identities;
     /// null preserves an existing snapshot (legacy/reaper caller) and means unavailable on insert.
-    /// Rejected observations must never be inserted as dedupe finding rows.
+    /// Rejected observations must never be inserted as dedupe finding rows. Once a source envelope
+    /// exists, its immutable run/payload/observation inputs cannot be replaced by a stale finalizer.
     /// </summary>
     Task SaveRunAsync(ReviewRun run, CancellationToken ct);
 
@@ -68,6 +69,22 @@ public interface IFindingStore
 
     /// <summary>Atomically create once or read the original immutable operation. Never upgrades a legacy attempt.</summary>
     Task<FindingPublicationIntent> CreateFindingPublicationIntentAsync(Guid runId, FindingPublicationIntent intent, CancellationToken ct);
+
+    /// <summary>Terminally retire only an exact, unpublished, positively unattempted operation.
+    /// Caller holds its original guard and has observed head/writer/target drift; never clears an attempt.</summary>
+    Task RetireFindingPublicationAsync(Guid runId, FindingPublicationIntent intent, string reason, CancellationToken ct);
+
+    /// <summary>Strict operational read; missing is null, malformed/version/context conflicts throw. No legacy fallback.</summary>
+    Task<SourcePublicationEnvelope?> GetSourcePublicationAsync(Guid runId, CancellationToken ct);
+
+    /// <summary>Create initial source authority against already-durable draft data and decision bindings,
+    /// or read the original identical snapshot with its latest progress. Never backfills old source checkpoints.</summary>
+    Task<SourcePublicationEnvelope> CreateSourcePublicationAsync(SourcePublicationEnvelope envelope, CancellationToken ct);
+
+    /// <summary>Atomic expected-revision advance. Does not rebuild the run or duplicate finding receipts.
+    /// Completion requires durable source completion plus fulfilled source and bound finding output.</summary>
+    Task<SourcePublicationEnvelope> AdvanceSourcePublicationAsync(Guid runId, long expectedRevision,
+        SourcePublicationProgress progress, CancellationToken ct);
 
     /// <summary>Fence a new-format attempt only when its immutable intent is already stored.</summary>
     Task AttemptFindingPublicationAsync(Guid runId, FindingPublicationIntent intent, CancellationToken ct);

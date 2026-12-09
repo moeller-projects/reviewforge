@@ -215,6 +215,166 @@ public sealed class FindingPublisherTests
         Assert.Empty(_Source.PostedFindings);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Proven_unstarted_head_drift_retires_original_intent_without_replanning(bool reconcile)
+    {
+        var (run, id) = await Seed();
+        _Store.AfterFindingIntentCreated = () => _Source.Pr = _Source.Pr with { SourceCommitSha = "moved" };
+        await Publisher.PublishAsync(run.Id, run.HeadSha, [new(id, 1)], () => true, true, TestContext.Current.CancellationToken);
+        Assert.Equal("head-changed", _Store.Runs[0].Findings[0].PublicationRetiredReason);
+        _Store.AfterFindingIntentCreated = null;
+        var result = reconcile
+            ? await Publisher.ReconcileAsync(run.Id, [id], () => true, TestContext.Current.CancellationToken)
+            : await Publisher.PublishAsync(run.Id, run.HeadSha, [new(id, 1)], () => true, true, TestContext.Current.CancellationToken);
+        Assert.Equal("publication-retired", result.ErrorCode);
+        Assert.Equal(1, result.NotAttemptedCount);
+        _Source.Pr = _Source.Pr with { SourceCommitSha = run.HeadSha };
+        var retry = await Publisher.PublishAsync(run.Id, run.HeadSha, [new(id, 1)], () => true, true, TestContext.Current.CancellationToken);
+        Assert.Equal("publication-retired", retry.ErrorCode);
+        Assert.Empty(_Source.PostedFindings);
+    }
+
+    [Theory]
+    [InlineData("audit")]
+    [InlineData("guard")]
+    [InlineData("read")]
+    [InlineData("approval")]
+    [InlineData("cancel")]
+    [InlineData("pr")]
+    [InlineData("empty-head")]
+    [InlineData("empty-writer")]
+    public async Task Nonproof_failures_never_retire_or_clear_an_unknown_attempt(string failure)
+    {
+        var (run, id) = await Seed();
+        var held = true;
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        _Store.AfterFindingIntentCreated = () =>
+        {
+            if (failure == "guard") held = false;
+            if (failure == "read") _Source.BeforeGetCurrentUser = () => throw new IOException("unavailable");
+            if (failure == "cancel") cancel.Cancel();
+            if (failure == "pr") _Source.Pr = _Source.Pr with { Id = 99 };
+            if (failure == "empty-head") _Source.Pr = _Source.Pr with { SourceCommitSha = "" };
+            if (failure == "empty-writer") _Source.User = _Source.User with { Id = "" };
+            if (failure == "approval") _Store.TryAppendFindingDecisionAsync(FindingDecision.Record(run.Id, id, run.HeadSha,
+                FindingDecisionState.Deferred, null, "header-key", DateTimeOffset.UtcNow, 2), 1, CancellationToken.None).GetAwaiter().GetResult();
+        };
+        if (failure == "audit") _Store.AfterFindingPublicationAttempted = (_, _, attempted) =>
+        {
+            if (attempted) { _Source.Pr = _Source.Pr with { SourceCommitSha = "moved" }; throw new IOException("unknown audit response"); }
+        };
+        await Publisher.PublishAsync(run.Id, run.HeadSha, [new(id, 1)], () => held, true, cancel.Token);
+        Assert.Null(_Store.Runs[0].Findings[0].PublicationRetiredReason);
+        Assert.Equal(failure == "audit", _Store.Runs[0].Findings[0].PublicationAttempted);
+        if (failure == "audit")
+        {
+            Assert.Equal(1, (await Publisher.ReconcileAsync(run.Id, [id], () => true, TestContext.Current.CancellationToken)).UnknownCount);
+            Assert.Null(_Store.Runs[0].Findings[0].PublicationRetiredReason);
+        }
+        Assert.Empty(_Source.PostedFindings);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Contradictory_positive_host_evidence_is_never_retired_as_unstarted(bool update)
+    {
+        var (run, id) = await Seed(); var held = true;
+        var original = new ReviewThread(7, "key", ReviewThreadStatus.Active,
+            [new(_Source.User.Id, "bot", true, "old finding", DateTimeOffset.UtcNow)], new("old.cs", 1, 1));
+        if (update)
+        {
+            _Source.Threads = [original];
+            _Chat.Reset(ScriptedChatClient.Text("""{"key":"key","status":"NoMatch","threadIds":[],"reason":"New impact"}"""));
+        }
+        _Store.AfterFindingIntentCreated = () => held = false;
+        await Publisher.PublishAsync(run.Id, run.HeadSha, [new(id, 1)], () => held, true, TestContext.Current.CancellationToken);
+        var intent = _Store.Runs[0].Findings[0].PublicationIntent!;
+        Assert.False(_Store.Runs[0].Findings[0].PublicationAttempted);
+        _Source.Threads = update ? [original with { Status = ReviewThreadStatus.Closed, Comments = [.. original.Comments,
+            new(_Source.User.Id, "bot", true, intent.Target.UpdateBody, DateTimeOffset.UtcNow)] }]
+            : [new(99, "key", ReviewThreadStatus.Active, [new(_Source.User.Id, "bot", true, intent.Target.NewBody, DateTimeOffset.UtcNow)], intent.Target.NewAnchor)];
+        _Source.Pr = _Source.Pr with { SourceCommitSha = "moved" };
+        var conflict = await Publisher.ReconcileAsync(run.Id, [id], () => true, TestContext.Current.CancellationToken);
+        Assert.Equal("publication-audit-conflict", conflict.ErrorCode);
+        Assert.Equal(1, conflict.UnknownCount);
+        Assert.Equal("publication-audit-conflict", (await Publisher.PublishAsync(run.Id, run.HeadSha, [new(id, 1)], () => true, true, TestContext.Current.CancellationToken)).ErrorCode);
+        Assert.Null(_Store.Runs[0].Findings[0].PublicationRetiredReason);
+        Assert.False(_Store.Runs[0].Findings[0].Published);
+        Assert.Empty(_Source.PostedFindings); Assert.Empty(_Source.Replies);
+    }
+
+    [Fact]
+    public async Task Reconciliation_conflict_preserves_prior_receipts_and_leaves_later_findings_unvisited()
+    {
+        var (run, id) = await Seed();
+        var held = true;
+        _Store.AfterFindingIntentCreated = () => held = false;
+        await Publisher.PublishAsync(run.Id, run.HeadSha, [new(id, 1)], () => held, true, TestContext.Current.CancellationToken);
+        var frozen = _Store.Runs.Single().Findings.Single();
+        var intent = frozen.PublicationIntent!;
+        var payload = JsonSerializer.Deserialize<RichFinding>(frozen.FindingJson!, JsonOptions)!;
+        var postedPayload = payload with { DedupeKey = "posted" };
+        var laterPayload = payload with { DedupeKey = "later" };
+        var posted = FindingEvidence.Model(postedPayload);
+        var later = FindingEvidence.Model(laterPayload);
+        await _Store.SaveRunAsync(run with
+        {
+            Findings = [frozen with { DedupeKey = "posted", Published = true, ThreadId = 42,
+                PublicationIntent = null, FindingJson = JsonSerializer.Serialize(postedPayload, JsonOptions) },
+                frozen, frozen with { DedupeKey = "later", PublicationIntent = null,
+                    FindingJson = JsonSerializer.Serialize(laterPayload, JsonOptions) }],
+            FindingObservations = [posted, .. run.FindingObservations!, later],
+        }, TestContext.Current.CancellationToken);
+        _Source.Threads = [new(99, "key", ReviewThreadStatus.Active,
+            [new(_Source.User.Id, "bot", true, intent.Target.NewBody, DateTimeOffset.UtcNow)], intent.Target.NewAnchor)];
+        _Source.Pr = _Source.Pr with { SourceCommitSha = "moved" };
+        string[] ids = [posted.Id.ToString("N"), id, later.Id.ToString("N")];
+
+        var result = await Publisher.ReconcileAsync(run.Id, ids, () => true, TestContext.Current.CancellationToken);
+
+        Assert.False(result.Accepted);
+        Assert.Equal("publication-audit-conflict", result.ErrorCode);
+        Assert.Equal(ids, result.Findings.Select(finding => finding.FindingId));
+        Assert.Equal([PublishFindingStatus.AlreadyPosted, PublishFindingStatus.Unknown, PublishFindingStatus.NotAttempted],
+            result.Findings.Select(finding => finding.Status));
+        Assert.Equal(42, result.Findings[0].ThreadId);
+        Assert.Equal(1, result.AlreadyPostedCount);
+        Assert.Equal(1, result.UnknownCount);
+        Assert.Null(_Store.Runs.Single().Findings.Single(finding => finding.DedupeKey == "key").PublicationRetiredReason);
+        Assert.All(_Store.Runs.Single().Findings, finding => Assert.False(finding.PublicationAttempted));
+        Assert.Empty(_Source.PostedFindings);
+        Assert.Empty(_Source.GeneralComments);
+        Assert.Empty(_Source.Replies);
+    }
+
+    [Theory]
+    [InlineData("evidence")]
+    [InlineData("claim")]
+    [InlineData("audit")]
+    public async Task Late_prewrite_clear_cannot_hide_host_evidence_lost_guard_or_unknown_audit(string failure)
+    {
+        var (run, id) = await Seed(); var held = true;
+        _Store.AfterFindingPublicationAttempted = (_, _, attempted) =>
+        {
+            if (attempted) { _Source.Pr = _Source.Pr with { SourceCommitSha = "moved" }; return; }
+            if (failure == "claim") held = false;
+            if (failure == "audit") throw new IOException("unknown clear response");
+            if (failure == "evidence")
+            {
+                var intent = _Store.Runs[0].Findings[0].PublicationIntent!;
+                _Source.Threads = [new(99, "key", ReviewThreadStatus.Active,
+                    [new(_Source.User.Id, "bot", true, intent.Target.NewBody, DateTimeOffset.UtcNow)], intent.Target.NewAnchor)];
+            }
+        };
+        var result = await Publisher.PublishAsync(run.Id, run.HeadSha, [new(id, 1)], () => held, true, TestContext.Current.CancellationToken);
+        Assert.Equal(failure == "claim" ? "head-changed" : failure == "audit" ? "publication-unknown" : "publication-audit-conflict", result.ErrorCode);
+        Assert.Null(_Store.Runs[0].Findings[0].PublicationRetiredReason);
+        Assert.Empty(_Source.PostedFindings);
+    }
+
     [Fact]
     public async Task Historical_attempts_reconcile_through_isolated_reader_and_never_create_new_intents()
     {

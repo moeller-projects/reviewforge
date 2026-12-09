@@ -85,21 +85,7 @@ public sealed record FixContinuationSelection(Guid RunId, string HeadSha, FixCon
             || source.Findings is null || source.Narrative is null || source.Uncertainties is null || source.RequiredCriteriaIds is null
             || string.IsNullOrWhiteSpace(source.SummaryBody)))
             throw new ArgumentException("Malformed source-review publication context.");
-        if (SourceReview is { } frozen && (frozen.Writes is null || frozen.FindingTargets is null
-            || frozen.FindingTargets.Any(pair => string.IsNullOrWhiteSpace(pair.Key) || pair.Value is not { } target
-                || string.IsNullOrWhiteSpace(target.NewBody) || string.IsNullOrWhiteSpace(target.UpdateBody)
-                || (target.NewAnchor is not null && !ValidAnchor(target.NewAnchor))
-                || target.ExistingThreadId is <= 0
-                || (target.ExistingThreadId is null && (target.ExistingAnchor is not null || target.ExistingBody is not null))
-                || (target.ExistingThreadId is not null && string.IsNullOrWhiteSpace(target.ExistingBody))
-                || (target.ExistingAnchor is not null && !ValidAnchor(target.ExistingAnchor)))
-            || frozen.Writes.Select(w => w.Id).Distinct(StringComparer.Ordinal).Count() != frozen.Writes.Length
-            || frozen.Writes.Any(w => string.IsNullOrWhiteSpace(w.Id) || w.ThreadId <= 0 || w.Root is null
-                || string.IsNullOrWhiteSpace(w.Root.AuthorId) || !Enum.IsDefined(w.Root.Origin)
-                || (w.ExpectedHuman is not null && w.ExpectedHuman.Origin != ThreadCommentOrigin.Human)
-                || (w.Body is null && w.Status is null) || (w.Body is not null && string.IsNullOrWhiteSpace(w.Body))
-                || (w.Status is { } status && !Enum.IsDefined(status)))))
-            throw new ArgumentException("Malformed source delivery intent.");
+        if (SourceReview is { } frozen) SourcePublicationValidation.Validate(frozen.Writes, frozen.FindingTargets);
         var keys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in Items)
         {

@@ -170,7 +170,7 @@ public sealed class DraftReviewService(
             run = await store.GetRunAsync(runId, ct).ConfigureAwait(false);
             if (run is null) return Rejected(await MissingRunErrorAsync(runId, ct).ConfigureAwait(false));
             rows = run.Findings.Where(f => f.FindingJson is not null).ToArray();
-            if (!rows.Any(r => HasAttempt(run, r)))
+            if (!rows.Any(r => HasAttempt(run, r) || r.PublicationIntent is not null))
             {
                 var currentPr = await source.GetPullRequestAsync(run.Pr, ct).ConfigureAwait(false);
                 if (!string.Equals(currentPr.SourceCommitSha, run.HeadSha, StringComparison.OrdinalIgnoreCase))
@@ -179,7 +179,7 @@ public sealed class DraftReviewService(
             // Legacy publish-all must not bypass human approval of unverified findings.
             var latest = await decisions.GetFindingDecisionsAsync(runId, ct).ConfigureAwait(false);
             var eligibleKeys = FindingDecisionService.ResolveFindings(run).Where(f =>
-                    f.AcceptedFinding is { } row && (HasAttempt(run, row) || row.Published || f.CanPublish(latest.FirstOrDefault(d => d.FindingId == f.Id))))
+                    f.AcceptedFinding is { } row && (HasAttempt(run, row) || row.PublicationIntent is not null || row.Published || f.CanPublish(latest.FirstOrDefault(d => d.FindingId == f.Id))))
                 .Select(f => f.AcceptedFinding!.DedupeKey).ToHashSet(StringComparer.Ordinal);
             if (selectedIds is not null && selectedIds.Except(eligibleKeys, StringComparer.Ordinal).Any())
                 return Rejected("one or more selected findings are ineligible or require human approval");
@@ -248,7 +248,7 @@ public sealed class DraftReviewService(
             {
                 var finding = findings.FirstOrDefault(f => string.Equals(f.Id, selection.FindingId, StringComparison.Ordinal));
                 if (finding is null) return Reject("invalid-selection");
-                if (finding.AcceptedFinding is { } existing && (existing.Published || HasAttempt(run, existing)))
+                if (finding.AcceptedFinding is { } existing && (existing.Published || existing.PublicationIntent is not null || HasAttempt(run, existing)))
                 {
                     selected.Add((finding.Id, existing));
                     continue;

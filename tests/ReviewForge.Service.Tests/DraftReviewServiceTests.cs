@@ -582,7 +582,7 @@ public sealed class DraftReviewServiceTests
     [InlineData(true, "claim-lost")]
     [InlineData(false, "cancelled")]
     [InlineData(true, "cancelled")]
-    public async Task Definitive_prewrite_exit_clears_intent_and_allows_an_explicit_retry(bool captured, string failure)
+    public async Task Definitive_prewrite_exit_clears_attempt_but_only_positive_drift_retires_intent(bool captured, string failure)
     {
         var finding = Finding("one");
         var run = Draft([finding]) with { FindingObservations = captured
@@ -633,9 +633,19 @@ public sealed class DraftReviewServiceTests
         _Source.ThrowOnGetPullRequest = null;
         _Source.Pr = _Source.Pr with { SourceCommitSha = "head-sha" };
         var retry = await _Service.PublishSelectedAsync(run.Id, request, CancellationToken.None);
-        Assert.True(retry.Accepted);
-        Assert.Equal(1, retry.PostedCount);
-        Assert.Single(_Source.PostedFindings);
+        if (failure == "head-changed")
+        {
+            Assert.Equal("publication-retired", retry.ErrorCode);
+            Assert.Equal(1, retry.NotAttemptedCount);
+            Assert.Equal("head-changed", _Store.Runs[0].Findings[0].PublicationRetiredReason);
+            Assert.Empty(_Source.PostedFindings);
+        }
+        else
+        {
+            Assert.True(retry.Accepted);
+            Assert.Equal(1, retry.PostedCount);
+            Assert.Single(_Source.PostedFindings);
+        }
     }
 
     [Fact]

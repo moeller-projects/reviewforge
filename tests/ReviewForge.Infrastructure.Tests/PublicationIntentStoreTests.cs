@@ -212,6 +212,58 @@ public sealed class PublicationIntentStoreTests : IDisposable
         Assert.Null((await new SqliteFindingStore(ConnectionString).GetRunAsync(legacy.Id, ct))!.Findings[0].PublicationIntent);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Retirement_is_exact_unattempted_terminal_survives_stale_save_and_releases_retention(bool sqlite, bool update)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        IFindingStore store = sqlite ? new SqliteFindingStore(ConnectionString) : new FakeFindingStore();
+        var run = CapturedRun(); var intent = Frozen(run, update);
+        await store.SaveRunAsync(run, ct);
+        await ((IFindingDecisionStore)store).TryAppendFindingDecisionAsync(FindingDecision.Record(run.Id, intent.FindingId, run.HeadSha,
+            FindingDecisionState.Approved, null, "header-key", DateTimeOffset.UtcNow, 1), 0, ct);
+        await store.CreateFindingPublicationIntentAsync(run.Id, intent, ct);
+        await Assert.ThrowsAsync<ArgumentException>(() => store.RetireFindingPublicationAsync(run.Id, intent, "approval-conflict", ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.RetireFindingPublicationAsync(run.Id, intent with { WriterId = "other" }, "head-changed", ct));
+        await store.AttemptFindingPublicationAsync(run.Id, intent, ct);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.RetireFindingPublicationAsync(run.Id, intent, "head-changed", ct));
+        await store.SaveRunAsync(run, ct);
+        Assert.True((await store.GetRunAsync(run.Id, ct))!.Findings[0].PublicationAttempted);
+        await store.SetFindingPublicationAttemptedAsync(run.Id, "key", false, ct); // Positive local prewrite cancellation, not recovery inference.
+        await store.RetireFindingPublicationAsync(run.Id, intent, "target-changed", ct);
+        await store.RetireFindingPublicationAsync(run.Id, intent, "target-changed", ct);
+        await store.SaveRunAsync(run, ct);
+        if (sqlite) store = new SqliteFindingStore(ConnectionString);
+        Assert.Equal("target-changed", (await store.GetRunAsync(run.Id, ct))!.Findings[0].PublicationRetiredReason);
+        Assert.Equal("target-changed", (await store.GetRecentRunsAsync(Key, 10, ct))[0].Findings[0].PublicationRetiredReason);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.RetireFindingPublicationAsync(run.Id, intent, "head-changed", ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.AttemptFindingPublicationAsync(run.Id, intent, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.RecordFindingPublicationAsync(run.Id, "key", update ? 7 : 99, true, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.MarkFindingPublishedAsync(run.Id, "key", 99, ct));
+        await store.SaveRunAsync(run with { Id = Guid.NewGuid(), HeadSha = "new", StartedAt = DateTimeOffset.UtcNow, CompletedAt = DateTimeOffset.UtcNow }, ct);
+        Assert.Equal(1, await store.PruneAsync(DateTimeOffset.UtcNow.AddDays(-1), 0, ct));
+        Assert.Null(await store.GetRunAsync(run.Id, ct));
+        Assert.Empty(await ((IFindingDecisionStore)store).GetFindingDecisionsAsync(run.Id, ct));
+    }
+
+    [Fact]
+    public async Task Retirement_storage_failure_rolls_back_without_erasing_original_operation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = new SqliteFindingStore(ConnectionString); var run = CapturedRun(); var intent = Frozen(run, false);
+        await store.SaveRunAsync(run, ct); await store.CreateFindingPublicationIntentAsync(run.Id, intent, ct);
+        await using var connection = new SqliteConnection(ConnectionString); await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "CREATE TRIGGER FailRetirement BEFORE UPDATE OF PublicationRetiredReason ON Findings BEGIN SELECT RAISE(ABORT,'unavailable'); END;";
+        await command.ExecuteNonQueryAsync(ct);
+        await Assert.ThrowsAsync<DbUpdateException>(() => store.RetireFindingPublicationAsync(run.Id, intent, "head-changed", ct));
+        var row = (await new SqliteFindingStore(ConnectionString).GetRunAsync(run.Id, ct))!.Findings[0];
+        Assert.Null(row.PublicationRetiredReason); Assert.Equal(intent, row.PublicationIntent); Assert.False(row.PublicationAttempted);
+    }
+
     public void Dispose()
     {
         foreach (var suffix in new[] { "", "-wal", "-shm" }) File.Delete(_Path + suffix);

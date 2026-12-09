@@ -51,6 +51,7 @@ public sealed class FindingEntity
     public bool Published { get; set; }
     public bool PublicationAttempted { get; set; }
     public string? PublicationIntentJson { get; set; }
+    public string? PublicationRetiredReason { get; set; }
 }
 
 /// <summary>Durable resolve action and its reply state.</summary>

@@ -239,6 +239,14 @@ public sealed class FindingComparisonPublicationTests
         Assert.Empty(_Source.Replies);
         Assert.Empty(_Source.PostedFindings);
         Assert.False(_Store.Runs[0].Findings[0].PublicationAttempted);
+        Assert.Equal("target-changed", _Store.Runs[0].Findings[0].PublicationRetiredReason);
+        var reconciled = await _Drafts.ReconcileSelectedAsync(run.Id, new([id]), TestContext.Current.CancellationToken);
+        Assert.Equal("publication-retired", reconciled.ErrorCode);
+        Assert.Equal(1, reconciled.NotAttemptedCount);
+        _Source.Threads = [original];
+        var retry = await _Drafts.PublishSelectedAsync(run.Id, new(run.HeadSha, [new(id, 1)]), TestContext.Current.CancellationToken);
+        Assert.Equal("publication-retired", retry.ErrorCode);
+        Assert.Empty(_Source.Replies);
     }
 
     [Fact]
@@ -269,7 +277,8 @@ public sealed class FindingComparisonPublicationTests
         if (update) { OwnDiscussion(); Verdict("NoMatch"); }
         var withoutSuggestion = new DraftReviewService(_Store, _Source, _Claims, _Runs, _Store,
             Options.Create(new ReviewOptions { IncludeSuggestedFix = false }), new FakeChatClientFactory(_Chat));
-        _Store.AfterFindingIntentCreated = () => _Source.Pr = _Source.Pr with { SourceCommitSha = "moved" };
+        // Losing the guard alone is not drift proof: keep the frozen display policy for a safe retry.
+        _Store.AfterFindingIntentCreated = () => _Claims.Release(run.Pr, _Claims.Snapshot()[run.Pr]);
         var request = new PublishSelectedDraftRequest(run.HeadSha, [new(id, 1)]);
         Assert.False((await withoutSuggestion.PublishSelectedAsync(run.Id, request, TestContext.Current.CancellationToken)).Accepted);
         var frozen = _Store.Runs[0].Findings[0].PublicationIntent!;
