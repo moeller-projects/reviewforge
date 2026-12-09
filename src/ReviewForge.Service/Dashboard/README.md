@@ -124,14 +124,12 @@ not zero. The page-only cost calculator applies input/output USD-per-million rat
 selected model/catalog per browser through `dashboard-prices.js`; manual edits clear the remembered
 model. No prices/amounts are saved with runs. One rate pair applies to all stages without model/cache/tier
 adjustments: approximate API-equivalent value, not a bill.
-No worker, agent, adapter, diagnostic-schema or persistence change is required. Detailed model-call
-metadata remains readable only for historical runs.
+The calculator does not change worker, agent, adapter or diagnostic persistence behavior.
 
 `ReviewWorker` acknowledges reclaimed executions using an independent completion marker and a
-terminal durable run, independent of any diagnostic payload. Legacy finalized profile markers
-remain recognized. Failed preflight preserves records and leaves the queue row reclaimable;
-it must not journal a new failure over completed history. Diagnostic history is not a checkpoint.
-See the [legacy profiling reference](../../../docs/model-profiling.md) for historical metadata.
+terminal durable run, independent of any diagnostic payload. Failed preflight preserves records
+and leaves the queue row reclaimable; it must not journal a new failure over completed history.
+Diagnostic history is not a checkpoint.
 
 ## Oat dependency and UI ownership
 

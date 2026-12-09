@@ -14,8 +14,8 @@ One `__EFMigrationsHistory` owns the shared database, including the durable queu
 `src/ReviewForge.Infrastructure/Persistence/Migrations/`.
 
 - The EF model and snapshot describe `Runs`, `Findings`, `PushedFixes` and `ResolveActions`.
-- Migrations also explicitly own the raw-SQL tables: `FindingDecisions`, `ModelProfiles`,
-  `ModelCalls`, `ExecutionActivities`, `RunExecutions` and `QueuedRuns`.
+- Migrations also explicitly own the raw-SQL tables: `FindingDecisions`, `RunExecutions`
+  and `QueuedRuns`.
 - Operational SQL remains in use for queue claims, conditional updates, JSON and ranked queries.
   Changing the schema mechanism does not replace those operations with tracked entities.
 - Migrations do not create or delete retired `SessionTranscripts` or
@@ -23,6 +23,14 @@ One `__EFMigrationsHistory` owns the shared database, including the durable queu
 
 `InitialSqliteSchema.sql` creates a fresh database. **Add a new migration for every later
 schema change. Do not edit an applied migration or its SQL resource.**
+
+The next migration retires diagnostic profiling tables after copying finalized completion
+markers into `RunExecutions`. Existing completion timestamps are preserved; a finalized
+profile without a timestamp uses zero ticks (unknown time), not a fabricated completion time.
+Expired or incomplete diagnostics still preserve finalization; unfinished profiles do not.
+Downgrading this migration recreates empty diagnostic tables only and leaves completion
+markers intact. It cannot restore discarded diagnostics. Back up or export required data
+before upgrading; never run old and new binaries concurrently.
 
 ## Fresh-database deployment
 

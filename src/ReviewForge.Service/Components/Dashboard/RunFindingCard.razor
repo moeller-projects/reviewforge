@@ -15,7 +15,7 @@
             }
             else
             {
-                @((PublicationUnknown || Finding.PublicationUnknown) ? "Unknown — reconcile before any retry" : Finding.Published switch { true => "Posted", false => "Unpublished", null => "Unknown / legacy" })
+                @((PublicationUnknown || Finding.PublicationUnknown) ? "Unknown — reconcile before any retry" : Finding.Published switch { true => "Posted", false => "Unpublished", null => "Unknown" })
             }
         </strong>
             @if (Finding.PreviouslyKnown) { <span> · Previously known</span> }

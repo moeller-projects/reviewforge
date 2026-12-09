@@ -42,7 +42,7 @@ public sealed class FindingReviewPresentationTests
     [Theory]
     [InlineData(true, false, "Posted")]
     [InlineData(false, false, "Unpublished")]
-    [InlineData(null, false, "Unknown / legacy")]
+    [InlineData(null, false, "Unknown")]
     [InlineData(false, true, "Unknown — reconcile before any retry")]
     public async Task Status_region_keeps_verification_decision_and_publication_independent(bool? posted, bool unknown, string expected)
     {

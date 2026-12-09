@@ -170,10 +170,9 @@ public class ReviewWorkerTests
     }
 
     [Fact]
-    public async Task New_execution_does_not_write_legacy_profiles()
+    public async Task New_execution_persists_independent_completion_marker()
     {
-        using var h = new Harness(store: new FakeFindingStore
-            { ThrowOnModelProfileWrite = true, ThrowOnModelProfileFinalize = true },
+        using var h = new Harness(store: new FakeFindingStore(),
             source: new FakePullRequestSource { ChangedFiles = [new("A.cs", ChangedFileType.Edit)] },
             git: new FakeGitOps { Diff = "diff --git a/A.cs b/A.cs\n--- a/A.cs\n+++ b/A.cs\n@@ -1 +1 @@\n-class A {}\n+class A { int Value; }\n" });
         var id = Guid.NewGuid();
@@ -184,8 +183,6 @@ public class ReviewWorkerTests
         await h.Worker.StopAsync(TestContext.Current.CancellationToken);
         Assert.Equal(RunState.Completed, h.Tracker.Get(id)!.State);
         Assert.True(await h.Store.IsExecutionFinalizedAsync(id, TestContext.Current.CancellationToken));
-        Assert.Equal("legacy-unavailable", (await h.Store.ReadModelProfileAsync(id, 0, 10,
-            h.Clock.GetUtcNow(), TestContext.Current.CancellationToken)).State);
     }
 
     [Theory]

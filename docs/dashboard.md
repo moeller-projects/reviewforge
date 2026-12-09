@@ -156,7 +156,6 @@ is an alternative **only** for these API endpoints:
 | `POST /reviews/drafts` | Submit an explicitly requested read-only draft. |
 | `GET /reviews/{runId}` | Safe status read-through from tracker, queue, then durable run. |
 | `GET /reviews/{runId}/details` | Finding payloads, verification evidence, human decisions, and publication audit. |
-| `GET /reviews/{runId}/model-calls?after=0&count=50` | Terminal-only metadata pages; active, legacy, expired, truncated, incomplete and observed-empty states are explicit. |
 | `POST /reviews/{runId}/decisions` | Save a revision-scoped decision using its expected version. |
 | `POST /reviews/{runId}/decisions/batch` | Save 1–500 explicit unique findings with per-item versions and outcomes under one PR claim. |
 | `GET /reviews/{runId}/decisions/history?findingId=…` | Latest 100 immutable decisions for one run-local finding, loaded on demand. |
@@ -517,9 +516,8 @@ messages are not diagnostic payloads.
 
 Execution does not record agent conversation transcripts. The execution inspector shows stage
 outcomes, timings and provider-reported token usage; no conversation content is retained,
-searchable or downloadable. Historical metadata remains readable through the legacy model-calls
-API; new runs no longer create those profiles. [Model-call profiling](model-profiling.md)
-documents the legacy format and the compatibility behavior for missing profiles.
+searchable or downloadable. Historical diagnostic profiling data is removed by a
+[one-time migration](database-migrations.md); durable completion markers are preserved.
 
 A crash before the first durable shell can leave no journal. Legacy stage history is unavailable
 rather than reconstructed. Skipped attempts remain tracker-only: skipped ReviewRun rows are never
@@ -528,8 +526,8 @@ persisted and can disappear after tracker eviction/restart without changing succ
 Memory-queue requests are lost on restart. With `Persistence:QueueMode=Sqlite`, durable
 requests can be reclaimed after claim expiry. An independent finalized-execution marker plus a
 terminal durable run is acknowledged without re-execution, restoring its Completed/Failed status
-independent of any diagnostic payload that is present or absent. Already-finalized legacy profile markers
-remain recognized. Otherwise execution starts from the beginning, not the last stage; diagnostic
+independent of any diagnostic payload that is present or absent. Otherwise execution starts
+from the beginning, not the last stage; diagnostic
 history is not a checkpoint. Reclaim-preflight read errors preserve durable history, leave the
 request unacknowledged and release the PR claim.
 A consumer fault cancels sibling consumers, awaits their shutdown, and propagates the original
@@ -559,8 +557,7 @@ are not a production load benchmark or proof of the complete windowed SQL query'
 - The calculator intentionally uses one entered rate pair and cannot account for mixed
   models, cache discounts or service tiers. It estimates API-equivalent value, not
   subscription charges; no historical price guarantee.
-- Preserve all historical profiling contracts; the page-only calculator neither changes
-  capture nor re-enables the retired collector.
+- The page-only calculator does not change capture or re-enable detailed call profiling.
 
 ## Retired session-transcript data
 
@@ -589,8 +586,8 @@ procedure before disposing of any retained data.
    COMMIT;
    ```
 
-5. Never drop `Runs`, findings, decisions, publication journals, queue tables, `RunExecutions`,
-   `ModelProfiles`, `ModelCalls` or `ExecutionActivities`.
+5. Never drop `Runs`, findings, decisions, publication journals, queue tables or `RunExecutions`.
+   Diagnostic profiling tables are retired separately by the EF migration, not this runbook.
 6. Deploy and start the refactored service and confirm health, old-run visibility and execution-marker
    recovery. Startup must not recreate the transcript tables.
 7. Remove transcript settings from deployment configuration outside this repository.

@@ -17,7 +17,7 @@ public sealed class ExecutionReclaimTests
     [InlineData(false, false, true)]
     [InlineData(true, true, true)]
     [InlineData(true, false, false)]
-    public async Task Finalized_execution_is_acknowledged_without_profile(bool sqlite, bool success, bool competingClaim)
+    public async Task Finalized_execution_is_acknowledged_without_diagnostic_payload(bool sqlite, bool success, bool competingClaim)
     {
         var path = Path.Combine(Path.GetTempPath(), $"execution-reclaim-{Guid.NewGuid():N}.db");
         var connection = $"Data Source={path};Pooling=False";
@@ -37,7 +37,6 @@ public sealed class ExecutionReclaimTests
                 clock.GetUtcNow(), clock.GetUtcNow(), success, []);
             await store.SaveRunAsync(run, ct);
             await ((IRunExecutionStore)store).FinalizeExecutionAsync(request.RunId, clock.GetUtcNow(), ct);
-            if (store is FakeFindingStore fake) fake.ThrowOnModelProfileRead = true;
             clock.Advance(TimeSpan.FromMinutes(11));
             if (sqlite) store = new SqliteFindingStore(connection);
             var queue = new SqliteReviewQueue(connection, clock: clock);

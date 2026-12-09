@@ -39,7 +39,7 @@ public sealed class RunDiagnosticComponentsTests
         Assert.Contains("Durable execution history unavailable", execution.Markup);
         Assert.Empty(execution.FindAll(".stage-diagnostic"));
         var context = c.Render<RunContextView>();
-        Assert.Contains("Run context provenance unavailable", context.Markup);
+        Assert.Contains("Run context provenance was not captured", context.Markup);
     }
 
     [Fact]

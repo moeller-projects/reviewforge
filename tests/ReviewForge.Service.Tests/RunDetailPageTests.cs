@@ -986,7 +986,7 @@ public sealed class RunDetailPageTests
         Assert.Contains("Durable execution history unavailable", page.Markup);
         page.FindAll("nav button").Single(b => b.TextContent == "Summary").Click();
         Assert.Contains("Candidates 2", page.Markup);
-        Assert.Contains("Run context provenance unavailable", page.Markup);
+        Assert.Contains("Run context provenance was not captured", page.Markup);
     }
     [Fact]
     public async Task Unknown_current_head_warns_without_replacing_the_authoritative_publication_check()

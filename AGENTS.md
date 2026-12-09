@@ -121,7 +121,7 @@ with their existing implementations.
    have no transcript store, endpoints or retention settings. Preserve the independent durable
    completion rule: `IRunExecutionStore` completion markers must remain independent of any
    diagnostic payload, expiry or execution content, and execution finalization must not depend on
-   diagnostic persistence. See `docs/model-profiling.md` for historical metadata profiles.
+   diagnostic persistence.
 
 ## Conventions
 
@@ -129,7 +129,7 @@ with their existing implementations.
   Experimental APIs suppressed centrally (`MAAI001`, `OPENAI001`, `MEAI001`).
 - Options are typed records/classes with DataAnnotations, validated fail-fast at startup.
   Config sections: `Ado`, `Api`, `ApiDocs`, `AutoFix`, `Discovery`, `Git`, `Host`,
-  `ModelProfiling` (historical cleanup only), `Persistence`, `Reasoning`, `Resolve`,
+  `Persistence`, `Reasoning`, `Resolve`,
   `Review` (including `Review:Enrichment`), `VerifyFindings`, `Workspace`.
   Environment overrides use double underscore, e.g. `Review__MaxIterations=50`.
 - Tests: xUnit, no mocking framework — hand-written fakes live in `ReviewForge.Testing`.

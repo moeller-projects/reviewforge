@@ -69,7 +69,7 @@
         </div>
         @if (context.CollectionsTruncated) { <p class="notice">Captured context was truncated to bounded diagnostic limits.</p> }
     }
-    else { <p>Run context provenance unavailable for this legacy or not-yet-captured run.</p> }
+    else { <p>Run context provenance was not captured for this run.</p> }
 </section>
 @code {
     [Parameter] public RunContextDiagnostic? Context { get; set; }

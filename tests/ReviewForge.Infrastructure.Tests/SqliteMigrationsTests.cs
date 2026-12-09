@@ -44,6 +44,7 @@ public sealed class SqliteMigrationsTests : IDisposable
         Assert.Equal(applied, await db.Database.GetAppliedMigrationsAsync(ct));
         Assert.Equal(request.RunId, new SqliteReviewQueue(ConnectionString).TryGetQueued(request.RunId)!.RunId);
         Assert.False(db.Database.HasPendingModelChanges());
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('ModelProfiles','ModelCalls','ExecutionActivities','IX_ModelProfiles_Expiry')"));
     }
 
     [Theory]
@@ -66,13 +67,13 @@ public sealed class SqliteMigrationsTests : IDisposable
             .UseSqlite(ConnectionString).ReplaceService<IMigrationsAssembly, FutureMigrationsAssembly>().Options);
         Execute("CREATE TABLE MigrationProbe (Value TEXT); INSERT INTO MigrationProbe VALUES ('preserve')");
         await Assert.ThrowsAsync<SqliteException>(() => db.Database.MigrateAsync(ct));
-        Assert.Single(await db.Database.GetAppliedMigrationsAsync(ct));
+        Assert.Equal(2, (await db.Database.GetAppliedMigrationsAsync(ct)).Count());
         Execute("DROP TABLE MigrationProbe");
 
         await db.Database.MigrateAsync(ct);
         await db.Database.MigrateAsync(ct);
 
-        Assert.Equal(2, (await db.Database.GetAppliedMigrationsAsync(ct)).Count());
+        Assert.Equal(3, (await db.Database.GetAppliedMigrationsAsync(ct)).Count());
     }
 
     [Fact]
@@ -113,7 +114,62 @@ public sealed class SqliteMigrationsTests : IDisposable
         await db.GetService<IMigrator>().MigrateAsync("0", TestContext.Current.CancellationToken);
         Assert.Empty(await db.Database.GetAppliedMigrationsAsync(TestContext.Current.CancellationToken));
         await InitializeAsync(TestContext.Current.CancellationToken);
-        Assert.Single(await db.Database.GetAppliedMigrationsAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(2, (await db.Database.GetAppliedMigrationsAsync(TestContext.Current.CancellationToken)).Count());
+    }
+
+    [Fact]
+    public async Task Profiling_upgrade_preserves_finalized_markers_and_down_up_never_erases_them()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var db = Context();
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync("20261205202635_InitialSqliteSchema", ct);
+        var finalized = Guid.NewGuid();
+        var expiredIncomplete = Guid.NewGuid();
+        var missingTimestamp = Guid.NewGuid();
+        var existing = Guid.NewGuid();
+        var unfinished = Guid.NewGuid();
+        Execute($"""
+            INSERT INTO ModelProfiles
+                (RunId,ProfileId,ObservedCalls,Truncated,Incomplete,Finalized,CompletedTicks,ExpiresTicks,Expired,SchemaVersion)
+            VALUES
+                ('{finalized:D}','p1',0,0,0,1,123,456,0,1),
+                ('{expiredIncomplete:D}','p2',0,0,1,1,234,1,1,1),
+                ('{missingTimestamp:D}','p3',0,0,1,1,NULL,NULL,0,1),
+                ('{existing:D}','p4',0,0,0,1,999,NULL,0,1),
+                ('{unfinished:D}','p5',0,0,1,0,345,NULL,0,1);
+            INSERT INTO RunExecutions (RunId,CompletedTicks) VALUES ('{existing:D}',111);
+            """);
+
+        await migrator.MigrateAsync(null, ct);
+        await InitializeAsync(ct);
+        IRunExecutionStore store = new SqliteFindingStore(ConnectionString);
+        foreach (var id in new[] { finalized, expiredIncomplete, missingTimestamp, existing })
+            Assert.True(await store.IsExecutionFinalizedAsync(id, ct));
+        Assert.False(await store.IsExecutionFinalizedAsync(unfinished, ct));
+        Assert.Equal(123L, Scalar($"SELECT CompletedTicks FROM RunExecutions WHERE RunId='{finalized:D}'"));
+        Assert.Equal(234L, Scalar($"SELECT CompletedTicks FROM RunExecutions WHERE RunId='{expiredIncomplete:D}'"));
+        Assert.Equal(0L, Scalar($"SELECT CompletedTicks FROM RunExecutions WHERE RunId='{missingTimestamp:D}'"));
+        Assert.Equal(111L, Scalar($"SELECT CompletedTicks FROM RunExecutions WHERE RunId='{existing:D}'"));
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('ModelProfiles','ModelCalls','ExecutionActivities','IX_ModelProfiles_Expiry')"));
+
+        await migrator.MigrateAsync("20261205202635_InitialSqliteSchema", ct);
+        foreach (var table in new[] { "ModelProfiles", "ModelCalls", "ExecutionActivities" })
+            Assert.Equal(0L, Scalar($"SELECT COUNT(*) FROM {table}"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name='IX_ModelProfiles_Expiry'"));
+        Assert.Equal(4L, Scalar("SELECT COUNT(*) FROM RunExecutions"));
+        await migrator.MigrateAsync(null, ct);
+        Assert.Equal(4L, Scalar("SELECT COUNT(*) FROM RunExecutions"));
+        Assert.Equal(111L, Scalar($"SELECT CompletedTicks FROM RunExecutions WHERE RunId='{existing:D}'"));
+    }
+
+    private long Scalar(string sql)
+    {
+        using var connection = new SqliteConnection(ConnectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return Convert.ToInt64(command.ExecuteScalar());
     }
 
     private void Execute(string sql)
@@ -131,7 +187,8 @@ public sealed class SqliteMigrationsTests : IDisposable
         public IReadOnlyDictionary<string, TypeInfo> Migrations { get; } = new Dictionary<string, TypeInfo>
         {
             ["20261205202635_InitialSqliteSchema"] = typeof(InitialSqliteSchema).GetTypeInfo(),
-            ["20261205202636_Probe"] = typeof(ProbeMigration).GetTypeInfo(),
+            ["20261205202636_DropModelProfiling"] = typeof(DropModelProfiling).GetTypeInfo(),
+            ["20261205202637_Probe"] = typeof(ProbeMigration).GetTypeInfo(),
         };
         public ModelSnapshot ModelSnapshot { get; } = new FutureSnapshot();
         public Assembly Assembly => typeof(ProbeMigration).Assembly;
@@ -147,10 +204,10 @@ public sealed class SqliteMigrationsTests : IDisposable
 
     private sealed class FutureSnapshot : FindingStoreDbContextModelSnapshot
     {
-        public override string LastMigrationId => "20261205202636_Probe";
+        public override string LastMigrationId => "20261205202637_Probe";
     }
 
-    [Migration("20261205202636_Probe")]
+    [Migration("20261205202637_Probe")]
     public sealed class ProbeMigration : Migration
     {
         protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("CREATE TABLE MigrationProbe (Value TEXT)");

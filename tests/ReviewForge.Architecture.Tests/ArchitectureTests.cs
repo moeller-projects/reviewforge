@@ -6,7 +6,6 @@ using ReviewForge.Core.Domain;
 using ReviewForge.Core.Editing;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
-using ReviewForge.Core.Profiling;
 using ReviewForge.Core.Resolve.Domain;
 using ReviewForge.Infrastructure.Persistence;
 using ReviewForge.Service;
@@ -77,24 +76,10 @@ public sealed class ArchitectureTests
                 .GetResult());
 
     [Fact]
-    public void Model_profiling_contracts_have_no_vendor_or_persistence_dependencies()
-    {
-        AssertRule(Types.InAssembly(Core).That().ResideInNamespaceStartingWith("ReviewForge.Core.Profiling")
-            .ShouldNot().HaveDependencyOnAny("ReviewForge.Infrastructure", "Microsoft.EntityFrameworkCore",
-                "Microsoft.Data.Sqlite", "OpenAI", "System.Net.Http", "System.IO").GetResult());
-        Assert.All(Enum.GetNames<StageId>(), stage =>
-            Assert.Equal(stage, ModelProfileCollector.SafeStage(stage)));
-        Assert.True(typeof(IModelProfileStore).IsAssignableFrom(typeof(SqliteFindingStore)));
-        Assert.True(typeof(IModelProfileStore).IsAssignableFrom(typeof(FakeFindingStore)));
-    }
-
-    [Fact]
     public void Execution_storage_uses_ports_and_retires_provider_recording_decorators()
     {
         Assert.DoesNotContain(Core.GetTypes(), type => type.Name is
             "ProfiledChatClient" or "ModelProfileChatClient" or "ProfiledAIFunction" or "ModelProfileCollector" or "ModelCallContext");
-        Assert.Equal(typeof(FakeFindingStore).Assembly,
-            typeof(ModelProfileCollector).Assembly);
         Assert.True(typeof(IRunExecutionStore).IsAssignableFrom(typeof(SqliteFindingStore)));
         Assert.True(typeof(IRunExecutionStore).IsAssignableFrom(typeof(FakeFindingStore)));
     }
@@ -149,7 +134,7 @@ public sealed class ArchitectureTests
             "ChatTier", "DiffBudget", "EnqueueTrigger",
             "PushedFix", "ReviewRequest", "QueueRunSnapshot", "EnqueueResult", "TipCommitInfo", "ProcessRunResult",
             // Bounded scalar projections returned by the global history port (no adapter entities).
-            "RunHistoryItem", "RunHistoryPage", "ModelProfilePage",
+            "RunHistoryItem", "RunHistoryPage",
         };
 
         var unexpected = types

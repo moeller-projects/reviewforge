@@ -85,7 +85,7 @@
             </span>
         </div>
         <div hidden="@(_Section != "Findings")">
-            @if (!details.ObservationsAvailable) { <p class="notice">Candidate observations and counts are unavailable (legacy or not yet captured). Unknown publication state is not proof that a finding was never posted.</p> }
+            @if (!details.ObservationsAvailable) { <p class="notice">Candidate observations and counts were not captured. Unknown publication state is not proof that a finding was never posted.</p> }
             @if (details.Findings.Any(f => f.Decision?.State == FindingDecisionState.Approved && !CanSelect(f)))
             {
                 <details class="publication-exclusions">

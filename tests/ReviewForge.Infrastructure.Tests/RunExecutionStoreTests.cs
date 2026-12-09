@@ -1,6 +1,5 @@
 using Microsoft.Data.Sqlite;
 using ReviewForge.Core.Ports;
-using ReviewForge.Core.Profiling;
 using ReviewForge.Infrastructure.Persistence;
 using Xunit;
 
@@ -26,20 +25,6 @@ public sealed class RunExecutionStoreTests : IDisposable
         store = new SqliteFindingStore(ConnectionString);
         Assert.True(await store.IsExecutionFinalizedAsync(id, ct));
         Assert.False(await store.IsExecutionFinalizedAsync(Guid.NewGuid(), ct));
-    }
-
-    [Fact]
-    public async Task Legacy_finalized_profiles_remain_recovery_markers_even_after_expiry()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var store = new SqliteFindingStore(ConnectionString);
-        var profile = new ModelProfileCollector(Guid.NewGuid()).Snapshot();
-        await store.BeginModelProfileAsync(profile, ct);
-        Assert.False(await store.IsExecutionFinalizedAsync(profile.RunId, ct));
-        var now = DateTimeOffset.UtcNow;
-        await store.FinalizeModelProfileAsync(profile, now, now.AddDays(1), true, ct);
-        await store.ExpireModelProfilesAsync(now.AddDays(2), 10, ct);
-        Assert.True(await new SqliteFindingStore(ConnectionString).IsExecutionFinalizedAsync(profile.RunId, ct));
     }
 
     [Fact]

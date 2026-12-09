@@ -9,15 +9,13 @@ public partial class FakeFindingStore : IRunExecutionStore
     public bool ThrowOnExecutionFinalize { get; set; }
     public Action<CancellationToken>? BeforeExecutionRead { get; set; }
 
-    public async Task<bool> IsExecutionFinalizedAsync(Guid runId, CancellationToken ct)
+    public Task<bool> IsExecutionFinalizedAsync(Guid runId, CancellationToken ct)
     {
         BeforeExecutionRead?.Invoke(ct);
         ct.ThrowIfCancellationRequested();
         if (ThrowOnExecutionRead) throw new InvalidOperationException("execution read failed");
         lock (_FinalizedExecutions)
-            if (_FinalizedExecutions.Contains(runId)) return true;
-        // Deliberately retain legacy read failure knobs for legacy recovery tests.
-        return (await ReadModelProfileAsync(runId, 0, 1, DateTimeOffset.UtcNow, ct)).Finalized;
+            return Task.FromResult(_FinalizedExecutions.Contains(runId));
     }
 
     public Task FinalizeExecutionAsync(Guid runId, DateTimeOffset completedAt, CancellationToken ct)

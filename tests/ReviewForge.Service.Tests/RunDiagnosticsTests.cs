@@ -58,6 +58,23 @@ public sealed class RunDiagnosticsTests
     }
 
     [Theory]
+    [InlineData(StageId.ReviewGate, false)]
+    [InlineData(StageId.ReviewGate, true)]
+    [InlineData(StageId.ResolveGate, false)]
+    [InlineData(StageId.ResolveGate, true)]
+    public async Task Gate_success_and_skip_do_not_persist_runs_or_finalize_execution(StageId id, bool skip)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = new FakeFindingStore();
+        using var ctx = new ReviewContext(Key, DateTimeOffset.UtcNow);
+        await new ProgressStage(id, new ActionStage(c => {
+            if (skip) c.Terminate("skipped");
+        }), store: store).ExecuteAsync(ctx, ct);
+        Assert.Empty(store.Runs);
+        Assert.False(await store.IsExecutionFinalizedAsync(ctx.RunId, ct));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Completion_journal_failure_is_recorded_and_original_exception_is_preserved(bool cancelled)
