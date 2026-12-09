@@ -123,6 +123,74 @@ public sealed class SourcePublicationEnvelopeTests
         Assert.Throws<InvalidOperationException>(() => e.Advance(2, p with { Deliveries = [p.Deliveries[0] with { ReplyDelivered = false }] }));
     }
 
+    [Theory]
+    [InlineData("request")]
+    [InlineData("kind")]
+    [InlineData("trigger")]
+    [InlineData("thread")]
+    [InlineData("command")]
+    [InlineData("enqueued")]
+    [InlineData("head")]
+    [InlineData("bindings")]
+    [InlineData("unknown-format")]
+    public void Bootstrap_scope_is_explicit_and_never_guessed_from_legacy_or_future_formats(string corrupt)
+    {
+        var old = Envelope(true);
+        var snapshot = old.Snapshot with { Findings = [], Request = new(RunKind.Review, "FixCommand", true, 42,
+            old.Snapshot.Run.StartedAt, old.Snapshot.Run.HeadSha, [], []) };
+        snapshot = corrupt switch
+        {
+            "request" => snapshot with { Request = null },
+            "kind" => snapshot with { Request = snapshot.Request! with { Kind = RunKind.Resolve } },
+            "trigger" => snapshot with { Request = snapshot.Request! with { Trigger = "unknown" } },
+            "thread" => snapshot with { Request = snapshot.Request! with { FixThreadId = 0 } },
+            "command" => snapshot with { Request = snapshot.Request! with { FixThreadId = null } },
+            "enqueued" => snapshot with { Request = snapshot.Request! with { EnqueuedAt = default } },
+            "head" => snapshot with { Request = snapshot.Request! with { RequestedHeadSha = "new" } },
+            "bindings" => snapshot with { Findings = old.Snapshot.Findings },
+            _ => snapshot,
+        };
+        if (corrupt == "unknown-format")
+        {
+            var envelope = SourcePublicationEnvelope.Bootstrap(snapshot) with { Format = 3 };
+            Assert.Throws<ArgumentException>(envelope.Validate);
+        }
+        else Assert.Throws<ArgumentException>(() => SourcePublicationEnvelope.Bootstrap(snapshot));
+        Assert.Throws<ArgumentException>(() => (old with { Snapshot = old.Snapshot with { Request = new(RunKind.Review, "Manual", false, null,
+            old.Snapshot.Run.StartedAt, null, [], []) } }).Validate());
+        Assert.Throws<ArgumentException>(() => old.Advance(0, old.Progress with { Allocations = [] }));
+    }
+
+    [Fact]
+    public void Bootstrap_freezes_only_allocations_then_keeps_original_snapshot_and_detached_plan()
+    {
+        var old = Envelope(true);
+        var e = SourcePublicationEnvelope.Bootstrap(old.Snapshot with { Findings = [],
+            Request = new(RunKind.Review, "Manual", false, null, old.Snapshot.Run.StartedAt, null, [], []) });
+        Assert.Equal(2, e.Format); Assert.False(e.PlanFrozen); Assert.Empty(e.FindingBindings);
+        Assert.Throws<ArgumentException>(() => e.Advance(0, e.Progress with { SummaryBody = "too early" }));
+        Assert.Throws<InvalidOperationException>(() => e.Advance(0, e.Progress with { Allocations = [], SourceReviewPersisted = true }));
+        var command = new SourceCommandScope(new(42, new("a.cs", 1, 1), "bounded", "quote"),
+            old.Snapshot.PullRequest.CreatorId.ToUpperInvariant(), old.Snapshot.Run.StartedAt);
+        var scoped = SourcePublicationEnvelope.Bootstrap(e.Snapshot with { Request = e.Snapshot.Request! with { Commands = [command], ChangedFiles = ["a.cs"] } });
+        Assert.Equal(command.AuthorId, scoped.Snapshot.Request!.Commands[0].AuthorId);
+        var p = e.Progress with { Allocations = old.Snapshot.Findings };
+        var frozen = e.Advance(0, p);
+        Assert.True(frozen.PlanFrozen); Assert.True(e.SameSnapshot(frozen));
+        Assert.Single(frozen.FindingBindings); Assert.Empty(frozen.Snapshot.Findings);
+        p.Allocations![0] = p.Allocations[0] with { DecisionActor = "changed" };
+        Assert.Equal("header-key", frozen.FindingBindings[0].DecisionActor);
+        Assert.Throws<InvalidOperationException>(() => frozen.Advance(1, frozen.Progress with { Allocations = null }));
+        var read = JsonSerializer.Deserialize<SourcePublicationEnvelope>(JsonSerializer.Serialize(frozen))!;
+        read.Validate(); Assert.Equal(frozen.FindingBindings[0], read.FindingBindings[0]);
+        // Captured approval remains audit history; the publisher must still read the latest decision.
+        var rejected = FindingDecision.Record(e.RunId, frozen.FindingBindings[0].Intent.FindingId, e.Snapshot.Run.HeadSha,
+            FindingDecisionState.Rejected, "no", "header-key", DateTimeOffset.UtcNow, 2);
+        Assert.False(FindingEligibility.CanPublish(e.Snapshot.Run, rejected.FindingId, rejected));
+        Assert.Throws<InvalidOperationException>(() => e.ValidateStoredRun(e.Snapshot.Run with
+            { Findings = [e.Snapshot.Run.Findings[0] with { FindingJson = "malformed" }] }));
+    }
+
     [Fact]
     public void Unstarted_superseded_source_can_settle_but_an_unobserved_summary_attempt_cannot()
     {

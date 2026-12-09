@@ -82,12 +82,15 @@ public interface IFindingStore
     /// <summary>Strict operational read; missing is null, malformed/version/context conflicts throw. No legacy fallback.</summary>
     Task<SourcePublicationEnvelope?> GetSourcePublicationAsync(Guid runId, CancellationToken ct);
 
-    /// <summary>Create initial source authority against already-durable draft data and decision bindings,
-    /// or read the original identical snapshot with its latest progress. Never backfills old source checkpoints.</summary>
+    /// <summary>Create initial source authority against already-durable DATA (format 2 may precede decisions),
+    /// or read the original identical snapshot with its latest progress. Format 1 requires approved bindings at creation.
+    /// Never backfills old source checkpoints.</summary>
     Task<SourcePublicationEnvelope> CreateSourcePublicationAsync(SourcePublicationEnvelope envelope, CancellationToken ct);
 
-    /// <summary>Atomic expected-revision advance. Does not rebuild the run or duplicate finding receipts.
-    /// Completion requires durable source completion plus fulfilled source and bound finding output.</summary>
+    /// <summary>Atomic expected-revision advance. Format 2 freezes null Allocations to the exact authorized array once,
+    /// separately from output progress, checking current decisions and unstarted leaf operations in the same transaction.
+    /// Reread after an ambiguous response; a frozen plan can never be cleared, reordered or replaced.
+    /// Does not rebuild the run or duplicate receipts. Completion requires a frozen plan and fulfilled original output.</summary>
     Task<SourcePublicationEnvelope> AdvanceSourcePublicationAsync(Guid runId, long expectedRevision,
         SourcePublicationProgress progress, CancellationToken ct);
 

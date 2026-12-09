@@ -1,18 +1,26 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace ReviewForge.Core.Domain;
 
 /// <summary>Original review inputs only. Finding attempts and receipts remain on the finding rows.</summary>
 public sealed record SourcePublicationSnapshot(ReviewRun Run, PullRequest PullRequest, CurrentUser User,
     ReviewNarrative Narrative, ReviewUncertainty[] Uncertainties, int[] RequiredCriteriaIds,
-    FixSourceWrite[] Writes, SourceFindingBinding[] Findings);
+    FixSourceWrite[] Writes, SourceFindingBinding[] Findings, SourcePublicationRequest? Request = null);
+
+/// <summary>Original trusted queue scope, without tracing context or configuration.</summary>
+public sealed record SourcePublicationRequest(RunKind Kind, string Trigger, bool ForceReview, int? FixThreadId,
+    DateTimeOffset EnqueuedAt, string? RequestedHeadSha, SourceCommandScope[] Commands, string[] ChangedFiles);
+
+/// <summary>Original creator command facts, not a finding approval or an automatic fix selection.</summary>
+public sealed record SourceCommandScope(FixCommand Command, string AuthorId, DateTimeOffset PublishedAt);
 
 public sealed record SourceFindingBinding(FindingPublicationIntent Intent, long DecisionVersion,
     DecisionOrigin DecisionOrigin, string DecisionActor);
 
 public sealed record SourcePublicationProgress(bool DraftReady, bool SourceReviewPersisted, bool SourceCompleted,
     FixSourceDelivery[] Deliveries, string? SummaryBody = null, bool SummaryAttempted = false, int? SummaryThreadId = null,
-    bool SourceSuperseded = false);
+    bool SourceSuperseded = false, SourceFindingBinding[]? Allocations = null);
 
 /// <summary>Run-owned source authority, independent of fix selection. Not activated for legacy PR08 checkpoints.</summary>
 public sealed record SourcePublicationEnvelope(int Format, long Revision, SourcePublicationSnapshot Snapshot,
@@ -20,7 +28,9 @@ public sealed record SourcePublicationEnvelope(int Format, long Revision, Source
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     public Guid RunId => Snapshot.Run.Id;
-    public bool IsComplete => Progress.SourceCompleted && Progress.SourceReviewPersisted && DeliveriesComplete;
+    [JsonIgnore] public bool PlanFrozen => Format == 1 || Progress.Allocations is not null;
+    [JsonIgnore] public SourceFindingBinding[] FindingBindings => Format == 1 ? Snapshot.Findings : Progress.Allocations ?? [];
+    public bool IsComplete => PlanFrozen && Progress.SourceCompleted && Progress.SourceReviewPersisted && DeliveriesComplete;
     private bool DeliveriesComplete => (Snapshot.Run.Pipeline == nameof(RunKind.ReviewDraft)
         || Progress.SummaryThreadId is not null || Progress.SourceSuperseded && !Progress.SummaryAttempted) && Snapshot.Writes.All(w =>
         Progress.Deliveries.Any(d => d.Id == w.Id && (w.Body is null || d.ReplyDelivered || d.ReplySuperseded)
@@ -36,17 +46,39 @@ public sealed record SourcePublicationEnvelope(int Format, long Revision, Source
         return envelope.Copy();
     }
 
+    /// <summary>Persist original DATA before any policy append. Null allocations mean not yet planned, not empty output.</summary>
+    public static SourcePublicationEnvelope Bootstrap(SourcePublicationSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        var envelope = new SourcePublicationEnvelope(2, 0, snapshot, new(true, false, false,
+            snapshot.Writes.Select(w => new FixSourceDelivery(w.Id)).ToArray()));
+        envelope.Validate();
+        return envelope.Copy();
+    }
+
+    public SourcePublicationEnvelope Initial() => Format switch
+    {
+        1 => Create(Snapshot), 2 => Bootstrap(Snapshot),
+        _ => throw new ArgumentException("Unknown source publication format."),
+    };
+
     // Serialization is also the store boundary: no caller-owned arrays, dictionaries or mutable RichFinding instances escape.
     public SourcePublicationEnvelope Copy() => JsonSerializer.Deserialize<SourcePublicationEnvelope>(
         JsonSerializer.Serialize(this, JsonOptions), JsonOptions)!;
     public bool SameSnapshot(SourcePublicationEnvelope other) => Format == other.Format &&
         JsonSerializer.Serialize(Snapshot, JsonOptions) == JsonSerializer.Serialize(other.Snapshot, JsonOptions);
 
+    public void ValidateFindingIntent(FindingPublicationIntent intent)
+    {
+        if (FindingBindings.SingleOrDefault(b => b.Intent.DedupeKey == intent.DedupeKey) is { } binding && binding.Intent != intent)
+            throw new InvalidOperationException("Finding operation conflicts with the frozen source allocation.");
+    }
+
     public void ValidateStoredRun(ReviewRun run)
     {
         Validate();
-        static string? Payload(string? json) => json is null ? null : JsonSerializer.Serialize(
-            FindingEligibility.ReadPayload(json)! with { Comparison = null }, JsonOptions);
+        static string? Payload(string? json) => FindingEligibility.ReadPayload(json) is { } payload
+            ? JsonSerializer.Serialize(payload with { Comparison = null }, JsonOptions) : json;
         static ReviewRun Immutable(ReviewRun r) => r with
         {
             Success = false, CompletedAt = null, Diagnostics = null,
@@ -60,7 +92,7 @@ public sealed record SourcePublicationEnvelope(int Format, long Revision, Source
 
     public void Validate()
     {
-        if (Format != 1 || Revision < 0 || Snapshot is not { Run: { } run, PullRequest: { } pr, User: { } user }
+        if (Format is not (1 or 2) || Revision < 0 || Snapshot is not { Run: { } run, PullRequest: { } pr, User: { } user }
             || run.Id == Guid.Empty || run.Pr is null || string.IsNullOrWhiteSpace(run.Pr.Org)
             || string.IsNullOrWhiteSpace(run.Pr.Project) || string.IsNullOrWhiteSpace(run.Pr.RepositoryId) || run.Pr.PrId <= 0
             || string.IsNullOrWhiteSpace(run.HeadSha) || !Enum.IsDefined(run.Kind) || run.StartedAt == default || run.CompletedAt is not null || run.Success
@@ -77,15 +109,33 @@ public sealed record SourcePublicationEnvelope(int Format, long Revision, Source
             || run.Findings.Any(f => string.IsNullOrWhiteSpace(f.DedupeKey))
             || run.FindingObservations.Any(o => o.Id == Guid.Empty || !Enum.IsDefined(o.Origin)
                 || !Enum.IsDefined(o.Validation) || !Enum.IsDefined(o.Verification))
-            || Snapshot.Findings.Select(f => f.Intent.FindingId).Distinct(StringComparer.Ordinal).Count() != Snapshot.Findings.Length)
+            || FindingBindings.Select(f => f.Intent.FindingId).Distinct(StringComparer.Ordinal).Count() != FindingBindings.Length
+            || FindingBindings.Select(f => f.Intent.DedupeKey).Distinct(StringComparer.Ordinal).Count() != FindingBindings.Length)
             throw new ArgumentException("Duplicate source publication identity.");
-        SourcePublicationValidation.Validate(Snapshot.Writes, Snapshot.Findings.ToDictionary(f => f.Intent.DedupeKey, f => f.Intent.Target));
+        if (Format == 1 && (Snapshot.Request is not null || Progress.Allocations is not null)
+            || Format == 2 && (Snapshot.Findings.Length != 0 || Snapshot.Request is not { } request
+                || request.Kind.ToString() != run.Pipeline || request.EnqueuedAt == default
+                || request.Trigger is not ("Manual" or "Discovery" or "ResolveCommand" or "FixCommand")
+                || request.FixThreadId is <= 0 || request.Trigger == "FixCommand" && request.FixThreadId is null
+                || request.RequestedHeadSha is not null && request.RequestedHeadSha != run.HeadSha
+                || request.Commands is null || request.ChangedFiles is null
+                || request.ChangedFiles.Any(string.IsNullOrWhiteSpace)
+                || request.ChangedFiles.Distinct(StringComparer.Ordinal).Count() != request.ChangedFiles.Length
+                || request.Commands.Any(c => c is null || c.Command is null)
+                || request.Commands.Select(c => c.Command.ThreadId).Distinct().Count() != request.Commands.Length
+                || request.Commands.Any(c => !string.Equals(c.AuthorId, pr.CreatorId, StringComparison.OrdinalIgnoreCase)
+                    || c.PublishedAt == default || c.Command.ThreadId <= 0
+                    || !FixContinuationSelection.ValidAnchor(c.Command.Anchor)
+                    || c.Command.Instruction?.Length > ResolveCommandDetector.MaxFixInstructionChars
+                    || c.Command.QuotedComment is null || c.Command.QuotedComment.Length > ResolveCommandDetector.MaxFixQuotedCommentChars + 1)))
+            throw new ArgumentException("Malformed source bootstrap scope or allocation authority.");
+        SourcePublicationValidation.Validate(Snapshot.Writes, FindingBindings.ToDictionary(f => f.Intent.DedupeKey, f => f.Intent.Target));
         static bool ValidComment(FixSourceComment c) => !string.IsNullOrWhiteSpace(c.AuthorId) && Enum.IsDefined(c.Origin)
             && c.PublishedAt != default && c.BodyHash is { Length: 64 } && c.BodyHash.All(Uri.IsHexDigit);
         if (Snapshot.Writes.Any(w => !ValidComment(w.Root) || w.ExpectedHuman is { } human && !ValidComment(human)
             || w.Anchor is not null && !FixContinuationSelection.ValidAnchor(w.Anchor)))
             throw new ArgumentException("Malformed source target fingerprint or anchor.");
-        foreach (var binding in Snapshot.Findings)
+        foreach (var binding in FindingBindings)
         {
             binding.Intent.Validate();
             var decision = FindingDecision.Restore(run.Id, binding.Intent.FindingId, run.HeadSha,
@@ -93,6 +143,7 @@ public sealed record SourcePublicationEnvelope(int Format, long Revision, Source
             var payload = FindingEligibility.ReadPayload(run.Findings.SingleOrDefault(f => f.DedupeKey == binding.Intent.DedupeKey)?.FindingJson);
             var anchor = payload is { Anchor: { } a, AnchorDowngraded: false } ? new ThreadAnchor(a.FilePath, a.StartLine, a.EndLine) : null;
             if (binding.Intent.HeadSha != run.HeadSha || binding.Intent.WriterId != user.Id || binding.Intent.Target.NewAnchor != anchor
+                || run.FindingObservations.SingleOrDefault(o => o.Id.ToString("N") == binding.Intent.FindingId)?.DedupeKey != binding.Intent.DedupeKey
                 || !FindingEligibility.CanPublish(run with { Success = true }, binding.Intent.FindingId, decision))
                 throw new ArgumentException("Source finding does not bind validated payload and decision.");
         }
@@ -108,9 +159,12 @@ public sealed record SourcePublicationEnvelope(int Format, long Revision, Source
             || Progress.SummaryThreadId is <= 0 || Progress.SummaryThreadId is not null && !Progress.SummaryAttempted
             || Progress.SummaryBody is not null && string.IsNullOrWhiteSpace(Progress.SummaryBody)
             || Progress.SummaryAttempted && Progress.SummaryBody is null
-            || run.Pipeline == nameof(RunKind.ReviewDraft) && (Snapshot.Writes.Length != 0 || Snapshot.Findings.Length != 0
+            || run.Pipeline == nameof(RunKind.ReviewDraft) && (Snapshot.Writes.Length != 0 || FindingBindings.Length != 0
                 || Progress.SummaryBody is not null || Progress.SummaryAttempted || Progress.SummaryThreadId is not null)
-            || Progress.SourceCompleted && (!Progress.SourceReviewPersisted || !DeliveriesComplete))
+            || !PlanFrozen && (Progress.SourceReviewPersisted || Progress.SourceCompleted || Progress.SummaryBody is not null
+                || Progress.SummaryAttempted || Progress.SummaryThreadId is not null
+                || Progress.Deliveries.Any(d => d.ReplyAttempted || d.ReplyDelivered || d.ReplySuperseded || d.StatusAttempted || d.StatusSettled))
+            || Progress.SourceCompleted && (!PlanFrozen || !Progress.SourceReviewPersisted || !DeliveriesComplete))
             throw new ArgumentException("Malformed source delivery progress.");
     }
 
@@ -118,7 +172,9 @@ public sealed record SourcePublicationEnvelope(int Format, long Revision, Source
     {
         Validate();
         if (Revision != expectedRevision) throw new InvalidOperationException("Source publication revision conflict.");
-        if (next is null || Progress.SourceReviewPersisted && !next.SourceReviewPersisted
+        if (next is null || Progress.Allocations is not null && JsonSerializer.Serialize(Progress.Allocations, JsonOptions)
+                != JsonSerializer.Serialize(next.Allocations, JsonOptions)
+            || Progress.SourceReviewPersisted && !next.SourceReviewPersisted
             || Progress.SourceCompleted && !next.SourceCompleted || Progress.SourceSuperseded && !next.SourceSuperseded
             || Progress.SummaryAttempted && !next.SummaryAttempted
             || Progress.SummaryBody is not null && next.SummaryBody != Progress.SummaryBody
@@ -132,6 +188,9 @@ public sealed record SourcePublicationEnvelope(int Format, long Revision, Source
                     || d.StatusSettled && (n.StatusSettled != d.StatusSettled || n.StatusSuperseded != d.StatusSuperseded);
             }).Any())
             throw new InvalidOperationException("Source publication evidence cannot be replaced.");
+        if (!PlanFrozen && next.Allocations is not null
+            && JsonSerializer.Serialize(Progress with { Allocations = next.Allocations }, JsonOptions) != JsonSerializer.Serialize(next, JsonOptions))
+            throw new InvalidOperationException("Freeze allocations before advancing source output.");
         var advanced = this with { Revision = checked(Revision + 1), Progress = next };
         advanced.Validate();
         return advanced.Copy();

@@ -30,6 +30,8 @@ public partial class FakeFindingStore : IFixContinuationStore
         var initial = Detach(FixContinuation.Create(selection));
         lock (Runs)
         {
+            if (selection.SourceReview is not null && _SourcePublications.ContainsKey(selection.RunId))
+                throw new InvalidOperationException("Run-owned source authority cannot coexist with legacy source work.");
             if (_FixContinuations.TryGetValue(selection.RunId, out var current))
             {
                 if (JsonSerializer.Serialize(current.Selection) != JsonSerializer.Serialize(selection))

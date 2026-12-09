@@ -40,6 +40,7 @@ public sealed partial class SqliteFindingStore
         await using var transaction = await db.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
         var run = await db.Runs.Include(r => r.Findings).SingleAsync(r => r.Id == runId, ct).ConfigureAwait(false);
         var row = run.Findings.Single(f => f.DedupeKey == intent.DedupeKey);
+        (await ReadSourcePublicationAsync(db, runId, ct).ConfigureAwait(false))?.ValidateFindingIntent(intent);
         if (ReadPublicationIntent(row.PublicationIntentJson) is { } existing) return existing;
         if (run.HeadSha != intent.HeadSha || row.Published || row.PublicationAttempted)
             throw new InvalidOperationException("Cannot replace historical publication state.");

@@ -26,6 +26,13 @@ public sealed partial class SqliteFindingStore : IFixContinuationStore
         var connection = (SqliteConnection)db.Database.GetDbConnection();
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await using var transaction = connection.BeginTransaction(deferred: false);
+        if (selection.SourceReview is not null)
+        {
+            await using var authority = RawCommand(connection, transaction,
+                "SELECT COUNT(*) FROM SourcePublications WHERE RunId=$run", ("$run", selection.RunId.ToString("D")));
+            if (Convert.ToInt64(await authority.ExecuteScalarAsync(ct).ConfigureAwait(false)) != 0)
+                throw new InvalidOperationException("Run-owned source authority cannot coexist with legacy source work.");
+        }
         var selectionJson = JsonSerializer.Serialize(selection);
         await using var insert = RawCommand(connection, transaction, """
             INSERT OR IGNORE INTO FixContinuations (RunId,SelectionJson,ProgressJson,Revision,Completed)

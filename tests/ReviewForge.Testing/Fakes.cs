@@ -573,6 +573,11 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
         {
             var run = Runs.Single(r => r.Id == runId);
             var row = run.Findings.Single(f => f.DedupeKey == intent.DedupeKey);
+            if (_SourcePublications.TryGetValue(runId, out var source))
+            {
+                source.ValidateStoredRun(run);
+                source.ValidateFindingIntent(intent);
+            }
             if (row.PublicationIntent is { } existing) return Task.FromResult(existing);
             if (run.HeadSha != intent.HeadSha || row.Published || row.PublicationAttempted)
                 throw new InvalidOperationException("Cannot replace historical publication state.");

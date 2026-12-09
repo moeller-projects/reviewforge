@@ -20,7 +20,7 @@ public sealed partial class SqliteFindingStore
         envelope.Validate();
         envelope = envelope.Copy();
         if (envelope.Revision != 0
-            || JsonSerializer.Serialize(envelope.Progress) != JsonSerializer.Serialize(SourcePublicationEnvelope.Create(envelope.Snapshot).Progress))
+            || JsonSerializer.Serialize(envelope.Progress) != JsonSerializer.Serialize(envelope.Initial().Progress))
             throw new ArgumentException("Source publication must start at its initial revision.");
         await using var db = CreateContext();
         await using var transaction = await db.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
@@ -35,14 +35,26 @@ public sealed partial class SqliteFindingStore
         if (run.CompletedAt is not null || run.Success
             || (await ReadFixContinuationAsync(db.Database.GetDbConnection(), transaction.GetDbTransaction(), envelope.RunId, ct).ConfigureAwait(false))?.Selection.SourceReview is not null)
             throw new InvalidOperationException("Cannot backfill source publication authority onto completed or legacy source work.");
-        foreach (var binding in envelope.Snapshot.Findings)
+        await ValidateSourceBindingsAsync(db, envelope, run, ct).ConfigureAwait(false);
+        await using var insert = RawCommand(db.Database.GetDbConnection(), transaction.GetDbTransaction(),
+            "INSERT INTO SourcePublications (RunId,EnvelopeJson,Revision,Completed) VALUES ($run,$json,0,0)",
+            ("$run", envelope.RunId.ToString("D")), ("$json", JsonSerializer.Serialize(envelope, ObservationJsonOptions)));
+        await insert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        return envelope;
+    }
+
+    private static async Task ValidateSourceBindingsAsync(FindingStoreDbContext db, SourcePublicationEnvelope envelope, ReviewRun run, CancellationToken ct)
+    {
+        foreach (var binding in envelope.FindingBindings)
         {
             var row = run.Findings.Single(f => f.DedupeKey == binding.Intent.DedupeKey);
             if (row.PublicationAttempted || row.Published || row.PublicationRetiredReason is not null
+                || run.FindingObservations!.Any(o => o.DedupeKey == binding.Intent.DedupeKey && (o.PublicationAttempted || o.NewlyPosted))
                 || row.PublicationIntent is { } original && original != binding.Intent)
                 throw new InvalidOperationException("Cannot replace existing source finding operations.");
             await using var decision = RawCommand(db.Database.GetDbConnection(),
-                transaction.GetDbTransaction(), "SELECT Version,Origin,Actor,State,HeadSha FROM FindingDecisions WHERE RunId=$run AND FindingId=$finding ORDER BY Version DESC LIMIT 1",
+                db.Database.CurrentTransaction!.GetDbTransaction(), "SELECT Version,Origin,Actor,State,HeadSha FROM FindingDecisions WHERE RunId=$run AND FindingId=$finding ORDER BY Version DESC LIMIT 1",
                 ("$run", envelope.RunId), ("$finding", binding.Intent.FindingId));
             await using var reader = await decision.ExecuteReaderAsync(ct).ConfigureAwait(false);
             if (!await reader.ReadAsync(ct).ConfigureAwait(false) || reader.GetInt64(0) != binding.DecisionVersion
@@ -50,12 +62,6 @@ public sealed partial class SqliteFindingStore
                 || reader.GetString(3) != nameof(FindingDecisionState.Approved) || reader.GetString(4) != run.HeadSha)
                 throw new InvalidOperationException("Source publication decision binding changed.");
         }
-        await using var insert = RawCommand(db.Database.GetDbConnection(), transaction.GetDbTransaction(),
-            "INSERT INTO SourcePublications (RunId,EnvelopeJson,Revision,Completed) VALUES ($run,$json,0,0)",
-            ("$run", envelope.RunId.ToString("D")), ("$json", JsonSerializer.Serialize(envelope, ObservationJsonOptions)));
-        await insert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        await transaction.CommitAsync(ct).ConfigureAwait(false);
-        return envelope;
     }
 
     public async Task<SourcePublicationEnvelope> AdvanceSourcePublicationAsync(Guid runId, long expectedRevision,
@@ -67,11 +73,13 @@ public sealed partial class SqliteFindingStore
             ?? throw new InvalidOperationException("Source publication envelope is missing.");
         var advanced = current.Advance(expectedRevision, progress);
         var run = (await ReadRunAsync(db, runId, ct).ConfigureAwait(false))!;
+        if (!current.PlanFrozen && advanced.PlanFrozen)
+            await ValidateSourceBindingsAsync(db, advanced, run, ct).ConfigureAwait(false);
         if (advanced.Progress.SourceReviewPersisted && run.CompletedAt is null)
             throw new InvalidOperationException("Source review has not reached durable completion.");
         if (advanced.IsComplete)
         {
-            if (advanced.Snapshot.Findings.Any(b => !run.Findings.Any(f => f.DedupeKey == b.Intent.DedupeKey
+            if (advanced.FindingBindings.Any(b => !run.Findings.Any(f => f.DedupeKey == b.Intent.DedupeKey
                 && f.PublicationIntent == b.Intent && (f.Published || f.PublicationRetiredReason is not null))))
                 throw new InvalidOperationException("Source finding output is pending.");
         }
