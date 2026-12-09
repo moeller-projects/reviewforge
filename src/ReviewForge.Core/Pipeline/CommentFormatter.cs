@@ -33,19 +33,13 @@ public static class CommentFormatter
             finding.Severity,
             finding.RuleId,
             finding.Category,
+            Likelihood = finding.Likelihood == FindingLikelihood.Unknown ? string.Empty : finding.Likelihood.ToString(),
             Description = finding.Description.Trim(),
             Suggestion = includeSuggestedFix ? Present(finding.Suggestion) : string.Empty,
             finding.AnchorDowngraded,
             Path = finding.Anchor?.FilePath,
             finding.Anchor?.StartLine,
         });
-        if (finding.ShowLikelihood && finding.Likelihood is FindingLikelihood.Plausible or FindingLikelihood.Theoretical)
-            body = (renderer ?? ScribanTextTemplateRenderer.Default).Render("Comments/edge-case", new
-            {
-                Preamble = BotPreamble,
-                Trigger = SafeInline(finding.Trigger),
-                Body = body.StartsWith(BotPreamble, StringComparison.Ordinal) ? body[BotPreamble.Length..].TrimStart() : body,
-            });
         return finding.PublicationMarker is { } marker ? body + "\n\n" + marker : body;
     }
 
@@ -56,23 +50,13 @@ public static class CommentFormatter
         ReviewKind kind,
         int appliedFixCount = 0,
         ITextTemplateRenderer? renderer = null,
-        int duplicateCount = 0,
-        IReadOnlyList<RichFinding>? edgeCases = null)
+        int duplicateCount = 0)
         => (renderer ?? ScribanTextTemplateRenderer.Default).Render("Comments/review-summary", new
         {
             Preamble = BotPreamble,
             IsFull = kind == ReviewKind.Full,
             FindingCount = result.Findings.Count,
             DuplicateCount = duplicateCount,
-            EdgeCaseCount = edgeCases?.Count ?? 0,
-            EdgeCases = (edgeCases ?? []).Select(finding => new
-            {
-                Icon = SeverityIcon(finding.Severity),
-                Path = SafeInline(finding.Anchor?.FilePath),
-                Line = finding.Anchor?.StartLine,
-                Title = SafeInline(finding.Title),
-                Trigger = SafeInline(finding.Trigger),
-            }).ToArray(),
             result.ReviewDepth,
             AppliedFixCount = appliedFixCount,
             PrSummary = Present(result.Narrative.PrSummary),
@@ -100,9 +84,6 @@ public static class CommentFormatter
             UnansweredCount = unansweredThreads.Count,
             UnansweredThreads = string.Join(", ", unansweredThreads.Select(id => $"#{id}")),
         });
-
-    private static string SafeInline(string? value)
-        => System.Net.WebUtility.HtmlEncode(Present(value).Replace('\r', ' ').Replace('\n', ' ')).Replace("`", "&#96;", StringComparison.Ordinal);
 
     private static string Present(string? value) => string.IsNullOrWhiteSpace(value) ? string.Empty : value.Trim();
 

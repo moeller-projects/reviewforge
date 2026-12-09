@@ -1,7 +1,6 @@
 using System.Globalization;
 using Microsoft.Extensions.Options;
 using ReviewForge.Core.AutoFix;
-using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Resolve.Domain;
 using ReviewForge.Infrastructure.Ado;
@@ -133,25 +132,7 @@ public static partial class ServiceCollectionExtensions
                 "AutoFix:CommitGranularity must be 'PerFix' or 'Single'")
             .ValidateOnStart();
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<AutoFixOptions>>().Value);
-        var plausibilitySection = $"{VerifyFindingsOptions.SectionName}:{nameof(VerifyFindingsOptions.Plausibility)}";
-        var verifierConfiguration = NormalizeEnumConfiguration<TheoreticalMode>(
-            configuration, plausibilitySection, nameof(PlausibilityOptions.TheoreticalMode));
-        verifierConfiguration = NormalizeEnumConfiguration<ReviewerVote>(
-            verifierConfiguration, plausibilitySection, nameof(PlausibilityOptions.NonBlockingVote));
-        // Normalize only the nested enums while preserving the verifier's parent settings.
-        var normalizedVerifierConfiguration = new ConfigurationBuilder().AddConfiguration(configuration)
-            .AddConfiguration(verifierConfiguration).Build();
-        services.AddOptions<VerifyFindingsOptions>()
-            .Bind(normalizedVerifierConfiguration.GetSection(VerifyFindingsOptions.SectionName))
-            .ValidateDataAnnotations()
-            .Validate(o => !o.Plausibility.Route || (o.Enabled && o.Plausibility.Enabled),
-                "VerifyFindings:Plausibility:Route requires verification and plausibility grading to be enabled")
-            .Validate(o => Enum.IsDefined(o.Plausibility.TheoreticalMode),
-                "VerifyFindings:Plausibility:TheoreticalMode must be Summary | Inline | Drop")
-            .Validate(o => o.Plausibility.NonBlockingVote is ReviewerVote.NoResponse or ReviewerVote.Approved or ReviewerVote.ApprovedWithSuggestions,
-                "VerifyFindings:Plausibility:NonBlockingVote must be NoResponse | Approved | ApprovedWithSuggestions")
-            .ValidateOnStart();
-        services.AddSingleton(sp => sp.GetRequiredService<IOptions<VerifyFindingsOptions>>().Value);
+        AddValidatedOptions<VerifyFindingsOptions>(services, configuration, VerifyFindingsOptions.SectionName);
         AddValidatedOptions<ApiDocsOptions>(services, configuration, ApiDocsOptions.SectionName);
         services.AddOptions<DiscoveryOptions>()
             .Bind(configuration.GetSection(DiscoveryOptions.SectionName))

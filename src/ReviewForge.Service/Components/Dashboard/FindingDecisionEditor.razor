@@ -55,8 +55,7 @@
     {
         var drafts = Drafts ?? _Local;
         if (!drafts.TryGetValue(Finding.FindingId, out var draft) || (!draft.Dirty && draft.Version != Finding.DecisionVersion))
-            drafts[Finding.FindingId] = draft = new(Finding.DecisionVersion, Finding.Decision?.State ??
-                (Finding.Evidence?.Likelihood == FindingLikelihood.Theoretical ? FindingDecisionState.Deferred : FindingDecisionState.Pending), Finding.Decision?.Reason ?? "");
+            drafts[Finding.FindingId] = draft = new(Finding.DecisionVersion, Finding.Decision?.State ?? FindingDecisionState.Pending, Finding.Decision?.Reason ?? "");
         _Draft = draft;
     }
 

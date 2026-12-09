@@ -21,8 +21,7 @@ public sealed class PublishFindingsStage(
     ILogger<PublishFindingsStage> logger,
     ReviewerVote? cleanVote = ReviewerVote.NoResponse,
     AutoFixOptions? autoFix = null,
-    bool includeSuggestedFix = true,
-    PlausibilityOptions? plausibility = null) : IReviewStage
+    bool includeSuggestedFix = true) : IReviewStage
 {
     /// <summary>Bounded concurrency for ADO writes; each finding is one HTTP round-trip.</summary>
     public const int MaxConcurrentPosts = 4;
@@ -41,22 +40,6 @@ public sealed class PublishFindingsStage(
         // every write; the remaining work is bounded (one HTTP round-trip per write).
         ct.ThrowIfCancellationRequested();
         ct = CancellationToken.None;
-
-        var route = plausibility is { Enabled: true, Route: true };
-        var accepted = ctx.Validation.AcceptedFindings;
-        bool IsTheoretical(RichFinding f) => plausibility?.IsTheoretical(f) == true;
-        bool KeepInline(RichFinding f) => !IsTheoretical(f)
-            || f.Severity.Equals("critical", StringComparison.OrdinalIgnoreCase)
-            || plausibility!.TheoreticalMode == TheoreticalMode.Inline;
-        var inline = accepted.Where(KeepInline)
-            .Select(f => route && !IsDeterministic(f) ? f with { ShowLikelihood = true } : f).ToList();
-        var summaryOnly = accepted.Where(f => !KeepInline(f) && plausibility!.TheoreticalMode == TheoreticalMode.Summary).ToList();
-        var blockingCount = inline.Count(f => !route || IsDeterministic(f)
-            || f.Likelihood is FindingLikelihood.Expected or FindingLikelihood.Unknown
-            || (f.Likelihood == FindingLikelihood.Plausible && plausibility!.PlausibleBlocks));
-        var droppedCount = accepted.Count - inline.Count - summaryOnly.Count;
-        if (droppedCount > 0)
-            logger.LogInformation("publish-findings: {Count} theoretical findings omitted from PR comments", droppedCount);
 
         var pushedFixRowIds = new Dictionary<string, int>(StringComparer.Ordinal);
 
@@ -100,15 +83,13 @@ public sealed class PublishFindingsStage(
                         && t.Status is ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed)
             .ToDictionary(t => t.DedupeKey!, t => t.Id, StringComparer.Ordinal);
 
-        // A later theoretical grade never updates or reposts an existing live thread.
-        var publishable = inline.Where(f => !IsTheoretical(f) || f.DedupeKey is null || !liveThreadKeys.Contains(f.DedupeKey)).ToList();
-        var updates = publishable.Where(f => !f.IsDuplicate && f.Comparison is not null
+        var updates = ctx.Validation.AcceptedFindings.Where(f => !f.IsDuplicate && f.Comparison is not null
                 && f.DedupeKey is not null && !regressedThreadIds.ContainsKey(f.DedupeKey))
             .Where(f => FindingPublication.FindPosted(publicationThreads, ctx.RunId, ctx.RequirePullRequest().SourceCommitSha, f, ctx.Fetch.CurrentUser!.Id) is not null
                 || FindingPublication.FindUpdateTarget(publicationThreads, f, ctx.Fetch.CurrentUser!.Id) is not null)
             .ToList();
         var updateKeys = updates.Select(f => f.DedupeKey!).ToHashSet(StringComparer.Ordinal);
-        var toPost = publishable.Where(f => !f.IsDuplicate)
+        var toPost = ctx.Validation.AcceptedFindings.Where(f => !f.IsDuplicate)
             .Where(f => f.DedupeKey is null || (!updateKeys.Contains(f.DedupeKey)
                 && !regressedThreadIds.ContainsKey(f.DedupeKey)
                 && (f.Comparison is not null || !liveThreadKeys.Contains(f.DedupeKey))))
@@ -118,7 +99,7 @@ public sealed class PublishFindingsStage(
 
         // Fixed findings with a live bot thread are NOT suppressed: the fix lands as a
         // reply on the existing thread (Mechanism B would otherwise swallow it).
-        var liveFixedReplies = publishable
+        var liveFixedReplies = ctx.Validation.AcceptedFindings
             .Where(f => !f.IsDuplicate && f.Comparison is null && f.AppliedFix is not null
                         && f.DedupeKey is not null
                         && liveThreadKeys.Contains(f.DedupeKey)
@@ -160,8 +141,8 @@ public sealed class PublishFindingsStage(
         var newlyPosted = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
         ctx.Published = ctx.Published with {PostedThreadIds = posted, NewlyPostedThreadIds = newlyPosted};
 
-        foreach (var finding in inline.Where(f =>
-                     !IsTheoretical(f) && !f.IsDuplicate && f.Comparison is null && f.DedupeKey is not null && liveThreadKeys.Contains(f.DedupeKey)))
+        foreach (var finding in ctx.Validation.AcceptedFindings.Where(f =>
+                     !f.IsDuplicate && f.Comparison is null && f.DedupeKey is not null && liveThreadKeys.Contains(f.DedupeKey)))
         {
             var thread = publicationThreads.First(t => t.DedupeKey == finding.DedupeKey
                 && t.Status is ReviewThreadStatus.Active or ReviewThreadStatus.Pending);
@@ -176,7 +157,7 @@ public sealed class PublishFindingsStage(
             var currentThreads = await source.GetThreadsAsync(ctx.Pr, ct).ConfigureAwait(false);
             foreach (var (key, threadId) in regressedThreadIds)
             {
-                if (inline.Any(f => f.DedupeKey == key && !IsTheoretical(f)) && currentThreads.Any(t => t.Id == threadId && t.DedupeKey == key
+                if (currentThreads.Any(t => t.Id == threadId && t.DedupeKey == key
                     && t.Status is ReviewThreadStatus.Active or ReviewThreadStatus.Pending))
                 {
                     await store.MarkFindingPublishedAsync(ctx.RunId, key, threadId, ct).ConfigureAwait(false);
@@ -412,11 +393,9 @@ public sealed class PublishFindingsStage(
         var summaryThreadId = await source.PostGeneralCommentAsync(
                 ctx.Pr,
                 CommentFormatter.FormatSummary(
-                    route ? ctx.RequireResult() with { Findings = inline } : ctx.RequireResult(),
-                    ctx.Fetch.WorkItems, ctx.Triage.UnansweredThreads, ctx.Classification.Kind,
+                    ctx.RequireResult(), ctx.Fetch.WorkItems, ctx.Triage.UnansweredThreads, ctx.Classification.Kind,
                     appliedFixCount: publishedFixCount,
-                    duplicateCount: accepted.Count(f => f.IsDuplicate),
-                    edgeCases: summaryOnly),
+                    duplicateCount: ctx.Validation.AcceptedFindings.Count(f => f.IsDuplicate)),
                 dedupeKey: null,
                 ct: ct)
             .ConfigureAwait(false);
@@ -431,11 +410,10 @@ public sealed class PublishFindingsStage(
                                        && acceptanceCriteria.All(v => v.Status == AcStatus.Met);
         var hasActiveQuestions = ctx.Triage.UnansweredThreads.Count > 0
                                 || ctx.RequireResult().Uncertainties.Count > 0;
-        var nonBlockingRemain = route && inline.Count + summaryOnly.Count > blockingCount;
-        var needsAttention = blockingCount > 0
+        var needsAttention = ctx.Validation.AcceptedFindings.Count > 0
                             || !allAcceptanceCriteriaMet
                             || hasActiveQuestions;
-        if (!needsAttention && !nonBlockingRemain)
+        if (!needsAttention)
         {
             PublishGuardChecks.ThrowIfClaimLost(ctx, "before closing clean review summary");
             await source.SetThreadStatusAsync(ctx.Pr, summaryThreadId, ReviewThreadStatus.Closed, ct)
@@ -448,16 +426,13 @@ public sealed class PublishFindingsStage(
             await source.SetReviewerVoteAsync(ctx.Pr, ctx.Fetch.CurrentUser!.Id, ReviewerVote.WaitingForAuthor, ct);
             logger.LogInformation("reviewer vote set to waiting-for-author for {User}", ctx.Fetch.CurrentUser!.DisplayName);
         }
-        else if ((nonBlockingRemain ? plausibility!.NonBlockingVote : cleanVote) is { } vote)
+        else if (cleanVote is { } vote)
         {
             PublishGuardChecks.ThrowIfClaimLost(ctx, "before vote");
             await source.SetReviewerVoteAsync(ctx.Pr, ctx.Fetch.CurrentUser!.Id, vote, ct);
             logger.LogInformation("clean run: reviewer vote reset to {Vote} for {User}", vote, ctx.Fetch.CurrentUser!.DisplayName);
         }
     }
-
-    private static bool IsDeterministic(RichFinding finding)
-        => finding.RuleId.StartsWith("homoglyph/", StringComparison.Ordinal);
 
     private static TagList FixTags(FixOrigin origin, string rule)
         => new() {{"origin", origin.ToString().ToLowerInvariant()}, {"rule", rule}};

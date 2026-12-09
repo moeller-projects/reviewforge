@@ -2,6 +2,9 @@
 
 ### {{ icon }}{{ if is_regression }} ⚠️ regressed:{{ end }} {{ title }} (<small>`{{ severity }}` / `{{ rule_id }}` / `{{ category }}`</small>)
 
+{{ if likelihood != "" }}Likelihood: {{ likelihood }}
+
+{{ end -}}
 {{ description }}
 {{ if suggestion != "" }}
 **Suggested fix**

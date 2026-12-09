@@ -68,45 +68,6 @@ public class OptionsValidationTests
         Assert.Equal(defaults.MaxTokens, shipped.MaxTokens);
     }
 
-    [Theory]
-    [InlineData("false", "true")]
-    [InlineData("true", "false")]
-    [InlineData("false", "false")]
-    public void Plausibility_routing_requires_verification_and_grading(string verify, string grading)
-    {
-        using var provider = Build([.. With(ValidConfig(), ("VerifyFindings:Enabled", verify),
-            ("VerifyFindings:Plausibility:Enabled", grading), ("VerifyFindings:Plausibility:Route", "true"))]);
-        Assert.Throws<OptionsValidationException>(() => provider.GetRequiredService<IOptions<VerifyFindingsOptions>>().Value);
-    }
-
-    [Theory]
-    [InlineData("Summary", "NoResponse")]
-    [InlineData("Inline", "Approved")]
-    [InlineData("drop", "approvedwithsuggestions")]
-    public void Plausibility_routing_binds_valid_modes_and_votes(string mode, string vote)
-    {
-        using var provider = Build([.. With(ValidConfig(), ("VerifyFindings:Enabled", "true"),
-            ("VerifyFindings:Plausibility:Enabled", "true"), ("VerifyFindings:Plausibility:Route", "true"),
-            ("VerifyFindings:Plausibility:TheoreticalMode", mode), ("VerifyFindings:Plausibility:NonBlockingVote", vote))]);
-        var options = provider.GetRequiredService<IOptions<VerifyFindingsOptions>>().Value;
-        Assert.True(options.Plausibility.Route);
-        Assert.Equal(mode, options.Plausibility.TheoreticalMode.ToString(), ignoreCase: true);
-        Assert.Equal(vote, options.Plausibility.NonBlockingVote.ToString(), ignoreCase: true);
-    }
-
-    [Theory]
-    [InlineData("TheoreticalMode", "garbage")]
-    [InlineData("TheoreticalMode", "100")]
-    [InlineData("NonBlockingVote", "WaitingForAuthor")]
-    [InlineData("NonBlockingVote", "None")]
-    [InlineData("NonBlockingVote", "100")]
-    [InlineData("NonBlockingVote", "garbage")]
-    public void Plausibility_rejects_invalid_modes_and_blocking_votes(string property, string value)
-    {
-        using var provider = Build([.. With(ValidConfig(), ($"VerifyFindings:Plausibility:{property}", value))]);
-        Assert.Throws<OptionsValidationException>(() => provider.GetRequiredService<IOptions<VerifyFindingsOptions>>().Value);
-    }
-
     [Fact]
     public void Computed_concurrency_defaults_are_resolved_in_options()
     {

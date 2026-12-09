@@ -1,5 +1,0 @@
-{{ preamble }}
-
-**Edge case** · trigger: {{ trigger }}
-
-{{ body }}

@@ -63,15 +63,14 @@ public sealed class AutoFixStageTests : IDisposable
         AutoFixOptions options,
         IChatClient? chat = null,
         Func<RepoPathGuard, IReadOnlySet<string>, HashLineEditor>? editorFactory = null,
-        Func<string, string[]>? lineReader = null,
-        PlausibilityOptions? plausibility = null)
+        Func<string, string[]>? lineReader = null)
     {
         var registry = new FindingFixerRegistry(
             [new BashUnquotedVarsFixer(), new BashSetEMissingFixer(), new DockerAddToCopyFixer()]);
         var agent = new NativeReviewAgent(new FakeChatClientFactory(chat ?? new ScriptedChatClient()));
         return new AutoFixFindingsStage(
             registry, agent, options,
-            NullLogger<AutoFixFindingsStage>.Instance, lineReader, editorFactory, plausibility: plausibility);
+            NullLogger<AutoFixFindingsStage>.Instance, lineReader, editorFactory);
     }
 
     private static AutoFixOptions Options(
@@ -92,41 +91,19 @@ public sealed class AutoFixStageTests : IDisposable
         };
 
     [Theory]
-    [InlineData(TheoreticalMode.Summary)]
-    [InlineData(TheoreticalMode.Drop)]
-    public async Task Theoretical_fixes_do_not_create_committed_announcement_orphans_across_runs(TheoreticalMode mode)
+    [InlineData(FindingLikelihood.Unknown)]
+    [InlineData(FindingLikelihood.Expected)]
+    [InlineData(FindingLikelihood.Plausible)]
+    [InlineData(FindingLikelihood.Theoretical)]
+    public async Task Likelihood_does_not_change_automatic_fix_eligibility(FindingLikelihood likelihood)
     {
-        var path = WriteFile("script.sh", "echo $name");
-        var before = File.ReadAllText(path);
-        var options = new AutoFixOptions
-        {
-            Enabled = true, AllowedAuthors = ["creator-1"], AllowedRuleIds = ["bash.unquoted-vars"],
-            PublishMode = AutoFixOptions.ModeCommitOnHead, CommitAuthorName = "ReviewForge", CommitAuthorEmail = "bot@example.com",
-        };
-        var plausibility = new PlausibilityOptions { Enabled = true, Route = true, TheoreticalMode = mode };
-        var source = new FakePullRequestSource();
-        var store = new FakeFindingStore();
-        for (var run = 0; run < 2; run++)
-        {
-            using var ctx = Ctx();
-            var finding = Finding("bash.unquoted-vars", "script.sh", 1, "theoretical") with { Likelihood = FindingLikelihood.Theoretical };
-            ctx.Validation = ctx.Validation with { AcceptedFindings = [finding] };
-            ctx.Fetch = ctx.Fetch with { CurrentUser = source.User };
-            ctx.Reasoning = ctx.Reasoning with { Result = new() { Narrative = new(), Findings = [finding], Uncertainties = [] } };
-            await Stage(options, lineReader: _ => throw new InvalidOperationException("Theoretical finding must not reach a fixer"), plausibility: plausibility)
-                .ExecuteAsync(ctx, TestContext.Current.CancellationToken);
-            Assert.Empty(ctx.AutoFix.AppliedFixes);
-            await new BeginRunStage(store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
-            await new CommitFixesStage(new FakeGitOps(), store, options, NullLogger<CommitFixesStage>.Instance, "test-pat")
-                .ExecuteAsync(ctx, TestContext.Current.CancellationToken);
-            await new PublishFindingsStage(source, store, NullLogger<PublishFindingsStage>.Instance, autoFix: options, plausibility: plausibility)
-                .ExecuteAsync(ctx, TestContext.Current.CancellationToken);
-            await new PersistRunStage(store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
-        }
-        Assert.Empty(await store.GetUnrepliedPushedFixesAsync(Key, TestContext.Current.CancellationToken));
-        Assert.Empty(source.PostedFindings);
-        Assert.Empty(source.Replies);
-        Assert.Equal(before, File.ReadAllText(path));
+        WriteFile("script.sh", "echo $name");
+        using var ctx = Ctx();
+        var finding = Finding("bash.unquoted-vars", "script.sh", 1, "graded") with { Likelihood = likelihood };
+        ctx.Validation = ctx.Validation with { AcceptedFindings = [finding] };
+        await Stage(Options()).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        Assert.Single(ctx.AutoFix.AppliedFixes);
+        Assert.NotNull(finding.AppliedFix);
     }
 
     [Fact]

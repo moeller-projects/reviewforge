@@ -158,10 +158,6 @@ public sealed record RichFinding
     [System.Text.Json.Serialization.JsonIgnore]
     public string? PublicationMarker { get; set; }
 
-    /// <summary>Publication-only label; shadow grading must not change comment bodies.</summary>
-    [System.Text.Json.Serialization.JsonIgnore]
-    public bool ShowLikelihood { get; init; }
-
     /// <summary>True when this finding was accepted because a known key regressed verbatim
     /// against a Fixed/Closed thread — the thread is reopened instead of re-posted (P1-11).</summary>
     public bool IsRegression { get; set; }

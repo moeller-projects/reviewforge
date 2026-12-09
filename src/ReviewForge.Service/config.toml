@@ -111,13 +111,6 @@ MaxTokens = 1000000
 TimeoutSeconds = 60
 MaxPromptChars = 24000
 
-[VerifyFindings.Plausibility]
-Enabled = false
-Route = false
-TheoreticalMode = "Summary"
-PlausibleBlocks = false
-NonBlockingVote = "ApprovedWithSuggestions"
-
 [Discovery]
 TargetBranches = ["main", "develop"]
 Creators = ["00000000-0000-0000-0000-000000000000"]

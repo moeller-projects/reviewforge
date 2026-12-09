@@ -41,7 +41,6 @@ public sealed class AutoFixFindingsStage : IReviewStage
     private readonly Func<string, string[]> _LineReader;
     private readonly Func<RepoPathGuard, IReadOnlySet<string>, HashLineEditor> _EditorFactory;
     private readonly IFindingStore? _Store;
-    private readonly PlausibilityOptions? _Plausibility;
 
     public AutoFixFindingsStage(
         FindingFixerRegistry registry,
@@ -50,8 +49,7 @@ public sealed class AutoFixFindingsStage : IReviewStage
         ILogger<AutoFixFindingsStage> logger,
         Func<string, string[]>? lineReader = null,
         Func<RepoPathGuard, IReadOnlySet<string>, HashLineEditor>? editorFactory = null,
-        IFindingStore? store = null,
-        PlausibilityOptions? plausibility = null)
+        IFindingStore? store = null)
     {
         _Registry = registry;
         _Agent = agent;
@@ -60,7 +58,6 @@ public sealed class AutoFixFindingsStage : IReviewStage
         _LineReader = lineReader ?? File.ReadAllLines;
         _EditorFactory = editorFactory ?? ((guard, writable) => new HashLineEditor(guard, writable));
         _Store = store;
-        _Plausibility = plausibility;
     }
 
     public string Name => "auto-fix-findings";
@@ -179,8 +176,7 @@ public sealed class AutoFixFindingsStage : IReviewStage
         var proposalsByFile = new Dictionary<string, List<(RichFinding Finding, FixProposal Proposal, string[] Lines)>>(RepoPath.PathComparer);
         var guardSkipped = 0;
 
-        // Intentionally suppressed findings must never become pushed-fix announcement orphans.
-        foreach (var finding in ctx.Validation.AcceptedFindings.Where(f => !f.IsDuplicate && _Plausibility?.IsTheoretical(f) != true))
+        foreach (var finding in ctx.Validation.AcceptedFindings.Where(f => !f.IsDuplicate))
         {
             ct.ThrowIfCancellationRequested();
             if (getBudget() <= 0)

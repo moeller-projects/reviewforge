@@ -140,8 +140,7 @@ public sealed class StageCatalog
                 build.Agent,
                 _AutoFixOptions,
                 _LoggerFactory.CreateLogger<AutoFixFindingsStage>(),
-                store: _Store,
-                plausibility: _VerifyFindingsOptions.Plausibility),
+                store: _Store),
             StageId.BeginRun => new BeginRunStage(
                 _Store, _LoggerFactory.CreateLogger<BeginRunStage>()),
             StageId.CommitFixes => new CommitFixesStage(
@@ -151,15 +150,14 @@ public sealed class StageCatalog
                 _LoggerFactory.CreateLogger<CommitFixesStage>(),
                 _PushCredentials.Pat),
             StageId.TriageThreads => new TriageThreadsStage(
-                _Source, _LoggerFactory.CreateLogger<TriageThreadsStage>(), _VerifyFindingsOptions.Plausibility),
+                _Source, _LoggerFactory.CreateLogger<TriageThreadsStage>()),
             StageId.PublishFindings => new PublishFindingsStage(
                 _Source,
                 _Store,
                 _LoggerFactory.CreateLogger<PublishFindingsStage>(),
                 features.CleanRunVote,
                 _AutoFixOptions,
-                includeSuggestedFix: _ReviewOptions.IncludeSuggestedFix,
-                plausibility: _VerifyFindingsOptions.Plausibility),
+                includeSuggestedFix: _ReviewOptions.IncludeSuggestedFix),
             StageId.CollectComments => new CollectCommentsStage(
                 _Source,
                 _Store,
