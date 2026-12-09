@@ -120,7 +120,7 @@ public sealed class PrepareRepositoryStage(
         var missingFromDiff = reviewable.Where(f => !diffFiles.Contains(f)).Order(RepoPath.PathComparer).ToArray();
         if (missingFromDiff.Length > 0)
         {
-            // Fail closed (P1-14): a manifest file with no diff entry means quoting/parsing
+            // Fail closed: a manifest file with no diff entry means quoting/parsing
             // dropped it — reviewing a silently shrunk scope is worse than failing the run.
             throw new InvalidOperationException(
                 $"provider changed-file manifest has no diff entry for: {string.Join(", ", missingFromDiff)}. " +

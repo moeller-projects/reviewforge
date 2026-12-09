@@ -330,7 +330,6 @@ Runtime and EF tooling share configuration and database-path resolution. See
   restarted run is re-acquired idempotently at dequeue. Recovery re-executes the request
   from the beginning; it does not resume a persisted stage. Live stage progress and skipped
   attempts are transient. Stale persisted run shells can be reaped as failures.
-- `Review:Sharding` was removed (unused); large diffs use the `MaxDiffChars` truncation path.
 - `Reasoning:FollowUpModel` — optional cheaper/faster model for the Fast tier: follow-up
   reviews and `/fixit` passes route to it; full reviews keep `Reasoning:Model`. Must carry
   the same provider routing prefix (`openai-codex:…` with `openai-codex:…`); mismatches fail
@@ -373,12 +372,8 @@ Runtime and EF tooling share configuration and database-path resolution. See
 - `Review:GrepMaxMs` / `Review:GrepMaxLines` — aggregate wall-clock (default 10 s) and
   line (default 200k) budgets for one agent Grep call; the call aborts with a truncation
   marker when either is hit.
-  Legacy `RepoReadTools:GrepMaxMs` / `GrepMaxLines` keys are ignored and trigger a
-  one-release startup warning; migrate them to the `Review` keys.
 - `Review:Enrichment:SymbolUsageEnabled` — enables symbol-usage context enrichment
-  (default false); move the former `Enrichment:SymbolUsageEnabled` key here.
-  `VerifyFindings` remains a separate option.
-- Legacy `Review:Sharding` keys are ignored and trigger a one-release startup warning.
+  (default false).
 - Diff budgets: `Review:MaxDiffChars` (200k) / `MaxDiffCharsPerFile` (40k) and
   `MaxDiffBytes` (4 MiB) / `MaxDiffBytesPerFile` (256 KiB); oversized diffs are truncated
   with a marker. `Review:DiffExcludeGlobs` replaces the default exclusion set
@@ -630,7 +625,7 @@ Signals and where they land:
   agent iterations / `task_done` misses, findings accepted/rejected/posted, ADO latency /
   failures, discovery sweeps, enrichment failures, checkout evictions.
 - **Logs** — structured, with per-run scope properties `RunId`/`PrId`/`Org`/`Project`/
-  `RepositoryId`/`HeadSha`/`Stage` (OBS-2); the OTLP log exporter is env-driven like the
+  `RepositoryId`/`HeadSha`/`Stage`; the OTLP log exporter is env-driven like the
   other signals (`OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` or the common endpoint).
   Per-run correlation: filter console/OTLP output by the `RunId` log scope.
 

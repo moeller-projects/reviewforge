@@ -153,7 +153,7 @@ public static class PromptBuilder
     }
 }
 
-/// <summary>Single trust boundary for PR-author-controlled text embedded in prompts (P2-29):
+/// <summary>Single trust boundary for PR-author-controlled text embedded in prompts:
 /// strips invisible/bidi/tag characters (<see cref="TextSanitizer.Sanitize"/>) and then the
 /// prompt delimiter pair (<see cref="PromptBuilder.StripDelimiters"/>) so the boundary cannot
 /// be forged from inside. Deliberately does NOT NFKC-normalize — diff/code bytes stay

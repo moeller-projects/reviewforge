@@ -40,7 +40,7 @@ internal static class AppliedFixPersistence
                 threadIdResolver?.Invoke(f.DedupeKey!),
                 f.DedupeKey is not null && fixJsonByKey.TryGetValue(f.DedupeKey, out var json) ? json : null,
                 FindingJson: JsonSerializer.Serialize(f, FindingJsonOptions)))
-            // Carry-forward from P0-1: prior keys remain known identities. Commanded-fix
+            // Carry-forward: prior keys remain known identities. Commanded-fix
             // audit rows ("thread-") are NOT identities — they must never re-enter the
             // known-key set or the carry-forward chain.
             .Concat((ctx.Fetch.PriorRun?.Findings ?? [])

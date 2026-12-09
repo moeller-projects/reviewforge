@@ -8,7 +8,7 @@ namespace ReviewForge.Core.Pipeline.Stages;
 /// <summary>
 /// Stage 10 (finalize): mark the in-flight run completed. Upserts the shell persisted by
 /// <see cref="BeginRunStage"/> — sets Success/completion and merges finding rows with their
-/// posted thread ids. Carried-forward prior findings (P0-1) are included so the known-key
+/// posted thread ids. Carried-forward prior findings are included so the known-key
 /// set never decays to accepted-only. Skipped runs (gate-terminated) never reach here.
 /// </summary>
 public sealed class PersistRunStage(
@@ -29,7 +29,7 @@ public sealed class PersistRunStage(
         var findings = AppliedFixPersistence.BuildFinalRows(
             ctx, key => ctx.Published.PostedThreadIds.TryGetValue(key, out var id) ? id : null);
 
-        // Watermark for the follow-up gate (P2-24): the newest comment timestamp observed at
+        // Watermark for the follow-up gate: the newest comment timestamp observed at
         // stage-1 fetch, in ADO server time. Comments the run itself posts (stage 9) are
         // not in ctx.Fetch.Threads, so they cannot raise the watermark of their own run.
         var lastObservedComment = ctx.Fetch.Threads

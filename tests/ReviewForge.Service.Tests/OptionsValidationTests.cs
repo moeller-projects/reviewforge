@@ -1,7 +1,6 @@
 using LukasMoeller.Configuration.Toml;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using ReviewForge.Core.AutoFix;
 using ReviewForge.Core.Pipeline;
@@ -117,26 +116,17 @@ public class OptionsValidationTests
     }
 
     [Fact]
-    public void Legacy_review_configuration_warns_and_does_not_override_new_defaults()
+    public void Legacy_review_configuration_does_not_override_current_defaults()
     {
-        var messages = new List<string>();
-        var services = new ServiceCollection();
-        services.AddLogging(logging => logging.AddProvider(new CollectingLoggerProvider(messages)));
-        services.AddReviewForge(new ConfigurationBuilder()
-            .AddInMemoryCollection(With(ValidConfig(),
-                ("RepoReadTools:GrepMaxMs", "1"),
-                ("RepoReadTools:GrepMaxLines", "2"),
-                ("Review:Sharding:Enabled", "true"))
-                .ToDictionary(c => c.Item1, c => (string?)c.Item2))
-            .Build());
-        using var provider = services.BuildServiceProvider();
+        using var provider = Build([.. With(ValidConfig(),
+            ("RepoReadTools:GrepMaxMs", "1"),
+            ("RepoReadTools:GrepMaxLines", "2"),
+            ("Review:Sharding:Enabled", "true"))]);
 
         var options = provider.GetRequiredService<IOptions<ReviewOptions>>().Value;
 
         Assert.Equal(10_000, options.GrepMaxMs);
         Assert.Equal(200_000, options.GrepMaxLines);
-        Assert.Contains(messages, message => message.Contains("RepoReadTools grep settings are ignored", StringComparison.Ordinal));
-        Assert.Contains(messages, message => message.Contains("Review:Sharding configuration is obsolete", StringComparison.Ordinal));
     }
 
     [Fact]
