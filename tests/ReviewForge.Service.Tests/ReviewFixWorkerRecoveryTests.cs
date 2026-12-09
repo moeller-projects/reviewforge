@@ -19,6 +19,89 @@ public sealed class ReviewFixWorkerRecoveryTests : IDisposable
     public ReviewFixWorkerRecoveryTests() => Directory.CreateDirectory(Path.Combine(_Root, "findings"));
     public void Dispose() => Directory.Delete(_Root, true);
 
+    [Theory]
+    [InlineData(AutoFixPublishMode.Suggestion, false)]
+    [InlineData(AutoFixPublishMode.CommitOnHead, false)]
+    [InlineData(AutoFixPublishMode.Suggestion, true)]
+    [InlineData(AutoFixPublishMode.CommitOnHead, true)]
+    public async Task Retired_unattempted_source_skips_only_its_fix_and_worker_reclaim_finishes(AutoFixPublishMode mode, bool sibling)
+    {
+        var ct = TestContext.Current.CancellationToken; var time = new FakeTimeProvider();
+        var connection = $"Data Source={Path.Combine(_Root, "retired.db")};Pooling=False";
+        await new SqliteDatabaseInitializer(connection).InitializeAsync(ct);
+        IFindingStore store = new SqliteFindingStore(connection);
+        const string content = "var stаte = 1;\n";
+        const string rule = "homoglyph/mixed-script-identifier";
+        var key = ReviewForge.Core.Analysis.DedupeKey.Compute(rule, "a.cs", content.TrimEnd());
+        var source = new FakePullRequestSource { RetainPublicationEvidence = true,
+            ChangedFiles = sibling ? [new("a.cs", ChangedFileType.Edit), new("b.cs", ChangedFileType.Edit)] : [new("a.cs", ChangedFileType.Edit)] };
+        source.Threads = [new(9, key, ReviewThreadStatus.Active,
+            [new(source.User.Id, "bot", true, "older owned report", DateTimeOffset.UtcNow)], new("a.cs", 3, 3))];
+        var git = new FakeGitOps { LocalHeadSha = "head-sha",
+            Diff = string.Concat((sibling ? new[] { "a.cs", "b.cs" } : new[] { "a.cs" }).Select(file =>
+                $"diff --git a/{file} b/{file}\n--- a/{file}\n+++ b/{file}\n@@ -0,0 +1 @@\n+" + content)),
+            AfterCheckout = path => { File.WriteAllText(Path.Combine(path, "a.cs"), content); if (sibling) File.WriteAllText(Path.Combine(path, "b.cs"), content); } };
+        var replies = new List<Microsoft.Extensions.AI.ChatResponse> {
+            ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> { ["reviewSummary"] = "Reviewed" })),
+            ScriptedChatClient.Text(JsonSerializer.Serialize(new { key, status = "NoMatch", threadIds = Array.Empty<int>(), reason = "New impact" })) };
+        if (sibling) replies.Add(ScriptedChatClient.Text(JsonSerializer.Serialize(new {
+            key = ReviewForge.Core.Analysis.DedupeKey.Compute(rule, "b.cs", content.TrimEnd()), status = "NoMatch", threadIds = Array.Empty<int>(), reason = "Separate file" })));
+        var chat = new ScriptedChatClient(replies.ToArray());
+        var options = new AutoFixOptions { Enabled = true, AllowAllRules = true, AllowedAuthors = [source.Pr.CreatorId],
+            PublishMode = mode, CommitAuthorName = "ReviewForge", CommitAuthorEmail = "bot@example.test" };
+        var fixers = new[] { new ReviewForge.Core.AutoFix.Fixers.HomoglyphIdentifierFixer(rule) };
+        var builder = PipelineBuilderTestFactory.Create(source, store, git, new FakeChatClientFactory(chat), _Root, autoFix: options, findingFixers: fixers);
+        var request = new ReviewRequest(Guid.NewGuid(), Key, time.GetUtcNow()); var queue = new SqliteReviewQueue(connection, clock: time);
+        Assert.True(queue.TryEnqueue(request).Accepted);
+        await using (var claimed = queue.ReadAllAsync(ct).GetAsyncEnumerator(ct)) Assert.True(await claimed.MoveNextAsync());
+        source.BeforeGetThreads = () => {
+            var row = store.GetRunAsync(request.RunId, ct).GetAwaiter().GetResult()?.Findings.SingleOrDefault(f => f.DedupeKey == key);
+            if (row?.PublicationIntent is null) return;
+            source.BeforeGetThreads = null; source.Threads.RemoveAll(t => t.Id == 9);
+        };
+        using (var ctx = new ReviewContext(Key, request.EnqueuedAt, request.RunId) { PublishGuard = () => true })
+        {
+            chat.BeforeResponse = calls => {
+                if (calls != 1) return;
+                chat.Reset(ctx.Validation.AcceptedFindings.Select(f => ScriptedChatClient.Text(JsonSerializer.Serialize(
+                    new { key = f.DedupeKey, status = "NoMatch", threadIds = Array.Empty<int>(), reason = "New impact" }))).ToArray());
+            };
+            var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => builder.Build(RunKind.Review, request, ctx).RunAsync(ctx, ct));
+            Assert.Contains("Source findings pending", failure.Message);
+        }
+        chat.BeforeResponse = null;
+        var retired = (await store.GetRunAsync(request.RunId, ct))!.Findings.Single(f => f.DedupeKey == key);
+        Assert.NotNull(retired.PublicationRetiredReason); Assert.False(retired.PublicationAttempted); Assert.False(retired.Published);
+        Assert.Equal(1 + (sibling ? 1 : 0), (await ((IFixContinuationStore)store).GetFixContinuationAsync(request.RunId, ct))!.Selection.Items.Length);
+        var calls = chat.Calls;
+        chat.ThrowOnResponse = new InvalidOperationException("reclaim must not replay a model"); chat.ThrowOnResponseAfterCalls = 0;
+        time.Advance(TimeSpan.FromMinutes(11)); store = new SqliteFindingStore(connection);
+        builder = PipelineBuilderTestFactory.Create(source, store, git, new FakeChatClientFactory(chat), _Root, autoFix: options, findingFixers: fixers);
+        var tracker = new RunTracker(); var claims = new InFlightClaims();
+        using var worker = new ReviewWorker(queue, Options.Create(new HostOptions { WorkerCount = 1 }), tracker, builder,
+            claims, store, NullLogger<ReviewWorker>.Instance, time);
+        await worker.StartAsync(ct);
+        try {
+            for (var i = 0; i < 300 && (await queue.GetPendingAsync([Key], ct)).Count != 0; i++) await Task.Delay(10, ct);
+            Assert.Empty(await queue.GetPendingAsync([Key], ct));
+            Assert.True(await ((IRunExecutionStore)store).IsExecutionFinalizedAsync(request.RunId, ct));
+            var envelope = (await store.GetSourcePublicationAsync(request.RunId, ct))!;
+            Assert.True(envelope.IsComplete);
+            Assert.Contains($"fixes planned/pending continuation: {(sibling ? 1 : 0)}", envelope.Progress.SummaryBody);
+            var checkpoint = (await ((IFixContinuationStore)store).GetFixContinuationAsync(request.RunId, ct))!;
+            Assert.True(checkpoint.IsComplete);
+            var skipped = checkpoint.Progress[checkpoint.Selection.Items.IndexOf(checkpoint.Selection.Items.Single(i => i.Key == key))];
+            Assert.Equal(FixContinuationStatus.Skipped, skipped.Status); Assert.Null(skipped.ThreadId);
+            Assert.Contains(retired.PublicationRetiredReason, skipped.Outcome);
+            Assert.Equal(sibling ? 1 : 0, source.PostedFindings.Count);
+            Assert.DoesNotContain(source.PostedSuggestions, p => p.Anchor.FilePath == "a.cs");
+            Assert.Equal(sibling && mode == AutoFixPublishMode.Suggestion ? 1 : 0, source.PostedSuggestions.Count);
+            Assert.Equal(sibling && mode == AutoFixPublishMode.CommitOnHead ? 1 : 0, git.Pushes.Count);
+            Assert.Equal(calls, chat.Calls);
+        }
+        finally { await worker.StopAsync(ct); }
+    }
+
     [Fact]
     public async Task Diagnostic_failure_after_fulfilled_output_does_not_replace_source_or_withhold_completion_marker()
     {
@@ -249,7 +332,8 @@ public sealed class ReviewFixWorkerRecoveryTests : IDisposable
             for (var i = 0; i < 300 && tracker.Get(request.RunId)?.State != RunState.Failed; i++) await Task.Delay(10, ct);
             Assert.Equal(RunState.Failed, tracker.Get(request.RunId)!.State);
             await worker.StopAsync(ct);
-            Assert.Equal(JsonSerializer.Serialize(original), JsonSerializer.Serialize(Assert.Single(store.Runs)));
+            Assert.Equal(JsonSerializer.Serialize(original with { Diagnostics = null }),
+                JsonSerializer.Serialize(Assert.Single(store.Runs) with { Diagnostics = null }));
             Assert.False(acked);
             Assert.False(await store.IsExecutionFinalizedAsync(request.RunId, ct));
             Assert.False((await store.GetFixContinuationAsync(request.RunId, ct))!.IsComplete);
@@ -326,7 +410,8 @@ public sealed class ReviewFixWorkerRecoveryTests : IDisposable
         Assert.Single(git.Commits); Assert.Equal(crash == "preparing" ? 0 : 1, git.Pushes.Count); Assert.Single(source.Replies);
         Assert.Equal(command ? 3 : 1, chat.Calls);
         Assert.Equal(complete, (await ((IFixContinuationStore)store).GetFixContinuationAsync(request.RunId, ct))!.IsComplete);
-        Assert.Equal(JsonSerializer.Serialize(originalRun), JsonSerializer.Serialize(await store.GetRunAsync(request.RunId, ct)));
+        Assert.Equal(JsonSerializer.Serialize(originalRun with { Diagnostics = null }),
+            JsonSerializer.Serialize((await store.GetRunAsync(request.RunId, ct))! with { Diagnostics = null }));
         if (crash == "preparing") Assert.Empty(await store.GetPushedFixesAsync(Key, request.RunId, ct));
         else Assert.True(Assert.Single(await store.GetPushedFixesAsync(Key, request.RunId, ct)).Pushed);
     }
@@ -367,7 +452,12 @@ public sealed class ReviewFixWorkerRecoveryTests : IDisposable
         if (crash is "selection" or "selection-automatic" or "superseded") store.AfterFixContinuationCreate = _ => throw new IOException("saved, disconnected");
         else source.AfterPost = () => throw new IOException("accepted, disconnected");
         using (var ctx = new ReviewContext(Key, request.EnqueuedAt, request.RunId) { PublishGuard = () => true })
-            await Assert.ThrowsAsync<IOException>(() => builder.Build(RunKind.Review, request, ctx).RunAsync(ctx, ct));
+        {
+            if (crash == "finding")
+                Assert.Contains("publication-unknown", (await Assert.ThrowsAsync<InvalidOperationException>(
+                    () => builder.Build(RunKind.Review, request, ctx).RunAsync(ctx, ct))).Message);
+            else await Assert.ThrowsAsync<IOException>(() => builder.Build(RunKind.Review, request, ctx).RunAsync(ctx, ct));
+        }
         Assert.Equal(1, chat.Calls);
         source.AfterPost = null; store.AfterFixContinuationCreate = null;
         if (crash == "superseded") source.Pr = source.Pr with { SourceCommitSha = "moved" };
@@ -462,7 +552,8 @@ public sealed class ReviewFixWorkerRecoveryTests : IDisposable
         finally { await worker.StopAsync(ct); }
         Assert.Equal(2, chat.Calls);
         Assert.Single(source.Replies);
-        Assert.Equal(JsonSerializer.Serialize(originalRun), JsonSerializer.Serialize(await store.GetRunAsync(request.RunId, ct)));
+        Assert.Equal(JsonSerializer.Serialize(originalRun with { Diagnostics = null }),
+            JsonSerializer.Serialize((await store.GetRunAsync(request.RunId, ct))! with { Diagnostics = null }));
         Assert.Equal(visible, (await ((IFixContinuationStore)store).GetFixContinuationAsync(request.RunId, ct))!.IsComplete);
         Assert.Equal(finalized || visible, await ((IRunExecutionStore)store).IsExecutionFinalizedAsync(request.RunId, ct));
         Assert.Empty(git.Pushes);

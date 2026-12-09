@@ -374,15 +374,18 @@ public sealed class RunDetailPageTests
         var details = Details(Finding("a") with { CanDecide = false }); details = details with { Status = details.Status with { Kind = kind, State = runState } };
         await using var c = Context(details); var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
         page.WaitForAssertion(() => Assert.Single(page.FindAll(".board-card")));
-         if (kind == RunKind.ReviewDraft) Assert.True(page.Find("[data-command='batch-approve']").HasAttribute("disabled")); else Assert.Empty(page.FindAll("[data-command='batch-approve']"));
+         if (kind is RunKind.Review or RunKind.ReviewDraft) Assert.True(page.Find("[data-command='batch-approve']").HasAttribute("disabled")); else Assert.Empty(page.FindAll("[data-command='batch-approve']"));
         await page.InvokeAsync(() => page.FindComponent<ReviewForge.Service.Components.Dashboard.FindingWorkspace>().Instance.OnBatch.InvokeAsync(new BatchFindingDecisionRequest("head", [new("a", 3, FindingDecisionState.Approved, null)])));
         Assert.DoesNotContain(c.JSInterop.Invocations, i => i.Identifier == "send" && Equals(i.Arguments[1], "POST"));
     }
 
-    [Fact]
-    public async Task Bulk_freezes_explicit_versions_including_hidden_selection_retains_unresolved_and_never_advances()
+    [Theory]
+    [InlineData(RunKind.Review)]
+    [InlineData(RunKind.ReviewDraft)]
+    public async Task Bulk_freezes_explicit_versions_including_hidden_selection_retains_unresolved_and_never_advances(RunKind kind)
     {
-        await using var c = Context(Details(Finding("a", FindingDecisionState.Pending), Finding("b", FindingDecisionState.Pending), Finding("c", FindingDecisionState.Pending)));
+        var details = Details(Finding("a", FindingDecisionState.Pending), Finding("b", FindingDecisionState.Pending), Finding("c", FindingDecisionState.Pending));
+        await using var c = Context(details with { Status = details.Status with { Kind = kind } });
         var http = c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!;
         http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/decisions/batch"))
             .SetResult(new(200, JsonSerializer.SerializeToElement(new BatchFindingDecisionResponse("storage-failure",
@@ -820,7 +823,7 @@ public sealed class RunDetailPageTests
     {
         await using var c = Context(Details(Finding()) with { Source = new(null, null, "javascript:alert(1)", "changed", null, false, null) });
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
-        page.WaitForAssertion(() => Assert.Contains("new draft", page.Markup));
+        page.WaitForAssertion(() => Assert.Contains("new review", page.Markup));
         Assert.Empty(page.FindAll(".board-card input"));
 
         Assert.True(page.Find("button.post-selected").HasAttribute("disabled"));

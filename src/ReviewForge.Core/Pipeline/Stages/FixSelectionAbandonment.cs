@@ -22,7 +22,7 @@ internal static class FixSelectionAbandonment
             if (!guard()) throw new InvalidOperationException("Original worker claim/queue lease lost.");
             checkpoint = await checkpoints.AdvanceFixContinuationAsync(checkpoint.Selection.RunId, checkpoint.Revision, key, next, ct).ConfigureAwait(false);
         }
-        if (sourceSuperseded && !checkpoint.Progress[0].SourceSuperseded)
+        if (sourceSuperseded && checkpoint.Selection.SourceReview is not null && !checkpoint.Progress[0].SourceSuperseded)
             await Advance(checkpoint.Selection.Items[0].Key, checkpoint.Progress[0] with { SourceSuperseded = true }).ConfigureAwait(false);
         foreach (var item in checkpoint.Selection.Items)
         {

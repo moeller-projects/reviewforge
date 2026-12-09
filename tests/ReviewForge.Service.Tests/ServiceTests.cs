@@ -480,7 +480,7 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
         [Fact]
         public async Task Second_run_on_same_pr_does_not_resolve_or_repost()
         {
-            _Factory.WithAutoFix(); // Explicit legacy graph control; new no-fix publication has its own runtime contracts.
+            _Factory.WithFindingVerification(true);
             var pr = new PrKey("o", "p", "r", 42);
             _Factory.Source.ChangedFiles = [new ChangedFile("src/A.cs", ChangedFileType.Edit)];
             _Factory.Git.Diff = "+++ b/src/A.cs\n@@ -1,1 +2,1 @@\n+bad code here\n";
@@ -502,11 +502,12 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
                 ["startLine"] = 2,
             };
 
-            // Run 1: record finding K then finish.
+            // Run 1: ingestion then genuine read-only verification.
             _Factory.Chat.Reset(
                 ScriptedChatClient.FunctionCalls(("GetRulebook", new Dictionary<string, object?> { ["pack"] = "general" })),
                 ScriptedChatClient.FunctionCalls(("RecordFinding", FindingArgs())),
-                ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> {["reviewSummary"] = "done"})));
+                ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> {["reviewSummary"] = "done"})),
+                ConfirmedFinding("general.other", "src/A.cs", "bad code here"));
 
             var client = _Factory.CreateClient();
             var submit1 = await client.PostAsJsonAsync("/reviews", new {org = "o", project = "p", repositoryId = "r", prId = 42});
@@ -553,7 +554,7 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
         [Fact]
         public async Task Regressed_resolved_finding_reopens_thread_instead_of_reposting()
         {
-            _Factory.WithAutoFix();
+            _Factory.WithFindingVerification(true);
             // F1 scenario (P1-11): run 1 posts finding K → thread auto-resolved (Fixed) →
             // run 2 re-detects K verbatim → thread 7 reopens and receives current finding
             // evidence, no duplicate thread, store row keeps thread id 7.
@@ -577,11 +578,12 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
                 ["startLine"] = 2,
             };
 
-            // Run 1: record finding K then finish.
+            // Run 1: ingestion then genuine read-only verification.
             _Factory.Chat.Reset(
                 ScriptedChatClient.FunctionCalls(("GetRulebook", new Dictionary<string, object?> { ["pack"] = "general" })),
                 ScriptedChatClient.FunctionCalls(("RecordFinding", FindingArgs())),
-                ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> {["reviewSummary"] = "done"})));
+                ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> {["reviewSummary"] = "done"})),
+                ConfirmedFinding("general.other", "src/A.cs", "bad code here"));
 
             var client = _Factory.CreateClient();
             var submit1 = await client.PostAsJsonAsync("/reviews", new {org = "o", project = "p", repositoryId = "r", prId = 42});
@@ -612,11 +614,12 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
             _Factory.Store.LastRun = new PriorRun(pr, "head-sha", DateTimeOffset.UtcNow.AddMinutes(-1), [key],
                 [new StoredFinding(key, "general.other", "high", "bad code", "src/A.cs", 2, threadId)]);
 
-            // Run 2: agent re-detects K verbatim → accepted as regression → reopened.
+            // Run 2: re-detected regression still requires its own current verification.
             _Factory.Chat.Reset(
                 ScriptedChatClient.FunctionCalls(("GetRulebook", new Dictionary<string, object?> { ["pack"] = "general" })),
                 ScriptedChatClient.FunctionCalls(("RecordFinding", FindingArgs())),
-                ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> {["reviewSummary"] = "done"})));
+                ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> {["reviewSummary"] = "done"})),
+                ConfirmedFinding("general.other", "src/A.cs", "bad code here"));
 
             var submit2 = await client.PostAsJsonAsync("/reviews", new {org = "o", project = "p", repositoryId = "r", prId = 42});
             var body2 = await submit2.Content.ReadFromJsonAsync<SubmitReviewResponse>(cancellationToken: TestContext.Current.CancellationToken);
@@ -630,9 +633,9 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
         }
 
         [Fact]
-        public async Task Rerun_after_partial_failure_posts_no_duplicates()
+        public async Task New_run_cannot_bypass_unknown_partial_publication()
         {
-            _Factory.WithAutoFix();
+            _Factory.WithFindingVerification(true);
             var pr = new PrKey("o", "p", "r", 42);
             _Factory.Source.ChangedFiles = [new ChangedFile("src/A.cs", ChangedFileType.Edit)];
             _Factory.Git.Diff = "+++ b/src/A.cs\n@@ -1,1 +2,2 @@\n+bad code here\n+worse code here\n";
@@ -660,7 +663,12 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
                 ScriptedChatClient.FunctionCalls(
                     ("RecordFinding", Finding("bad code here", 2)),
                     ("RecordFinding", Finding("worse code here", 3))),
-                ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> {["reviewSummary"] = "done"})));
+                ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> {["reviewSummary"] = "done"})),
+                ScriptedChatClient.Text(JsonSerializer.Serialize(new[]
+                {
+                    new { key = ReviewForge.Core.Analysis.DedupeKey.Compute("general.other", "src/A.cs", "bad code here"), verdict = "confirmed", reason = "Current verifier evidence" },
+                    new { key = ReviewForge.Core.Analysis.DedupeKey.Compute("general.other", "src/A.cs", "worse code here"), verdict = "confirmed", reason = "Current verifier evidence" },
+                })));
 
             var client = _Factory.CreateClient();
             var submit1 = await client.PostAsJsonAsync("/reviews", new {org = "o", project = "p", repositoryId = "r", prId = 42});
@@ -681,28 +689,25 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
             _Factory.Source.Threads.Add(new ReviewThread(postedThreadId, postedKey, ReviewThreadStatus.Active,
                 [new ThreadComment(_Factory.Source.User.Id, "bot", true, _Factory.Source.PostedFindingBodies[0], DateTimeOffset.UtcNow)]));
 
-            // Both candidates require semantic comparison, including the already-posted key.
+            // An unobserved second operation belongs to the original run; a new request cannot bypass it.
+            var modelCalls = _Factory.Chat.Calls;
             _Factory.Source.ThrowOnNthPost = null;
-            _Factory.Chat.Reset([
-                ScriptedChatClient.FunctionCalls(("GetRulebook", new Dictionary<string, object?> { ["pack"] = "general" })),
-                ScriptedChatClient.FunctionCalls(
-                    ("RecordFinding", Finding("bad code here", 2)),
-                    ("RecordFinding", Finding("worse code here", 3))),
-                ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> {["reviewSummary"] = "done"})),
-                .. _Factory.Store.Runs.Single().Findings.Select(f => ScriptedChatClient.Text(JsonSerializer.Serialize(new
-                {
-                    key = f.DedupeKey, status = f.DedupeKey == postedKey ? "Duplicate" : "NoMatch",
-                    threadIds = f.DedupeKey == postedKey ? new[] { postedThreadId } : [], reason = "Compared against the posted report",
-                }))) ]);
-
             var submit2 = await client.PostAsJsonAsync("/reviews", new {org = "o", project = "p", repositoryId = "r", prId = 42});
             var body2 = await submit2.Content.ReadFromJsonAsync<SubmitReviewResponse>(cancellationToken: TestContext.Current.CancellationToken);
-            await WaitForState(body2!.RunId, RunState.Completed);
+            await WaitForState(body2!.RunId, RunState.Skipped);
 
-            // Exactly two distinct threads ever created — one per finding, zero duplicates.
-            Assert.Equal(2, _Factory.Source.PostedFindings.Count);
-            Assert.Equal(2, _Factory.Source.PostedFindings.Select(p => p.Finding.DedupeKey).Distinct().Count());
+            Assert.Single(_Factory.Source.PostedFindings);
+            Assert.Equal(modelCalls, _Factory.Chat.Calls);
+            Assert.False((await _Factory.Store.GetSourcePublicationAsync(body1.RunId, TestContext.Current.CancellationToken))!.IsComplete);
+            Assert.False(await _Factory.Store.IsExecutionFinalizedAsync(body1.RunId, TestContext.Current.CancellationToken));
         }
+
+        private static Microsoft.Extensions.AI.ChatResponse ConfirmedFinding(string rule, string path, string snippet)
+            => ScriptedChatClient.Text(JsonSerializer.Serialize(new[] { new
+            {
+                key = ReviewForge.Core.Analysis.DedupeKey.Compute(rule, path, snippet),
+                verdict = "confirmed", reason = "Read-only verifier confirmed the current claim",
+            } }));
 
         private sealed class ExplosiveGitOps(string repoDir) : FakeGitOps
         {
@@ -764,7 +769,7 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
         {
             var logs = new List<string>();
             await using var factory = new ReviewForgeFactory()
-                .WithAutoFix(deterministicStub: deterministicStub).WithLogCollector(logs);
+                .WithAutoFix(deterministicStub: deterministicStub).WithFindingVerification(true).WithLogCollector(logs);
             var pr = new PrKey("o", "p", "r", 42);
             factory.Source.ChangedFiles = [new ChangedFile("script.sh", ChangedFileType.Edit)];
             factory.Git.Diff = "+++ b/script.sh\n@@ -1,1 +2,1 @@\n+echo $name\n";
@@ -791,7 +796,8 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
                     ["filePath"] = "script.sh",
                     ["startLine"] = 2,
                 })),
-                ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> {["reviewSummary"] = "done"})));
+                ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> {["reviewSummary"] = "done"})),
+                ConfirmedFinding("bash.unquoted-vars", "script.sh", "echo $name"));
 
             var client = factory.CreateClient();
             var submit = await client.PostAsJsonAsync("/reviews", new {org = "o", project = "p", repositoryId = "r", prId = 42});

@@ -33,6 +33,8 @@ public sealed partial class SqliteFindingStore : IFixContinuationStore
             if (Convert.ToInt64(await authority.ExecuteScalarAsync(ct).ConfigureAwait(false)) != 0)
                 throw new InvalidOperationException("Run-owned source authority cannot coexist with legacy source work.");
         }
+        if (selection.SourcePublicationRunId is not null)
+            selection.ValidateSourceReference(await ReadReferencedSourceAsync(connection, transaction, selection.RunId, ct).ConfigureAwait(false));
         var selectionJson = JsonSerializer.Serialize(selection);
         await using var insert = RawCommand(connection, transaction, """
             INSERT OR IGNORE INTO FixContinuations (RunId,SelectionJson,ProgressJson,Revision,Completed)
@@ -84,6 +86,22 @@ public sealed partial class SqliteFindingStore : IFixContinuationStore
         result.Validate();
         if (selection.RunId != runId || result.IsComplete != reader.GetBoolean(3))
             throw new InvalidOperationException("Inconsistent fix continuation identity or completion.");
+        await reader.DisposeAsync().ConfigureAwait(false);
+        if (selection.SourcePublicationRunId is not null)
+            selection.ValidateSourceReference(await ReadReferencedSourceAsync(connection, transaction, runId, ct).ConfigureAwait(false));
         return result;
+    }
+
+    private static async Task<SourcePublicationEnvelope?> ReadReferencedSourceAsync(DbConnection connection,
+        DbTransaction? transaction, Guid runId, CancellationToken ct)
+    {
+        await using var command = RawCommand(connection, transaction,
+            "SELECT EnvelopeJson FROM SourcePublications WHERE RunId=$run", ("$run", runId.ToString("D")));
+        var json = await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
+        if (json is null) return null;
+        var source = JsonSerializer.Deserialize<SourcePublicationEnvelope>(json, ObservationJsonOptions)
+            ?? throw new JsonException("Missing referenced source.");
+        source.Validate();
+        return source;
     }
 }

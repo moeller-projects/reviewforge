@@ -41,12 +41,12 @@
         </div>
         @if (_Details is not null)
         {
-            <div class="run-publication" hidden="@(_Section != "Findings" || _Details.Status.Kind != RunKind.ReviewDraft)">
+            <div class="run-publication" hidden="@(_Section != "Findings" || !IsReview)">
                 <span id="publication-action" class="publication-action" tabindex="-1" aria-label="Publication actions">
                     <button type="button" class="primary-action compact-action post-selected" aria-describedby="publication-selection-summary" disabled="@(Busy || EligibleSelected == 0 || HeadChanged || _Stale || _AuthenticationExpired)" @onclick="PreparePublication">Post approved to Azure DevOps (@EligibleSelected)</button>
                 </span>
                 <small id="publication-selection-summary">All approved findings in this run; board filters do not apply.</small>
-                @if (_Details.Status.Kind == RunKind.ReviewDraft && _Details.Status.State == RunState.Completed)
+                @if (IsReview && _Details.Status.State == RunState.Completed)
                 {
                     <button type="button" class="compact-action compare-findings" disabled="@(Busy || !CanCompare || _Stale || _AuthenticationExpired)" @onclick="CompareAsync">Compare with current threads</button>
                 }
@@ -62,10 +62,10 @@
     @if (_Details is { } details)
     {
         @if (details.Status.Detail is not null) { <p class="notice">@details.Status.Detail</p> }
-        @if (_Section == "Findings" && details.Status.Kind == RunKind.ReviewDraft && (HeadChanged || string.IsNullOrWhiteSpace(details.Source?.CurrentHeadSha) || details.Source?.Warning is not null))
+        @if (_Section == "Findings" && IsReview && (HeadChanged || string.IsNullOrWhiteSpace(details.Source?.CurrentHeadSha) || details.Source?.Warning is not null))
         {
             <details class="@(HeadChanged ? "notice run-guardrail" : "source-status run-guardrail")" role="@(HeadChanged ? "alert" : null)">
-                <summary>@(HeadChanged ? "The latest observed PR head changed. Publication is disabled; start a new draft." : string.IsNullOrWhiteSpace(details.Source?.CurrentHeadSha) ? "Current head is unknown. Publication will check the head on the server." : "Source metadata needs attention.") <span>Details</span></summary>
+                <summary>@(HeadChanged ? "The latest observed PR head changed. Publication is disabled; start a new review." : string.IsNullOrWhiteSpace(details.Source?.CurrentHeadSha) ? "Current head is unknown. Publication will check the head on the server." : "Source metadata needs attention.") <span>Details</span></summary>
                 @if (details.Source?.Warning is { } warning) { <p>@warning</p> }
                 <p>Observed metadata is not a publication-time guarantee. The server checks the reviewed head again before posting.</p>
             </details>
@@ -76,12 +76,12 @@
                 { <button type="button" class="compact-action" aria-pressed="@((_Section == section).ToString().ToLowerInvariant())" @onclick="() => _Section = section">@section</button> }
             </nav>
             <span class="run-decision-counts" aria-label="Human decision counts">
-                @if (details.ObservationsAvailable && details.Status.Kind == RunKind.ReviewDraft && _Section == "Findings")
+                @if (details.ObservationsAvailable && IsReview && _Section == "Findings")
                 {
                     @foreach (var state in Enum.GetValues<ReviewForge.Core.Domain.FindingDecisionState>())
                     { <span>@details.Findings.Count(f => (f.Decision?.State ?? ReviewForge.Core.Domain.FindingDecisionState.Pending) == state) @state.ToString().ToLowerInvariant()</span> }
                 }
-                else if (details.Status.Kind == RunKind.ReviewDraft && _Section == "Findings") { <span>Counts unavailable</span> }
+                else if (IsReview && _Section == "Findings") { <span>Counts unavailable</span> }
             </span>
         </div>
         <div hidden="@(_Section != "Findings")">
@@ -126,7 +126,7 @@
             <FindingWorkspace @key="RunId" State="_Workspace" Findings="details.Findings" HeadSha="@(details.ReviewedHeadSha ?? "")"
                 Disabled="@(Busy || _Stale || _AuthenticationExpired)" Submitting="_Saving" Hidden="@(_Section != "Findings")" Unknown="_Unknown" BrowserUrl="@(details.Source?.BrowserUrl)" CurrentHeadSha="@(details.Source?.CurrentHeadSha)"
                 OnChanged="StateHasChanged" OnSave="SaveAsync" OnBatch="SaveBatchAsync" OnHistory="HistoryAsync"
-                HistoryFindingId="@_HistoryId" History="@_History" HistoryLoading="@_HistoryLoading" ReadOnly="@(details.Status.Kind != RunKind.ReviewDraft)" OnPublish="PreparePublication" PublicationBlockReason="@PublicationBlockReason" />
+                HistoryFindingId="@_HistoryId" History="@_History" HistoryLoading="@_HistoryLoading" ReadOnly="@(!IsReview)" OnPublish="PreparePublication" PublicationBlockReason="@PublicationBlockReason" />
         </div>
         <div hidden="@(_Section != "Execution")">
             <RunExecutionView Status="details.Status" Diagnostics="details.Diagnostics" SelectedStage="@_ProfileStage" StageSelected="SelectProfileStage" />

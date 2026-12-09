@@ -69,6 +69,24 @@ public sealed record FixContinuationSelection(Guid RunId, string HeadSha, FixCon
     /// <summary>Required by the checkpoint execution boundary; absent only on pre-consumer records.</summary>
     public PrKey? Pr { get; init; }
     public FixSourceReview? SourceReview { get; init; }
+    public Guid? SourcePublicationRunId { get; init; }
+
+    public void ValidateSourceReference(SourcePublicationEnvelope? source)
+    {
+        if (SourcePublicationRunId is null) return;
+        if (source is null || source.RunId != RunId || source.Snapshot.Run.Pr != Pr
+            || source.Snapshot.Run.HeadSha != HeadSha || !source.PlanFrozen || source.Snapshot.FixInputs is not { } inputs
+            || inputs.Policy != Policy)
+            throw new InvalidOperationException("Missing or conflicting run-owned fix source.");
+        foreach (var item in Items)
+        {
+            var candidate = inputs.Candidates.SingleOrDefault(c => c.Key == item.Key);
+            if (candidate is null || System.Text.Json.JsonSerializer.Serialize(candidate with { SourceTarget = null })
+                != System.Text.Json.JsonSerializer.Serialize(item with { SourceTarget = null })
+                || item.Proposal is not null && source.FindingBindings.SingleOrDefault(b => b.Intent.DedupeKey == item.Key)?.Intent.Target != item.SourceTarget)
+                throw new InvalidOperationException("Fix work is not bound to its frozen source inputs and allocation.");
+        }
+    }
 
     public void Validate()
     {
@@ -79,6 +97,8 @@ public sealed record FixContinuationSelection(Guid RunId, string HeadSha, FixCon
                 && (string.IsNullOrWhiteSpace(Policy.CommitAuthorName) || string.IsNullOrWhiteSpace(Policy.CommitAuthorEmail)))
             || Policy.MaxAppliedFixes is < 1 or > 50 || Items.IsDefaultOrEmpty)
             throw new ArgumentException("Malformed fix continuation selection.");
+        if (SourcePublicationRunId is { } sourceId && (sourceId != RunId || Pr is null || SourceReview is not null))
+            throw new ArgumentException("Conflicting source publication reference.");
         if (SourceReview is { } source && (Pr is null || source.Run.Id != RunId || source.Run.Pr != Pr
             || source.Run.HeadSha != HeadSha || source.Run.CompletedAt is not null || source.Run.Success
             || source.PullRequest.SourceCommitSha != HeadSha || string.IsNullOrWhiteSpace(source.PullRequest.CreatorId)
@@ -92,9 +112,9 @@ public sealed record FixContinuationSelection(Guid RunId, string HeadSha, FixCon
         {
             if (item is null || string.IsNullOrWhiteSpace(item.Key) || !keys.Add(item.Key) || !Enum.IsDefined(item.Origin)
                 || (item.RequiresPlainDelivery && item.Command is null)
-                || (SourceReview is not null && item.Command is not null && !item.RequiresPlainDelivery))
+                || ((SourceReview is not null || SourcePublicationRunId is not null) && item.Command is not null && !item.RequiresPlainDelivery))
                 throw new ArgumentException("Malformed selected fix identity.");
-            if (item.SourceTarget is { } target && (SourceReview is null || item.Proposal is null
+            if (item.SourceTarget is { } target && (SourceReview is null && SourcePublicationRunId is null || item.Proposal is null
                 || target.NewAnchor is null || !ValidAnchor(target.NewAnchor) || !RepoPath.PathComparer.Equals(RepoPath.Normalize(target.NewAnchor.FilePath), RepoPath.Normalize(item.Proposal.FilePath))
                 || string.IsNullOrWhiteSpace(target.NewBody) || string.IsNullOrWhiteSpace(target.UpdateBody) || target.ExistingThreadId is <= 0
                 || (target.ExistingThreadId is null && (target.ExistingAnchor is not null || target.ExistingBody is not null))

@@ -20,15 +20,19 @@ public sealed class ContinueReviewFixesStage(IPullRequestSource source, IFinding
             ?? throw new InvalidOperationException("Missing fix continuation store.");
         var checkpoint = await checkpoints.GetFixContinuationAsync(ctx.RunId, ct).ConfigureAwait(false)
             ?? throw new InvalidOperationException("Missing selected fix continuation.");
+        var envelope = checkpoint.Selection.SourcePublicationRunId is null ? null
+            : await store.GetSourcePublicationAsync(ctx.RunId, ct).ConfigureAwait(false);
+        checkpoint.Selection.ValidateSourceReference(envelope);
+        var sourceSuperseded = envelope?.Progress.SourceSuperseded ?? checkpoint.Progress[0].SourceSuperseded;
         var persisted = await store.GetRunAsync(ctx.RunId, ct).ConfigureAwait(false);
-        if (persisted?.CompletedAt is null || (!persisted.Success && !checkpoint.Progress[0].SourceSuperseded))
+        if (persisted?.CompletedAt is null || envelope is { IsComplete: false } || (!persisted.Success && !sourceSuperseded))
             throw new InvalidOperationException("Source review must persist before bounded fixes.");
         var guard = ctx.PublishGuard ?? throw new InvalidOperationException("Continuation requires the original worker guard.");
         PublishGuardChecks.ThrowIfClaimLost(ctx, "before continuation");
-        if (!checkpoint.Progress[0].SourceReviewPersisted)
+        if (envelope is null && !checkpoint.Progress[0].SourceReviewPersisted)
             checkpoint = await checkpoints.AdvanceFixContinuationAsync(ctx.RunId, checkpoint.Revision, checkpoint.Selection.Items[0].Key,
                 checkpoint.Progress[0] with { SourceReviewPersisted = true }, ct).ConfigureAwait(false);
-        if (checkpoint.Progress[0].SourceSuperseded)
+        if (sourceSuperseded)
             checkpoint = await FixSelectionAbandonment.MarkAsync(store, checkpoint, guard, sourceSuperseded: true, ct).ConfigureAwait(false);
         if (checkpoint.IsComplete) { ctx.FixContinuation = checkpoint; return; }
         if (checkpoint.Progress.All(p => p.IsTerminal))
@@ -39,7 +43,7 @@ public sealed class ContinueReviewFixesStage(IPullRequestSource source, IFinding
         }
         var gitOps = git ?? throw new InvalidOperationException("Fix continuation requires git operations.");
         var boundary = new FixCheckpointBoundary(checkpoints, source, gitOps, agent, ctx.Reasoning.ContextStore);
-        var frozen = checkpoint.Selection.SourceReview
+        var pullRequest = envelope?.Snapshot.PullRequest ?? checkpoint.Selection.SourceReview?.PullRequest
             ?? throw new InvalidOperationException("Missing source publication context.");
         if (checkpoint.Selection.Policy.PublishMode == AutoFixPublishMode.Suggestion
             && checkpoint.Progress.Any(p => p.Status == FixContinuationStatus.PublicationReady))
@@ -76,7 +80,7 @@ public sealed class ContinueReviewFixesStage(IPullRequestSource source, IFinding
         ctx.RepoLease?.Dispose();
         ctx.RepoLease = null;
         using var checkout = await pool.AcquirePrivateAsync(ctx.RunId, ctx.Pr.RepositoryId,
-            frozen.PullRequest.CloneUrl, frozen.PullRequest.TargetCommitSha, checkpoint.Selection.HeadSha, ct).ConfigureAwait(false);
+            pullRequest.CloneUrl, pullRequest.TargetCommitSha, checkpoint.Selection.HeadSha, ct).ConfigureAwait(false);
         PublishGuardChecks.ThrowIfClaimLost(ctx, "after private checkout");
         var started = checkpoint.Progress.Any(p => p.Status is not (FixContinuationStatus.Selected
             or FixContinuationStatus.BudgetDeferred or FixContinuationStatus.Skipped or FixContinuationStatus.Failed));
@@ -84,7 +88,7 @@ public sealed class ContinueReviewFixesStage(IPullRequestSource source, IFinding
             await boundary.RecoverCommitsAsync(ctx.Pr, ctx.RunId, checkout, guard, ct, pat).ConfigureAwait(false);
         else
         {
-            if (checkpoint.Progress.Any(p => p.ThreadId is null))
+            if (checkpoint.Progress.Any(p => !p.IsTerminal && p.ThreadId is null))
                 throw new InvalidOperationException("Source publication must durably bind every selected target before persistence.");
             var prepared = await boundary.PrepareAsync(ctx.Pr, ctx.RunId, checkout, guard, ct).ConfigureAwait(false);
             if (checkpoint.Selection.Policy.PublishMode == AutoFixPublishMode.CommitOnHead && prepared.Count > 0)

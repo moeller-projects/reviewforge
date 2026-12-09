@@ -85,9 +85,9 @@ public sealed class FindingPublisher(IFindingStore store, IPullRequestSource sou
     {
         var envelope = await store.GetSourcePublicationAsync(runId, ct).ConfigureAwait(false)
             ?? throw new InvalidOperationException("Missing active source authority.");
-        if (envelope.Format != 2 || envelope.Snapshot.Request is not { Kind: RunKind.Review, AutomaticFixesEnabled: false }
+        if (envelope.Format != 2 || envelope.Snapshot.Request is not { Kind: RunKind.Review, AutomaticFixesEnabled: not null }
             || envelope.IsComplete || envelope.Snapshot.Run.Pipeline != nameof(RunKind.Review))
-            throw new InvalidOperationException("Not an owning no-fix source execution.");
+            throw new InvalidOperationException("Not an owning source execution.");
         return envelope;
     }
 

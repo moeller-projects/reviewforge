@@ -136,11 +136,13 @@ public sealed class StageCatalog
                 new FindingPublisher(_Store, _Source, _Store as IFindingDecisionStore ?? throw new InvalidOperationException("Missing decision store."), _ChatClientFactory),
                 (IFindingDecisionStore)_Store, _Clock),
             StageId.CompleteReviewSource => new CompleteReviewSourceStage(_Store, _Clock),
-            StageId.SelectReviewFixes => new SelectReviewFixesStage(_FixerRegistry, _AutoFixOptions, _Store, _ReviewOptions.IncludeSuggestedFix, _GitOps, _PushCredentials.Pat),
+            StageId.SelectReviewFixes => new SelectReviewFixesStage(_FixerRegistry, _AutoFixOptions, _Store, _ReviewOptions.IncludeSuggestedFix, _GitOps, _PushCredentials.Pat, prepareOnly: true),
             StageId.BindReviewFixTargets => new BindReviewFixTargetsStage(_Source, _Store),
             StageId.ResumeReviewSource => new ResumeReviewSourceStage(_Source, _Store,
                 new[] { StageId.BeginRun, StageId.PersistRun, StageId.TriageThreads, StageId.PublishFindings, StageId.BindReviewFixTargets, StageId.CompleteReviewSource }
-                    .Select(stage => Create(stage, build)).ToArray(), _Clock),
+                    .Select(stage => stage == StageId.PersistRun
+                        ? (IReviewStage)new PersistRunStage(_Store, _Clock, _LoggerFactory.CreateLogger<PersistRunStage>())
+                        : Create(stage, build)).ToArray(), _Clock),
             StageId.ContinueReviewFixes => new ContinueReviewFixesStage(_Source, _Store,
                 _CheckoutPool, _GitOps, build.Agent, _PushCredentials.Pat),
             StageId.BeginRun => new BeginRunStage(
@@ -194,9 +196,9 @@ public sealed class StageCatalog
                 _ResolveOptions.SetFixedStatus,
                 _LoggerFactory.CreateLogger<ReplyCommentsStage>(), git: _GitOps, pat: _PushCredentials.Pat),
             StageId.PersistRun => new PersistRunStage(_Store, _Clock, _LoggerFactory.CreateLogger<PersistRunStage>(),
-                build.Definition.Kind == RunKind.Review && !_AutoFixOptions.Enabled
+                build.Definition.Kind == RunKind.Review
                     ? new(build.Request.Kind, build.Request.Trigger.ToString(), build.Request.ForceReview, build.Request.FixThreadId,
-                        build.Request.EnqueuedAt, build.Request.HeadSha, [], [], false, features.CleanRunVote, _ReviewOptions.IncludeSuggestedFix) : null),
+                        build.Request.EnqueuedAt, build.Request.HeadSha, [], [], _AutoFixOptions.Enabled, features.CleanRunVote, _ReviewOptions.IncludeSuggestedFix) : null),
             _ => throw new ArgumentOutOfRangeException(nameof(id), id, "Unknown review stage."),
         };
     }

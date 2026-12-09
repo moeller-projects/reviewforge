@@ -30,7 +30,8 @@ public partial class RunDetail
     private long _Generation;
     private bool _PendingRoute, _Disposed, _Loading, _Saving, _Posting, _HistoryLoading, _Reconciling, _Comparing, _Stale, _AuthenticationExpired, _RefreshRequested;
     private bool Busy => _Loading || _Saving || _Posting || _HistoryLoading || _Reconciling || _Comparing || _Confirmation is not null;
-    private bool CanCompare => _Details is { } details && details.Status.Kind == RunKind.ReviewDraft && details.Status.State == RunState.Completed
+    private bool IsReview => _Details?.Status.Kind is RunKind.Review or RunKind.ReviewDraft;
+    private bool CanCompare => _Details is { } details && IsReview && details.Status.State == RunState.Completed
         && !string.IsNullOrWhiteSpace(details.ReviewedHeadSha) && !HeadChanged
         && details.Findings.Any(f => f.PublicationEligible && f.Published == false && !f.PublicationUnknown && !_Unknown.Contains(f.FindingId));
     private bool HeadChanged => !string.IsNullOrWhiteSpace(_Details?.ReviewedHeadSha)
@@ -38,11 +39,11 @@ public partial class RunDetail
         && !string.Equals(_Details.ReviewedHeadSha, _Details.Source.CurrentHeadSha, StringComparison.OrdinalIgnoreCase);
     private int EligibleSelected => _Details?.Findings.Count(CanSelect) ?? 0;
     private string? PublicationBlockReason => Busy || _Stale || _AuthenticationExpired ? "Refresh or wait for the current operation before posting."
-        : HeadChanged ? "The reviewed head changed. Start a new draft." : EligibleSelected == 0 ? "No eligible approved findings to post." : null;
+        : HeadChanged ? "The reviewed head changed. Start a new review." : EligibleSelected == 0 ? "No eligible approved findings to post." : null;
     private bool CanSelect(RunFindingDto f) => PublicationExclusion(f) is null;
     private string? PublicationExclusion(RunFindingDto f) => HeadChanged ? "Reviewed head changed"
         : string.IsNullOrWhiteSpace(_Details?.ReviewedHeadSha) ? "Reviewed head unavailable"
-        : _Details.Status.Kind != RunKind.ReviewDraft || _Details.Status.State != RunState.Completed ? "Read-only run"
+        : !IsReview || _Details.Status.State != RunState.Completed ? "Read-only run"
         : _Workspace.Drafts.GetValueOrDefault(f.FindingId)?.Dirty == true ? "Unsaved decision draft"
         : PublicationPreviewItem.Exclusion(f, _Unknown.Contains(f.FindingId));
 
@@ -158,7 +159,7 @@ public partial class RunDetail
     private async Task SaveAsync(SetFindingDecisionRequest request)
     {
         if (Busy || _Stale || _AuthenticationExpired || _Route is null || _Details is null
-            || _Details.Status.Kind != RunKind.ReviewDraft || _Details.Status.State != RunState.Completed) return;
+            || !IsReview || _Details.Status.State != RunState.Completed) return;
         var finding = _Details.Findings.FirstOrDefault(f => f.FindingId == request.FindingId);
         if (finding is null || _Workspace.DecisionBlockReason(finding, _Details.ReviewedHeadSha ?? "", false) is not null
             || request.HeadSha != _Details.ReviewedHeadSha || request.ExpectedVersion != finding.DecisionVersion
@@ -200,7 +201,7 @@ public partial class RunDetail
     private async Task SaveBatchAsync(BatchFindingDecisionRequest request)
     {
         if (Busy || _Stale || _AuthenticationExpired || _Route is null || _Details is null
-            || _Details.Status.Kind != RunKind.ReviewDraft || _Details.Status.State != RunState.Completed
+            || !IsReview || _Details.Status.State != RunState.Completed
             || request.HeadSha != _Details.ReviewedHeadSha || request.Selections.Count is < 1 or > FindingDecisionService.MaxBatchSize) return;
         // Validate the frozen request, not the mutable selection or current filters.
         if (request.Selections.Select(s => s.FindingId).Distinct(StringComparer.Ordinal).Count() != request.Selections.Count

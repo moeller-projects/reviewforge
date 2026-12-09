@@ -18,7 +18,7 @@ public sealed class NoFixSourceStageTests
         new FindingPublisher(_Store, _Source, _Store, _Chat), _Store, TimeProvider.System);
 
     private async Task<ReviewContext> Seed(string status, bool triage = false, ReviewerVote? clean = ReviewerVote.Approved,
-        bool sameKey = false, bool regression = false)
+        bool sameKey = false, bool regression = false, bool fixing = false)
     {
         var ct = TestContext.Current.CancellationToken;
         var finding = new RichFinding { DedupeKey = "key", RuleId = "bug", Title = "Claim", Severity = "high",
@@ -43,9 +43,44 @@ public sealed class NoFixSourceStageTests
         await _Store.SaveRunAsync(run, ct);
         var envelope = SourcePublicationEnvelope.Bootstrap(new(run, _Source.Pr, _Source.User,
             new() { ReviewSummary = "Original narrative" }, [], [], writes, [],
-            new(RunKind.Review, "Manual", true, null, run.StartedAt, run.HeadSha, [], ["a.cs"], false, clean)));
+            new(RunKind.Review, "Manual", true, null, run.StartedAt, run.HeadSha, [], ["a.cs"], fixing, clean),
+            FixInputs: fixing ? new(new(AutoFixPublishMode.Suggestion, AutoFixCommitGranularity.PerFix, null, null, 8),
+                [new("key", FixOrigin.Deterministic, new("a.cs", 1, 1, "new", "Frozen proposal input"), null, null)]) : null));
         await _Store.CreateSourcePublicationAsync(envelope, ct);
         return new(_Pr, run.StartedAt, run.Id) { PublishGuard = () => true };
+    }
+
+    [Theory]
+    [InlineData("confirmed", true)]
+    [InlineData("unverified", false)]
+    public async Task Frozen_fix_inputs_require_current_eligible_approval_and_only_reference_source(string status, bool selected)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var ctx = await Seed(status, fixing: true);
+        await Stage.ExecuteAsync(ctx, ct);
+        var envelope = (await _Store.GetSourcePublicationAsync(ctx.RunId, ct))!;
+        Assert.True(envelope.IsComplete);
+        var checkpoint = await _Store.GetFixContinuationAsync(ctx.RunId, ct);
+        if (!selected)
+        {
+            Assert.Null(checkpoint);
+            Assert.Empty(envelope.FindingBindings);
+            Assert.Contains("pending-human: 1", envelope.Progress.SummaryBody);
+            return;
+        }
+        Assert.NotNull(checkpoint);
+        Assert.Equal(ctx.RunId, checkpoint.Selection.SourcePublicationRunId);
+        Assert.Null(checkpoint.Selection.SourceReview);
+        Assert.Empty(checkpoint.Progress[0].SourceDeliveries);
+        Assert.False(checkpoint.Progress[0].SourceReviewPersisted);
+        Assert.NotNull(checkpoint.Progress[0].ThreadId);
+        Assert.Contains("fixes planned/pending continuation: 1", envelope.Progress.SummaryBody);
+        checkpoint.Selection.ValidateSourceReference(envelope);
+        Assert.Throws<InvalidOperationException>(() => checkpoint.Selection.ValidateSourceReference(null));
+        Assert.Throws<InvalidOperationException>(() => (checkpoint.Selection with { HeadSha = "other" }).ValidateSourceReference(envelope));
+        Assert.Throws<InvalidOperationException>(() => (checkpoint.Selection with
+            { Items = [checkpoint.Selection.Items[0] with { Key = "unselected" }] }).ValidateSourceReference(envelope));
+        Assert.Throws<ArgumentException>(() => (checkpoint.Selection with { SourcePublicationRunId = Guid.NewGuid() }).Validate());
     }
 
     [Theory]
@@ -66,12 +101,50 @@ public sealed class NoFixSourceStageTests
         Assert.Equal(status == "confirmed" ? 1 : 0, _Source.PostedFindings.Count);
         Assert.Equal(attention ? ReviewerVote.WaitingForAuthor : ReviewerVote.Approved, _Source.Votes.Last().Vote);
         Assert.Contains("Original narrative", envelope.Progress.SummaryBody);
+        Assert.Contains("Publication snapshot", envelope.Progress.SummaryBody);
+        Assert.Contains($"/dashboard/runs/{ctx.RunId}", envelope.Progress.SummaryBody);
+        Assert.Contains(status == "unverified" ? "pending-human: 1" : "pending-human: 0", envelope.Progress.SummaryBody);
+        if (status == "failed") Assert.Contains("verification-failed: 1", envelope.Progress.SummaryBody);
+        if (status == "missing") Assert.Contains("evidence unavailable: 1", envelope.Progress.SummaryBody);
+        if (status == "rejected") Assert.Contains("rejected candidates: 1", envelope.Progress.SummaryBody);
         Assert.All(envelope.Progress.Deliveries, d => { Assert.True(d.ReplyDelivered); Assert.True(d.StatusSettled); });
         Assert.Contains(_Source.StatusChanges, s => s.ThreadId == 7 && s.Status == ReviewThreadStatus.Fixed);
         Assert.True((await _Store.GetRunAsync(ctx.RunId, ct))!.Success);
         var posts = _Source.GeneralComments.Count;
         await Stage.ExecuteAsync(ctx, ct);
         Assert.Equal(posts, _Source.GeneralComments.Count);
+    }
+
+    [Theory]
+    [InlineData(FindingDecisionState.Deferred, "deferred: 1")]
+    [InlineData(FindingDecisionState.Rejected, "human-rejected: 1")]
+    public async Task Human_judgment_never_auto_publishes_or_establishes_a_clean_run(FindingDecisionState state, string count)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var ctx = await Seed("unverified");
+        var original = (await _Store.GetRunAsync(ctx.RunId, ct))!;
+        var id = original.FindingObservations![0].Id.ToString("N");
+        await _Store.TryAppendFindingDecisionAsync(FindingDecision.Record(ctx.RunId, id, original.HeadSha,
+            state, "Explicit review judgment", "header-key", DateTimeOffset.UtcNow, 1), 0, ct);
+        await Stage.ExecuteAsync(ctx, ct);
+        var source = (await _Store.GetSourcePublicationAsync(ctx.RunId, ct))!;
+        Assert.Empty(source.FindingBindings);
+        Assert.Empty(_Source.PostedFindings);
+        Assert.Contains(count, source.Progress.SummaryBody);
+        Assert.Contains("pending-human: 0", source.Progress.SummaryBody);
+        Assert.Equal(ReviewerVote.WaitingForAuthor, _Source.Votes.Last().Vote);
+        Assert.Equal(state, Assert.Single(await _Store.GetFindingDecisionsAsync(ctx.RunId, ct)).State);
+    }
+
+    [Fact]
+    public async Task Clean_none_keeps_an_existing_waiting_vote_and_explains_the_dated_snapshot()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var ctx = await Seed("empty", clean: null);
+        await _Source.SetReviewerVoteAsync(_Pr, _Source.User.Id, ReviewerVote.WaitingForAuthor, ct);
+        await Stage.ExecuteAsync(ctx, ct);
+        Assert.Equal(ReviewerVote.WaitingForAuthor, Assert.Single(_Source.Votes).Vote);
+        Assert.Contains("prior vote was not reset or refreshed", (await _Store.GetSourcePublicationAsync(ctx.RunId, ct))!.Progress.SummaryBody);
     }
 
     [Theory]
@@ -133,13 +206,16 @@ public sealed class NoFixSourceStageTests
     }
 
     [Theory]
-    [InlineData("head")]
-    [InlineData("target")]
-    [InlineData("approval")]
-    public async Task Post_intent_drift_never_substitutes_a_root_and_unattempted_work_can_retire(string drift)
+    [InlineData("head", false)]
+    [InlineData("target", false)]
+    [InlineData("approval", false)]
+    [InlineData("head", true)]
+    [InlineData("target", true)]
+    [InlineData("approval", true)]
+    public async Task Post_intent_drift_never_substitutes_a_root_and_unattempted_work_can_retire(string drift, bool fixing)
     {
         var ct = TestContext.Current.CancellationToken;
-        using var ctx = await Seed("confirmed", triage: true, sameKey: true);
+        using var ctx = await Seed("confirmed", triage: true, sameKey: true, fixing: fixing);
         _Store.AfterFindingIntentCreated = () =>
         {
             _Store.AfterFindingIntentCreated = null;
@@ -158,6 +234,12 @@ public sealed class NoFixSourceStageTests
         Assert.NotNull(row.PublicationRetiredReason); Assert.False(row.PublicationAttempted);
         await Stage.ExecuteAsync(ctx, ct);
         Assert.True((await _Store.GetSourcePublicationAsync(ctx.RunId, ct))!.IsComplete);
+        if (fixing)
+        {
+            var checkpoint = (await _Store.GetFixContinuationAsync(ctx.RunId, ct))!;
+            Assert.True(checkpoint.IsComplete); Assert.Null(checkpoint.Progress[0].ThreadId);
+            Assert.Equal(drift == "head" ? FixContinuationStatus.Failed : FixContinuationStatus.Skipped, checkpoint.Progress[0].Status);
+        }
     }
 
     [Theory]
@@ -465,8 +547,10 @@ public sealed class NoFixSourceStageTests
         Assert.Single(_Source.PostedFindings);
     }
 
-    [Fact]
-    public async Task Real_persistence_stage_atomically_bootstraps_original_data_and_preserves_unselected_command_watermark()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Real_persistence_stage_atomically_bootstraps_original_data_and_preserves_unselected_command_watermark(bool automaticFixes)
     {
         var ct = TestContext.Current.CancellationToken;
         var at = DateTimeOffset.UtcNow;
@@ -476,7 +560,7 @@ public sealed class NoFixSourceStageTests
             Fetch = new() { PullRequest = _Source.Pr, CurrentUser = _Source.User, Threads = _Source.Threads },
             Reasoning = new() { Result = new() { Narrative = new() { ReviewSummary = "Original" }, Findings = [], Uncertainties = [] } } };
         await new BeginRunStage(_Store).ExecuteAsync(ctx, ct);
-        var request = new SourcePublicationRequest(RunKind.Review, "Manual", false, 8, at, null, [], [], false);
+        var request = new SourcePublicationRequest(RunKind.Review, "Manual", false, 8, at, null, [], [], automaticFixes);
         var persist = new PersistRunStage(_Store, sourceRequest: request);
         await persist.ExecuteAsync(ctx, ct);
         var envelope = (await _Store.GetSourcePublicationAsync(ctx.RunId, ct))!;

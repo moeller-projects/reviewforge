@@ -19,7 +19,7 @@ public sealed class BindReviewFixTargetsStage(IPullRequestSource source, IFindin
         foreach (var item in checkpoint.Selection.Items)
         {
             var index = checkpoint.Selection.Items.IndexOf(item);
-            if (checkpoint.Progress[index].ThreadId is not null) continue;
+            if (checkpoint.Progress[index].IsTerminal || checkpoint.Progress[index].ThreadId is not null) continue;
             int id;
             if (item.Command is { } command)
             {
@@ -30,6 +30,17 @@ public sealed class BindReviewFixTargetsStage(IPullRequestSource source, IFindin
             else
             {
                 var receipt = run.Findings.Single(f => f.DedupeKey == item.Key);
+                var progress = checkpoint.Progress[index];
+                if (receipt.PublicationRetiredReason is { } reason && !receipt.Published && !receipt.PublicationAttempted
+                    && receipt.PublicationIntent?.Target == item.SourceTarget && item.SourceTarget is not null
+                    && !(run.FindingObservations?.Any(o => o.DedupeKey == item.Key && o.PublicationAttempted) ?? false)
+                    && progress.Status == FixContinuationStatus.Selected && progress.Publication is null && progress.CommitSha is null)
+                {
+                    PublishGuardChecks.ThrowIfClaimLost(ctx, "before retiring untouched fix selection");
+                    checkpoint = await checkpoints.AdvanceFixContinuationAsync(ctx.RunId, checkpoint.Revision, item.Key,
+                        progress with { Status = FixContinuationStatus.Skipped, Outcome = "source publication retired: " + reason }, ct).ConfigureAwait(false);
+                    continue;
+                }
                 if (!receipt.Published || receipt.ThreadId is not { } targetId)
                     throw new InvalidOperationException("Source finding has no confirmed publication receipt.");
                 id = targetId;

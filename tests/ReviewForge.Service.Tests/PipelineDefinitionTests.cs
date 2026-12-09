@@ -19,12 +19,12 @@ public sealed class PipelineDefinitionTests
         Assert.Equal(StageId.BeginRun, stages[2]);
         Assert.True(stages.IndexOf(StageId.PersistRun) < stages.IndexOf(StageId.PublishReviewSource));
         Assert.Contains(StageId.VerifyFindings, stages);
-        Assert.DoesNotContain(StageId.SelectReviewFixes, stages);
+        Assert.True(stages.IndexOf(StageId.SelectReviewFixes) < stages.IndexOf(StageId.PersistRun));
         Assert.DoesNotContain(StageId.PublishFindings, stages);
     }
 
     [Fact]
-    public void Review_definition_preserves_stage_order_and_optional_stage_positions()
+    public void Review_definition_preserves_one_source_order_and_disabled_verification_annotation()
     {
         var standard = Pipelines.Review(
             new ReviewOptions(), new AutoFixOptions { Enabled = true }, new VerifyFindingsOptions(), hasGitOps: true);
@@ -34,17 +34,17 @@ public sealed class PipelineDefinitionTests
         Assert.Equal(
             [
                 StageId.FetchPrContext, StageId.ReviewGate, StageId.BeginRun, StageId.PrepareRepository, StageId.ClassifyRun,
-                StageId.EnrichContext, StageId.ExecuteReasoning, StageId.ValidateFindings,
-                StageId.CompareFindings, StageId.SelectReviewFixes, StageId.PersistRun, StageId.TriageThreads,
-                StageId.PublishFindings, StageId.BindReviewFixTargets, StageId.CompleteReviewSource, StageId.ContinueReviewFixes,
+                StageId.EnrichContext, StageId.ExecuteReasoning, StageId.ValidateFindings, StageId.VerifyFindings,
+                StageId.CompareFindings, StageId.SelectReviewFixes, StageId.PersistRun,
+                StageId.PublishReviewSource, StageId.ContinueReviewFixes,
             ],
             standard.Stages);
         Assert.Equal(
             [
                 StageId.FetchPrContext, StageId.ReviewGate, StageId.BeginRun, StageId.PrepareRepository, StageId.ClassifyRun,
                 StageId.EnrichContext, StageId.ExecuteReasoning, StageId.ValidateFindings, StageId.VerifyFindings,
-                StageId.CompareFindings, StageId.SelectReviewFixes, StageId.PersistRun, StageId.TriageThreads,
-                StageId.PublishFindings, StageId.BindReviewFixTargets, StageId.CompleteReviewSource, StageId.ContinueReviewFixes,
+                StageId.CompareFindings, StageId.SelectReviewFixes, StageId.PersistRun,
+                StageId.PublishReviewSource, StageId.ContinueReviewFixes,
             ],
             verified.Stages);
     }

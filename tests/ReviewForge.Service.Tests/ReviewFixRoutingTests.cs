@@ -42,12 +42,45 @@ public sealed class ReviewFixRoutingTests : IDisposable
         using var ctx = new ReviewContext(Key, request.EnqueuedAt, request.RunId) { PublishGuard = () => true };
         await builder.Build(RunKind.Review, request, ctx).RunAsync(ctx, TestContext.Current.CancellationToken);
         var checkpoint = (await store.GetFixContinuationAsync(request.RunId, TestContext.Current.CancellationToken))!;
+        Assert.NotNull(await store.GetSourcePublicationAsync(request.RunId, TestContext.Current.CancellationToken));
+        Assert.Null(checkpoint.Selection.SourceReview);
         Assert.Equal(7, Assert.Single(checkpoint.Selection.Items).Command!.ThreadId);
         Assert.Equal(7, Assert.Single(source.Replies).ThreadId);
         if (mode == AutoFixPublishMode.Suggestion)
             Assert.Equal("z.cs", Assert.Single(source.PostedSuggestions).Anchor.FilePath);
         else Assert.Equal(["z.cs"], Assert.Single(git.Commits).Paths);
         Assert.True(Assert.Single(store.Runs).LastObservedCommentAt < source.Threads[0].Comments[0].PublishedAt);
+    }
+
+    [Fact]
+    public async Task Suppressed_duplicate_has_no_automatic_edit_or_fabricated_source_binding()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        const string content = "var stаte = 1;\n";
+        const string rule = "homoglyph/mixed-script-identifier";
+        var key = ReviewForge.Core.Analysis.DedupeKey.Compute(rule, "a.cs", content.Trim());
+        var source = new FakePullRequestSource { RetainPublicationEvidence = true, ChangedFiles = [new("a.cs", ChangedFileType.Edit)] };
+        source.Threads = [new(9, "earlier-report", ReviewThreadStatus.Active,
+            [new(source.User.Id, "bot", true, "Existing report", DateTimeOffset.UtcNow.AddMinutes(-1))], new("a.cs", 1, 1))];
+        var store = new FakeFindingStore();
+        var git = new FakeGitOps { Diff = "+++ b/a.cs\n@@ -1 +1 @@\n+" + content,
+            AfterCheckout = path => File.WriteAllText(Path.Combine(path, "a.cs"), content) };
+        var chat = new ScriptedChatClient(
+            ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> { ["reviewSummary"] = "Reviewed" })),
+            ScriptedChatClient.Text(System.Text.Json.JsonSerializer.Serialize(new { key, status = "Duplicate", threadIds = new[] { 9 }, reason = "Same issue" })));
+        var builder = PipelineBuilderTestFactory.Create(source, store, git, new FakeChatClientFactory(chat), _Root,
+            autoFix: new AutoFixOptions { Enabled = true, AllowAllRules = true, AllowedAuthors = [source.Pr.CreatorId] },
+            findingFixers: [new ReviewForge.Core.AutoFix.Fixers.HomoglyphIdentifierFixer(rule)]);
+        var request = new ReviewRequest(Guid.NewGuid(), Key, DateTimeOffset.UtcNow);
+        using var ctx = new ReviewContext(Key, request.EnqueuedAt, request.RunId) { PublishGuard = () => true };
+        await builder.Build(RunKind.Review, request, ctx).RunAsync(ctx, ct);
+        var envelope = (await store.GetSourcePublicationAsync(request.RunId, ct))!;
+        Assert.True(envelope.IsComplete);
+        Assert.Empty(envelope.FindingBindings);
+        Assert.Null(await store.GetFixContinuationAsync(request.RunId, ct));
+        Assert.Empty(source.PostedFindings); Assert.Empty(source.PostedSuggestions); Assert.Empty(git.Commits);
+        Assert.Contains("duplicate suppressed: 1", envelope.Progress.SummaryBody);
+        Assert.Equal(ReviewerVote.WaitingForAuthor, source.Votes.Last().Vote);
     }
 
     [Theory]
@@ -149,6 +182,35 @@ public sealed class ReviewFixRoutingTests : IDisposable
         Assert.Equal(original, File.ReadAllText(Path.Combine(checkouts[0], "a.cs")));
         Assert.Equal(mode == AutoFixPublishMode.CommitOnHead ? 1 : 0, git.Pushes.Count);
         if (mode == AutoFixPublishMode.Suggestion) Assert.Contains("var state = 1;", Assert.Single(source.PostedSuggestions).Body);
+    }
+
+    [Fact]
+    public async Task Enabling_command_handling_later_reuses_the_unconsumed_original_command()
+    {
+        var ct = TestContext.Current.CancellationToken; var at = DateTimeOffset.UtcNow.AddMinutes(-1);
+        var source = new FakePullRequestSource { RetainPublicationEvidence = true, ChangedFiles = [new("a.cs", ChangedFileType.Edit)] };
+        source.Threads = [new(7, null, ReviewThreadStatus.Active,
+            [new(source.Pr.CreatorId, "Creator", false, "/fixit", at)], new("a.cs", 1, 1))];
+        var store = new FakeFindingStore(); var git = new FakeGitOps { LocalHeadSha = "head-sha",
+            Diff = "+++ b/a.cs\n@@ -1 +1 @@\n-old\n+old\n", AfterCheckout = path => File.WriteAllText(Path.Combine(path, "a.cs"), "old\n") };
+        static Microsoft.Extensions.AI.ChatResponse Done() => ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> { ["reviewSummary"] = "Reviewed" }));
+        var chat = new ScriptedChatClient(Done());
+        var builder = PipelineBuilderTestFactory.Create(source, store, git, new FakeChatClientFactory(chat), _Root,
+            autoFix: new AutoFixOptions { Enabled = true, EnableThreadFixCommands = false, AllowedAuthors = [source.Pr.CreatorId] });
+        var first = new ReviewRequest(Guid.NewGuid(), Key, DateTimeOffset.UtcNow);
+        using (var ctx = new ReviewContext(Key, first.EnqueuedAt, first.RunId) { PublishGuard = () => true })
+            await builder.Build(RunKind.Review, first, ctx).RunAsync(ctx, ct);
+        Assert.Null(await store.GetFixContinuationAsync(first.RunId, ct)); Assert.Empty(source.Replies);
+        Assert.True((await store.GetRunAsync(first.RunId, ct))!.LastObservedCommentAt < at);
+        chat.Reset(Done(), Done());
+        builder = PipelineBuilderTestFactory.Create(source, store, git, new FakeChatClientFactory(chat), _Root,
+            autoFix: new AutoFixOptions { Enabled = true, EnableThreadFixCommands = true, AllowedAuthors = [source.Pr.CreatorId] });
+        var second = new ReviewRequest(Guid.NewGuid(), Key, DateTimeOffset.UtcNow);
+        using (var ctx = new ReviewContext(Key, second.EnqueuedAt, second.RunId) { PublishGuard = () => true, ForceReview = true })
+            await builder.Build(RunKind.Review, second, ctx).RunAsync(ctx, ct);
+        var checkpoint = (await store.GetFixContinuationAsync(second.RunId, ct))!;
+        Assert.Equal(7, Assert.Single(checkpoint.Selection.Items).Command!.ThreadId);
+        Assert.True(checkpoint.IsComplete); Assert.Single(source.Replies); Assert.Empty(git.Commits);
     }
 
     [Theory]

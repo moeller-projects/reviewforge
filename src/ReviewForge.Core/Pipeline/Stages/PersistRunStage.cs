@@ -43,9 +43,11 @@ public sealed class PersistRunStage(IFindingStore store, TimeProvider? clock = n
             : AppliedFixPersistence.BuildFinalRows(ctx, key => ctx.Published.PostedThreadIds.TryGetValue(key, out var id) ? id : null).ToArray();
         var commands = sourceRequest is null ? [] : ResolveCommandDetector.ScanFixCommands(ctx.Fetch.Threads,
             ctx.RequirePullRequest().CreatorId, ctx.Fetch.PriorRun?.LastObservedCommentAt).OrderBy(c => c.ThreadId).ToArray();
-        // No command was selected in this slice. Do not consume it through the ordinary comment watermark.
-        if (commands.Length > 0)
-            ctx.FixCommentWatermark = ctx.Fetch.Threads.Where(t => commands.Any(c => c.ThreadId == t.Id))
+        var unhandled = commands.Where(c => !(ctx.PreparedFixInputs?.Candidates.Any(i => i.Command == c) ?? false)
+            && !ctx.AutoFix.FixCommandReplies.Any(r => r.ThreadId == c.ThreadId)).ToArray();
+        // Only frozen edit or plain-reply obligations can consume a command.
+        if (unhandled.Length > 0)
+            ctx.FixCommentWatermark = ctx.Fetch.Threads.Where(t => unhandled.Any(c => c.ThreadId == t.Id))
                 .Select(t => t.LastNonSystemComment!.PublishedAt).Min().AddTicks(-1);
         var watermark = ctx.FixCommentWatermark ?? ctx.Fetch.Threads.SelectMany(t => t.Comments).Where(c => c.IsHuman)
             .Select(c => (DateTimeOffset?)c.PublishedAt).Max();
@@ -67,9 +69,10 @@ public sealed class PersistRunStage(IFindingStore store, TimeProvider? clock = n
             var snapshot = new SourcePublicationSnapshot(run with { Diagnostics = null }, ctx.RequirePullRequest() with { Description = null },
                 ctx.Fetch.CurrentUser!, ctx.RequireResult().Narrative, ctx.RequireResult().Uncertainties.ToArray(),
                 ctx.Fetch.WorkItems.Where(w => !string.IsNullOrWhiteSpace(w.AcceptanceCriteria)).Select(w => w.Id).ToArray(),
-                SelectReviewFixesStage.FreezeWrites(ctx, []).Where(w => w.Root.Origin == ThreadCommentOrigin.Bot
-                    && w.Root.AuthorId == ctx.Fetch.CurrentUser!.Id).ToArray(), [], request, ctx.Triage.UnansweredThreads.ToArray(),
-                ctx.RequireResult().RuleBookVersion, ctx.RequireResult().ReviewDepth, ctx.Fetch.ChangedFileManifest.ToArray());
+                SelectReviewFixesStage.FreezeWrites(ctx, ctx.AutoFix.FixCommandReplies.ToList()).Where(w =>
+                    w.Root.Origin == ThreadCommentOrigin.Bot && w.Root.AuthorId == ctx.Fetch.CurrentUser!.Id
+                    || w.Id.StartsWith("command-", StringComparison.Ordinal)).ToArray(), [], request, ctx.Triage.UnansweredThreads.ToArray(),
+                ctx.RequireResult().RuleBookVersion, ctx.RequireResult().ReviewDepth, ctx.Fetch.ChangedFileManifest.ToArray(), ctx.PreparedFixInputs);
             ctx.SourcePublication = await store.SaveSourcePublicationDataAsync(run, SourcePublicationEnvelope.Bootstrap(snapshot), ct).ConfigureAwait(false);
         }
     }

@@ -1,9 +1,10 @@
+using System.Collections.Immutable;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
 
 namespace ReviewForge.Core.Pipeline.Stages;
 
-/// <summary>Owning no-fix source execution. Original DATA is already atomic with its bootstrap.
+/// <summary>Owning source execution. Original DATA and frozen fix inputs are atomic with bootstrap.
 /// Finding effects use the same publisher as completed REST/MCP publication.</summary>
 public sealed class PublishReviewSourceStage(IFindingStore store, IPullRequestSource source,
     FindingPublisher publisher, IFindingDecisionStore decisions, TimeProvider clock) : IReviewStage
@@ -16,7 +17,7 @@ public sealed class PublishReviewSourceStage(IFindingStore store, IPullRequestSo
         bool Held() => ctx.PublishGuard?.Invoke() == true;
         var envelope = await store.GetSourcePublicationAsync(ctx.RunId, ct).ConfigureAwait(false)
             ?? throw new InvalidOperationException("Missing source publication authority; no legacy fallback.");
-        if (envelope.Format != 2 || envelope.Snapshot.Request is not { Kind: RunKind.Review, AutomaticFixesEnabled: false })
+        if (envelope.Format != 2 || envelope.Snapshot.Request is not { Kind: RunKind.Review, AutomaticFixesEnabled: not null })
             throw new InvalidOperationException("Unsupported owning source execution.");
         var snapshot = envelope.Snapshot;
         if (snapshot.Run.Pr != ctx.Pr) throw new InvalidOperationException("Source PR conflicts with execution.");
@@ -67,6 +68,31 @@ public sealed class PublishReviewSourceStage(IFindingStore store, IPullRequestSo
             ctx.SourcePublication = envelope;
         }
 
+        if (snapshot.FixInputs is { } inputs)
+        {
+            var checkpoints = store as IFixContinuationStore ?? throw new InvalidOperationException("Missing fix continuation storage.");
+            ctx.FixContinuation = await checkpoints.GetFixContinuationAsync(ctx.RunId, ct).ConfigureAwait(false);
+            if (ctx.FixContinuation is null)
+            {
+                var run = (await store.GetRunAsync(ctx.RunId, ct).ConfigureAwait(false))!;
+                var latest = await decisions.GetFindingDecisionsAsync(ctx.RunId, ct).ConfigureAwait(false);
+                var selected = inputs.Candidates.Where(item => item.Command is not null ||
+                    envelope.FindingBindings.Any(b => b.Intent.DedupeKey == item.Key
+                        && FindingEligibility.CanApprove(run, b.Intent.FindingId, DecisionOrigin.Policy)
+                        && FindingEligibility.CanPublish(run with { Success = true }, b.Intent.FindingId,
+                            latest.SingleOrDefault(d => d.FindingId == b.Intent.FindingId))))
+                    .Select(item => item.Command is not null ? item : item with
+                    { SourceTarget = envelope.FindingBindings.Single(b => b.Intent.DedupeKey == item.Key).Intent.Target }).ToImmutableArray();
+                if (!selected.IsEmpty)
+                {
+                    Guard();
+                    ctx.FixContinuation = await checkpoints.CreateFixContinuationAsync(new(ctx.RunId,
+                        snapshot.Run.HeadSha, inputs.Policy, selected) { Pr = ctx.Pr, SourcePublicationRunId = ctx.RunId }, ct).ConfigureAwait(false);
+                }
+            }
+            ctx.FixContinuation?.Selection.ValidateSourceReference(envelope);
+        }
+
         var superseded = envelope.Progress.SourceSuperseded || !await HeadMatches().ConfigureAwait(false);
         if (superseded && !envelope.Progress.SourceSuperseded)
             await Save(envelope.Progress with { SourceSuperseded = true }).ConfigureAwait(false);
@@ -92,25 +118,34 @@ public sealed class PublishReviewSourceStage(IFindingStore store, IPullRequestSo
             await delivery.ApplyAsync(ctx, write.Id, superseded, ct).ConfigureAwait(false);
         envelope = (await store.GetSourcePublicationAsync(ctx.RunId, ct).ConfigureAwait(false))!;
 
+        PublishSelectedDraftResult publication;
         if (superseded)
         {
             // Materialize the exact frozen intent, then reconcile/retire. No replanning or stale dispatch.
             foreach (var binding in envelope.FindingBindings)
                 await store.CreateFindingPublicationIntentAsync(ctx.RunId, binding.Intent, ct).ConfigureAwait(false);
-            var reconciliation = await publisher.ReconcileAsync(ctx.RunId,
+            publication = await publisher.ReconcileAsync(ctx.RunId,
                 envelope.FindingBindings.Select(b => b.Intent.FindingId).ToArray(), Held, ct).ConfigureAwait(false);
-            if (!reconciliation.Accepted && reconciliation.ErrorCode != "publication-retired")
-                throw new InvalidOperationException("Source finding reconciliation pending: " + reconciliation.ErrorCode);
+            if (!publication.Accepted && publication.ErrorCode != "publication-retired")
+                throw new InvalidOperationException("Source finding reconciliation pending: " + publication.ErrorCode);
         }
         else
         {
-            var result = await publisher.PublishSourceAsync(ctx.RunId, Held, ct).ConfigureAwait(false);
-            if (!result.Accepted) throw new InvalidOperationException("Source findings pending: " + result.ErrorCode);
+            publication = await publisher.PublishSourceAsync(ctx.RunId, Held, ct).ConfigureAwait(false);
+            if (!publication.Accepted) throw new InvalidOperationException("Source findings pending: " + publication.ErrorCode);
         }
         var durable = (await store.GetRunAsync(ctx.RunId, ct).ConfigureAwait(false))!;
         if (envelope.FindingBindings.Any(b => !durable.Findings.Any(f => f.DedupeKey == b.Intent.DedupeKey
             && f.PublicationIntent == b.Intent && (f.Published || f.PublicationRetiredReason is not null))))
             throw new InvalidOperationException("Source finding effects remain unknown.");
+
+        if (ctx.FixContinuation is not null)
+        {
+            if (superseded)
+                ctx.FixContinuation = await FixSelectionAbandonment.MarkAsync(store, ctx.FixContinuation, Held, true, ct).ConfigureAwait(false);
+            else
+                await new BindReviewFixTargetsStage(source, store).ExecuteAsync(ctx, ct).ConfigureAwait(false);
+        }
 
         if (envelope.Progress.SummaryBody is null && !superseded)
         {
@@ -120,7 +155,38 @@ public sealed class PublishReviewSourceStage(IFindingStore store, IPullRequestSo
                 .Select(f => FindingEligibility.ReadPayload(f.FindingJson)).OfType<RichFinding>().ToArray();
             var result = new ReviewResult { Narrative = snapshot.Narrative, Findings = findings, Uncertainties = snapshot.Uncertainties,
                 RuleBookVersion = snapshot.RuleBookVersion, ReviewDepth = snapshot.ReviewDepth ?? "agentic tool loop" };
+            var current = observations.Where(o => !o.PreviouslyKnown).ToArray();
+            var latest = await decisions.GetFindingDecisionsAsync(ctx.RunId, ct).ConfigureAwait(false);
+            var available = current.Where(o => FindingEligibility.CanApprove(durable, o.Id.ToString("N"), DecisionOrigin.Human)).ToArray();
+            FindingDecision? Decision(FindingObservation o) => latest.SingleOrDefault(d => d.FindingId == o.Id.ToString("N"));
+            var pending = available.Count(o => Decision(o) is null or { State: FindingDecisionState.Pending });
+            var deferred = available.Count(o => Decision(o)?.State == FindingDecisionState.Deferred);
+            var humanRejected = available.Count(o => Decision(o) is { Origin: DecisionOrigin.Human, State: FindingDecisionState.Rejected });
+            var failed = current.Count(o => o.Verification == FindingVerificationStatus.Failed);
+            var unavailable = current.Count(o => o.Validation == FindingValidationStatus.Accepted
+                && o.Verification is not (FindingVerificationStatus.Rejected or FindingVerificationStatus.Failed)
+                && o.Comparison?.Status != FindingComparisonStatus.Duplicate
+                && !FindingEligibility.CanApprove(durable, o.Id.ToString("N"), DecisionOrigin.Human));
+            var rejected = current.Count(o => o.Validation == FindingValidationStatus.Rejected || o.Verification == FindingVerificationStatus.Rejected);
+            var duplicate = current.Count(o => o.Comparison?.Status == FindingComparisonStatus.Duplicate
+                || durable.Findings.Any(f => f.DedupeKey == o.DedupeKey
+                    && FindingEligibility.ReadPayload(f.FindingJson)?.Comparison?.Status == FindingComparisonStatus.Duplicate));
+            var posted = publication.Findings.Where(f => f.Status == PublishFindingStatus.Posted).Select(f => f.FindingId).ToHashSet(StringComparer.Ordinal);
+            var roots = envelope.FindingBindings.Count(b => posted.Contains(b.Intent.FindingId) && b.Intent.Target.ExistingThreadId is null);
+            var updates = envelope.FindingBindings.Count(b => posted.Contains(b.Intent.FindingId) && b.Intent.Target.ExistingThreadId is not null);
+            var currentIdentities = current.Select(o => o.DedupeKey).ToHashSet(StringComparer.Ordinal);
+            var carried = snapshot.Run.Findings.Count(f => !currentIdentities.Contains(f.DedupeKey));
+            var planned = ctx.FixContinuation?.Progress.Count(p => !p.IsTerminal) ?? 0;
             var body = CommentFormatter.FormatSummary(result, [], snapshot.UnansweredThreadIds ?? [], snapshot.Run.Kind, appliedFixCount: 0)
+                + $"\n\n### Publication snapshot\n\nAs of {clock.GetUtcNow():O}; reviewed head `{snapshot.Run.HeadSha}`. "
+                + $"Run `{ctx.RunId}` — ReviewForge dashboard path: `/dashboard/runs/{ctx.RunId}`.\n\n"
+                + $"ROOT deliveries: {roots}; UPDATE deliveries: {updates}; already observed: {publication.AlreadyPostedCount}; "
+                + $"duplicate suppressed: {duplicate}; unknown: {publication.UnknownCount}.\n\n"
+                + $"pending-human: {pending}; deferred: {deferred}; human-rejected: {humanRejected}; "
+                + $"verification-failed: {failed}; evidence unavailable: {unavailable}; rejected candidates: {rejected}.\n\n"
+                + $"Current candidates: {current.Length}; carried-forward identities: {carried}; fixes planned/pending continuation: {planned}. "
+                + "Fix application has not been evaluated at this source boundary."
+                + (!attention && snapshot.Request!.CleanVote is null ? "\n\nCleanRunVote=None: the prior vote was not reset or refreshed." : string.Empty)
                 + $"\n\n<!-- reviewforge-source:{ctx.RunId:N}:{snapshot.Run.HeadSha} -->";
             await Save(envelope.Progress with { SummaryBody = body }).ConfigureAwait(false);
         }

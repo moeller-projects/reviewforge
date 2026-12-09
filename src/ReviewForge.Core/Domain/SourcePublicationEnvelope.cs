@@ -8,7 +8,10 @@ public sealed record SourcePublicationSnapshot(ReviewRun Run, PullRequest PullRe
     ReviewNarrative Narrative, ReviewUncertainty[] Uncertainties, int[] RequiredCriteriaIds,
     FixSourceWrite[] Writes, SourceFindingBinding[] Findings, SourcePublicationRequest? Request = null,
     int[]? UnansweredThreadIds = null, string? RuleBookVersion = null, string? ReviewDepth = null,
-    ChangedFile[]? ChangedFileManifest = null);
+    ChangedFile[]? ChangedFileManifest = null, SourceFixInputs? FixInputs = null);
+
+/// <summary>Frozen proposal inputs only; automatic work is selected after current approval and allocation.</summary>
+public sealed record SourceFixInputs(FixContinuationPolicy Policy, System.Collections.Immutable.ImmutableArray<SelectedFixWork> Candidates);
 
 /// <summary>Original trusted queue scope, without tracing context or configuration.</summary>
 public sealed record SourcePublicationRequest(RunKind Kind, string Trigger, bool ForceReview, int? FixThreadId,
@@ -138,6 +141,13 @@ public sealed record SourcePublicationEnvelope(int Format, long Revision, Source
         if (Snapshot.ChangedFileManifest is { } manifest && (manifest.Any(f => f is null || string.IsNullOrWhiteSpace(f.Path)
             || !Enum.IsDefined(f.ChangeType)) || Snapshot.Request is { } scope && !manifest.Select(f => f.Path).SequenceEqual(scope.ChangedFiles)))
             throw new ArgumentException("Source changed-file manifest conflicts with original request scope.");
+        if (Snapshot.FixInputs is { } inputs)
+        {
+            if (Format != 2 || Snapshot.Request?.AutomaticFixesEnabled != true)
+                throw new ArgumentException("Fix inputs require an enabled source policy.");
+            new FixContinuationSelection(run.Id, run.HeadSha, inputs.Policy, inputs.Candidates)
+                { Pr = run.Pr, SourcePublicationRunId = run.Id }.Validate();
+        }
         SourcePublicationValidation.Validate(Snapshot.Writes, FindingBindings.ToDictionary(f => f.Intent.DedupeKey, f => f.Intent.Target));
         static bool ValidComment(FixSourceComment c) => !string.IsNullOrWhiteSpace(c.AuthorId) && Enum.IsDefined(c.Origin)
             && c.PublishedAt != default && c.BodyHash is { Length: 64 } && c.BodyHash.All(Uri.IsHexDigit);

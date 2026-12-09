@@ -51,7 +51,7 @@ public class ReviewWorkerTests
                 chatClientFactory,
                 _WorkDir,
                 new ReviewOptions {CleanRunVote = cleanVote},
-                resolveOptions, autoFix: new() { Enabled = legacyReview });
+                resolveOptions, autoFix: new() { Enabled = legacyReview }, legacySource: legacyReview);
             Worker = new ReviewWorker(
                 Queue,
                 Options.Create(new HostOptions {WorkerCount = workerCount}),

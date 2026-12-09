@@ -79,7 +79,7 @@ public sealed class ReviewWorker(
                 if (sourceEnvelope is not null)
                 {
                     if (sourceEnvelope.Snapshot.Run.Pr != request.Pr || sourceEnvelope.Format != 2
-                        || sourceEnvelope.Snapshot.Request is not { Kind: RunKind.Review, AutomaticFixesEnabled: false } original)
+                        || sourceEnvelope.Snapshot.Request is not { Kind: RunKind.Review, AutomaticFixesEnabled: not null } original)
                         throw new InvalidOperationException("Unknown source execution format or original policy.");
                     request = request with { Kind = original.Kind, Trigger = Enum.Parse<EnqueueTrigger>(original.Trigger),
                         ForceReview = original.ForceReview, FixThreadId = original.FixThreadId,
@@ -88,8 +88,12 @@ public sealed class ReviewWorker(
                 var checkpoint = store is IFixContinuationStore checkpoints
                     ? await checkpoints.GetFixContinuationAsync(request.RunId, stoppingToken) : null;
                 if (sourceEnvelope is not null && checkpoint is not null)
-                    throw new InvalidOperationException("Conflicting source authorities.");
-                if (checkpoint is { IsComplete: false, Selection.SourceReview: null })
+                {
+                    if (checkpoint.Selection.SourcePublicationRunId != sourceEnvelope.RunId)
+                        throw new InvalidOperationException("Conflicting source authorities.");
+                    checkpoint.Selection.ValidateSourceReference(sourceEnvelope);
+                }
+                if (checkpoint is { IsComplete: false, Selection.SourceReview: null, Selection.SourcePublicationRunId: null })
                     throw new InvalidOperationException("Pending checkpoint lacks frozen source publication context; refusing a review-model rerun.");
                 // A fulfilled execution can finish its marker/ack even while a newer source owns the PR.
                 if (sourceEnvelope is null && checkpoint is null
@@ -119,7 +123,8 @@ public sealed class ReviewWorker(
                 if (sourceEnvelope is not { IsComplete: false } && checkpoint is not { IsComplete: false } && store is IRunExecutionStore executions)
                 {
                     var finalized = await executions.IsExecutionFinalizedAsync(request.RunId, stoppingToken);
-                    if (!finalized && (sourceEnvelope is { IsComplete: true } || checkpoint is { IsComplete: true, Selection.SourceReview: not null }))
+                    if (!finalized && (sourceEnvelope is { IsComplete: true } && checkpoint is null or { IsComplete: true }
+                        || checkpoint is { IsComplete: true, Selection.SourceReview: not null }))
                     {
                         // Every external obligation is durably fulfilled. Only the independent marker remains;
                         // no PR mutation/claim acquisition or diagnostic write is needed to finish this crash gap.
@@ -140,7 +145,7 @@ public sealed class ReviewWorker(
                         continue; // finally releases only this run's PR claim
                     }
                 }
-                if (checkpoint is { Selection.SourceReview: null })
+                if (checkpoint is { Selection.SourceReview: null, Selection.SourcePublicationRunId: null })
                     throw new InvalidOperationException("Checkpoint lacks source publication context; refusing a review-model rerun.");
                 if (sourceEnvelope is null && checkpoint is null
                     && await store.GetRunAsync(request.RunId, stoppingToken) is { FindingObservations: not null })
@@ -347,7 +352,10 @@ public sealed class ReviewWorker(
                 {
                     try { await store.UpdateRunDiagnosticsAsync(request.RunId, ctx.SnapshotDiagnostics(), timeoutCts.Token); }
                     catch (Exception diagnosticsEx) { logger.LogWarning(diagnosticsEx, "failed to persist failure diagnostics for run {RunId}", request.RunId); }
-                    if (sourceEnvelope.IsComplete && ctx.PublishGuard?.Invoke() == true) await FinalizeExecutionAsync(ctx, timeout);
+                    var fixes = store is IFixContinuationStore sourceFixes
+                        ? await sourceFixes.GetFixContinuationAsync(request.RunId, timeoutCts.Token) : null;
+                    if (sourceEnvelope.IsComplete && fixes is not { IsComplete: false } && ctx.PublishGuard?.Invoke() == true)
+                        await FinalizeExecutionAsync(ctx, timeout);
                 }
                 return;
             }

@@ -11,7 +11,7 @@ using Xunit;
 
 namespace ReviewForge.Service.Tests;
 
-/// <summary>Exercise the actual catalog/resume graph, not reconstructed publication stages.</summary>
+/// <summary>Create historical source journals with real stages, then exercise the production legacy resume graph.</summary>
 public sealed class CoreReplayConfiguredTests : IDisposable
 {
     private readonly string _Root = Path.Combine(Path.GetTempPath(), "core-replay-" + Guid.NewGuid().ToString("N"));
@@ -32,7 +32,8 @@ public sealed class CoreReplayConfiguredTests : IDisposable
         return PipelineBuilderTestFactory.Create(_Source, _Store, _Git, new FakeChatClientFactory(_Chat), _Root,
             autoFix: new AutoFixOptions { Enabled = true, EnableThreadFixCommands = true, AllowAllRules = true,
                 AllowedAuthors = [_Source.Pr.CreatorId] },
-            findingFixers: [new ReviewForge.Core.AutoFix.Fixers.HomoglyphIdentifierFixer("homoglyph/mixed-script-identifier")]);
+            findingFixers: [new ReviewForge.Core.AutoFix.Fixers.HomoglyphIdentifierFixer("homoglyph/mixed-script-identifier")],
+            legacySource: true);
     }
     public CoreReplayConfiguredTests() => Directory.CreateDirectory(Path.Combine(_Root, "findings"));
     public void Dispose() => Directory.Delete(_Root, true);
@@ -40,7 +41,17 @@ public sealed class CoreReplayConfiguredTests : IDisposable
         [new(_Source.Pr.CreatorId, "Creator", false, "/fixit", _Request.EnqueuedAt)], new(path, line, line));
     private ReviewThread OldFinding() => new(9, "old-key", ReviewThreadStatus.Active,
         [new(_Source.User.Id, "Bot", true, "old finding", _Request.EnqueuedAt)], new("a.cs", 3, 3));
-    private Task<FixContinuation?> Checkpoint() => _Store.GetFixContinuationAsync(_Request.RunId, TestContext.Current.CancellationToken);
+    private async Task<FixContinuation?> Checkpoint()
+    {
+        var checkpoint = await _Store.GetFixContinuationAsync(_Request.RunId, TestContext.Current.CancellationToken);
+        if (checkpoint is not null)
+        {
+            Assert.NotNull(checkpoint.Selection.SourceReview);
+            Assert.Null(checkpoint.Selection.SourcePublicationRunId);
+            Assert.Null(await _Store.GetSourcePublicationAsync(_Request.RunId, TestContext.Current.CancellationToken));
+        }
+        return checkpoint;
+    }
     private async Task Run(IPipelineBuilder builder, bool resume, Func<bool>? guard = null)
     {
         using var ctx = new ReviewContext(Key, _Request.EnqueuedAt, _Request.RunId) { PublishGuard = guard ?? (() => true),

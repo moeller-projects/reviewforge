@@ -34,7 +34,7 @@ public sealed class ReviewPipelineBuilder(
             throw new ArgumentException("Exact /fixit scope is supported only for ordinary reviews.", nameof(request));
         context.FixThreadId = request.FixThreadId;
         var definition = context.ResumeSourcePublication
-            ? new PipelineDefinition(RunKind.Review, [StageId.PublishReviewSource], new(CheckoutMode.Pooled, false, false, null))
+            ? new PipelineDefinition(RunKind.Review, [StageId.PublishReviewSource, StageId.ContinueReviewFixes], new(CheckoutMode.Pooled, false, false, null))
             : kind switch
         {
             RunKind.Review => Pipelines.Review(
@@ -50,7 +50,7 @@ public sealed class ReviewPipelineBuilder(
         if (context.ResumeSourcePublication)
         {
             var source = context.SourcePublication ?? throw new InvalidOperationException("Missing source recovery authority.");
-            if (source.Format != 2 || source.Snapshot.Request is not { AutomaticFixesEnabled: false, Kind: RunKind.Review })
+            if (source.Format != 2 || source.Snapshot.Request is not { AutomaticFixesEnabled: not null, Kind: RunKind.Review })
                 throw new InvalidOperationException("Unknown source recovery format or policy.");
             context.Fetch = new() { PullRequest = source.Snapshot.PullRequest, CurrentUser = source.Snapshot.User,
                 ChangedFileManifest = source.Snapshot.ChangedFileManifest ?? [] };

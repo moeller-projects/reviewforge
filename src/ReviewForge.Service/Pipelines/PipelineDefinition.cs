@@ -77,14 +77,9 @@ public static class Pipelines
             StageId.ExecuteReasoning,
             StageId.ValidateFindings,
         };
-        if (features.IncludeVerifyFindings || !autoFix.Enabled)
-            stages.Add(StageId.VerifyFindings);
-        if (autoFix.Enabled)
-        {
-            stages.AddRange([StageId.CompareFindings, StageId.SelectReviewFixes, StageId.PersistRun]);
-            stages.AddRange([StageId.TriageThreads, StageId.PublishFindings, StageId.BindReviewFixTargets, StageId.CompleteReviewSource, StageId.ContinueReviewFixes]);
-        }
-        else stages.AddRange([StageId.CompareFindings, StageId.PersistRun, StageId.PublishReviewSource]);
+        stages.Add(StageId.VerifyFindings);
+        stages.AddRange([StageId.CompareFindings, StageId.SelectReviewFixes, StageId.PersistRun,
+            StageId.PublishReviewSource, StageId.ContinueReviewFixes]);
 
         return new PipelineDefinition(RunKind.Review, stages, features);
     }

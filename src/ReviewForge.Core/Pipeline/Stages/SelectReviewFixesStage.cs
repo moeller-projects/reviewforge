@@ -11,7 +11,8 @@ namespace ReviewForge.Core.Pipeline.Stages;
 /// <summary>Read-only selection. The complete authorized snapshot precedes every source finding write.</summary>
 /// <remarks>Proposal input is read through the contained RepoPathGuard seam; selection never writes checkout files.</remarks>
 public sealed class SelectReviewFixesStage(FindingFixerRegistry registry, AutoFixOptions options,
-    IFindingStore store, bool includeSuggestedFix = true, IGitOps? git = null, string? pat = null) : IReviewStage
+    IFindingStore store, bool includeSuggestedFix = true, IGitOps? git = null, string? pat = null,
+    bool prepareOnly = false) : IReviewStage
 {
     public string Name => "select-review-fixes";
 
@@ -90,6 +91,13 @@ public sealed class SelectReviewFixesStage(FindingFixerRegistry registry, AutoFi
         }
         ctx.AutoFix = ctx.AutoFix with { FixCommandReplies = denied };
         if (items.Count == 0) return;
+        if (prepareOnly)
+        {
+            ctx.PreparedFixInputs = new(new(options.PublishMode, options.CommitGranularity,
+                options.CommitAuthorName, options.CommitAuthorEmail, options.FixPassMaxIterations)
+                { MaxAppliedFixes = options.MaxFixesPerRun }, items.ToImmutableArray());
+            return;
+        }
         if (store is not IFixContinuationStore checkpoints)
             throw new InvalidOperationException("AutoFix requires durable continuation storage.");
         ctx.Triage = TriageThreadsStage.ComputePlan(ctx);

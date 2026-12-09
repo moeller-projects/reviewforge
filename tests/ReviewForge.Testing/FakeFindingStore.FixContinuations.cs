@@ -13,14 +13,19 @@ public partial class FakeFindingStore : IFixContinuationStore
     public Action<FixContinuation>? AfterFixContinuationCreate { get; set; }
 
     private static FixContinuation Detach(FixContinuation checkpoint)
-        => checkpoint.Selection.SourceReview is null ? checkpoint
+        => checkpoint.Selection.SourceReview is null && checkpoint.Selection.SourcePublicationRunId is null ? checkpoint
             : JsonSerializer.Deserialize<FixContinuation>(JsonSerializer.Serialize(checkpoint))!;
 
     public Task<FixContinuation?> GetFixContinuationAsync(Guid runId, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (ThrowOnFixContinuationRead) throw new InvalidOperationException("fix continuation read failed");
-        lock (Runs) return Task.FromResult(_FixContinuations.TryGetValue(runId, out var saved) ? Detach(saved) : null);
+        lock (Runs)
+        {
+            if (!_FixContinuations.TryGetValue(runId, out var saved)) return Task.FromResult<FixContinuation?>(null);
+            saved.Selection.ValidateSourceReference(_SourcePublications.GetValueOrDefault(runId));
+            return Task.FromResult<FixContinuation?>(Detach(saved));
+        }
     }
 
     public Task<FixContinuation> CreateFixContinuationAsync(FixContinuationSelection selection, CancellationToken ct)
@@ -30,6 +35,7 @@ public partial class FakeFindingStore : IFixContinuationStore
         var initial = Detach(FixContinuation.Create(selection));
         lock (Runs)
         {
+            selection.ValidateSourceReference(_SourcePublications.GetValueOrDefault(selection.RunId));
             if (selection.SourceReview is not null && _SourcePublications.ContainsKey(selection.RunId))
                 throw new InvalidOperationException("Run-owned source authority cannot coexist with legacy source work.");
             if (_FixContinuations.TryGetValue(selection.RunId, out var current))

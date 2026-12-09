@@ -102,11 +102,14 @@ public sealed class RunSubmissionService(
 
         if (await store.GetSourcePublicationAsync(runId, ct) is { } envelope)
         {
-            var fulfilled = envelope.IsComplete && store is IRunExecutionStore sourceExecutions
-                && await sourceExecutions.IsExecutionFinalizedAsync(runId, ct);
+            var sourceFixes = store is IFixContinuationStore sourceCheckpoints
+                ? await sourceCheckpoints.GetFixContinuationAsync(runId, ct) : null;
+            var fulfilled = envelope.IsComplete && sourceFixes is not { IsComplete: false }
+                && store is IRunExecutionStore sourceExecutions && await sourceExecutions.IsExecutionFinalizedAsync(runId, ct);
             if (!fulfilled)
                 return new RunStatus(runId, envelope.Snapshot.Run.Pr, RunState.Running,
-                    envelope.IsComplete ? "execution finalization pending" : "source publication pending", clock.GetUtcNow(),
+                    !envelope.IsComplete ? "source publication pending" : sourceFixes is { IsComplete: false }
+                        ? "fix continuation pending" : "execution finalization pending", clock.GetUtcNow(),
                     ParseRunKind(envelope.Snapshot.Run.Pipeline))
                 { HeadSha = envelope.Snapshot.Run.HeadSha, StartedAt = envelope.Snapshot.Run.StartedAt };
         }

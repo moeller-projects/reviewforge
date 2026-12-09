@@ -19,13 +19,15 @@ public sealed class NoFixSourceRuntimeTests : IDisposable
     public void Dispose() => Directory.Delete(_Root, true);
 
     [Theory]
-    [InlineData(false, false, false)]
-    [InlineData(true, false, false)]
-    [InlineData(false, true, false)]
-    [InlineData(true, true, false)]
-    [InlineData(false, false, true)]
-    [InlineData(true, false, true)]
-    public async Task Configured_no_fix_review_bootstraps_before_host_and_only_auto_approves_analyzer(bool sqlite, bool analyzer, bool forged)
+    [InlineData(false, false, false, false)]
+    [InlineData(true, false, false, false)]
+    [InlineData(false, true, false, false)]
+    [InlineData(true, true, false, false)]
+    [InlineData(false, false, true, false)]
+    [InlineData(true, false, true, false)]
+    [InlineData(false, false, false, true)]
+    [InlineData(true, false, true, true)]
+    public async Task Configured_no_fix_review_bootstraps_before_host_and_only_auto_approves_analyzer(bool sqlite, bool analyzer, bool forged, bool autoFix)
     {
         var ct = TestContext.Current.CancellationToken;
         var connection = $"Data Source={Path.Combine(_Root, "runtime.db")};Pooling=False";
@@ -42,7 +44,10 @@ public sealed class NoFixSourceRuntimeTests : IDisposable
                 ["category"] = "bug", ["description"] = "Original model claim", ["snippet"] = content.Trim(),
                 ["filePath"] = "a.cs", ["startLine"] = 1 }),
                 ("TaskDone", new Dictionary<string, object?> { ["reviewSummary"] = "Original narrative" })));
-        var builder = PipelineBuilderTestFactory.Create(source, store, git, new FakeChatClientFactory(chat), _Root);
+        var builder = PipelineBuilderTestFactory.Create(source, store, git, new FakeChatClientFactory(chat), _Root,
+            autoFix: new AutoFixOptions { Enabled = autoFix, AllowAllRules = true, AllowedAuthors = [source.Pr.CreatorId] },
+            findingFixers: [new StubFixer(forged ? "homoglyph/mixed-script-identifier" : "csharp.null-deref",
+                new Dictionary<string, string> { ["Dereference();"] = "Guarded();" })]);
         var request = new ReviewRequest(Guid.NewGuid(), new("o", "p", "r", 1), DateTimeOffset.UtcNow);
         var writes = 0;
         source.BeforeHostWrite = () =>

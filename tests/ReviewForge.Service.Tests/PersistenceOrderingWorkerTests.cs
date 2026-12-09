@@ -110,7 +110,8 @@ public sealed class PersistenceOrderingWorkerTests : IDisposable
             Assert.Equal("head-sha", beforeWrite.HeadSha); Assert.NotNull(beforeWrite.FindingObservations);
             Assert.Contains(beforeWrite.FindingObservations, o => o.Validation == FindingValidationStatus.Rejected && o.FindingJson.Contains("Full rejected claim"));
             Assert.Null(((IFixContinuationStore)store).GetFixContinuationAsync(request.RunId, ct).GetAwaiter().GetResult());
-            Assert.Null(store.GetSourcePublicationAsync(request.RunId, ct).GetAwaiter().GetResult());
+            var sourceAuthority = store.GetSourcePublicationAsync(request.RunId, ct).GetAwaiter().GetResult();
+            Assert.NotNull(sourceAuthority); Assert.True(sourceAuthority.PlanFrozen);
             if (rich)
             {
                 var finding = Assert.Single(beforeWrite.Findings);
@@ -144,17 +145,20 @@ public sealed class PersistenceOrderingWorkerTests : IDisposable
         await worker.StartAsync(ct);
         try
         {
-            for (var i = 0; i < 500 && (await queue.GetPendingAsync([key], ct)).Count != 0; i++) await Task.Delay(10, ct);
-            Assert.Empty(await queue.GetPendingAsync([key], ct));
+            for (var i = 0; i < 500 && (fail ? tracker.Get(request.RunId)?.State != RunState.Failed
+                : (await queue.GetPendingAsync([key], ct)).Count != 0); i++) await Task.Delay(10, ct);
+            if (fail) Assert.Single(await queue.GetPendingAsync([key], ct));
+            else Assert.Empty(await queue.GetPendingAsync([key], ct));
         }
         finally { await worker.StopAsync(ct); }
         Assert.True(sawShell); Assert.NotNull(beforeWrite);
         var final = await store.GetRunAsync(request.RunId, ct); Assert.NotNull(final);
         Assert.Equal(beforeWrite.StartedAt, final.StartedAt); Assert.Equal(beforeWrite.HeadSha, final.HeadSha);
         Assert.Equal(beforeWrite.FindingObservations!.Select(o => o.Id), final.FindingObservations!.Select(o => o.Id));
-        Assert.True(final.Success == !fail, hostAssertion?.ToString() ?? string.Join("\n", logs)); Assert.NotNull(final.CompletedAt);
+        Assert.True(final.Success == !fail, hostAssertion?.ToString() ?? string.Join("\n", logs));
+        if (fail) Assert.Null(final.CompletedAt); else Assert.NotNull(final.CompletedAt);
         Assert.Equal(fail || diagnosticFailure ? RunState.Failed : RunState.Completed, tracker.Get(request.RunId)!.State);
-        Assert.True(await ((IRunExecutionStore)store).IsExecutionFinalizedAsync(request.RunId, ct));
+        Assert.Equal(!fail, await ((IRunExecutionStore)store).IsExecutionFinalizedAsync(request.RunId, ct));
         Assert.Equal(0, claims.ActiveCount);
         if (fail)
         {
@@ -162,7 +166,7 @@ public sealed class PersistenceOrderingWorkerTests : IDisposable
             if (!diagnosticFailure)
             {
                 Assert.NotNull(final.Diagnostics);
-                var failedStage = Assert.Single(final.Diagnostics.Stages, stage => stage.Stage == "PublishFindings");
+                var failedStage = Assert.Single(final.Diagnostics.Stages, stage => stage.Stage == "PublishReviewSource");
                 Assert.Equal("failed", failedStage.Outcome);
                 Assert.Equal("stage-failed", failedStage.FailureCode);
                 Assert.NotNull(failedStage.CompletedAt);

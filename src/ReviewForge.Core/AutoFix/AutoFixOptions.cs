@@ -4,8 +4,8 @@ using ReviewForge.Core.Domain;
 namespace ReviewForge.Core.AutoFix;
 
 /// <summary>Configuration for the auto-fix feature (section "AutoFix"). Suggestion mode
-/// is the default; with <see cref="Enabled"/> false the pipeline is byte-identical to a run
-/// without the feature.</summary>
+/// is the default; disabling fixes prevents edit selection without bypassing the shared
+/// source-publication policy.</summary>
 public sealed class AutoFixOptions
 {
     public const string SectionName = "AutoFix";
