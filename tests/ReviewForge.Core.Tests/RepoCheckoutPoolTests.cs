@@ -1,4 +1,6 @@
+using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Logging.Abstractions;
+using ReviewForge.Core.Telemetry;
 using Microsoft.Extensions.Time.Testing;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Workspaces;
@@ -23,6 +25,32 @@ public sealed class RepoCheckoutPoolTests : IDisposable
 
     private RepoCheckoutPool Pool(TestGitOps git, string? pat = null)
         => new(git, new FakeWorkspaceFs(), _Root, pat);
+
+    [Fact]
+    public async Task Acquire_telemetry_distinguishes_materialization_from_reuse()
+    {
+        var ownFlow = new AsyncLocal<bool> { Value = true };
+        var reused = new List<bool>();
+        var acquire = CheckoutTelemetry.CheckoutAcquireMilliseconds;
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, active) =>
+        {
+            if (ReferenceEquals(instrument, acquire))
+                active.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<double>((_, _, tags, _) =>
+        {
+            if (!ownFlow.Value) return;
+            foreach (var tag in tags)
+                if (tag.Key == "reused" && tag.Value is bool value) reused.Add(value);
+        });
+        listener.Start();
+        var pool = Pool(new TestGitOps { HeadSha = "head" });
+        var first = await pool.AcquireAsync("repo", "url", "base", "head", TestContext.Current.CancellationToken);
+        first.Dispose();
+        using var second = await pool.AcquireAsync("repo", "url", "base", "head", TestContext.Current.CancellationToken);
+        Assert.Equal([false, true], reused);
+    }
 
     [Fact]
     public void Sanitizes_path_components_without_separator_collisions()

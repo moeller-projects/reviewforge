@@ -62,7 +62,7 @@ public sealed class RepoCheckoutPool
                 _Fs.SetLastWriteTimeUtc(path, DateTime.UtcNow);
                 CheckoutTelemetry.CheckoutAcquireMilliseconds.Record(
                     Stopwatch.GetElapsedTime(started).TotalMilliseconds,
-                    new TagList {{ReviewForgeTelemetry.TagKind, "pooled"}, {ReviewForgeTelemetry.TagWarmed, warmed}});
+                    new TagList {{ReviewForgeTelemetry.TagKind, "pooled"}, {ReviewForgeTelemetry.TagWarmed, warmed}, {"reused", true}});
                 return new RepoCheckout(path, new CheckoutLease(lockLease));
             }
 
@@ -87,7 +87,7 @@ public sealed class RepoCheckoutPool
 
                     CheckoutTelemetry.CheckoutAcquireMilliseconds.Record(
                         Stopwatch.GetElapsedTime(started).TotalMilliseconds,
-                        new TagList {{ReviewForgeTelemetry.TagKind, "pooled"}, {ReviewForgeTelemetry.TagWarmed, warmed}});
+                        new TagList {{ReviewForgeTelemetry.TagKind, "pooled"}, {ReviewForgeTelemetry.TagWarmed, warmed}, {"reused", false}});
                     return new RepoCheckout(repoPath, new CheckoutLease(lockLease));
                 }
                 catch (Exception)
