@@ -1,7 +1,4 @@
 using System.ComponentModel.DataAnnotations;
-using System.Text;
-using System.Text.Json;
-using Microsoft.Extensions.AI;
 using ReviewForge.Infrastructure.Chat;
 using Xunit;
 
@@ -65,36 +62,4 @@ public sealed class ChatProviderOptionsCoverageTests
         Assert.Contains(failures, failure => failure.MemberNames.Contains(nameof(options.FollowUpModel)));
     }
 
-    [Fact]
-    public void Continuation_token_roundtrips_response_id_and_optional_sequence_number()
-    {
-        var token = new ResponsesClientContinuationToken("resp_42")
-        {
-            SequenceNumber = 17,
-        };
-        using var document = JsonDocument.Parse(token.ToBytes());
-        Assert.Equal("resp_42", document.RootElement.GetProperty("responseId").GetString());
-        Assert.Equal(17, document.RootElement.GetProperty("sequenceNumber").GetInt32());
-
-        var parsed = ResponsesClientContinuationToken.FromToken(
-            new SerializedContinuationToken(Encoding.UTF8.GetBytes("{\"responseId\":\"resp_42\",\"sequenceNumber\":17}")));
-        Assert.Equal("resp_42", parsed.ResponseId);
-        Assert.Equal(17, parsed.SequenceNumber);
-        Assert.Same(token, ResponsesClientContinuationToken.FromToken(token));
-    }
-
-    [Fact]
-    public void Continuation_token_rejects_empty_missing_and_unknown_payloads()
-    {
-        Assert.Throws<ArgumentException>(() => ResponsesClientContinuationToken.FromToken(new SerializedContinuationToken(ReadOnlyMemory<byte>.Empty)));
-        Assert.Throws<ArgumentException>(() => ResponsesClientContinuationToken.FromToken(
-            new SerializedContinuationToken(Encoding.UTF8.GetBytes("{\"sequenceNumber\":3}"))));
-        Assert.Throws<ArgumentException>(() => ResponsesClientContinuationToken.FromToken(
-            new SerializedContinuationToken(Encoding.UTF8.GetBytes("{\"responseId\":\"resp_1\",\"other\":true}"))));
-    }
-
-    private sealed class SerializedContinuationToken(ReadOnlyMemory<byte> bytes) : ResponseContinuationToken
-    {
-        public override ReadOnlyMemory<byte> ToBytes() => bytes;
-    }
 }

@@ -11,7 +11,7 @@ using Xunit;
 namespace ReviewForge.Infrastructure.Tests;
 
 [Collection(EnvironmentVariableCollection.Name)]
-public class ChatClientFactoryTests
+public partial class ChatClientFactoryTests
 {
     [Theory]
     [InlineData("openai-codex:gpt-5.6-luna", "gpt-5.6-luna")]
@@ -580,7 +580,7 @@ public class ChatClientFactoryTests
                                {
                                    ModelId = "gpt-5",
                                    AllowBackgroundResponses = true,
-                                   ContinuationToken = initial.ContinuationToken,
+                                   ContinuationToken = new SerializedContinuationToken(initial.ContinuationToken.ToBytes()),
                                }, TestContext.Current.CancellationToken))
             {
                 updates.Add(update);
@@ -661,6 +661,11 @@ public class ChatClientFactoryTests
         }
     }
 
+    private sealed class SerializedContinuationToken(ReadOnlyMemory<byte> bytes) : ResponseContinuationToken
+    {
+        public override ReadOnlyMemory<byte> ToBytes() => bytes;
+    }
+
     private static string Echo(string value) => value;
 
     private sealed class StreamingResponseHandler(string responseBody) : HttpMessageHandler
@@ -701,17 +706,14 @@ public class ChatClientFactoryTests
         private int _Index;
 
         public List<Uri> RequestUris { get; } = [];
+        public List<string> RequestBodies { get; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
             RequestUris.Add(request.RequestUri!);
-            if (request.Content is not null)
-            {
-                _ = await request.Content.ReadAsStringAsync(cancellationToken);
-            }
-
+            RequestBodies.Add(request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken));
             return responses[_Index++];
         }
     }

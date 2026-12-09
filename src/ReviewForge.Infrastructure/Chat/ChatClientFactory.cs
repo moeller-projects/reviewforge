@@ -130,13 +130,12 @@ public sealed class ChatClientFactory : IChatClientFactory, IDisposable
 
         var authHttp = new HttpClient(transportHandler);
 
-        var client = new ResponsesChatClientAdapter(
-            new OpenAIClient(new ApiKeyCredential("unused"), new OpenAIClientOptions
-            {
-                Endpoint = new Uri(CodexEndpoint),
-                RetryPolicy = new ClientRetryPolicy(0), // RetryingChatClient owns retries and per-session budgets.
-                Transport = new HttpClientPipelineTransport(authHttp),
-            }).GetResponsesClient());
+        var client = new OpenAIClient(new ApiKeyCredential("unused"), new OpenAIClientOptions
+        {
+            Endpoint = new Uri(CodexEndpoint),
+            RetryPolicy = new ClientRetryPolicy(0), // RetryingChatClient owns retries and per-session budgets.
+            Transport = new HttpClientPipelineTransport(authHttp),
+        }).GetResponsesClient().AsIChatClient();
 
         var configured = new ChatClientBuilder(client)
             .ConfigureOptions(options => ConfigureLocalHistory(options, streaming: true))
@@ -157,8 +156,8 @@ public sealed class ChatClientFactory : IChatClientFactory, IDisposable
         if (_HttpHandler is not null)
             clientOptions.Transport = new HttpClientPipelineTransport(new HttpClient(_HttpHandler, disposeHandler: false));
 
-        return new ChatClientBuilder(new ResponsesChatClientAdapter(
-            new OpenAIClient(new ApiKeyCredential(apiKey), clientOptions).GetResponsesClient()))
+        return new ChatClientBuilder(
+            new OpenAIClient(new ApiKeyCredential(apiKey), clientOptions).GetResponsesClient().AsIChatClient())
             .ConfigureOptions(options => ConfigureLocalHistory(options, streaming: false))
             .Build();
     }

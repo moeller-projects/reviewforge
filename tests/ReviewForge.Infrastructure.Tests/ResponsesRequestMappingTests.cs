@@ -103,22 +103,6 @@ public sealed class ResponsesRequestMappingTests
     }
 
     [Fact]
-    public async Task Continuation_token_fetches_the_background_response_by_id()
-    {
-        var transport = new QueueingResponsesHandler(CompletedResponse("resumed", "resp_resume"));
-        var client = CreateClient(transport);
-
-        var response = await client.GetResponseAsync(Array.Empty<ChatMessage>(), new ChatOptions
-            {
-                ContinuationToken = new ResponsesClientContinuationToken("resp_resume"),
-            }, TestContext.Current.CancellationToken);
-
-        Assert.Equal("resp_resume", response.ResponseId);
-        Assert.EndsWith("/responses/resp_resume", Assert.Single(transport.RequestUris).AbsolutePath);
-        Assert.Equal(string.Empty, Assert.Single(transport.RequestBodies));
-    }
-
-    [Fact]
     public async Task Function_call_and_function_result_history_are_preserved_as_supported_items()
     {
         var transport = new QueueingResponsesHandler(CompletedResponse("ok"));
