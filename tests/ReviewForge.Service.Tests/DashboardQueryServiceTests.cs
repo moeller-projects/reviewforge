@@ -181,7 +181,7 @@ public sealed class DashboardQueryServiceTests
     }
 
     [Fact]
-    public async Task Claim_without_tracker_blocks_and_expired_release_does_not_change_ownership()
+    public async Task Claim_without_tracker_blocks_and_foreign_release_does_not_change_ownership()
     {
         var id = Guid.NewGuid();
         _Claims.TryClaim(_Pr, id, out _);

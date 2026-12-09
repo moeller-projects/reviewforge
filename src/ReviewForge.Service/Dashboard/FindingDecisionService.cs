@@ -43,8 +43,6 @@ public sealed partial class FindingDecisionService(IFindingStore store, IFinding
         var claimId = Guid.NewGuid();
         var pr = run.Pr;
         if (!claims.TryClaim(pr, claimId, out _)) return new(FindingDecisionStatus.Conflict);
-        using var heartbeatStop = new CancellationTokenSource();
-        var heartbeat = new ClaimHeartbeat(claims, pr, claimId, claims.Ttl / 3).RunUntilCancelled(heartbeatStop.Token);
         try
         {
             run = await store.GetRunAsync(runId, ct).ConfigureAwait(false);
@@ -67,7 +65,7 @@ public sealed partial class FindingDecisionService(IFindingStore store, IFinding
             {
                 return new(FindingDecisionStatus.InvalidDecision);
             }
-            if (!claims.Renew(pr, claimId)) return new(FindingDecisionStatus.Conflict);
+            if (!claims.IsHeldBy(pr, claimId)) return new(FindingDecisionStatus.Conflict);
             if (await decisions.TryAppendFindingDecisionAsync(decision, expectedVersion, ct).ConfigureAwait(false))
                 return new(FindingDecisionStatus.Saved, decision.Version, decision);
             var current = (await decisions.GetFindingDecisionsAsync(runId, ct).ConfigureAwait(false))
@@ -76,8 +74,6 @@ public sealed partial class FindingDecisionService(IFindingStore store, IFinding
         }
         finally
         {
-            await heartbeatStop.CancelAsync().ConfigureAwait(false);
-            await heartbeat.ConfigureAwait(false);
             claims.Release(pr, claimId);
         }
     }

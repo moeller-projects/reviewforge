@@ -66,6 +66,7 @@ public sealed class ReviewWorker(
             var repoTag = new TagList {{ReviewForgeTelemetry.TagRepoId, request.Pr.RepositoryId}, {"kind", request.Kind.ToString().ToLowerInvariant()}};
             var runStart = Stopwatch.GetTimestamp();
             ReviewContext? ctx = null;
+            QueueLeaseHeartbeat? lease = null;
             try
             {
                 // A crash after execution finalization but before queue ack must not run the
@@ -85,9 +86,8 @@ public sealed class ReviewWorker(
                     continue; // finally releases only this run's PR claim
                 }
 
-                // The claim was taken at enqueue with a finite TTL; if this request sat
-                // queued past expiry, another run may own the PR now. Only unfinished runs
-                // need an execution claim: re-claim if free, skip if a different run holds it.
+                // A restart clears in-process claims, not durable queued requests. Only unfinished
+                // runs need an execution claim: re-claim if free, skip if another run holds it.
                 if (!claims.IsHeldBy(request.Pr, request.RunId)
                     && !claims.TryClaim(request.Pr, request.RunId, out var holder))
                 {
@@ -101,10 +101,11 @@ public sealed class ReviewWorker(
                     continue; // finally cannot release the competing run's claim
                 }
 
+                lease = new QueueLeaseHeartbeat(queue, request.RunId, TimeSpan.FromMinutes(3), _Clock);
                 ctx = new ReviewContext(request.Pr, _Clock.GetUtcNow(), request.RunId)
                 {
                     RunKind = request.Kind,
-                    PublishGuard = () => claims.IsHeldBy(request.Pr, request.RunId),
+                    PublishGuard = () => claims.IsHeldBy(request.Pr, request.RunId) && !lease.Lost,
                     EnqueueContext = request.EnqueueContext,
                     Trigger = request.Trigger,
                     ForceReview = request.ForceReview,
@@ -114,33 +115,45 @@ public sealed class ReviewWorker(
                 logger.LogInformation("review run {RunId} started for {Pr}", request.RunId, request.Pr);
                 ReviewTelemetry.ReviewsStarted.Add(1, repoTag);
 
-                // Keep the reservation alive for the whole run so a review that outlives the
-                // claim TTL does not admit a duplicate; the publish guard still fails the run
-                // safely if the claim is ever lost. The durable queue's claim lease (default
-                // 10 min) renews on the same tick, so the interval is capped well under it —
-                // the in-memory TTL alone would allow a 30-minute cadence.
+                // The PR reservation lasts until finally; only the durable 10-minute lease expires.
+                using var runCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                 using var heartbeatCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-                var heartbeatInterval = TimeSpan.FromTicks(Math.Max(claims.Ttl.Ticks / 4, TimeSpan.FromSeconds(1).Ticks));
-                if (heartbeatInterval > TimeSpan.FromMinutes(3))
+                ExceptionDispatchInfo? leaseFailure = null;
+                async Task SuperviseLeaseAsync()
                 {
-                    heartbeatInterval = TimeSpan.FromMinutes(3);
+                    try { await lease.RunUntilCancelled(heartbeatCts.Token).ConfigureAwait(false); }
+                    catch (Exception ex)
+                    {
+                        leaseFailure = ExceptionDispatchInfo.Capture(ex);
+                        // Lost is already set, so even cancellation-ignoring stages cannot publish.
+                        try { await runCts.CancelAsync().ConfigureAwait(false); }
+                        catch (Exception cancelEx) { logger.LogWarning(cancelEx, "run cancellation callback failed"); }
+                    }
                 }
-
-                var heartbeat = new ClaimHeartbeat(
-                        claims, request.Pr, request.RunId, heartbeatInterval,
-                        time: _Clock,
-                        renewDurableClaim: () => queue.RenewClaim(request.RunId))
-                    .RunUntilCancelled(heartbeatCts.Token);
+                var heartbeat = SuperviseLeaseAsync();
+                ExceptionDispatchInfo? pipelineFailure = null;
                 try
                 {
                     await pipelineBuilder.Build(request.Kind, request, ctx,
-                        new TrackedRunProgress(tracker, request.RunId)).RunAsync(ctx, stoppingToken);
+                        new TrackedRunProgress(tracker, request.RunId)).RunAsync(ctx, runCts.Token);
                 }
+                catch (Exception ex) { pipelineFailure = ExceptionDispatchInfo.Capture(ex); }
                 finally
                 {
                     heartbeatCts.Cancel();
                     await heartbeat.ConfigureAwait(false);
                 }
+                // A renewal failure must not become a host-shutdown cancellation or gate skip.
+                if (leaseFailure is not null)
+                {
+                    if (pipelineFailure is not null && pipelineFailure.SourceException is not OperationCanceledException)
+                    {
+                        logger.LogError(leaseFailure.SourceException, "queue lease renewal also failed");
+                        pipelineFailure.Throw();
+                    }
+                    leaseFailure.Throw();
+                }
+                pipelineFailure?.Throw();
 
                 if (!ctx.Terminated)
                     await FinalizeExecutionAsync(ctx, TimeSpan.FromSeconds(5));
@@ -161,7 +174,7 @@ public sealed class ReviewWorker(
                 logger.LogError(ex, "preflight failed for run {RunId}; durable records preserved and request left for reclamation", request.RunId);
                 throw;
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested && lease?.Lost != true)
             {
                 // Host shutdown mid-run: leave a truthful failure record. Best-effort with a
                 // hard timeout — never the (cancelled) stoppingToken — and if the store is
@@ -200,9 +213,15 @@ public sealed class ReviewWorker(
             {
                 // Only executions we actually started are acked here. Successful preflight
                 // of a finalized request acknowledges explicitly; failed preflight remains reclaimable.
-                if (ctx is not null) queue.Acknowledge(request.RunId);
-                ctx?.Dispose();
-                claims.Release(request.Pr, request.RunId);
+                try
+                {
+                    if (ctx is not null) queue.Acknowledge(request.RunId);
+                }
+                finally
+                {
+                    try { ctx?.Dispose(); }
+                    finally { claims.Release(request.Pr, request.RunId); }
+                }
             }
         }
     }
@@ -222,7 +241,7 @@ public sealed class ReviewWorker(
     /// </summary>
     private async Task PersistFailureAsync(ReviewRequest request, ReviewContext? ctx, TimeSpan timeout)
     {
-        // A journal/notification failure after a gate skip must not turn the skip into a stored run.
+        // Gate-terminated runs never persist, even if a concurrent lease failure changes status.
         if (ctx?.Terminated == true) return;
         try
         {

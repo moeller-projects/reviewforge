@@ -11,7 +11,7 @@ public static class PublishGuardChecks
     {
         if (ctx.PublishGuard is not null && !ctx.PublishGuard())
         {
-            throw new InvalidOperationException($"review claim expired {when}");
+            throw new InvalidOperationException($"review claim or queue lease lost {when}");
         }
     }
 }

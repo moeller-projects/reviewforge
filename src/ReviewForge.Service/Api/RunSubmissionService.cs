@@ -51,30 +51,30 @@ public sealed class RunSubmissionService(
             return new SubmitOutcome.Conflict(holder);
         }
 
-        var queuedRequest = new ReviewRequest(
-            runId, pr, clock.GetUtcNow(), Trigger: EnqueueTrigger.Manual, Kind: kind, ForceReview: request.ForceReview);
-        tracker.Register(queuedRequest);
-        EnqueueResult result;
+        var transferred = false;
         try
         {
-            result = queue.TryEnqueue(queuedRequest);
+            var queuedRequest = new ReviewRequest(
+                runId, pr, clock.GetUtcNow(), Trigger: EnqueueTrigger.Manual, Kind: kind, ForceReview: request.ForceReview);
+            tracker.Register(queuedRequest);
+            var result = queue.TryEnqueue(queuedRequest);
+            if (!result.Accepted)
+            {
+                logger.LogWarning("{Kind} submit rejected for {Pr}: queue full (depth {Depth})", kind, pr, result.QueueDepth);
+                return new SubmitOutcome.QueueFull(result.QueueDepth, queue.Capacity);
+            }
+            transferred = true; // Successful enqueue transfers the reservation to the worker.
+            logger.LogInformation("{Kind} submitted for {Pr}, run {RunId}", kind, pr, runId);
+            return new SubmitOutcome.Accepted(runId, $"/reviews/{runId}");
         }
-        catch
+        finally
         {
-            tracker.Remove(runId);
-            claims.Release(pr, runId);
-            throw;
+            if (!transferred)
+            {
+                tracker.Remove(runId);
+                claims.Release(pr, runId);
+            }
         }
-        if (!result.Accepted)
-        {
-            tracker.Remove(runId);
-            claims.Release(pr, runId);
-            logger.LogWarning("{Kind} submit rejected for {Pr}: queue full (depth {Depth})", kind, pr, result.QueueDepth);
-            return new SubmitOutcome.QueueFull(result.QueueDepth, queue.Capacity);
-        }
-
-        logger.LogInformation("{Kind} submitted for {Pr}, run {RunId}", kind, pr, runId);
-        return new SubmitOutcome.Accepted(runId, $"/reviews/{runId}");
     }
 
     /// <summary>Tracker first (authoritative while the process lives); then the durable queue

@@ -14,7 +14,6 @@ namespace ReviewForge.Service.Tests;
 public class ReviewWorkerTests
 {
     private static readonly PrKey Key = new("o", "p", "r", 1);
-    private static readonly TimeSpan Ttl = TimeSpan.FromHours(2);
 
     private sealed class Harness : IDisposable
     {
@@ -38,7 +37,7 @@ public class ReviewWorkerTests
         {
             _WorkDir = Path.Combine(Path.GetTempPath(), "reviewforge-worker-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Path.Combine(_WorkDir, "findings"));
-            Claims = new InFlightClaims(Clock, Ttl);
+            Claims = new InFlightClaims();
             Store = store ?? new FakeFindingStore();
             Source = source ?? new FakePullRequestSource();
             var chatClientFactory = new FakeChatClientFactory(chat ?? new ScriptedChatClient(
@@ -216,7 +215,7 @@ public class ReviewWorkerTests
         Assert.True(h.Claims.TryClaim(Key, runA, out _));
         Assert.True(h.Queue.TryEnqueue(new ReviewRequest(runA, Key, h.Clock.GetUtcNow())).Accepted);
 
-        h.Clock.Advance(TimeSpan.FromHours(3)); // A's claim expires while queued
+        h.Claims.Release(Key, runA); // Simulate process restart clearing the queued reservation.
         var runB = Guid.NewGuid();
         Assert.True(h.Claims.TryClaim(Key, runB, out _)); // a duplicate re-claims the PR
 
@@ -245,14 +244,14 @@ public class ReviewWorkerTests
     }
 
     [Fact]
-    public async Task Worker_reclaims_expired_uncontested_claim_at_dequeue()
+    public async Task Worker_reclaims_uncontested_claim_after_restart()
     {
         using var h = new Harness();
         var runA = Guid.NewGuid();
         Assert.True(h.Claims.TryClaim(Key, runA, out _));
         Assert.True(h.Queue.TryEnqueue(new ReviewRequest(runA, Key, h.Clock.GetUtcNow())).Accepted);
 
-        h.Clock.Advance(TimeSpan.FromHours(3)); // expired, but no competitor
+        h.Claims.Release(Key, runA); // Restart lost the in-process reservation, but no competitor.
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var workerTask = h.Worker.StartAsync(cts.Token);

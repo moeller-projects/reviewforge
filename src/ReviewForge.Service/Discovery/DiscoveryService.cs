@@ -312,42 +312,40 @@ public sealed class DiscoveryService(
                     return;
                 }
 
-                // Track-then-enqueue: Queued is recorded before the channel write so a
-                // fast worker can never resurrect a finished run with a stale write.
-                var kind = resolveRun ? RunKind.Resolve : RunKind.Review;
-                var request = new ReviewRequest(
-                    runId,
-                    candidate.Key,
-                    _Clock.GetUtcNow(),
-                    Activity.Current?.Context,
-                    candidate.Pr.SourceCommitSha,
-                    Trigger: resolveCommand is null ? EnqueueTrigger.Discovery : EnqueueTrigger.ResolveCommand,
-                    Kind: kind);
-                tracker.Register(request);
-                EnqueueResult result;
+                var transferred = false;
                 try
                 {
-                    result = queue.TryEnqueue(request);
+                    // Track before enqueue so a fast worker cannot resurrect a terminal status.
+                    var kind = resolveRun ? RunKind.Resolve : RunKind.Review;
+                    var request = new ReviewRequest(
+                        runId,
+                        candidate.Key,
+                        _Clock.GetUtcNow(),
+                        Activity.Current?.Context,
+                        candidate.Pr.SourceCommitSha,
+                        Trigger: resolveCommand is null ? EnqueueTrigger.Discovery : EnqueueTrigger.ResolveCommand,
+                        Kind: kind);
+                    tracker.Register(request);
+                    if (!queue.TryEnqueue(request).Accepted)
+                    {
+                        Skip(candidate.Key, "queue full");
+                        return;
+                    }
+                    transferred = true; // The worker now owns the reservation.
                 }
                 catch (Exception ex)
                 {
-                    // A durable queue can throw on database/I/O/constraint failures. The
-                    // claim and tracker entry were already recorded but no queue item
-                    // exists — roll both back so the candidate is not stuck "Queued"
-                    // forever and no orphan claim blocks the PR.
-                    tracker.Remove(runId);
-                    claims.Release(candidate.Key, runId);
                     logger?.LogWarning(ex, "enqueue for {Pr} failed; claim and tracker entry rolled back", candidate.Key);
                     Skip(candidate.Key, "enqueue failed");
                     return;
                 }
-
-                if (!result.Accepted)
+                finally
                 {
-                    tracker.Remove(runId);
-                    claims.Release(candidate.Key, runId);
-                    Skip(candidate.Key, "queue full");
-                    return;
+                    if (!transferred)
+                    {
+                        tracker.Remove(runId);
+                        claims.Release(candidate.Key, runId);
+                    }
                 }
 
                 DiscoveryTelemetry.DiscoveryEnqueued.Add(1);

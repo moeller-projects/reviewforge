@@ -55,8 +55,9 @@ public interface IReviewQueue
     void Acknowledge(Guid runId);
 
     /// <summary>Renews this consumer's durable claim so a long-running review is not
-    /// reclaimed while still executing. False when this consumer no longer holds the row —
-    /// the caller should let the run wind down rather than renew forever.</summary>
+    /// reclaimed while still executing. This expiring durable lease is separate from the
+    /// process-local PR reservation, which lasts until owner release. False or an exception
+    /// must fence publication and promptly cancel execution; neither is ordinary shutdown.</summary>
     bool RenewClaim(Guid runId);
 
     /// <summary>The request when it is still live-queued (unclaimed); used for status

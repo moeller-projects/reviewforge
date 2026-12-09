@@ -321,10 +321,12 @@ Runtime and EF tooling share configuration and database-path resolution. See
   dedupe/audit store. WAL requires POSIX advisory locks: keep `Persistence:StoreConnectionString` on a
   local disk (the shipped container volume is fine); on network filesystems use `Delete`.
 - The ingest queue uses durable SQLite rows on the store's database file. Queued runs survive
-  host restarts; claimed runs are re-claimed after the 10-minute claim TTL, `GET /reviews/{runId}` reads through the queue row (`Queued`) and the
-  store row (`Completed`/`Failed`), and expired claims are counted by
-  `reviewforge.queue.reclaimed_total`. In-flight PR claims remain in-memory for now — a
-  restarted run is re-acquired idempotently at dequeue. Recovery re-executes the request
+  host restarts; claimed runs are re-claimed after the 10-minute durable queue lease expires.
+  The worker renews it every three minutes; rejected or failed renewal fences publication
+  and cancels execution as a failure. `GET /reviews/{runId}` reads through the queue row
+  (`Queued`) and the store row (`Completed`/`Failed`); reclaimed leases are counted by
+  `reviewforge.queue.reclaimed_total`. In-process PR reservations do not expire: the owner
+  releases them during cleanup. After restart they are re-acquired idempotently at dequeue. Recovery re-executes the request
   from the beginning; it does not resume a persisted stage. Live stage progress and skipped
   attempts are transient. Stale persisted run shells can be reaped as failures.
 - `Reasoning:FollowUpModel` — optional cheaper/faster model for the Fast tier: follow-up

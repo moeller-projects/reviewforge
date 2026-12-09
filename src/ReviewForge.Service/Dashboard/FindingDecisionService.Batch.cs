@@ -29,8 +29,6 @@ public sealed partial class FindingDecisionService
         if (authenticatedActor is not ("header-key" or "dashboard-session")) return Failure("invalid-actor");
         var claimId = Guid.NewGuid();
         PrKey? claimedPr = null;
-        using var heartbeatStop = new CancellationTokenSource();
-        Task heartbeat = Task.CompletedTask;
         try
         {
             ct.ThrowIfCancellationRequested();
@@ -38,7 +36,6 @@ public sealed partial class FindingDecisionService
             if (run is null) return Failure("run-not-found");
             if (!claims.TryClaim(run.Pr, claimId, out _)) return Failure("busy");
             claimedPr = run.Pr;
-            heartbeat = new ClaimHeartbeat(claims, claimedPr, claimId, claims.Ttl / 3).RunUntilCancelled(heartbeatStop.Token);
             run = await store.GetRunAsync(runId, ct).ConfigureAwait(false);
             if (run is null) return Failure("run-not-found");
             if (run.Pr != claimedPr || run.Pipeline != RunKind.ReviewDraft.ToString() || run.CompletedAt is null || !run.Success)
@@ -48,7 +45,7 @@ public sealed partial class FindingDecisionService
             for (var index = 0; index < selection.Length; index++)
             {
                 ct.ThrowIfCancellationRequested();
-                if (!claims.IsHeldBy(claimedPr, claimId) || !claims.Renew(claimedPr, claimId)) return Failure("claim-lost");
+                if (!claims.IsHeldBy(claimedPr, claimId)) return Failure("claim-lost");
                 var item = selection[index];
                 FindingDecision decision;
                 try
@@ -82,8 +79,6 @@ public sealed partial class FindingDecisionService
         catch (Exception) { return Failure("storage-failure"); } // Explicit failed response; no hidden fallback or replay.
         finally
         {
-            await heartbeatStop.CancelAsync().ConfigureAwait(false);
-            await heartbeat.ConfigureAwait(false);
             if (claimedPr is not null) claims.Release(claimedPr, claimId);
         }
     }

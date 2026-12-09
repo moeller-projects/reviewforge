@@ -1,4 +1,3 @@
-using System.Diagnostics.Metrics;
 using ReviewForge.Core.Domain;
 using ReviewForge.Testing;
 using Xunit;
@@ -139,26 +138,16 @@ public sealed class BatchFindingDecisionTests
     }
 
     [Fact]
-    public async Task Heartbeat_renews_one_batch_claim_while_append_is_blocked()
+    public async Task One_batch_claim_is_retained_while_append_is_blocked()
     {
-        var store = new FakeFindingStore(); var run = Run(); await store.SaveRunAsync(run, Ct); var claims = new InFlightClaims(ttl: TimeSpan.FromSeconds(3));
+        var store = new FakeFindingStore(); var run = Run(); await store.SaveRunAsync(run, Ct); var claims = new InFlightClaims();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var renewed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var listener = new MeterListener();
-        listener.InstrumentPublished = (instrument, l) => { if (instrument.Name == "reviewforge.claims.renewed_total") l.EnableMeasurementEvents(instrument); };
-        var batchContext = new AsyncLocal<bool>();
-        listener.SetMeasurementEventCallback<long>((_, _, _, _) => { if (batchContext.Value) renewed.TrySetResult(); }); listener.Start();
         store.BeforeFindingDecisionAppend = async (_, ct) => { entered.TrySetResult(); await release.Task.WaitAsync(ct); };
-        batchContext.Value = true;
         var batch = Service(store, claims).DecideBatchAsync(run.Id, Request(Item(0), Item(1)), "header-key", Ct);
-        batchContext.Value = false;
         try
         {
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
-            // The pre-append guard renews once; require a later timer-driven renewal.
-            renewed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            await renewed.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
             Assert.Equal(1, claims.ActiveCount); Assert.False(claims.TryClaim(run.Pr, Guid.NewGuid(), out _));
         }
         finally { release.TrySetResult(); }

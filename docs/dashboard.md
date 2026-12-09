@@ -524,7 +524,9 @@ rather than reconstructed. Skipped attempts remain tracker-only: skipped ReviewR
 persisted and can disappear after tracker eviction/restart without changing successful coverage.
 
 Queued requests survive restarts in SQLite; claimed requests can be reclaimed after
-claim expiry. An independent finalized-execution marker plus a
+expiry of the 10-minute durable queue lease. The worker renews that lease every three minutes;
+renewal rejection or failure fences publication and cancels execution as a failed run.
+In-process PR reservations do not expire and are released by their owner during cleanup. An independent finalized-execution marker plus a
 terminal durable run is acknowledged without re-execution, restoring its Completed/Failed status
 independent of any diagnostic payload that is present or absent. Otherwise execution starts
 from the beginning, not the last stage; diagnostic
