@@ -547,6 +547,21 @@ logout/reconnect, and WebSocket closure. In-process/component and fetch-module t
 replace those checks. Existing batching tests and simplified indexed-join query-plan checks
 are not a production load benchmark or proof of the complete windowed SQL query's plan.
 
+## Open verification / risks
+
+- No live browser/service, physical touch/assistive technology, or Azure DevOps
+  submission/publication checks were performed for the dashboard refactor. Native focus,
+  modal reflow, full keyboard journeys, both themes, reduced motion and responsive/zoom
+  behavior still need browser-specific evidence. Component/JavaScript tests and CSS
+  parsing/bundling do not prove these behaviors.
+- The browser price picker has not been exercised with a real-browser fetch/rendering
+  check. models.dev is a community list-price reference, not a billing authority.
+- The calculator intentionally uses one entered rate pair and cannot account for mixed
+  models, cache discounts or service tiers. It estimates API-equivalent value, not
+  subscription charges; no historical price guarantee.
+- Preserve all historical profiling contracts; the page-only calculator neither changes
+  capture nor re-enables the retired collector.
+
 ## Retired session-transcript data
 
 The `/reviews/{runId}/transcript` and `/reviews/{runId}/transcript/download` routes were removed;
