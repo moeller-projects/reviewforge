@@ -32,8 +32,7 @@ public sealed record QueueRunSnapshot(ReviewRequest Request, bool IsClaimed);
 public sealed record EnqueueResult(bool Accepted, int QueueDepth);
 
 /// <summary>Bounded ingest queue shared by the review workers. The worker and endpoints only
-/// see this port; the backing store is selected by host configuration (memory channel or
-/// durable SQLite rows).</summary>
+/// see this port; production uses durable SQLite rows, while tests may inject test doubles.</summary>
 public interface IReviewQueue
 {
     /// <summary>Batch read of pending AND durable claimed rows for supplied PRs. Never claims or renews.</summary>
@@ -52,14 +51,12 @@ public interface IReviewQueue
 
     IAsyncEnumerable<ReviewRequest> ReadAllAsync(CancellationToken ct);
 
-    /// <summary>Acks a consumed request. Durable implementations delete the row; the channel
-    /// implementation is a no-op (the item left the channel at read time).</summary>
+    /// <summary>Acks a consumed request, deleting its durable queue row in production.</summary>
     void Acknowledge(Guid runId);
 
     /// <summary>Renews this consumer's durable claim so a long-running review is not
-    /// reclaimed while still executing. The channel implementation is a no-op (in-memory
-    /// claims renew via their own heartbeat). False when this consumer no longer holds the
-    /// row — the caller should let the run wind down rather than renew forever.</summary>
+    /// reclaimed while still executing. False when this consumer no longer holds the row —
+    /// the caller should let the run wind down rather than renew forever.</summary>
     bool RenewClaim(Guid runId);
 
     /// <summary>The request when it is still live-queued (unclaimed); used for status

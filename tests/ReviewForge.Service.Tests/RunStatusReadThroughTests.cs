@@ -24,7 +24,7 @@ public sealed class RunStatusReadThroughTests
             DateTimeOffset.UtcNow.AddMinutes(-1), completed ? DateTimeOffset.UtcNow : null,
             success, [], Pipeline: nameof(RunKind.ReviewDraft));
         store.Runs.Add(run);
-        var service = Create(new ReviewQueue(), new RunTracker(), store);
+        var service = Create(new InMemoryReviewQueue(), new RunTracker(), store);
         var status = (await service.GetStatusAsync(run.Id, CancellationToken.None))!;
         Assert.Equal(state, status.State);
         Assert.Equal(percent, status.ProgressPercent);
@@ -41,7 +41,7 @@ public sealed class RunStatusReadThroughTests
     [Fact]
     public async Task Queue_read_through_preserves_trigger_and_head_but_manual_submission_does_not_guess_head()
     {
-        var queue = new ReviewQueue();
+        var queue = new InMemoryReviewQueue();
         var tracker = new RunTracker();
         var service = Create(queue, tracker, new FakeFindingStore());
         var request = new ReviewRequest(Guid.NewGuid(), Key, DateTimeOffset.UtcNow,
@@ -94,6 +94,6 @@ public sealed class RunStatusReadThroughTests
         }
     }
 
-    private static RunSubmissionService Create(ReviewQueue queue, RunTracker tracker, FakeFindingStore store)
+    private static RunSubmissionService Create(InMemoryReviewQueue queue, RunTracker tracker, FakeFindingStore store)
         => new(queue, tracker, new InFlightClaims(), store, TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
 }

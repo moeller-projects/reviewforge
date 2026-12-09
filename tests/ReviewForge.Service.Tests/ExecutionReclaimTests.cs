@@ -82,7 +82,7 @@ public sealed class ExecutionReclaimTests
             await store.SaveRunAsync(new ReviewRun(request.RunId, key, "head", ReviewKind.Full,
                 clock.GetUtcNow(), null, false, []), ct);
         await store.FinalizeExecutionAsync(request.RunId, clock.GetUtcNow(), ct);
-        var queue = new ReviewQueue();
+        var queue = new InMemoryReviewQueue();
         Assert.True(queue.TryEnqueue(request).Accepted);
         var builder = new UnexpectedBuilder();
         using var worker = new ReviewWorker(queue, Options.Create(new HostOptions { WorkerCount = 1 }),

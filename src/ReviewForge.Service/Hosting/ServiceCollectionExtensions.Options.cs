@@ -49,15 +49,11 @@ public static partial class ServiceCollectionExtensions
             .ValidateDataAnnotations()
             .ValidateOnStart();
         AddValidatedOptions<WorkspaceOptions>(services, configuration, WorkspaceOptions.SectionName);
-        var persistenceConfiguration = NormalizeEnumConfiguration<QueueMode>(
-            configuration, PersistenceOptions.SectionName, nameof(PersistenceOptions.QueueMode));
         services.AddOptions<PersistenceOptions>()
-            .Bind(persistenceConfiguration.GetSection(PersistenceOptions.SectionName))
+            .Bind(configuration.GetSection(PersistenceOptions.SectionName))
             .ValidateDataAnnotations()
             .Validate(o => Enum.TryParse<StoreJournalMode>(o.JournalMode, true, out var jm) && Enum.IsDefined(jm),
                 "Persistence:JournalMode must be Wal | Delete")
-            .Validate(o => Enum.IsDefined(o.QueueMode),
-                "Persistence:QueueMode must be Memory | Sqlite")
             .Validate(o => o.Retention.Days >= 1, "Persistence:Retention:Days must be at least 1")
             .Validate(o => o.Retention.MinRunsPerPr >= 1, "Persistence:Retention:MinRunsPerPr must be at least 1")
             .ValidateOnStart();

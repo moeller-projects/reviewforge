@@ -7,11 +7,8 @@ public sealed class PersistenceOptions
 {
     public const string SectionName = "Persistence";
 
-    /// <summary>SQLite connection string for the finding store and optional durable queue.</summary>
+    /// <summary>SQLite connection string for the finding store and the durable queue.</summary>
     public string StoreConnectionString { get; init; } = "Data Source=reviewforge.db";
-
-    /// <summary>Ingest queue backing: Memory (default) or Sqlite (durable rows on the store's database file).</summary>
-    public QueueMode QueueMode { get; init; } = QueueMode.Memory;
 
     /// <summary>Wal (default) | Delete. WAL requires POSIX advisory locks; use Delete on network filesystems.</summary>
     public string JournalMode { get; init; } = "Wal";

@@ -15,7 +15,7 @@ public sealed class DraftReviewServiceTests
     private readonly FakeFindingStore _Store = new();
     private readonly FakePullRequestSource _Source = new();
     private readonly InFlightClaims _Claims = new();
-    private readonly ReviewQueue _Queue = new();
+    private readonly InMemoryReviewQueue _Queue = new();
     private readonly RunTracker _Tracker = new();
     private readonly ScriptedChatClient _Chat = new();
     private readonly DraftReviewService _Service;

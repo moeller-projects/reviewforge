@@ -20,7 +20,7 @@ public class ReviewWorkerTests
     {
         private readonly string _WorkDir;
         public FakeTimeProvider Clock { get; } = new();
-        public ReviewQueue Queue { get; } = new();
+        public InMemoryReviewQueue Queue { get; } = new();
         public RunTracker Tracker { get; } = new();
         public InFlightClaims Claims { get; }
         public FakePullRequestSource Source { get; } = new();

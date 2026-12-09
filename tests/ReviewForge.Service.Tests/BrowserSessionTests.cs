@@ -12,6 +12,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
+using ReviewForge.Testing;
 using Xunit;
 
 namespace ReviewForge.Service.Tests;
@@ -379,7 +380,7 @@ public class BrowserSessionTests
     {
         using var original = new ReviewForgeFactory().WithoutWorkers().WithSubmitLimit(3, 600);
         using var factory = original.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
-            services.AddSingleton<IReviewQueue>(new ReviewQueue(1))));
+            services.AddSingleton<IReviewQueue>(new InMemoryReviewQueue(1))));
         using var client = Browser(factory);
         await Login(client, await Token(client));
         client.DefaultRequestHeaders.Add("X-CSRF-TOKEN", await Token(client));

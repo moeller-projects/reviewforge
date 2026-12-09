@@ -11,7 +11,7 @@ public sealed class DashboardQueryServiceTests
 {
     private readonly FakePullRequestSource _Source = new();
     private readonly FakeFindingStore _Store = new();
-    private readonly ReviewQueue _Queue = new();
+    private readonly InMemoryReviewQueue _Queue = new();
     private readonly RunTracker _Tracker = new();
     private readonly InFlightClaims _Claims = new();
     private readonly PrKey _Pr = new("org", "project", "repo", 1);

@@ -32,10 +32,12 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
 {
     private readonly EnvironmentVariableScope _Environment = new();
     private bool _WithoutWorkers;
+    private readonly bool _UseSqliteQueue;
     private List<string>? _LogSink;
 
-    public ReviewForgeFactory()
+    public ReviewForgeFactory(bool useSqliteQueue = false)
     {
+        _UseSqliteQueue = useSqliteQueue;
         // Minimal-hosting config must be visible before Program.cs runs — env vars are.
         _Environment.Set("Ado__OrgUrl", "https://dev.azure.com/test");
         _Environment.Set("Ado__Project", "test");
@@ -150,6 +152,13 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
                 services.RemoveAll<IHostedService>();
                 services.AddHostedService<WorkspaceStartupTask>();
                 services.AddHostedService<PersistenceStartupTask>();
+            }
+
+            if (!_UseSqliteQueue)
+            {
+                services.RemoveAll<IReviewQueue>();
+                services.AddSingleton<InMemoryReviewQueue>();
+                services.AddSingleton<IReviewQueue>(sp => sp.GetRequiredService<InMemoryReviewQueue>());
             }
 
             services.RemoveAll<IPullRequestSource>();
@@ -381,7 +390,7 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
         public async Task Failed_run_marks_status_and_worker_keeps_draining()
         {
             // Standalone worker with its own queue — no race with the hosted worker.
-            var queue = new ReviewQueue();
+            var queue = new InMemoryReviewQueue();
             var tracker = new RunTracker();
             var standaloneWorkDir = Path.Combine(Path.GetTempPath(), "reviewforge-failing-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(standaloneWorkDir);
@@ -879,6 +888,43 @@ public class DiWiringTests
     }
 
     [Fact]
+    public void Default_queue_is_SQLite_and_preserves_accepted_requests_across_providers()
+    {
+        WithPat(() =>
+        {
+            var directory = Path.Combine(Path.GetTempPath(), "rf-default-queue-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                var configuration = BuildConfig(new Dictionary<string, string?>
+                {
+                    ["Persistence:StoreConnectionString"] = $"Data Source={Path.Combine(directory, "queue.db")};Pooling=False",
+                });
+                var request = new ReviewRequest(Guid.NewGuid(), new PrKey("o", "p", "r", 1), DateTimeOffset.UtcNow);
+                for (var restart = 0; restart < 2; restart++)
+                {
+                    var services = new ServiceCollection();
+                    services.AddLogging();
+                    services.AddReviewForge(configuration);
+                    using var provider = services.BuildServiceProvider();
+                    provider.GetRequiredService<IPersistenceInitializer>()
+                        .InitializeAsync(TestContext.Current.CancellationToken).GetAwaiter().GetResult();
+                    var queue = Assert.IsType<ReviewForge.Infrastructure.Persistence.SqliteReviewQueue>(
+                        provider.GetRequiredService<IReviewQueue>());
+                    if (restart == 0)
+                        Assert.True(queue.TryEnqueue(request).Accepted);
+                    else
+                        Assert.Equal(request.RunId, queue.TryGetQueued(request.RunId)!.RunId);
+                }
+            }
+            finally
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        });
+    }
+
+    [Fact]
     public void WorkspaceStartupTask_is_registered_before_pipeline_workers()
     {
         WithPat(() =>
@@ -1157,7 +1203,7 @@ public sealed class QueueFailureTests
     public async Task Queue_failure_releases_claim()
     {
         using var factory = new ReviewForgeFactory();
-        factory.Services.GetRequiredService<ReviewQueue>().Complete();
+        factory.Services.GetRequiredService<InMemoryReviewQueue>().Complete();
         var client = factory.CreateClient();
         var response = await client.PostAsJsonAsync("/reviews",
             new {org = "o", project = "p", repositoryId = "closed", prId = 99});

@@ -225,7 +225,6 @@ public class OptionsValidationTests
 
     [Theory]
     [InlineData("Persistence:JournalMode", "2")] // Enum.TryParse accepts undefined numerics —
-    [InlineData("Persistence:QueueMode", "2")]
     public void Undefined_numeric_enum_values_are_rejected_at_startup(string key, string value)
     {
         using var provider = Build([.. With(ValidConfig(), (key, value))]);
@@ -321,16 +320,6 @@ public class OptionsValidationTests
         using var provider = Build([.. With(ValidConfig(), ("Persistence:JournalMode", "DELETE"))]);
 
         Assert.Equal("DELETE", provider.GetRequiredService<IOptions<PersistenceOptions>>().Value.JournalMode);
-    }
-
-    [Fact]
-    public void Invalid_queue_mode_is_rejected_at_options_validation()
-    {
-        using var provider = Build([.. With(ValidConfig(), ("Persistence:QueueMode", "Bogus"))]);
-
-        var ex = Assert.Throws<OptionsValidationException>(
-            () => provider.GetRequiredService<IOptions<PersistenceOptions>>().Value);
-        Assert.Contains("QueueMode must be Memory | Sqlite", ex.Message);
     }
 
     [Fact]

@@ -9,8 +9,8 @@ stops startup; there is no fallback schema engine.
 
 ## Schema ownership
 
-One `__EFMigrationsHistory` owns the shared database, including the durable queue even when
-`Persistence:QueueMode=Memory`. Initial schema files live under
+One `__EFMigrationsHistory` owns the shared database, including the durable SQLite queue.
+Initial schema files live under
 `src/ReviewForge.Infrastructure/Persistence/Migrations/`.
 
 - The EF model and snapshot describe `Runs`, `Findings`, `PushedFixes` and `ResolveActions`.

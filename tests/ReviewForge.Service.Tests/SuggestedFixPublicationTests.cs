@@ -67,7 +67,7 @@ public sealed class SuggestedFixPublicationTests
         var source = new FakePullRequestSource();
         var store = new FakeFindingStore();
         var claims = new InFlightClaims();
-        var runs = new RunSubmissionService(new ReviewQueue(), new RunTracker(), claims, store,
+        var runs = new RunSubmissionService(new InMemoryReviewQueue(), new RunTracker(), claims, store,
             TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
         using var provider = new ServiceCollection()
             .AddSingleton<IFindingStore>(store).AddSingleton<IFindingDecisionStore>(store)

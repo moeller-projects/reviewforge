@@ -523,8 +523,8 @@ A crash before the first durable shell can leave no journal. Legacy stage histor
 rather than reconstructed. Skipped attempts remain tracker-only: skipped ReviewRun rows are never
 persisted and can disappear after tracker eviction/restart without changing successful coverage.
 
-Memory-queue requests are lost on restart. With `Persistence:QueueMode=Sqlite`, durable
-requests can be reclaimed after claim expiry. An independent finalized-execution marker plus a
+Queued requests survive restarts in SQLite; claimed requests can be reclaimed after
+claim expiry. An independent finalized-execution marker plus a
 terminal durable run is acknowledged without re-execution, restoring its Completed/Failed status
 independent of any diagnostic payload that is present or absent. Otherwise execution starts
 from the beginning, not the last stage; diagnostic

@@ -12,18 +12,16 @@ namespace ReviewForge.Service.Tests;
 public sealed class ForcedReviewTests
 {
     [Theory]
-    [InlineData(false, false, RunState.Skipped, "Memory")]
-    [InlineData(true, false, RunState.Completed, "Memory")]
-    [InlineData(true, true, RunState.Skipped, "Memory")]
-    [InlineData(false, false, RunState.Skipped, "Sqlite")]
-    [InlineData(true, false, RunState.Completed, "Sqlite")]
-    [InlineData(true, true, RunState.Skipped, "Sqlite")]
-    public async Task Force_bypasses_only_unchanged_head_not_drafts(bool force, bool draft, RunState expected, string queueMode)
+    [InlineData(false, false, RunState.Skipped, false)]
+    [InlineData(true, false, RunState.Completed, false)]
+    [InlineData(true, true, RunState.Skipped, false)]
+    [InlineData(false, false, RunState.Skipped, true)]
+    [InlineData(true, false, RunState.Completed, true)]
+    [InlineData(true, true, RunState.Skipped, true)]
+    public async Task Force_bypasses_only_unchanged_head_not_drafts(bool force, bool draft, RunState expected, bool useSqliteQueue)
     {
-        using var environment = new EnvironmentVariableScope();
-        environment.Set("Persistence__QueueMode", queueMode);
-        using var factory = new ReviewForgeFactory();
-        if (queueMode == "Sqlite")
+        using var factory = new ReviewForgeFactory(useSqliteQueue);
+        if (useSqliteQueue)
         {
             Directory.CreateDirectory(factory.WorkDir);
             await new SqliteDatabaseInitializer($"Data Source={Path.Combine(factory.WorkDir, "test.db")};Pooling=False")
