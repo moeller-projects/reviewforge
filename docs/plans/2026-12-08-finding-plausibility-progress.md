@@ -1,4 +1,62 @@
-# Finding plausibility execution ledger
+# Finding likelihood execution ledger
+
+## Current scope: informational MVP
+
+The confirmed refactoring supersedes the routing implementation recorded below.
+Likelihood is assigned in the existing verification call and retained as evidence, not policy.
+
+1. Implemented — remove routing options, validation, wiring, publication/voting/triage/fix
+   branches, edge-case summary/template, and default draft deferral. These production paths
+   match `origin/main` again.
+2. Implemented — always request grades during verification; preserve the original validity
+   instructions and remove conditional-validity prompt composition. Missing evidence still
+   requires abstention; effective controls can disprove a finding.
+3. Implemented — ordinary finding comments display known likelihood labels only. Dashboard
+   evidence retains likelihood and trigger. Persistence, API fields, and numeric enum values
+   remain compatible; fix-specific comments are unchanged.
+4. Implemented — replace routing tests with informational-label, publication/vote/persistence,
+   triage, fix-eligibility and decision-default regressions; update README configuration and semantics.
+
+Static reference searches find no remaining policy options, composition switches, or label
+flags in source/tests. A focused `git diff --exit-code origin/main` confirms the restored
+policy, configuration, original validity template, summary template and decision-default
+paths are unchanged from the base. Independent read-only whole-branch review approved the
+initial MVP before the independent grading revision below, including publication regressions,
+strict template callers, and persisted defaults.
+
+Final verification (explicitly authorized after implementation):
+- `dotnet restore ReviewForge.slnx` passed with SDK 11.0.100.
+- `dotnet build ReviewForge.slnx --no-restore` passed with zero warnings and errors.
+- The first full run exposed an unchanged-abstention identity regression: assigning an
+  Unknown grade cloned the original finding. Preserve the instance when likelihood and
+  trigger are unchanged; the existing identity assertions remain intact.
+- Focused verifier regressions passed after the fix.
+- `dotnet test ReviewForge.slnx --no-restore --no-build -p:CollectCoverage=true` then passed
+  across all test projects. Line coverage: Core 95.57%, Infrastructure 95.47%, Service 97.69%;
+  all production coverage gates passed. Architecture remains exempt.
+- `git diff --check` passed. The local restore regenerated ASP.NET assets as 11.0.0; reverted
+  only that generated change to preserve the existing CI SDK's 11.0.1 lockfile.
+- Real-model grading quality and ADO rendering remain unverified.
+Unrelated dependency-lock and worker-test commits are preserved.
+
+### Confirmed revision: grade independently of verification
+
+Ruling: `Unverified / Theoretical` is valid when the failure mechanism is understood but
+caller reachability alone is unproven. Unclear mechanisms stay Unknown; disproven issues
+remain rejected without a grade. Expected/Plausible still require confirmation. This
+supersedes the initial MVP's confirmed-only grading interpretation, without changing validity rules.
+
+Implemented — prompt, parser, accepted-finding assignment, observation evidence, telemetry
+expectations, dashboard regression, and README now reflect independent grading. The counter
+includes all retained verdicts, including unverified Unknown grades. Added stage regressions
+for ordinary and strict-draft abstentions, suggestion preservation, and serialized evidence.
+Restore, build and the complete coverage-gated test suite passed after the identity fix
+recorded above. Model evaluations remain unrun; workflow policies are unchanged.
+
+## Historical routing implementation (superseded)
+
+The prior tasks, test results and rollout rulings below describe the old implementation,
+not verification of the current MVP refactoring.
 
 ## Scope and rulings
 Implement the supplied 2026-12-08 plan: shadow grading, configurable publication routing, dashboard and draft decisions, telemetry, tests and documented rollout. No additional model call or stage. Both switches default off.
