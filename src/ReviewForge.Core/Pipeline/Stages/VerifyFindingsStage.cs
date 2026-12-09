@@ -13,7 +13,7 @@ namespace ReviewForge.Core.Pipeline.Stages;
 /// Stage 7.1: independent, bounded adversarial verification on the Fast tier with read-only
 /// repository tools. Ordinary reviews fail open; drafts fail on verifier
 /// errors but retain abstentions as unverified. The verifier may only remove findings or
-/// their suggestions, never add or rewrite text.
+/// their suggestions and annotate retained issues with likelihood, never add findings or rewrite claims.
 /// </summary>
 /// <remarks>
 /// Direct System.IO by design — same exception as RepoReadTools/ValidateFindingsStage
@@ -167,8 +167,8 @@ public sealed class VerifyFindingsStage(
                     verdict.Issue == FindingsVerifierPrompt.IssueVerdict.InsufficientContext ? "insufficient-context" : verdict.Reason,
                     VerifierProvenance,
                     verdict.Issue == FindingsVerifierPrompt.IssueVerdict.InsufficientContext ? verdict.Reason : null,
-                    options.Plausibility.Enabled ? verdict.Likelihood : FindingLikelihood.Unknown,
-                    options.Plausibility.Enabled ? verdict.Trigger : null);
+                    verdict.Likelihood,
+                    verdict.Trigger);
             else
                 Observe(ctx, [finding], FindingVerificationStatus.Unverified, "missing-verdict", VerifierProvenance);
         }
@@ -193,8 +193,8 @@ public sealed class VerifyFindingsStage(
             .Where(f => f.DedupeKey is { } k && verdicts.TryGetValue(k, out var v)
                         && v.Issue == FindingsVerifierPrompt.IssueVerdict.Confirmed && v.SuggestionRejected)
             .ToHashSet();
-        var grades = candidates.Where(f => options.Plausibility.Enabled && f.DedupeKey is { } k
-                && verdicts.TryGetValue(k, out var v) && v.Issue == FindingsVerifierPrompt.IssueVerdict.Confirmed)
+        var grades = candidates.Where(f => f.DedupeKey is { } k
+                && verdicts.TryGetValue(k, out var v) && v.Issue != FindingsVerifierPrompt.IssueVerdict.Rejected)
             .ToDictionary(f => f.DedupeKey!, f => verdicts[f.DedupeKey!], StringComparer.Ordinal);
         foreach (var finding in candidates.Where(f => f.DedupeKey is { } k && grades.ContainsKey(k)))
         {
@@ -209,6 +209,7 @@ public sealed class VerifyFindingsStage(
             AcceptedFindings = ctx.Validation.AcceptedFindings.Except(rejected)
                 .Select(f => rejectedSuggestions.Contains(f) ? f with { Suggestion = null } : f)
                 .Select(f => f.DedupeKey is { } k && grades.TryGetValue(k, out var grade)
+                    && (f.Likelihood != grade.Likelihood || f.Trigger != grade.Trigger)
                     ? f with { Likelihood = grade.Likelihood, Trigger = grade.Trigger } : f).ToList(),
         };
         logger?.LogDebug("finding verification completed for {Pr}: rejected={RejectedCount}, remaining={RemainingCount}",

@@ -1,14 +1,23 @@
 
-Also grade likelihood separately for each confirmed issue, without changing its validity or severity.
+Also grade likelihood separately from verification, without changing validity or severity.
+Likelihood is informational only; the validity requirements above remain authoritative.
+Missing reachability evidence still requires insufficient-context, not confirmation as theoretical.
+Effective controls that disprove the issue still require rejection.
 - expected: normal input on an existing call path reaches the wrong outcome.
 - plausible: real but unusual input, timing or configuration can reach the wrong outcome.
-- theoretical: no triggering path was found, or upstream invariants prevent the trigger.
-Trace callers and upstream controls with the read-only tools. Give a concrete trigger: caller file:line
-plus the input, timing or configuration needed. If you cannot name a concrete trigger, grade theoretical.
-Exception: an externally callable public API is at least plausible when a concrete permitted external
-input can trigger the issue, even if its callers are outside the repository. In that case cite the
-public API file:line and external input instead of inventing a caller. Public visibility alone does
-not establish a trigger when the API contract or upstream invariants exclude that input.
-Never reject an issue for low likelihood, and never change severity because of likelihood.
-Extend the JSON contract above with "likelihood":"expected|plausible|theoretical|none" and "trigger":"caller file:line plus input (≤160 chars)".
-Use likelihood "none" and an empty trigger unless the verdict is confirmed.
+- theoretical: the failure mechanism is understood, but no reachable triggering path has been established.
+A verdict of insufficient-context may carry theoretical when the failure mechanism is understood
+and caller reachability alone is unproven. This does not confirm the issue.
+If the failure mechanism itself is unclear, use likelihood "none" and an empty trigger.
+Trace callers and upstream controls with the read-only tools. For expected or plausible issues,
+give a concrete trigger: caller file:line plus the input, timing or configuration needed.
+For theoretical issues, cite the mechanism's file:line, the condition that would cause failure,
+and the missing reachability evidence. Do not invent a caller or triggering condition.
+An externally callable public API is at least plausible when a concrete permitted external input
+can trigger the issue, even if its callers are outside the repository. Cite the public API file:line
+and external input instead. Public visibility alone does not establish a trigger when the API
+contract or upstream invariants exclude that input.
+Extend the JSON contract above with "likelihood":"expected|plausible|theoretical|none" and "trigger":"file:line plus input or reachability limit (≤160 chars)".
+Use likelihood "none" and an empty trigger for rejected issues or when likelihood cannot be established.
+Expected and plausible require a confirmed verdict. For insufficient-context use only theoretical or none;
+never treat absent reachability as evidence that the issue is confirmed.

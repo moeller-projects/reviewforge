@@ -24,12 +24,6 @@ public sealed class FindingObservationTests : IDisposable
         var legacy = json.Deserialize<FindingObservation>()!;
         Assert.Equal(FindingLikelihood.Unknown, legacy.Likelihood);
         Assert.Null(legacy.Trigger);
-        var options = new VerifyFindingsOptions();
-        Assert.False(options.Plausibility.Enabled);
-        Assert.False(options.Plausibility.Route);
-        Assert.Equal(TheoreticalMode.Summary, options.Plausibility.TheoreticalMode);
-        Assert.False(options.Plausibility.PlausibleBlocks);
-        Assert.Equal(ReviewerVote.ApprovedWithSuggestions, options.Plausibility.NonBlockingVote);
     }
 
     [Fact]

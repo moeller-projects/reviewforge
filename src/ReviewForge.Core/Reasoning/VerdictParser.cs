@@ -62,7 +62,7 @@ public static class VerdictParser
                 _ => null,
             };
             if (issue is null) continue;
-            var likelihood = issue == FindingsVerifierPrompt.IssueVerdict.Confirmed && entry.Likelihood.ValueKind == JsonValueKind.String
+            var likelihood = issue != FindingsVerifierPrompt.IssueVerdict.Rejected && entry.Likelihood.ValueKind == JsonValueKind.String
                 ? entry.Likelihood.GetString()?.ToLowerInvariant() switch
                 {
                     "expected" => FindingLikelihood.Expected,
@@ -71,6 +71,8 @@ public static class VerdictParser
                     _ => FindingLikelihood.Unknown,
                 }
                 : FindingLikelihood.Unknown;
+            if (issue == FindingsVerifierPrompt.IssueVerdict.InsufficientContext && likelihood != FindingLikelihood.Theoretical)
+                likelihood = FindingLikelihood.Unknown;
             var trigger = likelihood != FindingLikelihood.Unknown && entry.Trigger.ValueKind == JsonValueKind.String
                 ? entry.Trigger.GetString() : null;
             verdicts[key] = new FindingsVerifierPrompt.Verdict(issue.Value, entry.Reason ?? string.Empty,

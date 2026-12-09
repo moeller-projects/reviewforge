@@ -8,24 +8,25 @@ namespace ReviewForge.Core.Tests.ReasoningTests;
 public sealed class FindingsVerifierPromptTests
 {
     [Fact]
-    public void Likelihood_instructions_are_opt_in_and_leave_legacy_prompt_byte_identical()
+    public void Likelihood_instructions_preserve_existing_validity_requirements()
     {
-        var legacy = ReviewForge.Core.Templates.ScribanTextTemplateRenderer.Default.Render("Prompts/verify-findings-instructions");
         using var snapshot = new StreamReader(typeof(FindingsVerifierPromptTests).Assembly.GetManifestResourceStream("ReviewForge.Core.Tests.LegacyVerifierPrompt.txt")!);
-        Assert.Equal(snapshot.ReadToEnd(), legacy);
-        Assert.Equal(legacy, FindingsVerifierPrompt.System);
-        Assert.Equal(legacy, FindingsVerifierPrompt.ComposeSystem(false));
-        var enabled = FindingsVerifierPrompt.ComposeSystem(true);
-        Assert.StartsWith(legacy, enabled);
-        Assert.Contains("expected", enabled);
-        Assert.Contains("plausible", enabled);
-        Assert.Contains("theoretical", enabled);
-        Assert.Contains("public API", enabled);
-        Assert.Contains("caller file:line", enabled);
-        Assert.Contains("\"likelihood\"", enabled);
-        Assert.Contains("\"trigger\"", enabled);
-        Assert.Contains("Never reject an issue for low likelihood", enabled);
-        Assert.Contains("Use likelihood \"none\" and an empty trigger", enabled);
+        Assert.StartsWith(snapshot.ReadToEnd(), FindingsVerifierPrompt.System);
+        var instructions = FindingsVerifierPrompt.System;
+        Assert.Contains("expected", instructions);
+        Assert.Contains("plausible", instructions);
+        Assert.Contains("theoretical", instructions);
+        Assert.Contains("public API", instructions);
+        Assert.Contains("caller file:line", instructions);
+        Assert.Contains("\"likelihood\"", instructions);
+        Assert.Contains("\"trigger\"", instructions);
+        Assert.Contains("Likelihood is informational only", instructions);
+        Assert.Contains("Missing reachability evidence still requires insufficient-context", instructions);
+        Assert.Contains("Effective controls that disprove the issue still require rejection", instructions);
+        Assert.Contains("Use likelihood \"none\" and an empty trigger", instructions);
+        Assert.Contains("insufficient-context may carry theoretical when the failure mechanism is understood", instructions);
+        Assert.Contains("If the failure mechanism itself is unclear, use likelihood \"none\"", instructions);
+        Assert.DoesNotContain("a demonstrated reachable wrong outcome requires an exceptional combination", instructions);
     }
 
     private static RichFinding Finding(string key, string severity = "high")
@@ -178,13 +179,17 @@ public sealed class VerdictParserTests
     [InlineData("unknown", FindingLikelihood.Unknown)]
     [InlineData("impossible", FindingLikelihood.Unknown)]
     [InlineData(null, FindingLikelihood.Unknown)]
-    public void Parse_grades_only_confirmed_verdicts(string? likelihood, FindingLikelihood expected)
+    public void Parse_grades_preserve_verification_and_allow_theoretical_abstentions(string? likelihood, FindingLikelihood expected)
     {
         foreach (var issue in new[] { "confirmed", "rejected", "insufficient-context" })
         {
             var json = JsonSerializer.Serialize(new[] { new { key = "k", verdict = issue, likelihood, trigger = new string('x', 400) } });
             var result = Assert.Single(VerdictParser.Parse(json)!).Value;
-            var grade = issue == "confirmed" ? expected : FindingLikelihood.Unknown;
+            var grade = issue == "confirmed" || (issue == "insufficient-context" && expected == FindingLikelihood.Theoretical)
+                ? expected : FindingLikelihood.Unknown;
+            Assert.Equal(issue == "confirmed" ? FindingsVerifierPrompt.IssueVerdict.Confirmed
+                : issue == "rejected" ? FindingsVerifierPrompt.IssueVerdict.Rejected
+                : FindingsVerifierPrompt.IssueVerdict.InsufficientContext, result.Issue);
             Assert.Equal(grade, result.Likelihood);
             Assert.Equal(grade == FindingLikelihood.Unknown ? null : new string('x', 300), result.Trigger);
         }
