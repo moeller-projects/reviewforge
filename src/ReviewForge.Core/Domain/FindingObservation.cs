@@ -2,6 +2,11 @@ using System.Text.Json;
 
 namespace ReviewForge.Core.Domain;
 
+/// <summary>Server-validated location after reanchoring; absent on legacy or rejected observations.</summary>
+public sealed record FindingValidatedLocation(FindingAnchor Anchor, bool AnchorDowngraded);
+
+public enum CandidateOrigin { Unknown = 0, Model = 1, Analyzer = 2 }
+
 public enum FindingValidationStatus { NotRun, Accepted, Rejected }
 public enum FindingVerificationStatus { Unverified, Confirmed, Rejected, Deterministic, Failed }
 // Persisted numeric values: append only, never reorder.
@@ -22,6 +27,12 @@ public sealed record FindingObservation(
     string VerificationReason,
     string VerificationProvenance)
 {
+    public FindingValidatedLocation? ValidatedLocation { get; init; }
+    public CandidateOrigin Origin { get; init; }
+    public string? AnalyzerId { get; init; }
+    public const string HomoglyphAnalyzerId = "homoglyph-analyzer";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsRecognizedAnalyzer => Origin == CandidateOrigin.Analyzer && AnalyzerId == HomoglyphAnalyzerId;
     public FindingLikelihood Likelihood { get; init; }
     public string? Trigger { get; init; }
 
@@ -41,13 +52,23 @@ public sealed record FindingObservation(
 
     public static FindingObservation Create(RichFinding finding, bool previouslyKnown = false)
     {
-        var deterministic = finding.RuleId.StartsWith("homoglyph/", StringComparison.Ordinal);
+        return CreateCandidate(finding, CandidateOrigin.Unknown, previouslyKnown);
+    }
+
+    internal static FindingObservation CreateCandidate(RichFinding finding, CandidateOrigin origin, bool previouslyKnown = false)
+    {
+        var deterministic = origin == CandidateOrigin.Analyzer;
+        finding.ObservationId = Guid.NewGuid();
         return new(
-            Guid.NewGuid(), finding.DedupeKey, JsonSerializer.Serialize(finding, JsonOptions), previouslyKnown,
+            finding.ObservationId.Value, finding.DedupeKey, JsonSerializer.Serialize(finding, JsonOptions), previouslyKnown,
             FindingValidationStatus.NotRun, previouslyKnown ? "previously-known" : "not-run", "collector",
             deterministic ? FindingVerificationStatus.Deterministic : FindingVerificationStatus.Unverified,
             deterministic ? "deterministic-rule" : previouslyKnown ? "previously-known" : "not-run",
-            deterministic ? "homoglyph-analyzer" : "none");
+            deterministic ? HomoglyphAnalyzerId : "none")
+        {
+            Origin = origin,
+            AnalyzerId = deterministic ? HomoglyphAnalyzerId : null,
+        };
     }
 }
 

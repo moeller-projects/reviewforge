@@ -9,9 +9,9 @@ public sealed class FindingDecisionServiceTests
 {
     private static ReviewRun Run() => new(Guid.NewGuid(), new("o", "p", "r", 1), "head", ReviewKind.Full,
         DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, true, [], Pipeline: "ReviewDraft");
-    private static FindingObservation Candidate() => FindingObservation.Create(new RichFinding
+    private static FindingObservation Candidate() => FindingEvidence.Model(new RichFinding
     {
-        RuleId = "rule", Severity = "high", Category = "bug", Title = "candidate", Description = "claim", DedupeKey = "key",
+        RuleId = "rule", Severity = "high", Category = "bug", Title = "candidate", Description = "claim", DedupeKey = "key", Anchor = new("code.cs", 1, 1),
     }) with { Validation = FindingValidationStatus.Rejected };
 
     [Fact]
@@ -106,7 +106,15 @@ public sealed class FindingDecisionServiceTests
     [InlineData((FindingVerificationStatus)99, false)]
     public void Publication_allows_unverified_but_blocks_rejected_and_failed_verification(FindingVerificationStatus verification, bool eligible)
     {
-        var observation = Candidate() with { Validation = FindingValidationStatus.Accepted, Verification = verification };
+        var observation = Candidate() with
+        {
+            Validation = FindingValidationStatus.Accepted, Verification = verification,
+            Origin = verification == FindingVerificationStatus.Deterministic ? CandidateOrigin.Analyzer : CandidateOrigin.Model,
+            AnalyzerId = verification == FindingVerificationStatus.Deterministic ? FindingObservation.HomoglyphAnalyzerId : null,
+            VerificationProvenance = verification == FindingVerificationStatus.Deterministic ? FindingObservation.HomoglyphAnalyzerId : "read-only-verifier/fast",
+            VerificationReason = verification == FindingVerificationStatus.Deterministic ? "deterministic-rule" :
+                verification == FindingVerificationStatus.Unverified ? "insufficient-context" : "evidence",
+        };
         var row = new StoredFinding("key", "rule", "high", "title", null, null, null, FindingJson: observation.FindingJson);
         var run = Run() with { FindingObservations = [observation], Findings = [row] };
 

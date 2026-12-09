@@ -67,13 +67,13 @@ public sealed class SqliteMigrationsTests : IDisposable
             .UseSqlite(ConnectionString).ReplaceService<IMigrationsAssembly, FutureMigrationsAssembly>().Options);
         Execute("CREATE TABLE MigrationProbe (Value TEXT); INSERT INTO MigrationProbe VALUES ('preserve')");
         await Assert.ThrowsAsync<SqliteException>(() => db.Database.MigrateAsync(ct));
-        Assert.Equal(5, (await db.Database.GetAppliedMigrationsAsync(ct)).Count());
+        Assert.Equal(6, (await db.Database.GetAppliedMigrationsAsync(ct)).Count());
         Execute("DROP TABLE MigrationProbe");
 
         await db.Database.MigrateAsync(ct);
         await db.Database.MigrateAsync(ct);
 
-        Assert.Equal(6, (await db.Database.GetAppliedMigrationsAsync(ct)).Count());
+        Assert.Equal(7, (await db.Database.GetAppliedMigrationsAsync(ct)).Count());
     }
 
     [Fact]
@@ -130,7 +130,7 @@ public sealed class SqliteMigrationsTests : IDisposable
         await db.GetService<IMigrator>().MigrateAsync("0", TestContext.Current.CancellationToken);
         Assert.Empty(await db.Database.GetAppliedMigrationsAsync(TestContext.Current.CancellationToken));
         await InitializeAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(5, (await db.Database.GetAppliedMigrationsAsync(TestContext.Current.CancellationToken)).Count());
+        Assert.Equal(6, (await db.Database.GetAppliedMigrationsAsync(TestContext.Current.CancellationToken)).Count());
     }
 
     [Fact]
@@ -203,6 +203,49 @@ public sealed class SqliteMigrationsTests : IDisposable
         Assert.False(db.Database.HasPendingModelChanges());
     }
 
+    [Fact]
+    public async Task Decision_origin_upgrade_backfills_only_exact_human_labels_and_never_candidate_trust()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var db = Context();
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync("20261208135932_AddFixThreadScope", ct);
+        var runId = Guid.NewGuid();
+        var finding = new RichFinding { DedupeKey = "key", RuleId = "homoglyph/test", Title = "Issue", Severity = "high", Category = "security", Description = "Evidence" };
+        var observation = FindingObservation.Create(finding) with
+        {
+            Validation = FindingValidationStatus.Accepted, ValidationReason = "anchor-in-diff", ValidationProvenance = "anchor-diff-validation",
+            Verification = FindingVerificationStatus.Deterministic, VerificationReason = "deterministic-rule", VerificationProvenance = "homoglyph-analyzer",
+        };
+        var run = new ReviewRun(runId, new("o", "p", "r", 1), "head", ReviewKind.Full, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow,
+            true, [new("key", finding.RuleId, finding.Severity, finding.Title, null, null, null, FindingJson: observation.FindingJson)], FindingObservations: [observation]);
+        // SaveRun needs no decision column and retains legacy JSON byte-for-byte through migration.
+        var store = new SqliteFindingStore(ConnectionString);
+        await store.SaveRunAsync(run, ct);
+        Execute("UPDATE Runs SET FindingObservationsJson = json_remove(FindingObservationsJson, '$[0].origin', '$[0].analyzerId')");
+        foreach (var actor in new[] { "header-key", "dashboard-session", "policy:auto", "HEADER-KEY", "other" })
+            Execute($"INSERT INTO FindingDecisions (RunId,FindingId,HeadSha,State,Reason,Actor,DecidedAt,Version) VALUES ('{runId.ToString("D").ToUpperInvariant()}', '{(actor == "header-key" ? observation.Id.ToString("N") : actor)}', 'head', 'Approved', NULL, '{actor}', '2026-01-01 00:00:00+00:00', 1)");
+        await InitializeAsync(ct);
+        await InitializeAsync(ct);
+        Assert.Equal(2L, Scalar("SELECT COUNT(*) FROM FindingDecisions WHERE Origin='Human'"));
+        Assert.Equal(3L, Scalar("SELECT COUNT(*) FROM FindingDecisions WHERE Origin='Unknown'"));
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM FindingDecisions WHERE Origin='Policy'"));
+        var reopened = new SqliteFindingStore(ConnectionString);
+        var restored = (await reopened.GetRunAsync(runId, ct))!;
+        Assert.Equal(CandidateOrigin.Unknown, Assert.Single(restored.FindingObservations!).Origin);
+        Assert.False(FindingEligibility.CanApprove(restored, observation.Id.ToString("N"), DecisionOrigin.Human));
+        var decisions = await reopened.GetFindingDecisionsAsync(runId, ct);
+        Assert.Equal(DecisionOrigin.Human, decisions.Single(d => d.Actor == "header-key").Origin);
+        Assert.False(FindingEligibility.CanPublish(restored, observation.Id.ToString("N"), decisions.Single(d => d.Actor == "header-key")));
+        Assert.Equal(DecisionOrigin.Unknown, decisions.Single(d => d.Actor == "policy:auto").Origin);
+        Assert.False(db.Database.HasPendingModelChanges());
+        await migrator.MigrateAsync("20261208135932_AddFixThreadScope", ct);
+        Assert.Equal(5L, Scalar("SELECT COUNT(*) FROM FindingDecisions"));
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM pragma_table_info('FindingDecisions') WHERE name='Origin'"));
+        await InitializeAsync(ct);
+        Assert.Equal(2L, Scalar("SELECT COUNT(*) FROM FindingDecisions WHERE Origin='Human'"));
+    }
+
     private long Scalar(string sql)
     {
         using var connection = new SqliteConnection(ConnectionString);
@@ -231,7 +274,8 @@ public sealed class SqliteMigrationsTests : IDisposable
             ["20261205202637_AddFixContinuations"] = typeof(AddFixContinuations).GetTypeInfo(),
             ["20261208135931_AddResolveReplyAttempt"] = typeof(AddResolveReplyAttempt).GetTypeInfo(),
             ["20261208135932_AddFixThreadScope"] = typeof(AddFixThreadScope).GetTypeInfo(),
-            ["20261208135933_Probe"] = typeof(ProbeMigration).GetTypeInfo(),
+            ["20261208135933_AddDecisionOrigin"] = typeof(AddDecisionOrigin).GetTypeInfo(),
+            ["20261208135934_Probe"] = typeof(ProbeMigration).GetTypeInfo(),
         };
         public ModelSnapshot ModelSnapshot { get; } = new FutureSnapshot();
         public Assembly Assembly => typeof(ProbeMigration).Assembly;
@@ -247,10 +291,10 @@ public sealed class SqliteMigrationsTests : IDisposable
 
     private sealed class FutureSnapshot : FindingStoreDbContextModelSnapshot
     {
-        public override string LastMigrationId => "20261208135933_Probe";
+        public override string LastMigrationId => "20261208135934_Probe";
     }
 
-    [Migration("20261208135933_Probe")]
+    [Migration("20261208135934_Probe")]
     public sealed class ProbeMigration : Migration
     {
         protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("CREATE TABLE MigrationProbe (Value TEXT)");

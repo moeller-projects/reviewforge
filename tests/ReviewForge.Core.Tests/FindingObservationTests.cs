@@ -4,6 +4,7 @@ using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Pipeline.Stages;
 using ReviewForge.Core.Reasoning;
+using ReviewForge.Core.Reasoning.Rules;
 using ReviewForge.Testing;
 using Xunit;
 
@@ -71,6 +72,167 @@ public sealed class FindingObservationTests : IDisposable
         Reasoning = new() { Result = new ReviewResult { Findings = findings, Narrative = new(), Uncertainties = [] } },
         Validation = new() { AcceptedFindings = findings },
     };
+
+    [Fact]
+    public async Task Model_tool_homoglyph_rule_cannot_bypass_disabled_verification()
+    {
+        var collector = new ReviewCollector();
+        var tools = new ReviewTools(collector, new ContextStore(), new RuleBookComposer().Compose(["code.cs"], []));
+        tools.GetRulebook("security");
+        var registry = new ReviewForge.Core.AutoFix.FindingFixerRegistry([new ReviewForge.Core.AutoFix.Fixers.HomoglyphIdentifierFixer("homoglyph/mixed-script-identifier")]);
+        Assert.True(registry.TryGet("homoglyph/mixed-script-identifier", out _));
+        Assert.StartsWith("recorded finding", tools.RecordFinding("homoglyph/mixed-script-identifier", "Candidate", "high", "security",
+            "Analyzer-looking claim", "var value = ReadValue();", filePath: "code.cs", startLine: 1));
+        var finding = Assert.Single(collector.Findings);
+        using var ctx = Context(finding);
+        ctx.Reasoning = ctx.Reasoning with { Collector = collector };
+        await new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(new ScriptedChatClient())),
+            new() { Enabled = false }).ExecuteAsync(ctx, CancellationToken.None);
+        var observation = Assert.Single(ctx.SnapshotFindingObservations());
+        Assert.Equal(FindingVerificationStatus.Unverified, observation.Verification);
+        Assert.Equal("disabled", observation.VerificationReason);
+    }
+
+    [Fact]
+    public async Task Model_homoglyph_is_genuinely_verified_and_origin_survives_reanchoring_snapshot()
+    {
+        var collector = new ReviewCollector();
+        var tools = new ReviewTools(collector, new ContextStore(), new RuleBookComposer().Compose(["code.cs"], []));
+        tools.GetRulebook("security");
+        tools.RecordFinding("homoglyph/mixed-script-identifier", "Candidate", "high", "security", "Claim",
+            "var value = ReadValue();", filePath: "code.cs", startLine: 1);
+        var finding = Assert.Single(collector.Findings);
+        using var ctx = Context(finding);
+        ctx.Repository = ctx.Repository with { RepoDir = _RepoDir };
+        ctx.Reasoning = ctx.Reasoning with { Collector = collector };
+        var chat = new ScriptedChatClient(ScriptedChatClient.Text($"[{{\"key\":\"{finding.DedupeKey}\",\"verdict\":\"confirmed\",\"reason\":\"evidence\"}}]"));
+        await new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(chat)), new() { Enabled = true }).ExecuteAsync(ctx, CancellationToken.None);
+        Assert.Equal(1, chat.Calls);
+        var observation = Assert.Single(ctx.SnapshotFindingObservations());
+        Assert.Equal(CandidateOrigin.Model, observation.Origin);
+        Assert.Equal(FindingVerificationStatus.Confirmed, observation.Verification);
+        Assert.Null(observation.AnalyzerId);
+        var reanchored = finding with { Anchor = new("code.cs", 2, 2) };
+        ctx.ObserveValidation(reanchored, FindingValidationStatus.Accepted, "reanchored");
+        ctx.ObserveVerification(reanchored, FindingVerificationStatus.Deterministic, "forged", "homoglyph-analyzer");
+        var snapshot = Assert.Single(ctx.SnapshotFindingObservations());
+        Assert.Equal(observation.Id, snapshot.Id);
+        Assert.Equal(new FindingValidatedLocation(new("code.cs", 2, 2), false), snapshot.ValidatedLocation);
+        Assert.Equal(CandidateOrigin.Model, snapshot.Origin);
+        Assert.Null(snapshot.AnalyzerId);
+        Assert.Equal(CandidateOrigin.Model, JsonSerializer.Deserialize<FindingObservation>(JsonSerializer.Serialize(snapshot))!.Origin);
+    }
+
+    [Fact]
+    public async Task Actual_server_analyzer_stamps_recognized_origin_at_ingestion()
+    {
+        using var ctx = Context();
+        ctx.Repository = ctx.Repository with
+        {
+            RepoDir = _RepoDir, ReviewableFiles = new HashSet<string>(),
+            DiffText = "diff --git a/code.cs b/code.cs\n--- a/code.cs\n+++ b/code.cs\n@@ -0,0 +1,1 @@\n+var fileNаme = value;\n",
+        };
+        var chat = new ScriptedChatClient();
+        await new ExecuteReasoningStage(new NativeReviewAgent(new FakeChatClientFactory(chat)), 10000, 1000).ExecuteAsync(ctx, CancellationToken.None);
+        File.WriteAllText(Path.Combine(_RepoDir, "code.cs"), "var fileNаme = value;");
+        ctx.Fetch = ctx.Fetch with { ChangedFileManifest = [new("code.cs", ChangedFileType.Edit)] };
+        await new ValidateFindingsStage().ExecuteAsync(ctx, CancellationToken.None);
+        var observation = Assert.Single(ctx.SnapshotFindingObservations());
+        var accepted = Assert.Single(ctx.Validation.AcceptedFindings);
+        var run = new ReviewRun(Guid.NewGuid(), ctx.Pr, "head", ReviewKind.Full, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, true,
+            [new(accepted.DedupeKey!, accepted.RuleId, accepted.Severity, accepted.Title, "code.cs", 1, null,
+                FindingJson: JsonSerializer.Serialize(accepted, new JsonSerializerOptions(JsonSerializerDefaults.Web)))], FindingObservations: [observation]);
+        Assert.True(FindingEligibility.CanApprove(run, observation.Id.ToString("N"), DecisionOrigin.Policy));
+        Assert.NotNull(observation.ValidatedLocation);
+        Assert.Equal(CandidateOrigin.Analyzer, observation.Origin);
+        Assert.Equal(FindingObservation.HomoglyphAnalyzerId, observation.AnalyzerId);
+        Assert.True(observation.IsRecognizedAnalyzer);
+        Assert.Equal(FindingVerificationStatus.Deterministic, observation.Verification);
+        Assert.Equal(0, chat.Calls);
+    }
+
+    [Fact]
+    public void Same_key_observations_do_not_borrow_origin_or_verifier_updates()
+    {
+        var collector = new ReviewCollector(["key"]);
+        var model = Finding("key", "homoglyph/test");
+        var analyzer = Finding("key", "homoglyph/test");
+        collector.RecordSuppressedFinding(model);
+        collector.RecordSuppressedAnalyzerFinding(analyzer);
+        collector.AddFinding(model);
+        collector.MarkRegressed("key");
+        using var ctx = Context(model);
+        ctx.Reasoning = ctx.Reasoning with { Collector = collector };
+        model.Anchor = new("code.cs", 1, 1);
+        ctx.ObserveValidation(model, FindingValidationStatus.Accepted, "anchor-in-diff");
+        ctx.ObserveVerification(model, FindingVerificationStatus.Confirmed, "evidence", "read-only-verifier/fast");
+        var observations = ctx.SnapshotFindingObservations();
+        Assert.Equal(3, observations.Count);
+        Assert.Equal(CandidateOrigin.Model, observations[0].Origin);
+        Assert.Equal(CandidateOrigin.Analyzer, observations[1].Origin);
+        Assert.Equal(FindingVerificationStatus.Deterministic, observations[1].Verification);
+        Assert.Null(observations[0].ValidatedLocation);
+        Assert.Null(observations[1].ValidatedLocation);
+        Assert.Equal(new FindingValidatedLocation(model.Anchor!, false), observations[2].ValidatedLocation);
+        Assert.Equal(CandidateOrigin.Model, observations[2].Origin);
+        Assert.Equal(FindingVerificationStatus.Confirmed, observations[2].Verification);
+        Assert.NotEqual(observations[0].Id, observations[2].Id);
+        Assert.Equal(CandidateOrigin.Unknown, FindingObservation.Create(Finding("old", "homoglyph/test")).Origin);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public async Task Actual_validation_binds_post_reanchor_location_without_rewriting_candidate(bool weak, bool verify)
+    {
+        File.WriteAllText(Path.Combine(_RepoDir, "code.cs"), "// header\nvar meaningfulValue = ReadImportantValue();\n}");
+        var finding = Finding("candidate") with
+        {
+            Snippet = weak ? "}" : "var meaningfulValue = ReadImportantValue();",
+            Anchor = new("code.cs", weak ? 3 : 1, weak ? 3 : 1), Suggestion = "correction",
+        };
+        var collector = new ReviewCollector();
+        collector.AddFinding(finding);
+        var original = Assert.Single(collector.FindingObservations);
+        using var ctx = Context(finding);
+        ctx.Repository = ctx.Repository with { RepoDir = _RepoDir };
+        ctx.Fetch = ctx.Fetch with { ChangedFileManifest = [new("code.cs", ChangedFileType.Edit)] };
+        ctx.Reasoning = ctx.Reasoning with { Collector = collector };
+        await new ValidateFindingsStage().ExecuteAsync(ctx, CancellationToken.None);
+        var chat = new ScriptedChatClient(ScriptedChatClient.Text("""[{"key":"candidate","verdict":"confirmed","reason":"evidence"}]"""));
+        await new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(chat)), new() { Enabled = verify })
+            .ExecuteAsync(ctx, CancellationToken.None);
+        var observation = Assert.Single(ctx.SnapshotFindingObservations());
+        Assert.Equal(original.Id, observation.Id);
+        Assert.Equal(original.FindingJson, observation.FindingJson);
+        var accepted = Assert.Single(ctx.Validation.AcceptedFindings);
+        Assert.Equal(weak ? 3 : 2, accepted.Anchor!.StartLine);
+        Assert.Equal(weak, accepted.AnchorDowngraded);
+        Assert.Equal(new FindingValidatedLocation(accepted.Anchor, weak), observation.ValidatedLocation);
+        var roundtrip = JsonSerializer.Deserialize<FindingObservation>(JsonSerializer.Serialize(observation))!;
+        Assert.Equal(observation, roundtrip);
+        var run = new ReviewRun(Guid.NewGuid(), ctx.Pr, "head", ReviewKind.Full, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, true,
+            [new("candidate", finding.RuleId, finding.Severity, finding.Title, "code.cs", accepted.Anchor.StartLine, null,
+                FindingJson: JsonSerializer.Serialize(accepted with { Suggestion = null }, new JsonSerializerOptions(JsonSerializerDefaults.Web)))],
+            FindingObservations: [roundtrip]);
+        var source = new FakePullRequestSource();
+        var envelope = new FixSourceReview(run, source.Pr, source.User, new(), [], [accepted], "summary");
+        var restoredEnvelope = JsonSerializer.Deserialize<FixSourceReview>(JsonSerializer.Serialize(envelope))!;
+        Assert.Equal(observation.ValidatedLocation, Assert.Single(restoredEnvelope.Run.FindingObservations!).ValidatedLocation);
+        var id = observation.Id.ToString("N");
+        var decision = FindingDecision.Record(run.Id, id, "head", FindingDecisionState.Approved, null, "header-key", DateTimeOffset.UtcNow, 1);
+        Assert.True(FindingEligibility.CanPublish(restoredEnvelope.Run, id, decision));
+        Assert.True(FindingEligibility.CanPublish(run, id, decision));
+        Assert.Equal(verify, FindingEligibility.CanApprove(run, id, DecisionOrigin.Policy));
+        // A later rejection must revoke the earlier location witness on this observation.
+        finding.Anchor = null;
+        await new ValidateFindingsStage().ExecuteAsync(ctx, CancellationToken.None);
+        var rejected = Assert.Single(ctx.SnapshotFindingObservations());
+        Assert.Null(rejected.ValidatedLocation);
+        Assert.False(FindingEligibility.CanPublish(run with { FindingObservations = [rejected] }, id, decision));
+    }
 
     [Fact]
     public async Task Validation_retains_rejected_full_candidates_and_reasons()
@@ -199,7 +361,7 @@ public sealed class FindingObservationTests : IDisposable
     public void Deterministic_origin_survives_failure_before_verification_stage()
     {
         var collector = new ReviewCollector();
-        collector.AddFinding(Finding("deterministic", "homoglyph/test"));
+        collector.AddAnalyzerFinding(Finding("deterministic", "homoglyph/test"));
         var observation = Assert.Single(collector.FindingObservations);
         Assert.Equal(FindingVerificationStatus.Deterministic, observation.Verification);
         Assert.Equal("homoglyph-analyzer", observation.VerificationProvenance);
@@ -208,7 +370,11 @@ public sealed class FindingObservationTests : IDisposable
     [Fact]
     public async Task Disabled_verification_does_not_hide_deterministic_provenance()
     {
-        using var ctx = Context(Finding("model"), Finding("deterministic", "homoglyph/test"));
+        var collector = new ReviewCollector();
+        collector.AddFinding(Finding("model"));
+        collector.AddAnalyzerFinding(Finding("deterministic", "homoglyph/test"));
+        using var ctx = Context(collector.Findings.ToArray());
+        ctx.Reasoning = ctx.Reasoning with { Collector = collector };
         await new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(new ScriptedChatClient())), new() { Enabled = false }).ExecuteAsync(ctx, CancellationToken.None);
         var observations = ctx.SnapshotFindingObservations()!;
         Assert.Equal("disabled", observations[0].VerificationReason);
@@ -246,7 +412,13 @@ public sealed class FindingObservationTests : IDisposable
     [Fact]
     public async Task Verifier_cannot_reject_deterministic_or_cap_omitted_findings()
     {
-        using var ctx = VerifierContext(Finding("first"), Finding("second"), Finding("deterministic", "homoglyph/test"));
+        var collector = new ReviewCollector();
+        collector.AddFinding(Finding("first") with { Anchor = new("code.cs", 1, 1) });
+        collector.AddFinding(Finding("second") with { Anchor = new("code.cs", 1, 1) });
+        collector.AddAnalyzerFinding(Finding("deterministic", "homoglyph/test") with { Anchor = new("code.cs", 1, 1) });
+        using var ctx = Context(collector.Findings.ToArray());
+        ctx.Repository = ctx.Repository with { RepoDir = _RepoDir };
+        ctx.Reasoning = ctx.Reasoning with { Collector = collector };
         var chat = new ScriptedChatClient(ScriptedChatClient.Text("""[{"key":"first","verdict":"confirmed"},{"key":"second","verdict":"rejected"},{"key":"deterministic","verdict":"rejected"}]"""));
         await new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(chat)), new() { Enabled = true, MaxFindings = 1 }).ExecuteAsync(ctx, CancellationToken.None);
         Assert.Equal(3, ctx.Validation.AcceptedFindings.Count);

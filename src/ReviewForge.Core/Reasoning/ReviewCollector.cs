@@ -22,12 +22,16 @@ public sealed class ReviewCollector
     }
 
     /// <summary>A valid candidate suppressed by prior-run dedupe; not a new identity.</summary>
-    public void RecordSuppressedFinding(RichFinding finding)
+    public void RecordSuppressedFinding(RichFinding finding) => RecordSuppressed(finding, CandidateOrigin.Model);
+
+    internal void RecordSuppressedAnalyzerFinding(RichFinding finding) => RecordSuppressed(finding, CandidateOrigin.Analyzer);
+
+    private void RecordSuppressed(RichFinding finding, CandidateOrigin origin)
     {
         lock (_Gate)
         {
-            if (!_FindingObservations.Any(o => o.PreviouslyKnown && o.DedupeKey == finding.DedupeKey))
-                _FindingObservations.Add(FindingObservation.Create(finding, previouslyKnown: true));
+            if (!_FindingObservations.Any(o => o.PreviouslyKnown && o.DedupeKey == finding.DedupeKey && o.Origin == origin))
+                _FindingObservations.Add(FindingObservation.CreateCandidate(finding, origin, previouslyKnown: true));
         }
     }
     private readonly List<ReviewUncertainty> _Uncertainties = [];
@@ -175,11 +179,15 @@ public sealed class ReviewCollector
     }
 
     /// <summary>Appends a validated finding and streams it to the JSONL sink.</summary>
-    public void AddFinding(RichFinding finding)
+    public void AddFinding(RichFinding finding) => AddCandidate(finding, CandidateOrigin.Model);
+
+    internal void AddAnalyzerFinding(RichFinding finding) => AddCandidate(finding, CandidateOrigin.Analyzer);
+
+    private void AddCandidate(RichFinding finding, CandidateOrigin origin)
     {
         lock (_Gate)
         {
-            _FindingObservations.Add(FindingObservation.Create(finding));
+            _FindingObservations.Add(FindingObservation.CreateCandidate(finding, origin));
             _Findings.Add(finding);
             if (finding.DedupeKey is { Length: > 0 } dedupeKey)
             {

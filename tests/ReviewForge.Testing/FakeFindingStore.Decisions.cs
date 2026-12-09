@@ -39,6 +39,7 @@ public partial class FakeFindingStore
             var run = Runs.FirstOrDefault(r => r.Id == decision.RunId);
             if (run is null || !string.Equals(run.HeadSha, decision.HeadSha, StringComparison.Ordinal))
                 throw new ArgumentException("Decision run or revision does not match a stored run.", nameof(decision));
+            FindingEligibility.ValidateAppend(run, decision, expectedVersion);
             var current = _FindingDecisions.Where(d => d.RunId == decision.RunId && d.FindingId == decision.FindingId)
                 .Select(d => d.Version).DefaultIfEmpty(0).Max();
             if (current != expectedVersion) return false;

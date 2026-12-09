@@ -66,14 +66,14 @@ public sealed class ExecuteReasoningStage(
                     {
                         finding.DedupeKey = key;
                         finding.IsRegression = true;
-                        ctx.Reasoning.Collector.AddFinding(finding);
+                        ctx.Reasoning.Collector.AddAnalyzerFinding(finding);
                         ctx.Reasoning.Collector.MarkRegressed(key);
                     }
                     else
                     {
                         finding.DedupeKey = key;
                         if (!ctx.Reasoning.Collector.RegressedKeys.Contains(key))
-                            ctx.Reasoning.Collector.RecordSuppressedFinding(finding);
+                            ctx.Reasoning.Collector.RecordSuppressedAnalyzerFinding(finding);
                         ctx.Reasoning.Collector.MarkRedetected(key);
                     }
                 }
@@ -82,7 +82,7 @@ public sealed class ExecuteReasoningStage(
             }
 
             finding.DedupeKey = key;
-            ctx.Reasoning.Collector.AddFinding(finding);
+            ctx.Reasoning.Collector.AddAnalyzerFinding(finding);
         }
 
         logger?.LogDebug("deterministic analysis completed for {Pr}: findingCount={FindingCount}", ctx.Pr, ctx.Reasoning.Collector.Findings.Count);

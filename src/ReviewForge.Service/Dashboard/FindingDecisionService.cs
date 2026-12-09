@@ -9,12 +9,10 @@ public sealed record FindingDecisionResult(FindingDecisionStatus Status, long Cu
 
 /// <summary>Run-local UI identity and its independent technical publication eligibility.
 /// A human decision must never be used to override this eligibility.</summary>
-public sealed record ResolvedDecisionFinding(string Id, FindingObservation? Observation, StoredFinding? AcceptedFinding)
+public sealed record ResolvedDecisionFinding(string Id, FindingObservation? Observation, StoredFinding? AcceptedFinding, ReviewRun Run)
 {
-    public bool PublicationEligible => FindingPayloadReader.Read(AcceptedFinding?.FindingJson) is not null &&
-        (Observation is null || (Observation.Validation == FindingValidationStatus.Accepted &&
-            Observation.Verification is FindingVerificationStatus.Confirmed or FindingVerificationStatus.Deterministic
-                or FindingVerificationStatus.Unverified));
+    public bool PublicationEligible => FindingEligibility.CanApprove(Run, Id, DecisionOrigin.Human);
+    public bool CanPublish(FindingDecision? decision) => FindingEligibility.CanPublish(Run, Id, decision);
 }
 
 /// <summary>Validates human decisions without any PR-host writes. Actor must come from
@@ -29,9 +27,9 @@ public sealed partial class FindingDecisionService(IFindingStore store, IFinding
         var rows = run.Findings.Where(f => f.FindingJson is not null &&
             !f.DedupeKey.StartsWith(AppliedFix.CommandKeyPrefix, StringComparison.Ordinal)).ToArray();
         if (run.FindingObservations is null)
-            return rows.Select(f => new ResolvedDecisionFinding(f.DedupeKey, null, f)).ToArray();
+            return rows.Select(f => new ResolvedDecisionFinding(f.DedupeKey, null, f, run)).ToArray();
         return run.FindingObservations.Select(o => new ResolvedDecisionFinding(o.Id.ToString("N"), o,
-            o.DedupeKey is null ? null : rows.FirstOrDefault(f => string.Equals(f.DedupeKey, o.DedupeKey, StringComparison.Ordinal))))
+            o.DedupeKey is null ? null : rows.FirstOrDefault(f => string.Equals(f.DedupeKey, o.DedupeKey, StringComparison.Ordinal)), run))
             .ToArray();
     }
 

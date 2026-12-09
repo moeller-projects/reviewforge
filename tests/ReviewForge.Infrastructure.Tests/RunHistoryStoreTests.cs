@@ -100,11 +100,11 @@ public sealed class RunHistoryStoreTests : IDisposable
         Assert.Equal(new FindingObservationCounts(3, 2, 1, 0, 1), summary.Findings);
         var decisions = (IFindingDecisionStore)store;
         foreach (var o in new[] { accepted, rejected, posted })
-            Assert.True(await decisions.TryAppendFindingDecisionAsync(FindingDecision.Record(draft.Id, o.Id.ToString("N"), draft.HeadSha, FindingDecisionState.Approved, null, "test", DateTimeOffset.UtcNow, 1), 0, ct));
+            Assert.True(await decisions.TryAppendFindingDecisionAsync(FindingDecision.Record(draft.Id, o.Id.ToString("N"), draft.HeadSha, FindingDecisionState.Approved, null, "header-key", DateTimeOffset.UtcNow, 1), 0, ct));
         summary = Assert.Single((await history.GetRunHistoryAsync(0, 1, null, true, ct)).Items);
         Assert.Equal(0, summary.PendingDecisions);
         Assert.Equal(1, summary.ApprovedUnpublished);
-        Assert.True(await decisions.TryAppendFindingDecisionAsync(FindingDecision.Record(draft.Id, accepted.Id.ToString("N"), draft.HeadSha, FindingDecisionState.Rejected, "no", "test", DateTimeOffset.UtcNow, 2), 1, ct));
+        Assert.True(await decisions.TryAppendFindingDecisionAsync(FindingDecision.Record(draft.Id, accepted.Id.ToString("N"), draft.HeadSha, FindingDecisionState.Rejected, "no", "header-key", DateTimeOffset.UtcNow, 2), 1, ct));
         Assert.Empty((await history.GetRunHistoryAsync(0, 100, null, true, ct)).Items);
     }
 
@@ -136,10 +136,10 @@ public sealed class RunHistoryStoreTests : IDisposable
         await store.SaveRunAsync(run, ct);
         var decisions = (IFindingDecisionStore)store;
         Assert.True(await decisions.TryAppendFindingDecisionAsync(FindingDecision.Record(run.Id, "key", run.HeadSha,
-            FindingDecisionState.Deferred, null, "test", DateTimeOffset.UtcNow, 1), 0, ct));
+            FindingDecisionState.Deferred, null, "header-key", DateTimeOffset.UtcNow, 1), 0, ct));
         Assert.Empty((await ((IRunHistoryStore)store).GetRunHistoryAsync(0, 100, null, true, ct)).Items);
         Assert.True(await decisions.TryAppendFindingDecisionAsync(FindingDecision.Record(run.Id, "key", run.HeadSha,
-            FindingDecisionState.Pending, null, "test", DateTimeOffset.UtcNow, 2), 1, ct));
+            FindingDecisionState.Pending, null, "header-key", DateTimeOffset.UtcNow, 2), 1, ct));
         Assert.Equal(1, Assert.Single((await ((IRunHistoryStore)store).GetRunHistoryAsync(0, 100, null, true, ct)).Items).PendingDecisions);
     }
 

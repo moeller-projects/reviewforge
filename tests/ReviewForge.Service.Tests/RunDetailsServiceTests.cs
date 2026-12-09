@@ -73,7 +73,7 @@ public sealed class RunDetailsServiceTests
         var key = o.Id.ToString("N");
         store.Runs.Add(new(id, new("o", "p", "r", 1), "head", ReviewKind.Full, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, true, [], Pipeline: "ReviewDraft", FindingObservations: [o]));
         for (var v = 1; v <= 105; v++)
-            Assert.True(await store.TryAppendFindingDecisionAsync(FindingDecision.Record(id, key, "head", FindingDecisionState.Deferred, "reason", "private-session-identity", DateTimeOffset.UtcNow, v), v - 1, TestContext.Current.CancellationToken));
+            Assert.True(await store.TryAppendFindingDecisionAsync(FindingDecision.Restore(id, key, "head", FindingDecisionState.Deferred, "reason", "private-session-identity", DateTimeOffset.UtcNow, v), v - 1, TestContext.Current.CancellationToken));
         var response = (await query.GetHistoryAsync(id, key, TestContext.Current.CancellationToken))!;
         Assert.Equal(100, response.Events.Count);
         Assert.Equal(105, response.Events[0].Version);

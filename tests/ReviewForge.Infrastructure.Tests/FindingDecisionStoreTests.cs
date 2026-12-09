@@ -15,7 +15,8 @@ public sealed class FindingDecisionStoreTests : IDisposable
     public FindingDecisionStoreTests()
         => new SqliteDatabaseInitializer(Connection).InitializeAsync(TestContext.Current.CancellationToken).GetAwaiter().GetResult();
     private static ReviewRun Run() => new(Guid.NewGuid(), new("o", "p", "r", 1), "head", ReviewKind.Full,
-        DateTimeOffset.UtcNow.AddDays(-2), DateTimeOffset.UtcNow.AddDays(-1), true, []);
+        DateTimeOffset.UtcNow.AddDays(-2), DateTimeOffset.UtcNow.AddDays(-1), true,
+        [new("finding", "rule", "high", "Issue", null, null, null, FindingJson: "{}")]);
     private static FindingDecision Decision(ReviewRun run, long version, FindingDecisionState state = FindingDecisionState.Approved)
         => FindingDecision.Record(run.Id, "finding", run.HeadSha, state,
             state == FindingDecisionState.Rejected ? "Not actionable" : null, "dashboard-session", DateTimeOffset.UtcNow, version);
@@ -85,6 +86,59 @@ public sealed class FindingDecisionStoreTests : IDisposable
         Assert.Null(await store.GetRunAsync(older.Id, ct));
         Assert.NotNull(await store.GetRunAsync(newer.Id, ct));
         Assert.Empty(await decisions.GetFindingDecisionHistoryAsync(older.Id, "finding", 100, ct));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Typed_policy_and_human_origins_reopen_and_never_override_a_prior_human_decision(bool sqlite)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        IFindingStore store = sqlite ? new SqliteFindingStore(Connection) : new FakeFindingStore();
+        var decisions = (IFindingDecisionStore)store;
+        var finding = new RichFinding { DedupeKey = "key", RuleId = "homoglyph/test", Title = "Issue", Severity = "high", Category = "security", Description = "Evidence", Anchor = new("code.cs", 1, 1) };
+        var observation = FindingEvidence.Model(finding);
+        var id = observation.Id.ToString("N");
+        var run = Run() with { FindingObservations = [observation], Findings =
+            [new("key", finding.RuleId, finding.Severity, finding.Title, null, null, null, FindingJson: observation.FindingJson)] };
+        await store.SaveRunAsync(run, ct);
+        var policy = FindingDecision.PolicyApproval(run.Id, id, run.HeadSha, DateTimeOffset.UtcNow);
+        Assert.True(await decisions.TryAppendFindingDecisionAsync(policy, 0, ct));
+        if (sqlite) { store = new SqliteFindingStore(Connection); decisions = (IFindingDecisionStore)store; }
+        var reopenedRun = (await store.GetRunAsync(run.Id, ct))!;
+        Assert.Equal(observation.ValidatedLocation, Assert.Single(reopenedRun.FindingObservations!).ValidatedLocation);
+        Assert.NotNull(reopenedRun.FindingObservations![0].ValidatedLocation);
+        Assert.True(FindingEligibility.CanPublish(reopenedRun, id, policy));
+        var legacyJson = System.Text.Json.Nodes.JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(observation))!;
+        legacyJson.AsObject().Remove(nameof(FindingObservation.ValidatedLocation));
+        var legacyObservation = System.Text.Json.JsonSerializer.Deserialize<FindingObservation>(legacyJson.ToJsonString())!;
+        var legacy = reopenedRun with { Id = Guid.NewGuid(), FindingObservations = [legacyObservation] };
+        await store.SaveRunAsync(legacy, ct);
+        var legacyApproval = FindingDecision.Record(legacy.Id, id, "head", FindingDecisionState.Approved, null, "header-key", DateTimeOffset.UtcNow, 1);
+        Assert.True(await decisions.TryAppendFindingDecisionAsync(legacyApproval, 0, ct));
+        if (sqlite) store = new SqliteFindingStore(Connection);
+        var restoredLegacy = (await store.GetRunAsync(legacy.Id, ct))!;
+        Assert.Null(Assert.Single(restoredLegacy.FindingObservations!).ValidatedLocation);
+        Assert.False(FindingEligibility.CanPublish(restoredLegacy, id, legacyApproval));
+        Assert.False(FindingEligibility.CanApprove(restoredLegacy, id, DecisionOrigin.Policy));
+        Assert.Equal(CandidateOrigin.Model, Assert.Single(reopenedRun.FindingObservations!).Origin);
+        Assert.Null(reopenedRun.FindingObservations![0].AnalyzerId);
+        Assert.Equal(DecisionOrigin.Policy, (await decisions.GetFindingDecisionsAsync(run.Id, ct)).Single().Origin);
+        Assert.False(await decisions.TryAppendFindingDecisionAsync(policy, 0, ct));
+        var human = FindingDecision.Record(run.Id, id, run.HeadSha, FindingDecisionState.Rejected, "no", "header-key", DateTimeOffset.UtcNow, 2);
+        Assert.True(await decisions.TryAppendFindingDecisionAsync(human, 1, ct));
+        Assert.False(await decisions.TryAppendFindingDecisionAsync(policy, 0, ct));
+        Assert.Equal(DecisionOrigin.Human, (await decisions.GetFindingDecisionsAsync(run.Id, ct)).Single().Origin);
+        var unverified = run with { Id = Guid.NewGuid(), FindingObservations = [observation with { Verification = FindingVerificationStatus.Unverified }] };
+        await store.SaveRunAsync(unverified, ct);
+        await Assert.ThrowsAsync<ArgumentException>(() => decisions.TryAppendFindingDecisionAsync(
+            FindingDecision.PolicyApproval(unverified.Id, id, run.HeadSha, DateTimeOffset.UtcNow), 0, ct));
+        Assert.Empty(await decisions.GetFindingDecisionsAsync(unverified.Id, ct));
+        var unknown = FindingDecision.Restore(unverified.Id, id, run.HeadSha, FindingDecisionState.Approved, null,
+            "header-key", DateTimeOffset.UtcNow, 1);
+        Assert.True(await decisions.TryAppendFindingDecisionAsync(unknown, 0, ct));
+        Assert.Equal(DecisionOrigin.Unknown, (await decisions.GetFindingDecisionsAsync(unverified.Id, ct)).Single().Origin);
+        Assert.False(FindingEligibility.CanPublish(unverified, id, unknown));
     }
 
     public void Dispose()

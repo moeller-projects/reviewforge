@@ -128,6 +128,8 @@ public sealed record FindingAnchor(
 /// <summary>One validated review finding, recorded via the record_finding tool.</summary>
 public sealed record RichFinding
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal Guid? ObservationId { get; set; }
     public FindingLikelihood Likelihood { get; init; }
     public string? Trigger { get; init; }
 

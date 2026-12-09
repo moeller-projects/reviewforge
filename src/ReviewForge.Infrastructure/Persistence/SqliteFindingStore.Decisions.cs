@@ -23,12 +23,12 @@ public sealed partial class SqliteFindingStore
         await db.Database.OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var command = ((SqliteConnection)db.Database.GetDbConnection()).CreateCommand();
         command.CommandText = findingId is null ? """
-            SELECT d.RunId, d.FindingId, d.HeadSha, d.State, d.Reason, d.Actor, d.DecidedAt, d.Version
+            SELECT d.RunId, d.FindingId, d.HeadSha, d.State, d.Reason, d.Actor, d.DecidedAt, d.Version, d.Origin
             FROM FindingDecisions d WHERE d.RunId=$run AND d.Version=(
                 SELECT MAX(v.Version) FROM FindingDecisions v WHERE v.RunId=d.RunId AND v.FindingId=d.FindingId)
             ORDER BY d.FindingId
             """ : """
-            SELECT RunId, FindingId, HeadSha, State, Reason, Actor, DecidedAt, Version
+            SELECT RunId, FindingId, HeadSha, State, Reason, Actor, DecidedAt, Version, Origin
             FROM FindingDecisions WHERE RunId=$run AND FindingId=$finding ORDER BY Version DESC LIMIT $count
             """;
         command.Parameters.AddWithValue("$run", runId);
@@ -40,9 +40,9 @@ public sealed partial class SqliteFindingStore
         var result = new List<FindingDecision>();
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
-            result.Add(FindingDecision.Record(reader.GetGuid(0), reader.GetString(1), reader.GetString(2),
+            result.Add(FindingDecision.Restore(reader.GetGuid(0), reader.GetString(1), reader.GetString(2),
                 Enum.Parse<FindingDecisionState>(reader.GetString(3)), reader.IsDBNull(4) ? null : reader.GetString(4),
-                reader.GetString(5), reader.GetFieldValue<DateTimeOffset>(6), reader.GetInt64(7)));
+                reader.GetString(5), reader.GetFieldValue<DateTimeOffset>(6), reader.GetInt64(7), Enum.Parse<DecisionOrigin>(reader.GetString(8))));
         return result;
     }
 
@@ -56,6 +56,10 @@ public sealed partial class SqliteFindingStore
         var connection = (SqliteConnection)db.Database.GetDbConnection();
         // Serialize membership/revision check, latest-version check and append with pruning/writers.
         await using var transaction = connection.BeginTransaction(deferred: false);
+        await db.Database.UseTransactionAsync(transaction, ct).ConfigureAwait(false);
+        var run = await ReadRunAsync(db, decision.RunId, ct).ConfigureAwait(false)
+            ?? throw new ArgumentException("Decision run does not exist.", nameof(decision));
+        FindingEligibility.ValidateAppend(run, decision, expectedVersion);
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.Parameters.AddWithValue("$run", decision.RunId);
@@ -68,13 +72,14 @@ public sealed partial class SqliteFindingStore
         var current = Convert.ToInt64(await command.ExecuteScalarAsync(ct).ConfigureAwait(false));
         if (current != expectedVersion) return false;
         command.CommandText = """
-            INSERT INTO FindingDecisions (RunId,FindingId,HeadSha,State,Reason,Actor,DecidedAt,Version)
-            VALUES ($run,$finding,$head,$state,$reason,$actor,$at,$version)
+            INSERT INTO FindingDecisions (RunId,FindingId,HeadSha,State,Reason,Actor,DecidedAt,Version,Origin)
+            VALUES ($run,$finding,$head,$state,$reason,$actor,$at,$version,$origin)
             """;
         command.Parameters.AddWithValue("$head", decision.HeadSha);
         command.Parameters.AddWithValue("$state", decision.State.ToString());
         command.Parameters.AddWithValue("$reason", (object?)decision.Reason ?? DBNull.Value);
         command.Parameters.AddWithValue("$actor", decision.Actor);
+        command.Parameters.AddWithValue("$origin", decision.Origin.ToString());
         command.Parameters.AddWithValue("$at", decision.DecidedAt);
         command.Parameters.AddWithValue("$version", decision.Version);
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);

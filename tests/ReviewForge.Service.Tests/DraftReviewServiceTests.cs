@@ -57,19 +57,23 @@ public sealed class DraftReviewServiceTests
     public async Task Query_preserves_likelihood_without_changing_publication_eligibility(bool captured)
     {
         var row = Finding("key-1");
-        var observation = FindingObservation.Create(row) with
+        var observation = VerifiedObservation(row) with
         {
-            Validation = FindingValidationStatus.Accepted,
-            Verification = FindingVerificationStatus.Confirmed,
             Likelihood = FindingLikelihood.Theoretical,
             Trigger = "No caller found.",
         };
         var run = Draft([row]) with { FindingObservations = captured ? [observation] : null };
         _Store.Runs.Add(run);
-        var finding = Assert.Single((await _Service.GetFindingsAsync(run.Id, CancellationToken.None)).Findings);
-        Assert.Equal(captured ? FindingLikelihood.Theoretical : FindingLikelihood.Unknown, finding.Likelihood);
-        Assert.Equal(captured ? "No caller found." : null, finding.Trigger);
-        Assert.True(Assert.Single(FindingDecisionService.ResolveFindings(run)).PublicationEligible);
+        var result = await _Service.GetFindingsAsync(run.Id, CancellationToken.None);
+        Assert.True(result.Success);
+        if (captured)
+        {
+            var finding = Assert.Single(result.Findings);
+            Assert.Equal(FindingLikelihood.Theoretical, finding.Likelihood);
+            Assert.Equal("No caller found.", finding.Trigger);
+        }
+        else Assert.Empty(result.Findings);
+        Assert.Equal(captured, Assert.Single(FindingDecisionService.ResolveFindings(run)).PublicationEligible);
     }
 
     [Fact]
@@ -169,6 +173,7 @@ public sealed class DraftReviewServiceTests
     {
         var run = Draft([Finding("key-1"), Finding("key-2")]);
         _Store.Runs.Add(run);
+        foreach (var observation in run.FindingObservations!) await Approve(run, observation.Id.ToString("N"));
         _Source.ThrowOnPostKey = "key-2";
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -196,6 +201,7 @@ public sealed class DraftReviewServiceTests
         var existing = Finding("existing-key");
         var run = Draft([downgraded, existing]);
         _Store.Runs.Add(run);
+        foreach (var observation in run.FindingObservations!) await Approve(run, observation.Id.ToString("N"));
         _Source.Threads.Add(new ReviewThread(77, "existing-key", ReviewThreadStatus.Active,
             [new(_Source.User.Id, "ReviewForge", true, "Existing report", DateTimeOffset.UtcNow)]));
         _Chat.Reset(
@@ -223,7 +229,10 @@ public sealed class DraftReviewServiceTests
         var run = Draft([Finding("one"), Finding("two")]);
         _Store.Runs.Add(run);
         async Task<PublishSelectedDraftResult> Publish(PublishSelectedDraftRequest request) =>
-            await _Service.PublishSelectedAsync(run.Id, request, CancellationToken.None);
+            await _Service.PublishSelectedAsync(run.Id, request with
+            {
+                Selections = request.Selections?.Select(s => s with { FindingId = ObservationId(run, s.FindingId) }).ToArray(),
+            }, CancellationToken.None);
         Assert.Equal("selection-required", (await Publish(new("head-sha", null))).ErrorCode);
         Assert.Equal("selection-required", (await Publish(new("head-sha", []))).ErrorCode);
         Assert.Equal("invalid-selection", (await Publish(new("head-sha", [new("one", 1), new("one", 1)]))).ErrorCode);
@@ -291,9 +300,9 @@ public sealed class DraftReviewServiceTests
     public async Task Unverified_finding_requires_human_approval_before_publication(bool legacy)
     {
         var finding = Finding("one");
-        var observation = FindingObservation.Create(finding) with
+        var observation = FindingEvidence.Model(finding, FindingVerificationStatus.Unverified) with
         {
-            Validation = FindingValidationStatus.Accepted, VerificationReason = "insufficient-context",
+            VerificationReason = "insufficient-context", VerificationProvenance = "read-only-verifier/fast",
         };
         var run = Draft([finding]) with { FindingObservations = [observation] };
         _Store.Runs.Add(run);
@@ -335,17 +344,15 @@ public sealed class DraftReviewServiceTests
     public async Task Publish_all_skips_unverified_findings_until_approved()
     {
         var findings = new[] { Finding("confirmed"), Finding("abstained") };
-        var observations = findings.Select(f => FindingObservation.Create(f) with
-        {
-            Validation = FindingValidationStatus.Accepted,
-            Verification = f.DedupeKey == "confirmed" ? FindingVerificationStatus.Confirmed : FindingVerificationStatus.Unverified,
-        }).ToArray();
+        var observations = findings.Select(f => FindingEvidence.Model(f,
+            f.DedupeKey == "confirmed" ? FindingVerificationStatus.Confirmed : FindingVerificationStatus.Unverified)).ToArray();
         var run = Draft(findings) with { FindingObservations = observations };
         _Store.Runs.Add(run);
 
         var query = await _Service.GetFindingsAsync(run.Id, CancellationToken.None);
         Assert.True(query.Success);
         Assert.Equal(["confirmed", "abstained"], query.Findings.Select(f => f.FindingId));
+        await Approve(run, observations[0].Id.ToString("N"));
         var result = await _Service.PublishAsync(run.Id, null, CancellationToken.None);
 
         Assert.True(result.Accepted);
@@ -438,9 +445,9 @@ public sealed class DraftReviewServiceTests
         var rejected = Draft([Finding("one")]);
         _Store.Runs.Add(rejected);
         await Approve(rejected, "one");
-        await _Store.TryAppendFindingDecisionAsync(FindingDecision.Record(rejected.Id, "one", rejected.HeadSha,
+        await _Store.TryAppendFindingDecisionAsync(FindingDecision.Record(rejected.Id, ObservationId(rejected, "one"), rejected.HeadSha,
             FindingDecisionState.Rejected, "not useful", "dashboard-session", DateTimeOffset.UtcNow, 2), 1, CancellationToken.None);
-        Assert.Equal("approval-conflict", (await _Service.PublishSelectedAsync(rejected.Id, new("head-sha", [new("one", 2)]), CancellationToken.None)).ErrorCode);
+        Assert.Equal("approval-conflict", (await _Service.PublishSelectedAsync(rejected.Id, new("head-sha", [new(ObservationId(rejected, "one"), 2)]), CancellationToken.None)).ErrorCode);
         Assert.Empty(_Source.PostedFindings);
     }
 
@@ -451,7 +458,7 @@ public sealed class DraftReviewServiceTests
         _Store.Runs.Add(run);
         await Approve(run, "one");
         await Approve(run, "two");
-        var request = new PublishSelectedDraftRequest("head-sha", [new("one", 1), new("two", 1)]);
+        var request = Selection(run, "one", "two");
         _Source.ThrowOnGetPullRequest = new InvalidOperationException("SECRET");
         var failed = await _Service.PublishSelectedAsync(run.Id, request, CancellationToken.None);
         Assert.Equal("publication-failed", failed.ErrorCode);
@@ -480,7 +487,7 @@ public sealed class DraftReviewServiceTests
             Assert.True(_Claims.TryClaim(Key, otherClaim, out _));
         };
         var result = await _Service.PublishSelectedAsync(run.Id,
-            new("head-sha", [new("one", 1), new("two", 1)]), CancellationToken.None);
+            Selection(run, "one", "two"), CancellationToken.None);
         Assert.Equal("busy", result.ErrorCode);
         Assert.Equal(1, result.PostedCount);
         Assert.Equal(1, result.NotAttemptedCount);
@@ -521,6 +528,20 @@ public sealed class DraftReviewServiceTests
         _Store.Runs.Add(run);
         var id = captured ? run.FindingObservations![0].Id.ToString("N") : "ambiguous";
         await Approve(run, id);
+        if (!captured)
+        {
+            var denied = await _Service.PublishSelectedAsync(run.Id, new("head-sha", [new(id, 1)]), CancellationToken.None);
+            Assert.Equal("ineligible-finding", denied.ErrorCode);
+            Assert.Empty(_Source.PostedFindings);
+            // Old attempted work remains reconcilable without candidate trust or a live matching head.
+            _Store.Runs[0] = run with { Findings = [run.Findings[0] with { PublicationAttempted = true }] };
+            _Source.Threads.Add(ObservedThread(77, run, "ambiguous"));
+            _Source.Pr = _Source.Pr with { SourceCommitSha = "later-head" };
+            var legacy = await _Service.ReconcileSelectedAsync(run.Id, new([id]), CancellationToken.None);
+            Assert.Equal(1, legacy.AlreadyPostedCount);
+            Assert.Empty(_Source.PostedFindings);
+            return;
+        }
         _Source.AfterPost = () => throw new InvalidOperationException("private transport failure");
         var outcome = await _Service.PublishSelectedAsync(run.Id, new("head-sha", [new(id, 1)]), CancellationToken.None);
         Assert.Equal(1, outcome.UnknownCount);
@@ -539,6 +560,10 @@ public sealed class DraftReviewServiceTests
         var posted = _Source.PostedFindings[0];
         _Source.Threads.Add(ObservedThread(posted.ThreadId, run, "ambiguous"));
         _Source.Pr = _Source.Pr with { SourceCommitSha = "later-head" };
+        _Store.Runs[0] = _Store.Runs[0] with { FindingObservations = _Store.Runs[0].FindingObservations!
+            .Select(o => o with { ValidatedLocation = null }).ToArray() };
+        Assert.False(FindingEligibility.CanApprove(_Store.Runs[0], id, DecisionOrigin.Human));
+        Assert.True(_Store.Runs[0].Findings[0].PublicationAttempted);
         var reconciled = await _Service.ReconcileSelectedAsync(run.Id, new([id]), CancellationToken.None);
         Assert.True(reconciled.Accepted);
         Assert.Equal(1, reconciled.AlreadyPostedCount);
@@ -565,6 +590,14 @@ public sealed class DraftReviewServiceTests
         var id = captured ? run.FindingObservations![0].Id.ToString("N") : "one";
         await Approve(run, id);
         var request = new PublishSelectedDraftRequest("head-sha", [new(id, 1)]);
+        if (!captured)
+        {
+            var denied = await _Service.PublishSelectedAsync(run.Id, request, CancellationToken.None);
+            Assert.Equal("ineligible-finding", denied.ErrorCode);
+            Assert.False(_Store.Runs[0].Findings[0].PublicationAttempted);
+            Assert.Empty(_Source.PostedFindings);
+            return;
+        }
         using var browser = new CancellationTokenSource();
         var otherClaim = Guid.NewGuid();
         var fetches = 0;
@@ -611,7 +644,7 @@ public sealed class DraftReviewServiceTests
         var run = Draft([Finding("one")]);
         _Store.Runs.Add(run);
         await Approve(run, "one");
-        var request = new PublishSelectedDraftRequest("head-sha", [new("one", 1)]);
+        var request = Selection(run, "one");
         _Store.ThrowOnPublicationIntent = new InvalidOperationException("private store failure");
         var failed = await _Service.PublishSelectedAsync(run.Id, request, CancellationToken.None);
         Assert.Equal("publication-unknown", failed.ErrorCode);
@@ -629,7 +662,7 @@ public sealed class DraftReviewServiceTests
         var run = Draft([Finding("one")]);
         _Store.Runs.Add(run);
         await Approve(run, "one");
-        var request = new PublishSelectedDraftRequest("head-sha", [new("one", 1)]);
+        var request = Selection(run, "one");
         var fetches = 0;
         _Source.BeforeGetPullRequest = () =>
         {
@@ -662,6 +695,14 @@ public sealed class DraftReviewServiceTests
         var ids = captured ? run.FindingObservations!.Select(o => o.Id.ToString("N")).ToArray() : ["one", "two", "three"];
         foreach (var id in ids) await Approve(run, id);
         var request = new PublishSelectedDraftRequest("head-sha", ids.Select(id => new PublishFindingSelection(id, 1)).ToArray());
+        if (!captured)
+        {
+            var denied = await _Service.PublishSelectedAsync(run.Id, request, CancellationToken.None);
+            Assert.Equal("ineligible-finding", denied.ErrorCode);
+            Assert.All(_Store.Runs[0].Findings, f => Assert.False(f.PublicationAttempted));
+            Assert.Empty(_Source.PostedFindings);
+            return;
+        }
         var fetches = 0;
         _Source.BeforeGetPullRequest = () =>
         {
@@ -700,20 +741,180 @@ public sealed class DraftReviewServiceTests
         run = run with { Findings = [run.Findings[0] with { FindingJson = "invalid-json" }] };
         _Store.Runs.Add(run);
         await Approve(run, "one");
-        var result = await _Service.PublishSelectedAsync(run.Id, new("head-sha", [new("one", 1)]), CancellationToken.None);
+        var result = await _Service.PublishSelectedAsync(run.Id, Selection(run, "one"), CancellationToken.None);
         Assert.Equal("ineligible-finding", result.ErrorCode);
         Assert.Equal(PublishFindingStatus.NotAttempted, Assert.Single(result.Findings).Status);
         Assert.False(_Store.Runs.Single().Findings[0].PublicationAttempted);
         Assert.Empty(_Source.PostedFindings);
     }
 
-    private async Task Approve(ReviewRun run, string id) => Assert.True(await _Store.TryAppendFindingDecisionAsync(
-        FindingDecision.Record(run.Id, id, run.HeadSha, FindingDecisionState.Approved, null, "dashboard-session", DateTimeOffset.UtcNow, 1), 0, CancellationToken.None));
+    private static string ObservationId(ReviewRun run, string key) =>
+        run.FindingObservations?.FirstOrDefault(o => o.DedupeKey == key)?.Id.ToString("N") ?? key;
 
-    private static FindingObservation VerifiedObservation(RichFinding finding) => FindingObservation.Create(finding) with
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Real_validated_reanchor_and_general_only_locations_remain_publishable(bool weak)
     {
-        Validation = FindingValidationStatus.Accepted, Verification = FindingVerificationStatus.Confirmed,
-    };
+        var dir = Path.Combine(Path.GetTempPath(), "draft-location-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(dir, "src"));
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "src", "file.cs"), "// header\nvar meaningfulValue = ReadImportantValue();\n}");
+            var finding = Finding("one") with { Anchor = new("src/file.cs", weak ? 3 : 1, weak ? 3 : 1),
+                Snippet = weak ? "}" : "var meaningfulValue = ReadImportantValue();" };
+            var collector = new ReviewForge.Core.Reasoning.ReviewCollector();
+            collector.AddFinding(finding);
+            var original = Assert.Single(collector.FindingObservations);
+            using var ctx = new ReviewForge.Core.Pipeline.ReviewContext(Key, DateTimeOffset.UtcNow)
+            {
+                Fetch = new() { ChangedFileManifest = [new("src/file.cs", ChangedFileType.Edit)] },
+                Repository = new() { RepoDir = dir },
+                Reasoning = new() { Collector = collector, Result = new ReviewResult { Findings = [finding], Narrative = new(), Uncertainties = [] } },
+            };
+            await new ReviewForge.Core.Pipeline.Stages.ValidateFindingsStage().ExecuteAsync(ctx, CancellationToken.None);
+            var accepted = Assert.Single(ctx.Validation.AcceptedFindings);
+            var observation = Assert.Single(ctx.SnapshotFindingObservations());
+            Assert.Equal(original.FindingJson, observation.FindingJson);
+            var run = Draft([]) with
+            {
+                Findings = [new(accepted.DedupeKey!, accepted.RuleId, accepted.Severity, accepted.Title, accepted.Anchor!.FilePath,
+                    accepted.Anchor.StartLine, null, FindingJson: JsonSerializer.Serialize(accepted, new JsonSerializerOptions(JsonSerializerDefaults.Web)))],
+                FindingObservations = [observation],
+            };
+            _Store.Runs.Add(run);
+            var id = observation.Id.ToString("N");
+            await Approve(run, id);
+            var result = await _Service.PublishSelectedAsync(run.Id, new("head-sha", [new(id, 1)]), CancellationToken.None);
+            Assert.True(result.Accepted, result.ErrorCode);
+            Assert.Equal(1, result.PostedCount);
+            Assert.Equal(weak ? 1 : 0, _Source.GeneralComments.Count);
+            if (!weak) Assert.Equal(new FindingAnchor("src/file.cs", 2, 2), Assert.Single(_Source.PostedFindings).Finding.Anchor);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("file")]
+    [InlineData("line")]
+    [InlineData("null")]
+    [InlineData("zero")]
+    [InlineData("negative")]
+    [InlineData("reversed")]
+    [InlineData("empty")]
+    [InlineData("downgrade")]
+    [InlineData("clear-downgrade")]
+    public async Task Valid_approval_cannot_publish_substituted_location(string change)
+    {
+        var finding = Finding("one") with { AnchorDowngraded = change == "clear-downgrade" };
+        var run = Draft([finding]);
+        var id = ObservationId(run, "one");
+        _Store.Runs.Add(run);
+        await Approve(run, id);
+        var decision = Assert.Single(await _Store.GetFindingDecisionsAsync(run.Id, CancellationToken.None));
+        Assert.True(FindingEligibility.CanPublish(run, id, decision));
+        var substituted = finding with
+        {
+            Anchor = change switch
+            {
+                "file" => new("other.cs", 900, 900), "line" => new("src/file.cs", 900, 900),
+                "null" => null, "zero" => new("src/file.cs", 0, 0), "negative" => new("src/file.cs", -1, -1),
+                "reversed" => new("src/file.cs", 4, 3), "empty" => new("", 4, 4), _ => finding.Anchor,
+            },
+            AnchorDowngraded = change == "downgrade",
+        };
+        _Store.Runs[0] = run with { Findings = [run.Findings[0] with
+            { FindingJson = JsonSerializer.Serialize(substituted, new JsonSerializerOptions(JsonSerializerDefaults.Web)) }] };
+        Assert.False(FindingEligibility.CanPublish(_Store.Runs[0], id, decision));
+        Assert.False((await _Service.PublishSelectedAsync(run.Id, new("head-sha", [new(id, 1)]), CancellationToken.None)).Accepted);
+        Assert.False((await _Service.PublishAsync(run.Id, ["one"], CancellationToken.None)).Accepted);
+        Assert.Equal(0, (await _Service.PublishAsync(run.Id, null, CancellationToken.None)).PublishedCount);
+        Assert.Empty(_Source.PostedFindings);
+        Assert.Empty(_Source.GeneralComments);
+        Assert.Empty(_Source.Replies);
+    }
+
+    [Theory]
+    [InlineData("selected", false)]
+    [InlineData("selected", true)]
+    [InlineData("legacy-selected", false)]
+    [InlineData("legacy-selected", true)]
+    [InlineData("legacy-all", false)]
+    [InlineData("legacy-all", true)]
+    public async Task Plain_publication_rejects_accepted_only_applied_fix(string path, bool includeSuggestions)
+    {
+        var finding = Finding("one");
+        var run = Draft([finding]);
+        var id = ObservationId(run, "one");
+        _Store.Runs.Add(run);
+        await Approve(run, id);
+        var approval = Assert.Single(await _Store.GetFindingDecisionsAsync(run.Id, CancellationToken.None));
+        Assert.True(FindingEligibility.CanPublish(run, id, approval));
+        var modified = finding with
+        {
+            AppliedFix = new("different-key", new("other.cs", 900, 900, "different replacement", "different rationale")),
+        };
+        _Store.Runs[0] = run with { Findings = [run.Findings[0] with
+            { FindingJson = JsonSerializer.Serialize(modified, new JsonSerializerOptions(JsonSerializerDefaults.Web)) }] };
+        var runs = new RunSubmissionService(_Queue, _Tracker, _Claims, _Store,
+            TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
+        var service = new DraftReviewService(_Store, _Source, _Claims, runs, _Store,
+            Options.Create(new ReviewOptions { IncludeSuggestedFix = includeSuggestions }), new FakeChatClientFactory(_Chat));
+
+        if (path == "selected")
+        {
+            var result = await service.PublishSelectedAsync(run.Id, new("head-sha", [new(id, 1)]), CancellationToken.None);
+            Assert.False(result.Accepted);
+            Assert.Equal("ineligible-finding", result.ErrorCode);
+        }
+        else
+        {
+            var result = await service.PublishAsync(run.Id, path == "legacy-selected" ? ["one"] : null, CancellationToken.None);
+            Assert.Equal(0, result.PublishedCount);
+            if (path == "legacy-selected") Assert.False(result.Accepted);
+        }
+        Assert.Empty(_Source.PostedFindings);
+        Assert.Empty(_Source.PostedSuggestions);
+        Assert.Empty(_Source.GeneralComments);
+        Assert.Empty(_Source.Replies);
+        Assert.False(_Store.Runs.Single().Findings[0].PublicationAttempted);
+        Assert.False(_Store.Runs.Single().Findings[0].Published);
+    }
+
+    [Fact]
+    public async Task Historical_applied_fix_reconciles_without_new_publication_permission()
+    {
+        var finding = Finding("historical") with
+        {
+            AppliedFix = new("historical-key", new("src/file.cs", 4, 4, "historical replacement", "historical rationale")),
+        };
+        var run = Draft([finding]) with { FindingObservations = null };
+        run = run with { Findings = [run.Findings[0] with { PublicationAttempted = true }] };
+        _Store.Runs.Add(run);
+        _Source.Threads.Add(ObservedThread(77, run, "historical"));
+        _Source.Pr = _Source.Pr with { SourceCommitSha = "later-head" };
+        Assert.False(FindingEligibility.CanApprove(run, "historical", DecisionOrigin.Human));
+
+        var result = await _Service.ReconcileSelectedAsync(run.Id, new(["historical"]), CancellationToken.None);
+
+        Assert.True(result.Accepted);
+        Assert.Equal(1, result.AlreadyPostedCount);
+        Assert.True(_Store.Runs.Single().Findings[0].Published);
+        Assert.Empty(_Source.PostedFindings);
+        Assert.Empty(_Source.PostedSuggestions);
+        Assert.Empty(_Source.GeneralComments);
+        Assert.Empty(_Source.Replies);
+        Assert.Empty(_Source.StatusChanges);
+        Assert.Empty(_Source.Votes);
+    }
+
+    private static PublishSelectedDraftRequest Selection(ReviewRun run, params string[] keys) =>
+        new(run.HeadSha, keys.Select(key => new PublishFindingSelection(ObservationId(run, key), 1)).ToArray());
+
+    private async Task Approve(ReviewRun run, string id) => Assert.True(await _Store.TryAppendFindingDecisionAsync(
+        FindingDecision.Record(run.Id, ObservationId(run, id), run.HeadSha, FindingDecisionState.Approved, null, "dashboard-session", DateTimeOffset.UtcNow, 1), 0, CancellationToken.None));
+
+    private static FindingObservation VerifiedObservation(RichFinding finding) => FindingEvidence.Model(finding);
 
     private static ReviewRun Draft(IReadOnlyList<RichFinding> findings)
     {
@@ -724,7 +925,7 @@ public sealed class DraftReviewServiceTests
                     f.DedupeKey!, f.RuleId, f.Severity, f.Title, f.Anchor?.FilePath, f.Anchor?.StartLine,
                     null, FindingJson: JsonSerializer.Serialize(f, new JsonSerializerOptions(JsonSerializerDefaults.Web))))
                 .ToArray(),
-            Pipeline: nameof(RunKind.ReviewDraft));
+            Pipeline: nameof(RunKind.ReviewDraft), FindingObservations: findings.Select(VerifiedObservation).ToArray());
     }
 
     private static RichFinding Finding(string key) => new()

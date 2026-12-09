@@ -81,15 +81,15 @@ public sealed class SuggestedFixPublicationTests
             now.AddMinutes(-1), now, true,
             Findings().Select(f => new StoredFinding(f.DedupeKey!, f.RuleId, f.Severity, f.Title,
                 f.Anchor!.FilePath, f.Anchor.StartLine, null, FindingJson: JsonSerializer.Serialize(f, JsonOptions))).ToArray(),
-            Pipeline: nameof(RunKind.ReviewDraft));
+            Pipeline: nameof(RunKind.ReviewDraft), FindingObservations: Findings().Select(f => FindingEvidence.Model(f)).ToArray());
         store.Runs.Add(run);
+        foreach (var observation in run.FindingObservations!)
+            Assert.True(await store.TryAppendFindingDecisionAsync(FindingDecision.Record(run.Id, observation.Id.ToString("N"),
+                run.HeadSha, FindingDecisionState.Approved, null, "header-key", now, 1), 0, TestContext.Current.CancellationToken));
         if (selected)
         {
-            foreach (var finding in run.Findings)
-                Assert.True(await store.TryAppendFindingDecisionAsync(FindingDecision.Record(run.Id, finding.DedupeKey,
-                    run.HeadSha, FindingDecisionState.Approved, null, "fixture", now, 1), 0, TestContext.Current.CancellationToken));
             var result = await service.PublishSelectedAsync(run.Id, new(run.HeadSha,
-                run.Findings.Select(f => new PublishFindingSelection(f.DedupeKey, 1)).ToArray()), TestContext.Current.CancellationToken);
+                run.FindingObservations.Select(o => new PublishFindingSelection(o.Id.ToString("N"), 1)).ToArray()), TestContext.Current.CancellationToken);
             Assert.True(result.Accepted, result.ErrorCode);
         }
         else

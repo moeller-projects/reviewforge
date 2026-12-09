@@ -48,17 +48,19 @@ public sealed class ReviewForgeMcpToolsTests
         var jsonOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         var finding = new RichFinding
         {
-            DedupeKey = "confirmed", RuleId = "rule", Title = "claim", Severity = "high", Category = "bug", Description = "evidence",
+            DedupeKey = "confirmed", RuleId = "rule", Title = "claim", Severity = "high", Category = "bug", Description = "evidence", Anchor = new("code.cs", 1, 1),
         };
         RichFinding[] findings = [finding, finding with { DedupeKey = "unverified" },
             finding with { DedupeKey = "deterministic", RuleId = "homoglyph/test" }];
         FindingVerificationStatus[] statuses = [FindingVerificationStatus.Confirmed, FindingVerificationStatus.Unverified,
             FindingVerificationStatus.Deterministic];
         const string explanation = "Caller context is missing.";
-        var observations = findings.Select((f, i) => FindingObservation.Create(f) with
+        var observations = findings.Select((f, i) => FindingEvidence.Model(f, statuses[i]) with
         {
-            Validation = FindingValidationStatus.Accepted, Verification = statuses[i],
-            VerificationReason = i == 1 ? "insufficient-context" : "supported",
+            Origin = i == 2 ? CandidateOrigin.Analyzer : CandidateOrigin.Model,
+            AnalyzerId = i == 2 ? FindingObservation.HomoglyphAnalyzerId : null,
+            VerificationReason = i == 2 ? "deterministic-rule" : i == 1 ? "insufficient-context" : "supported",
+            VerificationProvenance = i == 2 ? FindingObservation.HomoglyphAnalyzerId : "read-only-verifier/fast",
             VerificationExplanation = i == 1 ? explanation : null,
         }).ToArray();
         var id = Guid.NewGuid();
@@ -71,24 +73,19 @@ public sealed class ReviewForgeMcpToolsTests
         var result = await CreateTools().GetReviewFindings(id, ct);
 
         Assert.True(result.Success);
-        Assert.Equal(findings.Select(f => f.DedupeKey), result.Findings.Select(f => f.FindingId));
         if (captured)
         {
+            Assert.Equal(findings.Select(f => f.DedupeKey), result.Findings.Select(f => f.FindingId));
             Assert.Equal(statuses.Select(s => (FindingVerificationStatus?)s), result.Findings.Select(f => f.Verification));
+            Assert.All(result.Findings, f => Assert.Equal(new FindingValidatedLocation(new("code.cs", 1, 1), false), f.ValidatedLocation));
             Assert.Equal(explanation, result.Findings[1].VerificationExplanation);
             Assert.Null(result.Findings[0].VerificationExplanation);
             Assert.Null(result.Findings[2].VerificationExplanation);
         }
         else
         {
-            Assert.All(result.Findings, f => Assert.Null(f.Verification));
-            Assert.All(result.Findings, f => Assert.Null(f.VerificationExplanation));
-            var json = JsonSerializer.SerializeToElement(result, jsonOptions);
-            Assert.All(json.GetProperty("findings").EnumerateArray(), f =>
-            {
-                Assert.Equal(JsonValueKind.Null, f.GetProperty("verification").ValueKind);
-                Assert.Equal(JsonValueKind.Null, f.GetProperty("verificationExplanation").ValueKind);
-            });
+            // Legacy candidates are still available in run details, but cannot enter the publication query.
+            Assert.Empty(result.Findings);
         }
         Assert.Empty(_Source.PostedFindings);
     }

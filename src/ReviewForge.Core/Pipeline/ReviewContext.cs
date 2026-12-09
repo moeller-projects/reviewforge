@@ -104,7 +104,7 @@ public sealed class ReviewContext(PrKey pr, DateTimeOffset startedAt, Guid? runI
         }
         // Also supports callers supplying a result directly (without collector entries).
         foreach (var finding in (Reasoning.Result?.Findings ?? []).Concat(Validation.AcceptedFindings))
-            if (!_FindingObservations.Any(o => o.DedupeKey == finding.DedupeKey))
+            if (!_FindingObservations.Any(o => o.Id == finding.ObservationId))
                 _FindingObservations.Add(FindingObservation.Create(finding));
         return _FindingObservations.Select(o => Published.NewlyPostedThreadIds.ContainsKey(o.DedupeKey ?? string.Empty)
             ? o with { NewlyPosted = true } : o).ToArray();
@@ -114,6 +114,8 @@ public sealed class ReviewContext(PrKey pr, DateTimeOffset startedAt, Guid? runI
         => UpdateObservation(finding, o => o with
         {
             Validation = status, ValidationReason = reason, ValidationProvenance = "anchor-diff-validation",
+            ValidatedLocation = status == FindingValidationStatus.Accepted && finding.Anchor is { } anchor
+                ? new(anchor, finding.AnchorDowngraded) : null,
             VerificationReason = status == FindingValidationStatus.Rejected && o.Verification == FindingVerificationStatus.Unverified
                 ? "validation-rejected" : o.VerificationReason,
         });
@@ -139,7 +141,7 @@ public sealed class ReviewContext(PrKey pr, DateTimeOffset startedAt, Guid? runI
     {
         SnapshotFindingObservations();
         for (var i = 0; i < _FindingObservations.Count; i++)
-            if (!_FindingObservations[i].PreviouslyKnown && _FindingObservations[i].DedupeKey == finding.DedupeKey)
+            if (!_FindingObservations[i].PreviouslyKnown && _FindingObservations[i].Id == finding.ObservationId)
                 _FindingObservations[i] = update(_FindingObservations[i]);
     }
 

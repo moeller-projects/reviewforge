@@ -39,9 +39,9 @@ public sealed class VerifyFindingsStage(
         ctx.SnapshotFindingObservations();
         foreach (var finding in ctx.Validation.AcceptedFindings)
             ctx.ObserveVerification(finding,
-                IsDeterministic(finding) ? FindingVerificationStatus.Deterministic : FindingVerificationStatus.Unverified,
-                IsDeterministic(finding) ? "deterministic-rule" : "not-run",
-                IsDeterministic(finding) ? "homoglyph-analyzer" : "none");
+                IsDeterministic(ctx, finding) ? FindingVerificationStatus.Deterministic : FindingVerificationStatus.Unverified,
+                IsDeterministic(ctx, finding) ? "deterministic-rule" : "not-run",
+                IsDeterministic(ctx, finding) ? "homoglyph-analyzer" : "none");
         try
         {
             await VerifyAsync(ctx, ct).ConfigureAwait(false);
@@ -58,7 +58,8 @@ public sealed class VerifyFindingsStage(
         }
     }
 
-    private static bool IsDeterministic(RichFinding finding) => finding.RuleId.StartsWith("homoglyph/", StringComparison.Ordinal);
+    private static bool IsDeterministic(ReviewContext ctx, RichFinding finding)
+        => ctx.SnapshotFindingObservations().Any(o => o.Id == finding.ObservationId && o.IsRecognizedAnalyzer);
 
     private static void Observe(ReviewContext ctx, IEnumerable<RichFinding> findings, FindingVerificationStatus status,
         string reason, string provenance = "verification-policy")
@@ -69,7 +70,7 @@ public sealed class VerifyFindingsStage(
 
     private async Task VerifyAsync(ReviewContext ctx, CancellationToken ct)
     {
-        var modelFindings = ctx.Validation.AcceptedFindings.Where(f => !IsDeterministic(f)).ToList();
+        var modelFindings = ctx.Validation.AcceptedFindings.Where(f => !IsDeterministic(ctx, f)).ToList();
         if (!options.Enabled || ctx.Validation.AcceptedFindings.Count == 0)
         {
             Observe(ctx, modelFindings, FindingVerificationStatus.Unverified, "disabled");
@@ -87,7 +88,7 @@ public sealed class VerifyFindingsStage(
 
         // Deterministic findings (homoglyph/*) need no model challenge.
         var allCandidates = ctx.Validation.AcceptedFindings
-            .Where(f => !f.RuleId.StartsWith("homoglyph/", StringComparison.Ordinal))
+            .Where(f => !IsDeterministic(ctx, f))
             .OrderByDescending(SeverityRank) // critical/high verified first
             .ToList();
         var strictDraft = ctx.RunKind == RunKind.ReviewDraft;

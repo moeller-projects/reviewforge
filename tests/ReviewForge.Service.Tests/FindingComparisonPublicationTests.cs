@@ -29,7 +29,7 @@ public sealed class FindingComparisonPublicationTests
     private async Task<(ReviewRun Run, string Id)> Draft(bool captured = true)
     {
         var finding = new RichFinding { DedupeKey = "key", RuleId = "bug", Title = "Crash", Severity = "high", Category = "bug", Description = "Missing null guard", Anchor = new("a.cs", 3, 3) };
-        var observation = FindingObservation.Create(finding) with { Validation = FindingValidationStatus.Accepted, Verification = FindingVerificationStatus.Confirmed };
+        var observation = FindingEvidence.Model(finding);
         var now = DateTimeOffset.UtcNow;
         var run = new ReviewRun(Guid.NewGuid(), new("org", "project", "repo", 1), "head-sha", ReviewKind.Full, now.AddMinutes(-1), now, true,
             [new("key", "bug", "high", "Crash", "a.cs", 3, null, FindingJson: JsonSerializer.Serialize(finding, JsonOptions))],
@@ -172,6 +172,14 @@ public sealed class FindingComparisonPublicationTests
         Verdict("Duplicate");
         var request = new PublishSelectedDraftRequest(run.HeadSha, [new(id, 1)]);
         var result = await _Drafts.PublishSelectedAsync(run.Id, request, TestContext.Current.CancellationToken);
+        if (!captured)
+        {
+            Assert.False(result.Accepted);
+            Assert.Equal("ineligible-finding", result.ErrorCode);
+            Assert.Empty(_Source.PostedFindings);
+            Assert.Empty(_Source.Replies);
+            return;
+        }
         Assert.True(result.Accepted);
         var outcome = Assert.Single(result.Findings);
         Assert.Equal(PublishFindingStatus.SuppressedDuplicate, outcome.Status);
@@ -214,6 +222,14 @@ public sealed class FindingComparisonPublicationTests
         var outcome = Assert.Single(result.Findings);
         Assert.Empty(_Source.PostedFindings);
         var saved = _Store.Runs[0].Findings[0];
+        if (!captured)
+        {
+            Assert.False(result.Accepted);
+            Assert.Equal(PublishFindingStatus.NotAttempted, outcome.Status);
+            Assert.Empty(_Source.Replies);
+            Assert.False(saved.PublicationAttempted);
+            return;
+        }
         if (status == "Duplicate")
         {
             Assert.Equal(PublishFindingStatus.SuppressedDuplicate, outcome.Status);

@@ -5,16 +5,23 @@ namespace ReviewForge.Service;
 
 public sealed record DraftCapabilityResponse(bool Available, string? UnavailableReason);
 public sealed record TechnicianErrorResponse(string Code);
+[System.Text.Json.Serialization.JsonUnmappedMemberHandling(System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow)]
 public sealed record SetFindingDecisionRequest(string FindingId, string HeadSha, FindingDecisionState State, string? Reason, long ExpectedVersion);
 public sealed record FindingDecisionDto(Guid RunId, string FindingId, string HeadSha, FindingDecisionState State,
     string? Reason, string Actor, DateTimeOffset DecidedAt, long Version)
 {
-    public static FindingDecisionDto From(FindingDecision d) => new(d.RunId, d.FindingId, d.HeadSha, d.State, d.Reason, d.Actor is "dashboard-session" or "header-key" ? d.Actor : "unavailable", d.DecidedAt, d.Version);
+    public DecisionOrigin Origin { get; init; }
+    public static FindingDecisionDto From(FindingDecision d) => new(d.RunId, d.FindingId, d.HeadSha, d.State, d.Reason, d.Actor is "dashboard-session" or "header-key" or "policy:auto" ? d.Actor : "unavailable", d.DecidedAt, d.Version) { Origin = d.Origin };
 }
 public sealed record FindingDecisionHistoryResponse(IReadOnlyList<FindingDecisionDto> Events);
 public sealed record FindingDecisionResponse(FindingDecisionStatus Status, long CurrentVersion, FindingDecisionDto? Decision);
 public sealed record FindingEvidenceDto(FindingValidationStatus Validation, string ValidationReason, string ValidationProvenance, FindingVerificationStatus Verification, string VerificationReason, string? VerificationExplanation, string VerificationProvenance,
-    FindingLikelihood Likelihood = FindingLikelihood.Unknown, string? Trigger = null);
+    FindingLikelihood Likelihood = FindingLikelihood.Unknown, string? Trigger = null)
+{
+    public CandidateOrigin Origin { get; init; }
+    public string? AnalyzerId { get; init; }
+    public FindingValidatedLocation? ValidatedLocation { get; init; }
+}
 public sealed record FindingPayloadDto(string RuleId, string Title, string Severity, string Category, string Description,
     string? Snippet, string? Suggestion, FindingAnchor? Anchor, bool AnchorDowngraded);
 public sealed record RunFindingDto(string FindingId, FindingPayloadDto? Candidate, FindingPayloadDto? AcceptedFinding,
@@ -58,7 +65,7 @@ public sealed class RunDetailsService(RunSubmissionService runs, IFindingStore s
                 ? comparison?.Status == FindingComparisonStatus.Duplicate ? false : null : row.Published || row.ThreadId is not null ? true
                 : run.Pipeline == nameof(RunKind.ReviewDraft) || (run.Success && run.FindingObservations is not null) ? false : null;
             findings.Add(new(f.Id, Payload(o?.FindingJson), Payload(row?.FindingJson),
-                o is null ? null : new(o.Validation, o.ValidationReason, o.ValidationProvenance, o.Verification, o.VerificationReason, o.VerificationExplanation, o.VerificationProvenance, o.Likelihood, o.Trigger),
+                o is null ? null : new(o.Validation, o.ValidationReason, o.ValidationProvenance, o.Verification, o.VerificationReason, o.VerificationExplanation, o.VerificationProvenance, o.Likelihood, o.Trigger) { Origin = o.Origin, AnalyzerId = o.AnalyzerId, ValidatedLocation = o.ValidatedLocation },
                 o?.PreviouslyKnown ?? false, decision is null ? null : FindingDecisionDto.From(decision), decision?.Version ?? 0,
                 published, row?.ThreadId, f.PublicationEligible, editable)
             { PublicationUnknown = publicationUnknown, Comparison = comparison });

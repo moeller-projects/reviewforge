@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using ReviewForge.Core.Domain;
+using ReviewForge.Testing;
 using ReviewForge.Core.Ports;
 using Xunit;
 
@@ -151,9 +152,11 @@ public sealed class TechnicianEndpointTests
         var id = Guid.NewGuid();
         var pr = new PrKey("o", "p", "r", 4);
         var store = factory.Services.GetRequiredService<IFindingStore>();
-        var f = new RichFinding { RuleId = "r", Title = "title", Severity = "high", Category = "bug", Description = "claim", DedupeKey = "key" };
+        var f = new RichFinding { RuleId = "r", Title = "title", Severity = "high", Category = "bug", Description = "claim", DedupeKey = "key", Anchor = new("code.cs", 1, 1) };
+        var observation = FindingEvidence.Model(f);
+        var findingId = observation.Id.ToString("N");
         await store.SaveRunAsync(new(id, pr, "head-sha", ReviewKind.Full, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, true,
-            [new("key", "r", "high", "title", null, null, null, FindingJson: JsonSerializer.Serialize(f, new JsonSerializerOptions(JsonSerializerDefaults.Web)))], Pipeline: "ReviewDraft"), Ct);
+            [new("key", "r", "high", "title", null, null, null, FindingJson: JsonSerializer.Serialize(f, new JsonSerializerOptions(JsonSerializerDefaults.Web)))], Pipeline: "ReviewDraft", FindingObservations: [observation]), Ct);
         var path = $"/reviews/{id}/publish";
         foreach (var request in new[] { new PublishSelectedDraftRequest("head-sha", null), new PublishSelectedDraftRequest("head-sha", []) })
         {
@@ -161,11 +164,11 @@ public sealed class TechnicianEndpointTests
             Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
             Assert.Equal("selection-required", (await response.Content.ReadFromJsonAsync<PublishSelectedDraftResult>(Ct))!.ErrorCode);
         }
-        var selected = new PublishSelectedDraftRequest("head-sha", [new("key", 1)]);
+        var selected = new PublishSelectedDraftRequest("head-sha", [new(findingId, 1)]);
         var unapproved = await HttpClientJsonExtensions.PostAsJsonAsync(client, path, selected, Ct);
         Assert.Equal(HttpStatusCode.Conflict, unapproved.StatusCode);
         Assert.Equal("approval-conflict", (await unapproved.Content.ReadFromJsonAsync<PublishSelectedDraftResult>(Ct))!.ErrorCode);
-        await HttpClientJsonExtensions.PostAsJsonAsync(client, $"/reviews/{id}/decisions", new SetFindingDecisionRequest("key", "head-sha", FindingDecisionState.Approved, null, 0), Ct);
+        await HttpClientJsonExtensions.PostAsJsonAsync(client, $"/reviews/{id}/decisions", new SetFindingDecisionRequest(findingId, "head-sha", FindingDecisionState.Approved, null, 0), Ct);
         var claims = factory.Services.GetRequiredService<InFlightClaims>();
         var claim = Guid.NewGuid();
         Assert.True(claims.TryClaim(pr, claim, out _));

@@ -770,7 +770,10 @@ public sealed class VerifyFindingsStageTests : IDisposable
     public async Task Homoglyph_only_findings_make_no_model_call()
     {
         var chat = new ScriptedChatClient();
-        var ctx = Ctx(Finding("k1", rule: "homoglyph/cyrillic-a"));
+        var collector = new ReviewCollector();
+        collector.AddAnalyzerFinding(Finding("k1", rule: "homoglyph/cyrillic-a"));
+        var ctx = Ctx(collector.Findings.ToArray());
+        ctx.Reasoning = ctx.Reasoning with { Collector = collector };
 
         await Stage(chat).ExecuteAsync(ctx, CancellationToken.None);
 

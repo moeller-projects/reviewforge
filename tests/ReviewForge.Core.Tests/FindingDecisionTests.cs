@@ -62,6 +62,15 @@ public sealed class FindingDecisionTests
         Assert.Throws<ArgumentException>(() => Record(actor: new string('x', FindingDecision.MaxActorLength + 1)));
     }
 
+    [Theory]
+    [InlineData("policy:auto")]
+    [InlineData("unknown")]
+    public void Human_writer_rejects_reserved_or_unknown_actor(string actor)
+    {
+        Assert.Throws<ArgumentException>(() => FindingDecision.Record(RunId, "finding", "head",
+            FindingDecisionState.Approved, null, actor, Now, 1));
+    }
+
     private static FindingDecision Record(Guid? runId = null, string findingId = "finding", string headSha = "head",
         FindingDecisionState state = FindingDecisionState.Approved, string? reason = null,
         string actor = "dashboard-session", long version = 1)

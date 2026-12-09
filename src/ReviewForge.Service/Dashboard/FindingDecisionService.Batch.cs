@@ -3,7 +3,9 @@ using ReviewForge.Core.Domain;
 namespace ReviewForge.Service;
 
 public enum BatchFindingDecisionStatus { Saved, Conflict, Invalid, NotAttempted, Unknown }
+[System.Text.Json.Serialization.JsonUnmappedMemberHandling(System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow)]
 public sealed record BatchFindingDecisionSelection(string FindingId, long ExpectedVersion, FindingDecisionState State, string? Reason);
+[System.Text.Json.Serialization.JsonUnmappedMemberHandling(System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow)]
 public sealed record BatchFindingDecisionRequest(string HeadSha, IReadOnlyList<BatchFindingDecisionSelection> Selections);
 public sealed record BatchFindingDecisionItem(string FindingId, BatchFindingDecisionStatus Status, long? CurrentVersion = null, FindingDecisionDto? Decision = null);
 /// <summary>ErrorCode is a safe, visible batch failure, not an instruction to retry. Unknown writes must be reconciled by reads.</summary>

@@ -24,6 +24,9 @@ public sealed record DraftFindingResult(
     string? VerificationExplanation)
 {
     public FindingComparison? Comparison { get; init; }
+    public CandidateOrigin Origin { get; init; }
+    public string? AnalyzerId { get; init; }
+    public FindingValidatedLocation? ValidatedLocation { get; init; }
     public FindingLikelihood Likelihood { get; init; }
     public string? Trigger { get; init; }
 }
@@ -96,6 +99,8 @@ public sealed class DraftReviewService(
                 resolved.Observation?.Verification, resolved.Observation?.VerificationExplanation)
                 {
                     Comparison = resolved.Observation?.Comparison ?? finding.Comparison,
+                    Origin = resolved.Observation?.Origin ?? CandidateOrigin.Unknown, AnalyzerId = resolved.Observation?.AnalyzerId,
+                    ValidatedLocation = resolved.Observation?.ValidatedLocation,
                     Likelihood = resolved.Observation?.Likelihood ?? FindingLikelihood.Unknown,
                     Trigger = resolved.Observation?.Trigger,
                 });
@@ -191,9 +196,8 @@ public sealed class DraftReviewService(
             rows = run.Findings.Where(f => f.FindingJson is not null).ToArray();
             // Legacy publish-all must not bypass human approval of unverified findings.
             var latest = await decisions.GetFindingDecisionsAsync(runId, ct).ConfigureAwait(false);
-            var eligibleKeys = FindingDecisionService.ResolveFindings(run).Where(f => f.PublicationEligible &&
-                    (f.Observation?.Verification != FindingVerificationStatus.Unverified ||
-                     latest.Any(d => d.FindingId == f.Id && d.State == FindingDecisionState.Approved && d.HeadSha == run.HeadSha)))
+            var eligibleKeys = FindingDecisionService.ResolveFindings(run).Where(f =>
+                    f.CanPublish(latest.FirstOrDefault(d => d.FindingId == f.Id)))
                 .Select(f => f.AcceptedFinding!.DedupeKey).ToHashSet(StringComparer.Ordinal);
             if (selectedIds is not null && selectedIds.Except(eligibleKeys, StringComparer.Ordinal).Any())
                 return Rejected("one or more selected findings are ineligible or require human approval");
@@ -259,7 +263,7 @@ public sealed class DraftReviewService(
                 if (finding is null) return Reject("invalid-selection");
                 if (!finding.PublicationEligible) return Reject("ineligible-finding");
                 var decision = latest.FirstOrDefault(d => string.Equals(d.FindingId, finding.Id, StringComparison.Ordinal));
-                if (decision is null || decision.State != FindingDecisionState.Approved ||
+                if (!finding.CanPublish(decision) || decision is null ||
                     decision.Version != selection.ExpectedDecisionVersion || decision.HeadSha != run.HeadSha)
                     return Reject("approval-conflict");
                 selected.Add((finding.Id, finding.AcceptedFinding!));

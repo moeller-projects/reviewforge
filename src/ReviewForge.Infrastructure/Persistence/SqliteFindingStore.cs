@@ -150,6 +150,11 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
     public async Task<ReviewRun?> GetRunAsync(Guid runId, CancellationToken ct)
     {
         await using var db = CreateContext();
+        return await ReadRunAsync(db, runId, ct).ConfigureAwait(false);
+    }
+
+    private static async Task<ReviewRun?> ReadRunAsync(FindingStoreDbContext db, Guid runId, CancellationToken ct)
+    {
         var run = await db.Runs
             .Include(r => r.Findings)
             .FirstOrDefaultAsync(r => r.Id == runId, ct).ConfigureAwait(false);
