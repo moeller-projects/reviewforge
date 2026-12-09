@@ -39,6 +39,26 @@ public sealed class ReviewFixRoutingTests : IDisposable
     }
     public void Dispose() => Directory.Delete(_Root, true);
 
+    [Theory]
+    [InlineData(FindingLikelihood.Unknown)]
+    [InlineData(FindingLikelihood.Expected)]
+    [InlineData(FindingLikelihood.Plausible)]
+    [InlineData(FindingLikelihood.Theoretical)]
+    public async Task Likelihood_does_not_change_automatic_fix_eligibility(FindingLikelihood likelihood)
+    {
+        using var ctx = Context(false);
+        ctx.Validation = ctx.Validation with
+        {
+            AcceptedFindings = [ctx.Validation.AcceptedFindings[0] with { Likelihood = likelihood }],
+        };
+        await Selector(Options()).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        Assert.Single(ctx.FixContinuation!.Selection.Items);
+        await Source(ctx);
+        await Continue(ctx);
+        Assert.Single(_Source.PostedSuggestions);
+        Assert.Equal("old\n", File.ReadAllText(Path.Combine(_Root, "a.cs")));
+    }
+
     private AutoFixOptions Options(AutoFixPublishMode mode = AutoFixPublishMode.Suggestion,
         bool enabled = true, string[]? authors = null, string[]? rules = null) => new()
     {
@@ -444,9 +464,66 @@ public sealed class ReviewFixRoutingTests : IDisposable
     }
 
     [Theory]
+    [InlineData("duplicate", false)]
+    [InlineData("no-key", false)]
+    [InlineData("no-anchor", false)]
+    [InlineData("downgraded", false)]
+    [InlineData("missing", false)]
+    [InlineData("outside", false)]
+    [InlineData("unsafe", false)]
+    [InlineData("declined", false)]
+    [InlineData("new", true)]
+    [InlineData("comparison", true)]
+    [InlineData("allow-all", true)]
+    public async Task Selector_preserves_automatic_eligibility_without_checkout_writes(string scenario, bool selected)
+    {
+        using var ctx = Context(false);
+        var finding = ctx.Validation.AcceptedFindings[0];
+        if (scenario == "duplicate") finding.Comparison = new("head-sha", FindingComparisonStatus.Duplicate, [7], "same", DateTimeOffset.UtcNow);
+        if (scenario == "no-key") finding = finding with { DedupeKey = null };
+        if (scenario == "no-anchor") finding = finding with { Anchor = null };
+        if (scenario == "downgraded") finding.AnchorDowngraded = true;
+        if (scenario == "missing") File.Delete(Path.Combine(_Root, "a.cs"));
+        if (scenario == "outside") ctx.Fetch = ctx.Fetch with { ChangedFileManifest = [] };
+        if (scenario == "unsafe") finding = finding with { Anchor = new("../a.cs", 1, 1) };
+        if (scenario == "comparison") finding.Comparison = new("head-sha", FindingComparisonStatus.NoMatch, [], "changed", DateTimeOffset.UtcNow);
+        ctx.Validation = ctx.Validation with { AcceptedFindings = [finding] };
+        var options = scenario == "allow-all" ? new AutoFixOptions
+        {
+            Enabled = true, AllowedAuthors = [_Source.Pr.CreatorId], AllowAllRules = true,
+        } : Options();
+        var selector = scenario == "declined"
+            ? new SelectReviewFixesStage(new FindingFixerRegistry([new StubFixer(Rule)]), options, _Store)
+            : Selector(options);
+        await selector.ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        Assert.Equal(selected, ctx.FixContinuation is not null);
+        if (selected) Assert.Single(ctx.FixContinuation!.Selection.Items);
+        Assert.Empty(_Source.PostedFindings);
+        Assert.Empty(_Git.Commits);
+        Assert.Equal(0, _Chat.Calls);
+        if (scenario != "missing") Assert.Equal("old\n", File.ReadAllText(Path.Combine(_Root, "a.cs")));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Selector_command_enablement_is_independent_of_registered_rule_intersection(bool enabled)
+    {
+        using var ctx = Context(true);
+        await Selector(new AutoFixOptions { Enabled = true, AllowedAuthors = [_Source.Pr.CreatorId],
+            AllowedRuleIds = ["not-registered"], EnableThreadFixCommands = enabled })
+            .ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        Assert.Equal(enabled, ctx.FixContinuation is not null);
+        if (enabled) Assert.Equal(7, Assert.Single(ctx.FixContinuation!.Selection.Items).Command!.ThreadId);
+        Assert.Equal(0, _Chat.Calls);
+    }
+
+    [Theory]
     [InlineData("disabled")]
     [InlineData("empty-authors")]
     [InlineData("denied-author")]
+    [InlineData("display-name-only")]
+    [InlineData("empty-creator")]
     [InlineData("already-handled")]
     [InlineData("outside")]
     [InlineData("no-rule")]
@@ -457,6 +534,8 @@ public sealed class ReviewFixRoutingTests : IDisposable
         if (denial == "disabled") options = Options(enabled: false);
         if (denial == "empty-authors") options = Options(authors: []);
         if (denial == "denied-author") options = Options(authors: ["other"]);
+        if (denial == "display-name-only") options = Options(authors: [_Source.Pr.CreatorName]);
+        if (denial == "empty-creator") ctx.Fetch = ctx.Fetch with { PullRequest = _Source.Pr with { CreatorId = "" } };
         if (denial == "no-rule") options = Options(rules: ["unregistered"]);
         if (denial == "outside") ctx.Fetch = ctx.Fetch with { ChangedFileManifest = [] };
         if (denial == "already-handled")
@@ -466,7 +545,7 @@ public sealed class ReviewFixRoutingTests : IDisposable
         Assert.Null(ctx.FixContinuation);
         Assert.Equal(0, _Chat.Calls);
         Assert.Equal("old\n", File.ReadAllText(Path.Combine(_Root, "a.cs")));
-        if (denial is not ("disabled" or "no-rule")) Assert.Single(ctx.AutoFix.FixCommandReplies);
+        if (denial is not ("disabled" or "no-rule" or "empty-creator")) Assert.Single(ctx.AutoFix.FixCommandReplies);
     }
 
     [Theory]

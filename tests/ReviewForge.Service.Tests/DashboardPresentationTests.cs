@@ -44,6 +44,7 @@ public class DashboardPresentationTests
     public void Friendly_labels_and_safe_links_and_indeterminate_progress()
     {
         Assert.Equal("Fetch PR context", StageLabels.Label("FetchPrContext"));
+        Assert.Equal("Select eligible fixes", StageLabels.Label(nameof(StageId.SelectReviewFixes)));
         Assert.Equal("Future step", StageLabels.Label("FutureStep"));
         Assert.Equal("Unknown stage", StageLabels.Label(null));
         foreach (var id in Enum.GetNames<StageId>()) Assert.NotEmpty(StageLabels.Label(id));

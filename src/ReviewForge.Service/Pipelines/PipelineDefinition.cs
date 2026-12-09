@@ -18,9 +18,8 @@ public enum StageId
     ValidateFindings,
     VerifyFindings,
     CompareFindings,
-    AutoFixFindings,
+    SelectReviewFixes,
     BeginRun,
-    CommitFixes,
     TriageThreads,
     PublishFindings,
     CollectComments,
@@ -41,7 +40,6 @@ public enum StageId
 public sealed record PipelineFeatures(
     CheckoutMode CheckoutMode,
     bool IncludeVerifyFindings,
-    bool IncludeCommitFixes,
     bool IncludeVerifyBuild,
     ReviewerVote? CleanRunVote);
 
@@ -66,7 +64,6 @@ public static class Pipelines
         var features = new PipelineFeatures(
             CheckoutMode: CheckoutMode.Pooled,
             IncludeVerifyFindings: verifyFindings.Enabled,
-            IncludeCommitFixes: false,
             IncludeVerifyBuild: false,
             CleanRunVote: cleanRunVote);
         var stages = new List<StageId>
@@ -81,7 +78,7 @@ public static class Pipelines
         };
         if (features.IncludeVerifyFindings)
             stages.Add(StageId.VerifyFindings);
-        stages.AddRange([StageId.CompareFindings, StageId.AutoFixFindings, StageId.BeginRun]);
+        stages.AddRange([StageId.CompareFindings, StageId.SelectReviewFixes, StageId.BeginRun]);
         stages.AddRange([StageId.TriageThreads, StageId.PublishFindings, StageId.BindReviewFixTargets, StageId.PersistRun, StageId.ContinueReviewFixes]);
 
         return new PipelineDefinition(RunKind.Review, stages, features);
@@ -95,7 +92,6 @@ public static class Pipelines
         var features = new PipelineFeatures(
             CheckoutMode: CheckoutMode.Pooled,
             IncludeVerifyFindings: true,
-            IncludeCommitFixes: false,
             IncludeVerifyBuild: false,
             CleanRunVote: null);
         var stages = new List<StageId>
@@ -124,7 +120,6 @@ public static class Pipelines
         var features = new PipelineFeatures(
             CheckoutMode: CheckoutMode.Private,
             IncludeVerifyFindings: false,
-            IncludeCommitFixes: false,
             IncludeVerifyBuild: includeVerifyBuild,
             CleanRunVote: null);
         var stages = new List<StageId>

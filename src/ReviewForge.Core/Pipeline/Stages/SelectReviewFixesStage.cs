@@ -9,7 +9,7 @@ using ReviewForge.Core.Templates;
 namespace ReviewForge.Core.Pipeline.Stages;
 
 /// <summary>Read-only selection. The complete authorized snapshot precedes every source finding write.</summary>
-/// <remarks>File reads use the same contained proposal-input seam as the legacy AutoFix stage.</remarks>
+/// <remarks>Proposal input is read through the contained RepoPathGuard seam; selection never writes checkout files.</remarks>
 public sealed class SelectReviewFixesStage(FindingFixerRegistry registry, AutoFixOptions options,
     IFindingStore store, bool includeSuggestedFix = true, IGitOps? git = null, string? pat = null) : IReviewStage
 {
@@ -23,7 +23,7 @@ public sealed class SelectReviewFixesStage(FindingFixerRegistry registry, AutoFi
             await new PushedFixRecovery(git, store, pat).ConfirmReachableAsync(ctx, ct).ConfigureAwait(false);
         var pr = ctx.RequirePullRequest();
         var commands = options.EnableThreadFixCommands
-            ? FixCommandDetector.Scan(ctx.Fetch.Threads, pr.CreatorId, ctx.Fetch.PriorRun?.LastObservedCommentAt)
+            ? ResolveCommandDetector.ScanFixCommands(ctx.Fetch.Threads, pr.CreatorId, ctx.Fetch.PriorRun?.LastObservedCommentAt)
                 .OrderBy(c => c.ThreadId).ToArray() : [];
         var unselected = commands.Where(c => ctx.FixThreadId is not null && c.ThreadId != ctx.FixThreadId).ToArray();
         commands = commands.Where(c => ctx.FixThreadId is null || c.ThreadId == ctx.FixThreadId).ToArray();

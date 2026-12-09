@@ -311,6 +311,6 @@ public sealed class CompareFindingsStageTests
         Assert.Empty(await store.GetKnownDedupeKeysAsync(ctx.Pr, TestContext.Current.CancellationToken));
         var prior = new PriorRun(ctx.Pr, run.HeadSha, run.CompletedAt!.Value, [], [], run.LastObservedCommentAt);
         Assert.True(ReviewGate.Evaluate(source.Pr, prior, source.Threads, DateTimeOffset.UtcNow).ShouldReview);
-        Assert.Single(FixCommandDetector.Scan(source.Threads, source.Pr.CreatorId, run.LastObservedCommentAt));
+        Assert.Single(ResolveCommandDetector.ScanFixCommands(source.Threads, source.Pr.CreatorId, run.LastObservedCommentAt));
     }
 }

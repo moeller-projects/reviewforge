@@ -33,7 +33,7 @@ public class FixCommandDetectorTests
             Thread(7,
                 [Other("this is wrong", 1), Author("  /FIXIT please use the constant", 2)]),
         };
-        var commands = FixCommandDetector.Scan(threads, CreatorId, watermark: null);
+        var commands = ResolveCommandDetector.ScanFixCommands(threads, CreatorId, watermark: null);
         var command = Assert.Single(commands);
         Assert.Equal(7, command.ThreadId);
         Assert.Equal("src/A.cs", command.Anchor.FilePath);
@@ -45,34 +45,57 @@ public class FixCommandDetectorTests
     [Fact]
     public void Bare_command_has_null_instruction()
     {
-        var commands = FixCommandDetector.Scan(
+        var commands = ResolveCommandDetector.ScanFixCommands(
             [Thread(7, [Author("/fixit", 1)])], CreatorId, watermark: null);
         var command = Assert.Single(commands);
         Assert.Null(command.Instruction);
     }
 
-    [Fact]
-    public void Prefix_requires_a_token_boundary()
+    [Theory]
+    [InlineData("/rf fixity")]
+    [InlineData("/fixity")]
+    [InlineData("/fixit-now")]
+    [InlineData("/resolve")]
+    public void Prefix_requires_a_fix_token_boundary(string text)
     {
-        var commands = FixCommandDetector.Scan(
-            [Thread(7, [Author("/rf fixity", 1)])], CreatorId, watermark: null);
-        Assert.Empty(commands);
+        Assert.Empty(ResolveCommandDetector.ScanFixCommands(
+            [Thread(7, [Author(text, 1)])], CreatorId, watermark: null));
+    }
+
+    [Fact]
+    public void Fix_and_resolve_keep_distinct_last_comment_and_status_rules()
+    {
+        var fix = Thread(7, [Author("/fixit", 1), Bot("ack", 2)]);
+        var resolve = Thread(8, [Author("/resolve", 1), Bot("ack", 2)], ReviewThreadStatus.Pending);
+        Assert.Empty(ResolveCommandDetector.ScanFixCommands([fix, resolve], CreatorId, null));
+        Assert.Equal(8, Assert.Single(ResolveCommandDetector.Scan([fix, resolve], CreatorId, null)).ThreadId);
+        Assert.Empty(ResolveCommandDetector.Scan([fix with { Comments = [Author("/fixit", 1)] }], CreatorId, null));
+        Assert.Empty(ResolveCommandDetector.ScanFixCommands(
+            [fix with { Status = ReviewThreadStatus.Pending, Comments = [Author("/fixit", 1)] }], CreatorId, null));
+    }
+
+    [Fact]
+    public void Fix_watermark_is_exclusive_and_creator_must_be_nonempty()
+    {
+        Assert.Empty(ResolveCommandDetector.ScanFixCommands([Thread(7, [Author("/fixit", 1)])], CreatorId, T0.AddMinutes(1)));
+        Assert.Empty(ResolveCommandDetector.ScanFixCommands([Thread(7,
+            [new ThreadComment("", CreatorName, false, "/fixit", T0)])], "", null));
     }
 
     [Fact]
     public void Instruction_is_bounded_at_detection()
     {
-        var instruction = new string('x', FixCommandDetector.MaxInstructionChars + 50);
-        var command = Assert.Single(FixCommandDetector.Scan(
+        var instruction = new string('x', ResolveCommandDetector.MaxFixInstructionChars + 50);
+        var command = Assert.Single(ResolveCommandDetector.ScanFixCommands(
             [Thread(7, [Author($"/fixit {instruction}", 1)])],
             CreatorId, watermark: null));
-        Assert.Equal(instruction[..FixCommandDetector.MaxInstructionChars], command.Instruction);
+        Assert.Equal(instruction[..ResolveCommandDetector.MaxFixInstructionChars], command.Instruction);
     }
 
     [Fact]
     public void Command_with_same_display_name_but_different_author_id_is_ignored()
     {
-        var commands = FixCommandDetector.Scan(
+        var commands = ResolveCommandDetector.ScanFixCommands(
             [Thread(7, [new ThreadComment("someone-else", CreatorName, false, "/fixit", T0.AddMinutes(1))])],
             CreatorId, watermark: null);
         Assert.Empty(commands);
@@ -83,7 +106,7 @@ public class FixCommandDetectorTests
     {
         var system = new ThreadComment(CreatorId, CreatorName, ThreadCommentOrigin.System,
             "/fixit please", T0.AddMinutes(1));
-        Assert.Empty(FixCommandDetector.Scan([Thread(8, [system])], CreatorId, watermark: null));
+        Assert.Empty(ResolveCommandDetector.ScanFixCommands([Thread(8, [system])], CreatorId, watermark: null));
 
         var systemAfterCommand = Thread(9,
         [
@@ -91,13 +114,13 @@ public class FixCommandDetectorTests
             new ThreadComment(CreatorId, CreatorName, ThreadCommentOrigin.System, "voted -5", T0.AddMinutes(2)),
         ]);
         Assert.Equal("preserve human request",
-            Assert.Single(FixCommandDetector.Scan([systemAfterCommand], CreatorId, watermark: null)).Instruction);
+            Assert.Single(ResolveCommandDetector.ScanFixCommands([systemAfterCommand], CreatorId, watermark: null)).Instruction);
     }
 
     [Fact]
     public void Non_author_command_is_ignored()
     {
-        var commands = FixCommandDetector.Scan(
+        var commands = ResolveCommandDetector.ScanFixCommands(
             [Thread(7, [Other("/fixit", 1)])], CreatorId, watermark: null);
         Assert.Empty(commands);
     }
@@ -105,7 +128,7 @@ public class FixCommandDetectorTests
     [Fact]
     public void Non_command_last_comment_is_ignored()
     {
-        var commands = FixCommandDetector.Scan(
+        var commands = ResolveCommandDetector.ScanFixCommands(
             [Thread(7, [Author("looks fine", 1)])], CreatorId, watermark: null);
         Assert.Empty(commands);
     }
@@ -115,7 +138,7 @@ public class FixCommandDetectorTests
     {
         foreach (var status in new[] {ReviewThreadStatus.Fixed, ReviewThreadStatus.Closed})
         {
-            var commands = FixCommandDetector.Scan(
+            var commands = ResolveCommandDetector.ScanFixCommands(
                 [Thread(7, [Author("/fixit", 1)], status)], CreatorId, watermark: null);
             Assert.Empty(commands);
         }
@@ -124,7 +147,7 @@ public class FixCommandDetectorTests
     [Fact]
     public void Bot_last_comment_makes_the_thread_ineligible()
     {
-        var commands = FixCommandDetector.Scan(
+        var commands = ResolveCommandDetector.ScanFixCommands(
             [Thread(7, [Author("/fixit", 1), Bot("working on it", 2)])],
             CreatorId, watermark: null);
         Assert.Empty(commands);
@@ -133,7 +156,7 @@ public class FixCommandDetectorTests
     [Fact]
     public void Command_older_than_watermark_is_ignored()
     {
-        var commands = FixCommandDetector.Scan(
+        var commands = ResolveCommandDetector.ScanFixCommands(
             [Thread(7, [Author("/fixit", 1)])], CreatorId, T0.AddMinutes(5));
         Assert.Empty(commands);
     }
@@ -141,7 +164,7 @@ public class FixCommandDetectorTests
     [Fact]
     public void Command_newer_than_watermark_is_detected()
     {
-        var commands = FixCommandDetector.Scan(
+        var commands = ResolveCommandDetector.ScanFixCommands(
             [Thread(7, [Author("/fixit", 10)])], CreatorId, T0.AddMinutes(5));
         Assert.Single(commands);
     }
@@ -151,7 +174,7 @@ public class FixCommandDetectorTests
     {
         var thread = new ReviewThread(7, null, ReviewThreadStatus.Active,
             [Author("/fixit", 1)], Anchor: null);
-        var commands = FixCommandDetector.Scan([thread], CreatorId, watermark: null);
+        var commands = ResolveCommandDetector.ScanFixCommands([thread], CreatorId, watermark: null);
         Assert.Empty(commands);
     }
 
@@ -161,7 +184,7 @@ public class FixCommandDetectorTests
         var thread = new ReviewThread(9, "dedupe-key", ReviewThreadStatus.Active,
             [Bot("### finding body text", 1), Author("please address this", 2), Author("/fixit", 3)],
             new ThreadAnchor("src/B.cs", 8, 8));
-        var commands = FixCommandDetector.Scan([thread], CreatorId, watermark: null);
+        var commands = ResolveCommandDetector.ScanFixCommands([thread], CreatorId, watermark: null);
         var command = Assert.Single(commands);
         Assert.Equal(9, command.ThreadId);
         Assert.Equal("please address this", command.QuotedComment);
@@ -173,26 +196,26 @@ public class FixCommandDetectorTests
         var thread = new ReviewThread(9, "dedupe-key", ReviewThreadStatus.Active,
             [Bot("### finding body text", 1), Author("/fixit", 2)],
             new ThreadAnchor("src/B.cs", 8, 8));
-        var command = Assert.Single(FixCommandDetector.Scan([thread], CreatorId, watermark: null));
+        var command = Assert.Single(ResolveCommandDetector.ScanFixCommands([thread], CreatorId, watermark: null));
         Assert.Equal(string.Empty, command.QuotedComment);
     }
 
     [Fact]
     public void Quoted_comment_skips_earlier_commands_and_is_bounded()
     {
-        var longText = new string('x', FixCommandDetector.MaxQuotedCommentChars + 50);
+        var longText = new string('x', ResolveCommandDetector.MaxFixQuotedCommentChars + 50);
         var threads = new[]
         {
             Thread(7, [Other(longText, 1), Author("/fixit", 2), Author("/fixit again", 3)]),
         };
-        var command = Assert.Single(FixCommandDetector.Scan(threads, CreatorId, watermark: null));
-        Assert.Equal(longText[..FixCommandDetector.MaxQuotedCommentChars] + "…", command.QuotedComment);
+        var command = Assert.Single(ResolveCommandDetector.ScanFixCommands(threads, CreatorId, watermark: null));
+        Assert.Equal(longText[..ResolveCommandDetector.MaxFixQuotedCommentChars] + "…", command.QuotedComment);
     }
 
     [Fact]
     public void Thread_with_no_comments_is_ignored()
     {
-        var commands = FixCommandDetector.Scan(
+        var commands = ResolveCommandDetector.ScanFixCommands(
             [Thread(7, [])], CreatorId, watermark: null);
         Assert.Empty(commands);
     }

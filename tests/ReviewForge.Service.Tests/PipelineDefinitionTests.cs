@@ -2,6 +2,7 @@ using System.Diagnostics;
 using ReviewForge.Core.AutoFix;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
+using ReviewForge.Core.Pipeline.Stages;
 using ReviewForge.Core.Ports;
 using Xunit;
 
@@ -23,7 +24,7 @@ public sealed class PipelineDefinitionTests
             [
                 StageId.FetchPrContext, StageId.ReviewGate, StageId.PrepareRepository, StageId.ClassifyRun,
                 StageId.EnrichContext, StageId.ExecuteReasoning, StageId.ValidateFindings,
-                StageId.CompareFindings, StageId.AutoFixFindings, StageId.BeginRun, StageId.TriageThreads,
+                StageId.CompareFindings, StageId.SelectReviewFixes, StageId.BeginRun, StageId.TriageThreads,
                 StageId.PublishFindings, StageId.BindReviewFixTargets, StageId.PersistRun, StageId.ContinueReviewFixes,
             ],
             standard.Stages);
@@ -31,18 +32,19 @@ public sealed class PipelineDefinitionTests
             [
                 StageId.FetchPrContext, StageId.ReviewGate, StageId.PrepareRepository, StageId.ClassifyRun,
                 StageId.EnrichContext, StageId.ExecuteReasoning, StageId.ValidateFindings, StageId.VerifyFindings,
-                StageId.CompareFindings, StageId.AutoFixFindings, StageId.BeginRun, StageId.TriageThreads,
+                StageId.CompareFindings, StageId.SelectReviewFixes, StageId.BeginRun, StageId.TriageThreads,
                 StageId.PublishFindings, StageId.BindReviewFixTargets, StageId.PersistRun, StageId.ContinueReviewFixes,
             ],
             verified.Stages);
     }
 
     [Fact]
-    public void Review_definition_omits_unavailable_commit_stage_and_rejects_required_git_ops()
+    public void Review_definition_uses_read_only_preparation_and_rejects_required_git_ops()
     {
         var standard = Pipelines.Review(
             new ReviewOptions(), new AutoFixOptions(), new VerifyFindingsOptions(), hasGitOps: false);
-        Assert.DoesNotContain(StageId.CommitFixes, standard.Stages);
+        Assert.Equal(CheckoutMode.Pooled, standard.Features.CheckoutMode);
+        Assert.Contains(StageId.SelectReviewFixes, standard.Stages);
 
         var commitOnHead = new AutoFixOptions {Enabled = true, PublishMode = AutoFixOptions.ModeCommitOnHead};
         Assert.Throws<InvalidOperationException>(() =>
@@ -83,7 +85,7 @@ public sealed class PipelineDefinitionTests
                 StageId.VerifyFindings, StageId.CompareFindings, StageId.PersistDraftRun
             ],
             draft.Stages);
-        Assert.DoesNotContain(StageId.AutoFixFindings, draft.Stages);
+        Assert.DoesNotContain(StageId.SelectReviewFixes, draft.Stages);
         Assert.DoesNotContain(StageId.TriageThreads, draft.Stages);
         Assert.DoesNotContain(StageId.PublishFindings, draft.Stages);
         Assert.Throws<InvalidOperationException>(() => Pipelines.ReviewDraft(new VerifyFindingsOptions()));

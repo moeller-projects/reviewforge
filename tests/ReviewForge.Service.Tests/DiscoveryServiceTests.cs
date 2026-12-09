@@ -301,28 +301,26 @@ public class DiscoveryServiceTests
                 Enabled = true, PublishMode = AutoFixOptions.ModeCommitOnHead,
                 CommitAuthorName = "ReviewForge", CommitAuthorEmail = "reviewforge@example.com",
             };
-            var git = new FakeGitOps { RemoteTip = pr.SourceCommitSha };
-            var store = new FakeFindingStore { ThrowOnConfirmPushedFixes = new IOException("confirm interrupted") };
-            using (var original = new ReviewContext(candidate.Key, DateTimeOffset.UtcNow)
-            {
-                Fetch = new() { PullRequest = pr },
-                Repository = new() { RepoDir = root },
-                AutoFix = new() { AppliedFixes = [new AppliedFix("k1", new FixProposal("src/a.cs", 1, 1, "fixed", "repair", FixOrigin.Deterministic)) { AppliedToTree = true }] },
-            })
-            {
-                await Assert.ThrowsAsync<IOException>(() => new CommitFixesStage(git, store, options,
-                    NullLogger<CommitFixesStage>.Instance).ExecuteAsync(original, TestContext.Current.CancellationToken));
-            }
+            var priorRun = Guid.NewGuid();
+            var applied = new AppliedFix("k1", new FixProposal("src/a.cs", 1, 1, "fixed", "repair", FixOrigin.Deterministic));
+            var message = ReviewForge.Core.Commits.ConventionalCommitBuilder.Build(priorRun, [new(applied, null)]);
+            var store = new FakeFindingStore();
+            await store.SavePushedFixesAsync(candidate.Key, priorRun,
+                [new(0, priorRun, "k1", "legacy-accepted-sha",
+                    ReviewForge.Core.Commits.ConventionalCommitBuilder.SubjectOf(message), null,
+                    Pushed: false, AiDrafted: false, ReplyPosted: false, CreatedAt: default)],
+                TestContext.Current.CancellationToken);
             var intent = Assert.Single(store.PushedFixes);
             Assert.False(intent.Pushed);
-            store.ThrowOnConfirmPushedFixes = null;
+            Assert.False(ReviewForge.Core.Commits.GuardedPush.IsManaged(intent));
+            var git = new FakeGitOps();
             candidate = candidate with
             {
                 Pr = pr with { SourceCommitSha = intent.CommitSha, IsDraft = draft, CreatorId = creator },
                 TargetBranch = target, CreatorId = creator, CreatorName = creator,
             };
             git.RemoteTip = unknown ? "unrelated-head" : intent.CommitSha;
-            git.HeadInfo = new(options.CommitAuthorEmail!, Assert.Single(git.Commits).Message);
+            git.HeadInfo = new(options.CommitAuthorEmail!, message);
             var source = new FakePullRequestSource
             {
                 Pr = candidate.Pr,
@@ -365,8 +363,8 @@ public class DiscoveryServiceTests
             Assert.Equal(!unknown, Assert.Single(store.PushedFixes).ReplyPosted);
             if (!observed && !unknown) Assert.Contains("Fixed in", Assert.Single(source.Replies).Text);
             else Assert.Empty(source.Replies);
-            Assert.Single(git.Pushes);
-            Assert.Single(git.Commits);
+            Assert.Empty(git.Pushes);
+            Assert.Empty(git.Commits);
             Assert.Empty(report.Enqueued);
             Assert.Empty(tracker.Snapshot());
             Assert.Empty(store.Runs);

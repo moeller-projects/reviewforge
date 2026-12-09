@@ -23,6 +23,17 @@ public sealed class ArchitectureTests
     private static readonly string RepoRoot = FindRepositoryRoot();
 
     [Fact]
+    public void Review_mutation_has_no_legacy_stage_or_detector_entrypoints()
+    {
+        Assert.Null(Core.GetType("ReviewForge.Core.Pipeline.Stages.AutoFixFindingsStage"));
+        Assert.Null(Core.GetType("ReviewForge.Core.Pipeline.Stages.CommitFixesStage"));
+        Assert.Null(Core.GetType("ReviewForge.Core.Domain.FixCommandDetector"));
+        Assert.DoesNotContain("AutoFixFindings", Enum.GetNames<StageId>());
+        Assert.DoesNotContain("CommitFixes", Enum.GetNames<StageId>());
+        Assert.Contains("SelectReviewFixes", Enum.GetNames<StageId>());
+    }
+
+    [Fact]
     public void Core_does_not_depend_on_adapters_or_hosts()
         => AssertRule(
             Types.InAssembly(Core).ShouldNot().HaveDependencyOnAny(

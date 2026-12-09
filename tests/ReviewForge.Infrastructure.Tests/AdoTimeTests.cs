@@ -34,7 +34,7 @@ public class AdoTimeTests
             [new ThreadComment(identity, "PAT user", isBot, "/fixit", timestamp)],
             new ThreadAnchor("src/file.cs", 1, 1));
 
-        var commands = FixCommandDetector.Scan([thread], identity, watermark: null);
+        var commands = ResolveCommandDetector.ScanFixCommands([thread], identity, watermark: null);
 
         Assert.Single(commands);
         Assert.Equal(17, commands[0].ThreadId);

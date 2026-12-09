@@ -219,9 +219,9 @@ public sealed class FixContinuationTests
             command with { Anchor = command.Anchor with { FilePath = "" } },
             command with { Anchor = command.Anchor with { StartLine = 0 } },
             command with { Anchor = command.Anchor with { EndLine = 1 } },
-            command with { Instruction = new string('x', FixCommandDetector.MaxInstructionChars + 1) },
+            command with { Instruction = new string('x', ResolveCommandDetector.MaxFixInstructionChars + 1) },
             command with { QuotedComment = null! },
-            command with { QuotedComment = new string('x', FixCommandDetector.MaxQuotedCommentChars + 2) } })
+            command with { QuotedComment = new string('x', ResolveCommandDetector.MaxFixQuotedCommentChars + 2) } })
             Assert.Throws<ArgumentException>(() => FixContinuation.Create(selection with { Items = [item with { Command = bad }] }));
         Assert.Throws<ArgumentException>(() => FixContinuation.Create(selection with { Items = [item with { Proposal = new("b.cs", 1, 1, "", "") }] }));
         var ready = new FixContinuationProgress(FixContinuationStatus.PublicationReady, 22, new("body", command.Anchor, "thread-23"), null, null);

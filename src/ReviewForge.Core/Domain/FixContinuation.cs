@@ -129,8 +129,8 @@ public sealed record FixContinuationSelection(Guid RunId, string HeadSha, FixCon
                 var command = item.Command;
                 if (item.Proposal is not null || command is null || command.ThreadId <= 0
                     || item.SourceCommentAt is null || !ValidAnchor(command.Anchor)
-                    || command.Instruction?.Length > FixCommandDetector.MaxInstructionChars
-                    || command.QuotedComment is null || command.QuotedComment.Length > FixCommandDetector.MaxQuotedCommentChars + 1)
+                    || command.Instruction?.Length > ResolveCommandDetector.MaxFixInstructionChars
+                    || command.QuotedComment is null || command.QuotedComment.Length > ResolveCommandDetector.MaxFixQuotedCommentChars + 1)
                     throw new ArgumentException("Malformed selected author command.");
             }
         }

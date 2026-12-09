@@ -233,7 +233,7 @@ public sealed class DiscoveryService(
             if (autoFix is { Enabled: true, EnableThreadFixCommands: true } && !candidate.Pr.IsDraft)
             {
                 threads ??= await source.GetThreadsAsync(candidate.Key, token);
-                fixCommand = FixCommandDetector.Scan(threads, candidate.Pr.CreatorId, prior?.LastObservedCommentAt)
+                fixCommand = ResolveCommandDetector.ScanFixCommands(threads, candidate.Pr.CreatorId, prior?.LastObservedCommentAt)
                     .OrderBy(c => threads.Single(t => t.Id == c.ThreadId).LastNonSystemComment!.PublishedAt)
                     .ThenBy(c => c.ThreadId).LastOrDefault();
                 // Reserved author commands enter only their own exact review continuation, never PR-wide resolve.
