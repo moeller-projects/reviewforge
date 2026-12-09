@@ -11,6 +11,37 @@ namespace ReviewForge.Core.Tests;
 
 public sealed class FindingObservationTests : IDisposable
 {
+    [Fact]
+    public void Likelihood_defaults_and_legacy_json_are_backward_compatible()
+    {
+        Assert.Equal(new[] { 0, 1, 2, 3 }, Enum.GetValues<FindingLikelihood>().Select(v => (int)v));
+        var finding = Finding("k");
+        Assert.Equal(FindingLikelihood.Unknown, finding.Likelihood);
+        Assert.Null(finding.Trigger);
+        var json = JsonSerializer.SerializeToNode(FindingObservation.Create(finding))!.AsObject();
+        json.Remove("Likelihood");
+        json.Remove("Trigger");
+        var legacy = json.Deserialize<FindingObservation>()!;
+        Assert.Equal(FindingLikelihood.Unknown, legacy.Likelihood);
+        Assert.Null(legacy.Trigger);
+    }
+
+    [Fact]
+    public void Observation_records_bounded_trigger_and_resets_optional_grade()
+    {
+        var finding = Finding("k");
+        using var ctx = Context(finding);
+        ctx.ObserveVerification(finding, FindingVerificationStatus.Confirmed, "ok", "test",
+            likelihood: FindingLikelihood.Plausible, trigger: new string('x', 1100));
+        var observation = Assert.Single(ctx.SnapshotFindingObservations());
+        Assert.Equal(FindingLikelihood.Plausible, observation.Likelihood);
+        Assert.Equal(new string('x', 1000), observation.Trigger);
+        ctx.ObserveVerification(finding, FindingVerificationStatus.Failed, "failed", "test");
+        observation = Assert.Single(ctx.SnapshotFindingObservations());
+        Assert.Equal(FindingLikelihood.Unknown, observation.Likelihood);
+        Assert.Null(observation.Trigger);
+    }
+
     private readonly string _RepoDir = Path.Combine(Path.GetTempPath(), "reviewforge-observation-" + Guid.NewGuid().ToString("N"));
 
     public FindingObservationTests()

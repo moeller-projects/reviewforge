@@ -51,6 +51,27 @@ public sealed class DraftReviewServiceTests
         Assert.Equal("src/file.cs", finding.Anchor!.FilePath);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Query_preserves_likelihood_without_changing_publication_eligibility(bool captured)
+    {
+        var row = Finding("key-1");
+        var observation = FindingObservation.Create(row) with
+        {
+            Validation = FindingValidationStatus.Accepted,
+            Verification = FindingVerificationStatus.Confirmed,
+            Likelihood = FindingLikelihood.Theoretical,
+            Trigger = "No caller found.",
+        };
+        var run = Draft([row]) with { FindingObservations = captured ? [observation] : null };
+        _Store.Runs.Add(run);
+        var finding = Assert.Single((await _Service.GetFindingsAsync(run.Id, CancellationToken.None)).Findings);
+        Assert.Equal(captured ? FindingLikelihood.Theoretical : FindingLikelihood.Unknown, finding.Likelihood);
+        Assert.Equal(captured ? "No caller found." : null, finding.Trigger);
+        Assert.True(Assert.Single(FindingDecisionService.ResolveFindings(run)).PublicationEligible);
+    }
+
     [Fact]
     public async Task Query_rejects_unknown_non_draft_running_and_failed_runs()
     {

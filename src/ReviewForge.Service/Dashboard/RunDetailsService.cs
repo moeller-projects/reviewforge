@@ -13,7 +13,8 @@ public sealed record FindingDecisionDto(Guid RunId, string FindingId, string Hea
 }
 public sealed record FindingDecisionHistoryResponse(IReadOnlyList<FindingDecisionDto> Events);
 public sealed record FindingDecisionResponse(FindingDecisionStatus Status, long CurrentVersion, FindingDecisionDto? Decision);
-public sealed record FindingEvidenceDto(FindingValidationStatus Validation, string ValidationReason, string ValidationProvenance, FindingVerificationStatus Verification, string VerificationReason, string? VerificationExplanation, string VerificationProvenance);
+public sealed record FindingEvidenceDto(FindingValidationStatus Validation, string ValidationReason, string ValidationProvenance, FindingVerificationStatus Verification, string VerificationReason, string? VerificationExplanation, string VerificationProvenance,
+    FindingLikelihood Likelihood = FindingLikelihood.Unknown, string? Trigger = null);
 public sealed record FindingPayloadDto(string RuleId, string Title, string Severity, string Category, string Description,
     string? Snippet, string? Suggestion, FindingAnchor? Anchor, bool AnchorDowngraded);
 public sealed record RunFindingDto(string FindingId, FindingPayloadDto? Candidate, FindingPayloadDto? AcceptedFinding,
@@ -57,7 +58,7 @@ public sealed class RunDetailsService(RunSubmissionService runs, IFindingStore s
                 ? comparison?.Status == FindingComparisonStatus.Duplicate ? false : null : row.Published || row.ThreadId is not null ? true
                 : run.Pipeline == nameof(RunKind.ReviewDraft) || (run.Success && run.FindingObservations is not null) ? false : null;
             findings.Add(new(f.Id, Payload(o?.FindingJson), Payload(row?.FindingJson),
-                o is null ? null : new(o.Validation, o.ValidationReason, o.ValidationProvenance, o.Verification, o.VerificationReason, o.VerificationExplanation, o.VerificationProvenance),
+                o is null ? null : new(o.Validation, o.ValidationReason, o.ValidationProvenance, o.Verification, o.VerificationReason, o.VerificationExplanation, o.VerificationProvenance, o.Likelihood, o.Trigger),
                 o?.PreviouslyKnown ?? false, decision is null ? null : FindingDecisionDto.From(decision), decision?.Version ?? 0,
                 published, row?.ThreadId, f.PublicationEligible, editable)
             { PublicationUnknown = publicationUnknown, Comparison = comparison });

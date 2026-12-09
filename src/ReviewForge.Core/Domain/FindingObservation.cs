@@ -4,6 +4,8 @@ namespace ReviewForge.Core.Domain;
 
 public enum FindingValidationStatus { NotRun, Accepted, Rejected }
 public enum FindingVerificationStatus { Unverified, Confirmed, Rejected, Deterministic, Failed }
+// Persisted numeric values: append only, never reorder.
+public enum FindingLikelihood { Unknown, Expected, Plausible, Theoretical }
 
 /// <summary>A recorded candidate in ONE run, never a cross-run dedupe identity. Payload is
 /// captured before reanchoring or fixing. Verification is a lightweight challenge, not confidence.
@@ -20,6 +22,9 @@ public sealed record FindingObservation(
     string VerificationReason,
     string VerificationProvenance)
 {
+    public FindingLikelihood Likelihood { get; init; }
+    public string? Trigger { get; init; }
+
     /// <summary>Verifier explanation retained separately from policy reason codes, when available.</summary>
     public string? VerificationExplanation { get; init; }
 

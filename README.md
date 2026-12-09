@@ -494,6 +494,30 @@ The per-rule rejection counter (`reviewforge.findings.verifier_rejected_total`) 
 rejection decisions, not a measured false-positive rate. Deterministic `homoglyph/*` findings
 and trivial-diff runs skip the verifier entirely.
 
+### Finding likelihood
+
+Whenever verification runs, the existing verifier call also assigns likelihood independently:
+
+- `Expected`: normal input on an existing call path reaches the wrong outcome.
+- `Plausible`: real but unusual input, timing or configuration can reach the wrong outcome.
+- `Theoretical`: the failure mechanism is understood, but no reachable triggering path has been established.
+- `Unknown`: no usable grade, including capped findings, deterministic rules, skipped or failed verification, and older stored findings.
+
+Likelihood is informational and independent of severity. It does not change publication,
+reviewer votes, thread triage, automatic-fix eligibility, or human decision defaults.
+Existing validity requirements remain intact: missing reachability evidence requires
+abstention, and effective controls can disprove a finding. Neither becomes a confirmed
+finding merely by assigning `Theoretical`. A retained finding can therefore be
+`Unverified / Theoretical` when only caller reachability is unproven. If the failure
+mechanism itself is unclear, likelihood remains `Unknown`. `Expected` and `Plausible`
+require confirmation; rejected findings receive no likelihood grade.
+
+Ordinary PR finding comments show a likelihood label when known, without trigger text.
+The dashboard shows severity, likelihood, and trigger evidence. Fix-specific comment
+layouts remain unchanged. The counter `reviewforge.findings.likelihood` has `likelihood`
+and `rule` tags for retained verdicts, including unverified/theoretical and unknown grades.
+There is no separate likelihood switch, routing configuration, model call, or pipeline stage.
+
 ## Rulebook
 
 Reviews use embedded general, performance, security, and language rule packs. Packs

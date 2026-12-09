@@ -1,6 +1,6 @@
 {{ preamble }}
 
-### {{ icon }}{{ if is_regression }} ⚠️ regressed:{{ end }} {{ title }} (<small>`{{ severity }}` / `{{ rule_id }}` / `{{ category }}`</small>)
+### {{ icon }}{{ if likelihood != "" }} {{ likelihood_icon }}{{ end }}{{ if is_regression }} ⚠️ regressed:{{ end }} {{ title }} (<small>`{{ severity }}`{{ if likelihood != "" }} / `{{ likelihood }}`{{ end }} / `{{ rule_id }}` / `{{ category }}`</small>)
 
 {{ description }}
 {{ if suggestion != "" }}

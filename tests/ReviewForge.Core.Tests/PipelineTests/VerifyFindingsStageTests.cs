@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using ReviewForge.Core.Domain;
@@ -13,6 +15,140 @@ namespace ReviewForge.Core.Tests.PipelineTests;
 
 public sealed class VerifyFindingsStageTests : IDisposable
 {
+    [Fact]
+    public async Task Likelihood_counter_records_retained_verdict_grades_with_rule_and_likelihood_tags()
+    {
+        var rule = "test/likelihood-" + Guid.NewGuid().ToString("N");
+        var measurements = new ConcurrentBag<(long Value, KeyValuePair<string, object?>[] Tags)>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, l) =>
+        {
+            if (instrument.Name == "reviewforge.findings.likelihood") l.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((_, value, tags, _) =>
+        {
+            var copied = tags.ToArray();
+            if (copied.Any(t => t.Key == "rule" && Equals(t.Value, rule))) measurements.Add((value, copied));
+        });
+        listener.Start();
+        using var ctx = Ctx(Finding("expected", rule: rule), Finding("plausible", rule: rule),
+            Finding("theoretical", rule: rule), Finding("unknown", rule: rule), Finding("rejected", rule: rule),
+            Finding("abstained", rule: rule), Finding("unclear", rule: rule), Finding("missing", rule: rule));
+        var response = JsonSerializer.Serialize(new[] { "expected", "plausible", "theoretical", "unknown", "rejected", "abstained", "unclear" }
+            .Select(key => new { key, verdict = key == "rejected" ? "rejected" : key is "abstained" or "unclear" ? "insufficient-context" : "confirmed",
+                likelihood = key == "abstained" ? "theoretical" : key == "rejected" ? "expected" : key, trigger = "Caller.cs:1 empty input" }));
+        await Stage(new ScriptedChatClient(ScriptedChatClient.Text(response)), new()
+        {
+            Enabled = true,
+        }).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        Assert.Equal(new[] { "expected", "plausible", "theoretical", "theoretical", "unknown", "unknown" },
+            measurements.Select(m => m.Tags.Single(t => t.Key == "likelihood").Value!.ToString()).Order().ToArray());
+        Assert.All(measurements, m => { Assert.Equal(1, m.Value); Assert.Equal(2, m.Tags.Length); });
+        Assert.All(ctx.SnapshotFindingObservations().Where(o => o.DedupeKey is "rejected" or "unclear" or "missing"),
+            o => { Assert.Equal(FindingLikelihood.Unknown, o.Likelihood); Assert.Null(o.Trigger); });
+    }
+
+    [Theory]
+    [InlineData("disabled")]
+    [InlineData("trivial")]
+    [InlineData("failed")]
+    public async Task Grading_leaves_disabled_trivial_and_failed_runs_unknown(string mode)
+    {
+        using var ctx = Ctx(Finding("k1"));
+        if (mode == "trivial") ctx.Reasoning = ctx.Reasoning with
+        {
+            Result = ctx.Reasoning.Result! with { ReviewDepth = "trivial diff — no agent run" },
+        };
+        var chat = new ScriptedChatClient { ThrowOnResponse = new InvalidOperationException("failed") };
+        await Stage(chat, new() { Enabled = mode != "disabled" })
+            .ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        var finding = Assert.Single(ctx.Validation.AcceptedFindings);
+        var observation = Assert.Single(ctx.SnapshotFindingObservations());
+        Assert.Equal(FindingLikelihood.Unknown, finding.Likelihood);
+        Assert.Equal(FindingLikelihood.Unknown, observation.Likelihood);
+        Assert.Null(finding.Trigger);
+        Assert.Null(observation.Trigger);
+        Assert.Equal(mode == "failed" ? FindingVerificationStatus.Failed : FindingVerificationStatus.Unverified, observation.Verification);
+        Assert.Equal(0, chat.Calls);
+    }
+
+    [Theory]
+    [InlineData("expected", FindingLikelihood.Expected)]
+    [InlineData("plausible", FindingLikelihood.Plausible)]
+    [InlineData("theoretical", FindingLikelihood.Theoretical)]
+    [InlineData(null, FindingLikelihood.Unknown)]
+    public async Task Grading_preserves_severity_and_suggestions_and_strict_drafts_allow_missing_grade(string? grade, FindingLikelihood expected)
+    {
+        using var ctx = DraftCtx(Finding("k1") with { Suggestion = "keep" });
+        var response = grade is null ? """[{"key":"k1","verdict":"confirmed"}]"""
+            : JsonSerializer.Serialize(new[] { new { key = "k1", verdict = "confirmed", likelihood = grade, trigger = "src/Caller.cs:7 with empty input" } });
+        var chat = new ScriptedChatClient(ScriptedChatClient.Text(response));
+        await Stage(chat, new() { Enabled = true }).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        var finding = Assert.Single(ctx.Validation.AcceptedFindings);
+        var observation = Assert.Single(ctx.SnapshotFindingObservations());
+        Assert.Equal(expected, finding.Likelihood);
+        Assert.Equal(expected, observation.Likelihood);
+        Assert.Equal(expected == FindingLikelihood.Unknown ? null : "src/Caller.cs:7 with empty input", finding.Trigger);
+        Assert.Equal(finding.Trigger, observation.Trigger);
+        Assert.Equal("high", finding.Severity);
+        Assert.Equal("keep", finding.Suggestion);
+        Assert.Equal(FindingVerificationStatus.Confirmed, observation.Verification);
+        Assert.Equal(FindingsVerifierPrompt.System, chat.ReceivedOptions[0]!.Instructions);
+    }
+
+    [Theory]
+    [InlineData(false, "theoretical", FindingLikelihood.Theoretical)]
+    [InlineData(true, "theoretical", FindingLikelihood.Theoretical)]
+    [InlineData(false, null, FindingLikelihood.Unknown)]
+    [InlineData(true, null, FindingLikelihood.Unknown)]
+    [InlineData(false, "expected", FindingLikelihood.Unknown)]
+    [InlineData(true, "plausible", FindingLikelihood.Unknown)]
+    public async Task Abstentions_retain_theoretical_evidence_without_confirmation_or_suggestion_changes(
+        bool draft, string? grade, FindingLikelihood expected)
+    {
+        var candidate = Finding("k1") with { Suggestion = "keep" };
+        using var ctx = draft ? DraftCtx(candidate) : Ctx(candidate);
+        var response = JsonSerializer.Serialize(new[] { new
+        {
+            key = "k1", verdict = "insufficient-context", reason = "Failure mechanism understood; no caller path found.",
+            suggestionVerdict = "rejected", likelihood = grade, trigger = "src/A.cs:2 empty input; no reachable caller found",
+        } });
+        await Stage(new ScriptedChatClient(ScriptedChatClient.Text(response)), new() { Enabled = true })
+            .ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        var finding = Assert.Single(ctx.Validation.AcceptedFindings);
+        var observation = Assert.Single(ctx.SnapshotFindingObservations());
+        Assert.Equal(FindingVerificationStatus.Unverified, observation.Verification);
+        Assert.Equal("insufficient-context", observation.VerificationReason);
+        Assert.Equal("Failure mechanism understood; no caller path found.", observation.VerificationExplanation);
+        Assert.Equal(expected, finding.Likelihood);
+        Assert.Equal(expected, observation.Likelihood);
+        Assert.Equal(expected == FindingLikelihood.Theoretical ? "src/A.cs:2 empty input; no reachable caller found" : null, finding.Trigger);
+        Assert.Equal(finding.Trigger, observation.Trigger);
+        Assert.Equal("keep", finding.Suggestion);
+        Assert.Equal(candidate.Severity, finding.Severity);
+        var persisted = JsonSerializer.Deserialize<FindingObservation>(JsonSerializer.Serialize(observation))!;
+        Assert.Equal(observation, persisted);
+    }
+
+    [Fact]
+    public async Task Grading_excludes_capped_deterministic_skipped_and_invented_keys()
+    {
+        using var ctx = Ctx(Finding("confirmed", "critical"), Finding("skipped", "high") with { Anchor = null },
+            Finding("capped", "low"), Finding("deterministic", rule: "homoglyph/test"));
+        var response = JsonSerializer.Serialize(new[] { "confirmed", "skipped", "capped", "deterministic", "invented" }
+            .Select(key => new { key, verdict = "confirmed", likelihood = "expected", trigger = "Caller.cs:1 input" }));
+        await Stage(new ScriptedChatClient(ScriptedChatClient.Text(response)), new()
+        {
+            Enabled = true, MaxFindings = 2,
+        }).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        foreach (var finding in ctx.Validation.AcceptedFindings)
+        {
+            var expected = finding.DedupeKey == "confirmed" ? FindingLikelihood.Expected : FindingLikelihood.Unknown;
+            Assert.Equal(expected, finding.Likelihood);
+            Assert.Equal(expected, ctx.SnapshotFindingObservations().Single(o => o.DedupeKey == finding.DedupeKey).Likelihood);
+        }
+    }
+
     private static readonly PrKey Key = new("org", "proj", "repo", 7);
     private readonly string _RepoDir;
 

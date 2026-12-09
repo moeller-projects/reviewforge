@@ -90,6 +90,22 @@ public sealed class AutoFixStageTests : IDisposable
             EnableThreadFixCommands = commands,
         };
 
+    [Theory]
+    [InlineData(FindingLikelihood.Unknown)]
+    [InlineData(FindingLikelihood.Expected)]
+    [InlineData(FindingLikelihood.Plausible)]
+    [InlineData(FindingLikelihood.Theoretical)]
+    public async Task Likelihood_does_not_change_automatic_fix_eligibility(FindingLikelihood likelihood)
+    {
+        WriteFile("script.sh", "echo $name");
+        using var ctx = Ctx();
+        var finding = Finding("bash.unquoted-vars", "script.sh", 1, "graded") with { Likelihood = likelihood };
+        ctx.Validation = ctx.Validation with { AcceptedFindings = [finding] };
+        await Stage(Options()).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        Assert.Single(ctx.AutoFix.AppliedFixes);
+        Assert.NotNull(finding.AppliedFix);
+    }
+
     [Fact]
     public async Task Duplicate_findings_skip_automatic_fixes_before_reading_the_checkout()
     {

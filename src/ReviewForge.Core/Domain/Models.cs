@@ -128,6 +128,9 @@ public sealed record FindingAnchor(
 /// <summary>One validated review finding, recorded via the record_finding tool.</summary>
 public sealed record RichFinding
 {
+    public FindingLikelihood Likelihood { get; init; }
+    public string? Trigger { get; init; }
+
     [Required] public required string RuleId { get; init; }
     [Required] public required string Title { get; init; }
 
