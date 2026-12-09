@@ -9,4 +9,5 @@ public sealed record ResolveAction(
     string? CommitSha,
     bool ReplyPosted,
     DateTimeOffset CreatedAt,
-    string? ReplyText = null);
+    string? ReplyText = null,
+    bool ReplyAttempted = false);

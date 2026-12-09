@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using ReviewForge.Core.Domain;
+using ReviewForge.Core.Comments;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Telemetry;
@@ -12,6 +13,7 @@ internal sealed class PushedFixPublisher(IPullRequestSource source, IFindingStor
     public async Task ReconcileAsync(ReviewContext ctx, PushedFix fix, CancellationToken ct,
         Action<bool>? announcementObserved = null)
     {
+        if (ReviewForge.Core.Commits.GuardedPush.IsManaged(fix)) return;
         var body = FixCommentFormatter.FormatCommittedFixReply(fix.CommitSha, fix.CommitSubject, fix.AiDrafted);
         var marker = FixCommentFormatter.CommittedFixLine(fix.CommitSha, fix.CommitSubject, fix.AiDrafted);
         var threads = await source.GetThreadsAsync(ctx.Pr, ct).ConfigureAwait(false);

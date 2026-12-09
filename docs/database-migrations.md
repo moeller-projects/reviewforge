@@ -15,7 +15,7 @@ Initial schema files live under
 
 - The EF model and snapshot describe `Runs`, `Findings`, `PushedFixes` and `ResolveActions`.
 - Migrations also explicitly own the raw-SQL tables: `FindingDecisions`, `RunExecutions`
-  and `QueuedRuns`.
+  `QueuedRuns` and `FixContinuations`.
 - Operational SQL remains in use for queue claims, conditional updates, JSON and ranked queries.
   Changing the schema mechanism does not replace those operations with tracked entities.
 - Migrations do not create or delete retired `SessionTranscripts` or
@@ -31,6 +31,42 @@ Expired or incomplete diagnostics still preserve finalization; unfinished profil
 Downgrading this migration recreates empty diagnostic tables only and leaves completion
 markers intact. It cannot restore discarded diagnostics. Back up or export required data
 before upgrading; never run old and new binaries concurrently.
+
+`AddFixContinuations` adds operational AutoFix selections and revision-fenced progress,
+including exact command anchors/timestamps and rendered publication intents. It stores no
+model conversation, prompts or credentials. Checkpoints may precede the run shell, so there
+is no run foreign key. Pending checkpoints protect the run and its findings from history
+pruning; completed checkpoints are deleted with prunable run history. Run IDs compare
+case-insensitively to match both EF and raw-SQL GUID encodings. Execution markers remain
+independent and are not deleted by checkpoint retention. Downgrade drops checkpoint data;
+drain pending continuations before a production downgrade.
+
+Review-origin routing also freezes bounded source publication inputs in selection JSON and records
+source-summary attempts, exact target bindings and source persistence in progress JSON. Plain
+command-output intent, attempt and delivery are separate from immutable preparation status:
+`Skipped`/`Failed` alone do not complete or make a delivery obligation prunable. Live durable
+queue rows also protect source history through the completion-marker/acknowledgement gap,
+even after every output is delivered. Fresh, unstarted
+work can be explicitly abandoned when its pinned source is superseded; started/canonical output
+still requires its existing recovery evidence. These additions need no new checkpoint columns.
+
+`AddFixThreadScope` adds nullable `QueuedRuns.FixThreadId`. Null retains the ordinary request
+behavior; a positive value scopes a review-origin `/fixit` to that exact authorized thread across
+queue restart, discovery, manual submission and retry. A count limit is never authorization.
+Drain scoped requests before downgrade: removing the column loses their authorization scope.
+The active `PushedFixes` table and legacy reconciliation are not removed.
+
+`AddResolveReplyAttempt` adds a durable `ResolveActions.ReplyAttempted` fence, defaulting
+existing rows to false. Managed replies persist it before writing to the host. A retry
+requires exact current-bot reply evidence or canonical reply confirmation; it never clears
+the fence or replaces an unreplied outcome. Drain pending replies before downgrading, which
+removes this ambiguity protection.
+
+Checkpoint commit recovery distinguishes pre-push abandonment from unknown push outcomes.
+Only an absent canonical batch with all items still before `PushPending` proves no push was
+attempted. `PushNotAttempted` preserves any local commit/publication bindings and the complete
+failure-reply body; it remains retained until that reply is confirmed. Canonical intent or a
+crossed push boundary instead requires positive ancestry evidence, never a blind repush.
 
 ## Fresh-database deployment
 

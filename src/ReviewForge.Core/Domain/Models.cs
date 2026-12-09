@@ -157,6 +157,9 @@ public sealed record RichFinding
     /// <summary>Publication-only provenance, derived by the host rather than the model.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string? PublicationMarker { get; set; }
+    /// <summary>Frozen operational output only, never accepted from an agent or finding JSON.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? RenderedPublicationBody { get; internal init; }
 
     /// <summary>True when this finding was accepted because a known key regressed verbatim
     /// against a Fixed/Closed thread — the thread is reopened instead of re-posted.</summary>

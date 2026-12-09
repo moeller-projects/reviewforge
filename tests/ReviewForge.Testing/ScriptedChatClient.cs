@@ -20,6 +20,8 @@ public sealed class ScriptedChatClient : IChatClient
     public int Calls { get; private set; }
     public int ResponseAttempts { get; private set; }
     public int StreamingCalls { get; private set; }
+    public Action<int>? BeforeResponse { get; set; }
+    public CancellationToken LastResponseCancellationToken { get; private set; }
     public Exception? ThrowOnResponse { get; set; }
     public int ThrowOnResponseAfterCalls { get; set; }
     public CancellationTokenSource? CancelOnResponseFailure { get; set; }
@@ -39,6 +41,8 @@ public sealed class ScriptedChatClient : IChatClient
         lock (_Gate)
         {
             ResponseAttempts++;
+            LastResponseCancellationToken = cancellationToken;
+            BeforeResponse?.Invoke(Calls);
             if (ThrowOnResponse is { } failure && Calls >= ThrowOnResponseAfterCalls)
             {
                 CancelOnResponseFailure?.Cancel();

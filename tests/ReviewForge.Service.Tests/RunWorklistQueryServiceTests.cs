@@ -15,6 +15,7 @@ public sealed class RunWorklistQueryServiceTests
     {
         using var factory = new ReviewForgeFactory().WithoutWorkers();
         Assert.Same(factory.Store, factory.Services.GetRequiredService<IRunHistoryStore>());
+        Assert.Same(factory.Store, factory.Services.GetRequiredService<IFixContinuationStore>());
         Assert.NotNull(factory.Services.GetRequiredService<RunWorklistQueryService>());
     }
 

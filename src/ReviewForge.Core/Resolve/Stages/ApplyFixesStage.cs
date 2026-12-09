@@ -25,26 +25,23 @@ public sealed class ApplyFixesStage(NativeReviewAgent agent, int maxIterations, 
         {
             ct.ThrowIfCancellationRequested();
             PublishGuardChecks.ThrowIfClaimLost(ctx, $"before fix pass on thread {fix.ThreadId}");
-            var collector = new ReviewCollector();
-            var pass = await agent.RunWithEditToolsAsync(
+            var pass = await BoundedFixPass.RunAsync(agent,
                 ResolvePromptBuilder.BuildFixPrompt([fix], ctx.Fetch.WorkItems),
-                collector,
                 ctx.Reasoning.ContextStore,
                 ctx.RequireRepoDir(),
                 fix.CandidateFiles.ToHashSet(RepoPath.PathComparer),
                 maxIterations,
+                AutoFixPublishMode.CommitOnHead,
                 ct,
                 usage => ctx.RecordUsage("ApplyFixes", usage)).ConfigureAwait(false);
-            var files = fix.CandidateFiles.Where(path => pass.Editor.GetSessionChange(path) is not null).ToArray();
-            logger?.LogDebug("fix agent result: threadCount={ThreadCount}, completed={Completed}, changedFileCount={ChangedFileCount}",
-                fix.ThreadIds.Count, collector.Done, files.Length);
-            var rationale = pass.Result.Narrative.ReviewSummary?.Trim() ?? string.Empty;
+            var files = pass.Changes.Select(change => change.FilePath).ToArray();
+            logger?.LogDebug("fix agent result: threadCount={ThreadCount}, incomplete={Incomplete}, changedFileCount={ChangedFileCount}",
+                fix.ThreadIds.Count, pass.Incomplete, files.Length);
+            var rationale = pass.Pass.Result.Narrative.ReviewSummary?.Trim() ?? string.Empty;
             var detail = rationale.Length == 0
                 ? ScribanTextTemplateRenderer.Default.Render("Comments/resolve-detail", new { Status = "no-rationale" }) : rationale;
-            if (!collector.Done && files.Length > 0)
+            if (pass.Incomplete)
             {
-                foreach (var file in files) pass.Editor.RevertFile(file);
-                files = [];
                 detail = ScribanTextTemplateRenderer.Default.Render("Comments/resolve-detail", new { Status = "incomplete" });
             }
 
@@ -66,7 +63,7 @@ public sealed class ApplyFixesStage(NativeReviewAgent agent, int maxIterations, 
                 applied.Add(new AppliedResolution(threadId, detail, files));
                 outcomes[threadId] = ResolutionOutcome.Fixed;
                 details[threadId] = detail;
-                editors[threadId] = pass.Editor;
+                editors[threadId] = pass.Pass.Editor;
             }
 
             logger?.LogDebug("fix applied: threadCount={ThreadCount}, changedFileCount={ChangedFileCount}",

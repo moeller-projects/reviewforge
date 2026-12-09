@@ -93,7 +93,8 @@ public interface IFindingStore
     /// Deletes runs older than <paramref name="olderThan"/>, keeping at least
     /// <paramref name="minRunsPerPr"/> runs per PR regardless of age and never the latest
     /// completed run per PR (dedupe continuity). Finding rows of pruned runs are deleted
-    /// with them. Returns the number of runs pruned.
+    /// with them. Live durable queue rows protect history through execution-marker and acknowledgement gaps,
+    /// including when fix delivery is already complete. Returns the number of runs pruned.
     /// </summary>
     Task<int> PruneAsync(DateTimeOffset olderThan, int minRunsPerPr, CancellationToken ct);
 
@@ -101,6 +102,9 @@ public interface IFindingStore
     /// Called by the commit stage BEFORE the external push so a crash leaves a durable record;
     /// intent rows are invisible to reply reconciliation until confirmed.</summary>
     Task SavePushedFixesAsync(PrKey pr, Guid runId, IReadOnlyList<PushedFix> fixes, CancellationToken ct);
+
+    /// <summary>All canonical rows for one run, including confirmed and already replied rows.</summary>
+    Task<IReadOnlyList<PushedFix>> GetPushedFixesAsync(PrKey pr, Guid runId, CancellationToken ct);
 
     /// <summary>Unconfirmed intents for remote-evidence recovery. Absence from the current
     /// remote branch is not proof of rejection; never retry the push from these records.</summary>
@@ -131,6 +135,14 @@ public interface IFindingStore
     Task SaveResolveActionsAsync(
         PrKey pr, Guid runId, IReadOnlyList<ResolveAction> actions, CancellationToken ct);
 
+    /// <summary>Atomically saves a complete original-run rejection/reply batch and abandons its matching
+    /// unconfirmed ordinary-resolve canonical intent. Confirmed, replied or conflicting rows fail closed.</summary>
+    Task SaveRejectedResolveActionsAsync(
+        PrKey pr, Guid runId, IReadOnlyList<ResolveAction> actions, CancellationToken ct);
+
     Task MarkResolveActionRepliedAsync(int id, CancellationToken ct);
+
+    /// <summary>Durably fences a managed reply before the host write; never cleared for the same action.</summary>
+    Task MarkResolveActionReplyAttemptedAsync(int id, CancellationToken ct);
     Task PingAsync(CancellationToken ct);
 }

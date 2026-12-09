@@ -762,6 +762,10 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
             var pr = new PrKey("o", "p", "r", 42);
             factory.Source.ChangedFiles = [new ChangedFile("script.sh", ChangedFileType.Edit)];
             factory.Git.Diff = "+++ b/script.sh\n@@ -1,1 +2,1 @@\n+echo $name\n";
+            factory.Source.RetainPublicationEvidence = true;
+            factory.Source.Pr = factory.Source.Pr with { Id = 42 };
+            factory.Git.LocalHeadSha = "head-sha";
+            factory.Git.AfterCheckout = repo => File.WriteAllLines(Path.Combine(repo, "script.sh"), ["#!/bin/sh", "echo $name"]);
 
             var checkoutDir = CheckoutDir(factory.WorkDir, "r", "head-sha");
             Directory.CreateDirectory(checkoutDir);
@@ -802,7 +806,7 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
             }
 
             Assert.NotNull(status);
-            Assert.Equal(RunState.Completed, status.State);
+            Assert.True(status.State == RunState.Completed, string.Join("\n", logs));
 
             var posted = Assert.Single(factory.Source.PostedFindings);
             Assert.Equal(2, posted.Finding.Anchor!.StartLine); // anchored at the fix range
@@ -819,19 +823,16 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
                 Assert.All(Assert.Single(factory.Store.Runs).Findings, f => Assert.Null(f.AppliedFixJson));
                 return;
             }
-            Assert.Contains("**Fix available**", factory.Source.PostedFindingBodies[0]);
-            Assert.Contains("```suggestion", factory.Source.PostedFindingBodies[0]);
-            Assert.Empty(factory.Source.PostedSuggestions);
-            Assert.Contains(factory.Source.GeneralComments, c => c.Contains("> **Auto-fixes:** 1 suggestion(s) posted"));
-            // Zero-write deterministic path — the file on disk is untouched.
+            Assert.DoesNotContain("```suggestion", factory.Source.PostedFindingBodies[0]);
+            Assert.Contains("```suggestion", Assert.Single(factory.Source.PostedSuggestions).Body);
+            // The source review stays plain; temporary edits live only in its private continuation checkout.
             Assert.Equal("echo $name", File.ReadAllLines(scriptPath)[1]);
-            // The store carries the applied-fix record forward.
             var run = Assert.Single(factory.Store.Runs);
-            var row = Assert.Single(run.Findings, f => f.AppliedFixJson is not null);
-            var persisted = JsonSerializer.Deserialize<AppliedFix>(row.AppliedFixJson!);
-            Assert.NotNull(persisted);
-            Assert.Equal("script.sh", persisted.Proposal.FilePath);
-            Assert.Equal(FixOrigin.Deterministic, persisted.Proposal.Origin);
+            var checkpoint = await factory.Store.GetFixContinuationAsync(run.Id, TestContext.Current.CancellationToken);
+            Assert.NotNull(checkpoint);
+            Assert.True(checkpoint.IsComplete);
+            Assert.Equal("script.sh", Assert.Single(checkpoint.Selection.Items).Proposal!.FilePath);
+            Assert.Equal(FixOrigin.Deterministic, checkpoint.Selection.Items[0].Origin);
         }
     }
 }

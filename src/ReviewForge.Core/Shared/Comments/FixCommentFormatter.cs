@@ -1,12 +1,23 @@
 using ReviewForge.Core.Domain;
-using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Templates;
 
-namespace ReviewForge.Core.AutoFix;
+namespace ReviewForge.Core.Comments;
 
 /// <summary>Markdown rendering for published auto-fixes and fix replies.</summary>
 public static class FixCommentFormatter
 {
+    public static string BotPreamble { get; } = ScribanTextTemplateRenderer.Default.Render("Comments/bot-preamble");
+
+    public static string FormatSuggestion(FixProposal proposal, string marker)
+        => ScribanTextTemplateRenderer.Default.Render("Comments/checkpoint-suggestion", new
+        {
+            Preamble = BotPreamble,
+            proposal.Rationale,
+            proposal.Replacement,
+            Fence = SuggestionFence(proposal.Replacement),
+            Marker = marker,
+        });
+
     public static string FormatFixedFinding(RichFinding finding, AppliedFix fix, ITextTemplateRenderer? renderer = null)
         => FormatFinding(finding, fix, renderer ?? ScribanTextTemplateRenderer.Default);
 
@@ -16,7 +27,7 @@ public static class FixCommentFormatter
     private static string FormatFinding(RichFinding finding, AppliedFix fix, ITextTemplateRenderer renderer)
         => renderer.Render("Comments/fixed-finding", new
         {
-            Preamble = CommentFormatter.BotPreamble,
+            Preamble = BotPreamble,
             finding.Title,
             finding.Severity,
             finding.RuleId,
@@ -45,7 +56,7 @@ public static class FixCommentFormatter
         renderer ??= ScribanTextTemplateRenderer.Default;
         return renderer.Render("Comments/committed-fix-reply", new
         {
-            Preamble = CommentFormatter.BotPreamble,
+            Preamble = BotPreamble,
             CommittedLine = CommittedFixLine(commitSha, commitSubject, aiDrafted, renderer),
         }).TrimEnd();
     }
@@ -53,7 +64,7 @@ public static class FixCommentFormatter
     public static string FormatFixedFinding(FixProposal fix, string threadExcerpt, ITextTemplateRenderer? renderer = null)
         => (renderer ?? ScribanTextTemplateRenderer.Default).Render("Comments/requested-fix", new
         {
-            Preamble = CommentFormatter.BotPreamble,
+            Preamble = BotPreamble,
             ThreadId = fix.SourceThreadId,
             fix.Rationale,
             Excerpt = OneLine(threadExcerpt),

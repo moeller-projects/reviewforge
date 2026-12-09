@@ -12,7 +12,8 @@ public sealed record SubmitReviewRequest(
     [property: Required] string Project,
     [property: Required] string RepositoryId,
     [property: Range(1, int.MaxValue)] int PrId,
-    bool ForceReview = false);
+    bool ForceReview = false,
+    [property: Range(1, int.MaxValue)] int? FixThreadId = null);
 
 public sealed record SubmitReviewResponse(Guid RunId, string StatusUrl);
 

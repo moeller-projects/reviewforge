@@ -350,7 +350,7 @@ public sealed class AdoPullRequestSource : IPullRequestSource
             [
                 new AdoComment
                 {
-                    Content = CommentFormatter.FormatFinding(finding),
+                    Content = finding.RenderedPublicationBody ?? CommentFormatter.FormatFinding(finding),
                     CommentType = AdoCommentType.Text,
                 },
             ],

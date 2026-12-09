@@ -135,12 +135,13 @@ public sealed class StageCatalog
             StageId.CompareFindings => new CompareFindingsStage(_Source, _ChatClientFactory, ScribanTextTemplateRenderer.Default),
             StageId.PersistDraftRun => new PersistDraftRunStage(
                 _Store, _Clock, _LoggerFactory.CreateLogger<PersistDraftRunStage>()),
-            StageId.AutoFixFindings => new AutoFixFindingsStage(
-                _FixerRegistry,
-                build.Agent,
-                _AutoFixOptions,
-                _LoggerFactory.CreateLogger<AutoFixFindingsStage>(),
-                store: _Store),
+            StageId.AutoFixFindings => new SelectReviewFixesStage(_FixerRegistry, _AutoFixOptions, _Store, _ReviewOptions.IncludeSuggestedFix, _GitOps, _PushCredentials.Pat),
+            StageId.BindReviewFixTargets => new BindReviewFixTargetsStage(_Source, _Store),
+            StageId.ResumeReviewSource => new ResumeReviewSourceStage(_Source, _Store,
+                new[] { StageId.BeginRun, StageId.TriageThreads, StageId.PublishFindings, StageId.BindReviewFixTargets, StageId.PersistRun }
+                    .Select(stage => Create(stage, build)).ToArray(), _Clock),
+            StageId.ContinueReviewFixes => new ContinueReviewFixesStage(_Source, _Store,
+                _CheckoutPool, _GitOps, build.Agent, _PushCredentials.Pat),
             StageId.BeginRun => new BeginRunStage(
                 _Store, _LoggerFactory.CreateLogger<BeginRunStage>()),
             StageId.CommitFixes => new CommitFixesStage(
@@ -150,7 +151,7 @@ public sealed class StageCatalog
                 _LoggerFactory.CreateLogger<CommitFixesStage>(),
                 _PushCredentials.Pat),
             StageId.TriageThreads => new TriageThreadsStage(
-                _Source, _LoggerFactory.CreateLogger<TriageThreadsStage>()),
+                _Source, _LoggerFactory.CreateLogger<TriageThreadsStage>(), _Store),
             StageId.PublishFindings => new PublishFindingsStage(
                 _Source,
                 _Store,
@@ -158,6 +159,9 @@ public sealed class StageCatalog
                 features.CleanRunVote,
                 _AutoFixOptions,
                 includeSuggestedFix: _ReviewOptions.IncludeSuggestedFix),
+            StageId.RecoverResolve => new RecoverResolveStage(_Source, _Store,
+                _GitOps ?? throw new InvalidOperationException("IGitOps is required for resolve runs"),
+                _ResolveOptions.SetFixedStatus, _PushCredentials.Pat),
             StageId.CollectComments => new CollectCommentsStage(
                 _Source,
                 _Store,
@@ -193,7 +197,7 @@ public sealed class StageCatalog
                 _Source,
                 _Store,
                 _ResolveOptions.SetFixedStatus,
-                _LoggerFactory.CreateLogger<ReplyCommentsStage>()),
+                _LoggerFactory.CreateLogger<ReplyCommentsStage>(), git: _GitOps, pat: _PushCredentials.Pat),
             StageId.PersistRun => new PersistRunStage(_Store, _Clock, _LoggerFactory.CreateLogger<PersistRunStage>()),
             _ => throw new ArgumentOutOfRangeException(nameof(id), id, "Unknown review stage."),
         };

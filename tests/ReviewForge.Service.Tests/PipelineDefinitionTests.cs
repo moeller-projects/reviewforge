@@ -23,16 +23,16 @@ public sealed class PipelineDefinitionTests
             [
                 StageId.FetchPrContext, StageId.ReviewGate, StageId.PrepareRepository, StageId.ClassifyRun,
                 StageId.EnrichContext, StageId.ExecuteReasoning, StageId.ValidateFindings,
-                StageId.CompareFindings, StageId.AutoFixFindings, StageId.BeginRun, StageId.CommitFixes, StageId.TriageThreads,
-                StageId.PublishFindings, StageId.PersistRun,
+                StageId.CompareFindings, StageId.AutoFixFindings, StageId.BeginRun, StageId.TriageThreads,
+                StageId.PublishFindings, StageId.BindReviewFixTargets, StageId.PersistRun, StageId.ContinueReviewFixes,
             ],
             standard.Stages);
         Assert.Equal(
             [
                 StageId.FetchPrContext, StageId.ReviewGate, StageId.PrepareRepository, StageId.ClassifyRun,
                 StageId.EnrichContext, StageId.ExecuteReasoning, StageId.ValidateFindings, StageId.VerifyFindings,
-                StageId.CompareFindings, StageId.AutoFixFindings, StageId.BeginRun, StageId.CommitFixes, StageId.TriageThreads,
-                StageId.PublishFindings, StageId.PersistRun,
+                StageId.CompareFindings, StageId.AutoFixFindings, StageId.BeginRun, StageId.TriageThreads,
+                StageId.PublishFindings, StageId.BindReviewFixTargets, StageId.PersistRun, StageId.ContinueReviewFixes,
             ],
             verified.Stages);
     }
@@ -57,14 +57,14 @@ public sealed class PipelineDefinitionTests
 
         Assert.Equal(
             [
-                StageId.FetchPrContext, StageId.ResolveGate, StageId.PrepareRepository, StageId.CollectComments,
+                StageId.FetchPrContext, StageId.ResolveGate, StageId.PrepareRepository, StageId.RecoverResolve, StageId.CollectComments,
                 StageId.TriageComments, StageId.PlanFixes, StageId.ApplyFixes, StageId.BeginRun,
                 StageId.ResolveCommitPush, StageId.ReplyComments, StageId.PersistRun,
             ],
             standard.Stages);
         Assert.Equal(
             [
-                StageId.FetchPrContext, StageId.ResolveGate, StageId.PrepareRepository, StageId.CollectComments,
+                StageId.FetchPrContext, StageId.ResolveGate, StageId.PrepareRepository, StageId.RecoverResolve, StageId.CollectComments,
                 StageId.TriageComments, StageId.PlanFixes, StageId.ApplyFixes, StageId.VerifyBuild,
                 StageId.BeginRun, StageId.ResolveCommitPush, StageId.ReplyComments, StageId.PersistRun,
             ],

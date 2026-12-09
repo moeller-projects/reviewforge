@@ -6,6 +6,8 @@ The fix budget for this run is exhausted ({{ max_fixes }} fixes). Reply /fixit a
 A fix covering {{ path }}:{{ start_line }}–{{ end_line }} is already being fixed in this run.
 {{- else if status == "outside-diff" -}}
 this thread's file isn't part of the current diff — nothing to fix
+{{- else if status == "head-changed" -}}
+The source branch changed before this fix could run. No change was published. Reply /fixit to retry.
 {{- else if status == "declined" -}}
 I couldn't derive a safe fix for this — please clarify or adjust manually.
 {{- else if status == "incomplete" -}}

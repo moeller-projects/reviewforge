@@ -5,8 +5,8 @@ Guidance for coding agents working in this repository. Read this before editing.
 ## What this is
 
 Automated PR review and autonomous comment resolution as a service (.NET 11, ASP.NET
-minimal API). Review requests run the 14-stage review pipeline; opt-in resolution requests
-run a separate pipeline that fetches context → gates → prepares a private checkout →
+minimal API). Review requests run the 15-stage source-review and same-claim fix-continuation pipeline; opt-in resolution requests
+run a separate pipeline that fetches context → gates → prepares a private checkout → reconciles stored outcomes →
 collects comments → read-only triage → bounded edits → verification → commit/push →
 replies → persist. See `README.md` for the stage table.
 
@@ -87,8 +87,9 @@ with their existing implementations.
    additionally limited to a per-run writable set (a single anchored file for fix passes).
    `HashLineEditor` writes are reverted in Suggestion mode. In CommitOnHead mode
    (`AutoFix:PublishMode`), accepted fixes are NOT reverted — they are committed by
-   `commit-fixes`. CommitOnHead runs use a private run-scoped checkout
-   (`RepoCheckoutPool.AcquirePrivateAsync`); the pooled per-head checkout never sees writes.
+   the shared resolve checkpoint boundary in `continue-review-fixes`. Initial review preparation is pooled/read-only.
+   Both fix output modes use a private run-scoped checkout (`RepoCheckoutPool.AcquirePrivateAsync`);
+   Suggestion restores temporary edits, and the pooled per-head checkout never sees writes.
    The writable-set, containment, deny-regex and hash-anchor disciplines are unchanged.
    Resolve runs use the same `HashLineEditor` discipline in a private run-scoped checkout,
    with each writable set computed from triaged, commenter-authorized, anchored comments.
@@ -104,7 +105,7 @@ with their existing implementations.
    the run's private checkout and pushed fast-forward-only to the PR source branch, and then
    only when (c) the run holds its PR claim immediately before push, the remote branch tip
    equals the pinned head at the pre-read, and the push itself is a fast-forward-only
-   compare-and-swap (`commit-fixes`). Pushed outcomes are persisted before any reply is attempted
+   compare-and-swap (`continue-review-fixes`). Pushed outcomes are persisted before any reply is attempted
    (pushed_fixes), and a later run reconciles missing replies. ReviewForge never force-pushes,
    never rebases, never opens pull requests. AI-drafted fixes are always labeled as such.
    Resolve fixes are committed only after triage and bounded writable-set planning, then only
@@ -115,6 +116,12 @@ with their existing implementations.
    `Resolve:DiscoveryEnabled=true` for deferred retries. An authenticated manual
    `POST /resolutions` bypasses the allowlist and watermark but still respects command
    filtering, rejects drafts, and shares the PR claim. Resolve outcomes are persisted before replies so a retry can reconcile them.
+   Review-origin fixes freeze eligible ordered work and policy before source finding writes, bind exact published
+   targets, persist the source review, then continue under the original worker claim and queue lease (no second
+   queued run). Pending checkpoints are inspected before execution-marker shortcuts. Started edits/output are
+   recovery-only; terminal preparation is not proof of plain-command reply delivery. Durable plain
+   intent/attempt/delivery obligations participate in completion and retention. AutoFix works with Resolve disabled
+   and never runs Resolve verification; ordinary /resolve retains its gates and verification.
    Bot replies never close human threads by default. Never resolve another person's thread.
    Never leave a pooled checkout dirty.
 9. **No conversation transcripts.** New executions record no agent conversation transcript and

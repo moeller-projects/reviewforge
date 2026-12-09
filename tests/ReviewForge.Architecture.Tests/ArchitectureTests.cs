@@ -46,12 +46,31 @@ public sealed class ArchitectureTests
         => Assert.Equal("ReviewForge.Core.Commits", typeof(ConventionalCommitBuilder).Namespace);
 
     [Fact]
+    public void Guarded_push_is_shared_without_feature_or_stage_dependencies()
+    {
+        Assert.Equal("ReviewForge.Core.Commits", typeof(GuardedPush).Namespace);
+        AssertRule(Types.InAssembly(Core).That().ResideInNamespace("ReviewForge.Core.Commits")
+            .ShouldNot().HaveDependencyOnAny("ReviewForge.Core.AutoFix", "ReviewForge.Core.Resolve", "ReviewForge.Core.Pipeline.Stages")
+            .GetResult());
+        Assert.NotNull(typeof(IFindingStore).GetMethod(nameof(IFindingStore.GetPushedFixesAsync)));
+    }
+
+    [Fact]
     public void LineEdit_couple_lives_together()
     {
         Assert.Equal("ReviewForge.Core.Editing", typeof(HashLineEditor).Namespace);
         Assert.Equal("ReviewForge.Core.Editing", typeof(LineEditEngine).Namespace);
     }
 
+
+    [Fact]
+    public void Shared_fix_comments_are_not_owned_by_a_feature_or_pipeline()
+    {
+        Assert.Equal("ReviewForge.Core.Comments", typeof(ReviewForge.Core.Comments.FixCommentFormatter).Namespace);
+        AssertRule(Types.InAssembly(Core).That().ResideInNamespace("ReviewForge.Core.Comments")
+            .ShouldNot().HaveDependencyOnAny("ReviewForge.Core.AutoFix", "ReviewForge.Core.Pipeline", "ReviewForge.Core.Resolve")
+            .GetResult());
+    }
 
     [Fact]
     public void Resolve_is_a_self_contained_feature()
@@ -82,6 +101,11 @@ public sealed class ArchitectureTests
             "ProfiledChatClient" or "ModelProfileChatClient" or "ProfiledAIFunction" or "ModelProfileCollector" or "ModelCallContext");
         Assert.True(typeof(IRunExecutionStore).IsAssignableFrom(typeof(SqliteFindingStore)));
         Assert.True(typeof(IRunExecutionStore).IsAssignableFrom(typeof(FakeFindingStore)));
+        Assert.True(typeof(IFixContinuationStore).IsAssignableFrom(typeof(SqliteFindingStore)));
+        Assert.True(typeof(IFixContinuationStore).IsAssignableFrom(typeof(FakeFindingStore)));
+        Assert.Equal("ReviewForge.Core.Domain", typeof(FixContinuation).Namespace);
+        Assert.Equal("ReviewForge.Core.Domain", typeof(AutoFixPublishMode).Namespace);
+        Assert.Equal("ReviewForge.Core.Domain", typeof(AutoFixCommitGranularity).Namespace);
     }
 
     [Fact]

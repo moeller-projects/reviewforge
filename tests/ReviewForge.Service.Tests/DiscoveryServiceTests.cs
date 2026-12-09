@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using ReviewForge.Core.AutoFix;
 using ReviewForge.Core.Domain;
+using ReviewForge.Core.Comments;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Pipeline.Stages;
@@ -31,6 +32,35 @@ public class DiscoveryServiceTests
         FakePullRequestSource source, FakeFindingStore store, InMemoryReviewQueue queue, RunTracker tracker,
         DiscoveryOptions? options = null, InFlightClaims? claims = null, ResolveOptions? resolveOptions = null)
         => new(source, store, queue, tracker, claims ?? new InFlightClaims(), options ?? new DiscoveryOptions {TargetBranches = ["main"]}, new RetentionOptions(), resolveOptions: resolveOptions);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Fixit_discovery_preserves_exact_scope_and_is_not_swallowed_by_resolve(bool resolveEnabled)
+    {
+        var candidate = Candidate(7, creatorId: "alice");
+        var now = DateTimeOffset.UtcNow;
+        var source = new FakePullRequestSource { OpenPullRequests = [candidate],
+            WorkItems = [],
+            Threads = [new(1, null, ReviewThreadStatus.Active,
+                [new("alice", "Alice", false, "/fixit", now.AddMinutes(-1))], new("a.cs", 1, 1)),
+                new(7, null, ReviewThreadStatus.Active,
+                [new("alice", "Alice", false, "/fixit", now)], new("z.cs", 1, 1)),
+                new(42, null, ReviewThreadStatus.Active,
+                [new("alice", "Alice", false, "/resolve", now.AddMinutes(-2))], new("other.cs", 1, 1))] };
+        var store = new FakeFindingStore();
+        var queue = new InMemoryReviewQueue();
+        var tracker = new RunTracker();
+        var service = new DiscoveryService(source, store, queue, tracker, new InFlightClaims(),
+            new DiscoveryOptions { TargetBranches = ["main"] }, new RetentionOptions(),
+            autoFix: new AutoFixOptions { Enabled = true, EnableThreadFixCommands = true, AllowedAuthors = ["alice"] },
+            resolveOptions: new ResolveOptions { Enabled = resolveEnabled, AllowedAuthors = ["alice"], DiscoveryEnabled = true, RequireCommand = false });
+        await service.RunSweepAsync(TestContext.Current.CancellationToken);
+        var run = Assert.Single(await queue.GetPendingAsync([candidate.Key], TestContext.Current.CancellationToken)).Request;
+        Assert.Equal(RunKind.Review, run.Kind);
+        Assert.Equal(7, run.FixThreadId);
+        Assert.Empty(source.Replies); // No false /resolve acknowledgement for a review-kind request.
+    }
 
     [Fact]
     public async Task Sweep_enqueues_new_author_resolve_command_with_resolve_trigger()

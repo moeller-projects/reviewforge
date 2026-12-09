@@ -1,5 +1,6 @@
 using Microsoft.Extensions.AI;
 using ReviewForge.Core.AutoFix;
+using ReviewForge.Core.Commits;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
@@ -49,9 +50,15 @@ public class FakePullRequestSource : IPullRequestSource
 
     /// <summary>Test hook after an external post succeeds (disconnect/concurrency races).</summary>
     public Action? AfterPost { get; set; }
+    public Action? AfterSuggestionPost { get; set; }
+    public bool RetainPublicationEvidence { get; set; }
+    public Exception? ThrowOnGetThreads { get; set; }
+    public Action? BeforeGetThreads { get; set; }
+    public Action? BeforeGetCurrentUser { get; set; }
 
     /// <summary>Test hook after a reply is attempted (ambiguous response/visibility races).</summary>
     public Action<int, string>? AfterReply { get; set; }
+    public Action? AfterStatus { get; set; }
 
     /// <summary>When set, the Nth PostFindingThreadAsync call throws (order-agnostic partial failure).</summary>
     public int? ThrowOnNthPost { get; set; }
@@ -125,10 +132,16 @@ public class FakePullRequestSource : IPullRequestSource
     public virtual Task<IReadOnlyList<ReviewThread>> GetThreadsAsync(PrKey pr, CancellationToken ct)
     {
         Interlocked.Increment(ref _ThreadFetches);
+        BeforeGetThreads?.Invoke();
+        if (ThrowOnGetThreads is { } error) throw error;
         return Task.FromResult<IReadOnlyList<ReviewThread>>(Threads);
     }
 
-    public virtual Task<CurrentUser> GetCurrentUserAsync(CancellationToken ct) => Task.FromResult(User);
+    public virtual Task<CurrentUser> GetCurrentUserAsync(CancellationToken ct)
+    {
+        BeforeGetCurrentUser?.Invoke();
+        return Task.FromResult(User);
+    }
 
     public virtual Task<int> PostFindingThreadAsync(PrKey pr, RichFinding finding, CancellationToken ct)
     {
@@ -146,7 +159,12 @@ public class FakePullRequestSource : IPullRequestSource
 
             var id = _NextThreadId++;
             PostedFindings.Add((finding, id));
-            PostedFindingBodies.Add(CommentFormatter.FormatFinding(finding));
+            var body = finding.RenderedPublicationBody ?? CommentFormatter.FormatFinding(finding);
+            PostedFindingBodies.Add(body);
+            if (RetainPublicationEvidence)
+                Threads.Add(new(id, finding.DedupeKey, ReviewThreadStatus.Active,
+                    [new(User.Id, User.DisplayName, true, body, DateTimeOffset.UtcNow)],
+                    finding.Anchor is { } anchor ? new(anchor.FilePath, anchor.StartLine, anchor.EndLine) : null));
             AfterPost?.Invoke();
             return Task.FromResult(id);
         }
@@ -159,6 +177,10 @@ public class FakePullRequestSource : IPullRequestSource
             var id = _NextThreadId++;
             PostedSuggestions.Add((anchor, body, id));
             PostedSuggestionDedupeKeys.Add(null); // structural invariant: never a dedupe key
+            if (RetainPublicationEvidence)
+                Threads.Add(new(id, null, ReviewThreadStatus.Active,
+                    [new(User.Id, User.DisplayName, true, body, DateTimeOffset.UtcNow)], anchor));
+            AfterSuggestionPost?.Invoke();
             return Task.FromResult(id);
         }
     }
@@ -174,6 +196,9 @@ public class FakePullRequestSource : IPullRequestSource
             GeneralComments.Add(text);
             GeneralCommentDedupeKeys.Add(dedupeKey);
             var id = _NextThreadId++;
+            if (RetainPublicationEvidence)
+                Threads.Add(new(id, dedupeKey, ReviewThreadStatus.Active,
+                    [new(User.Id, User.DisplayName, true, text, DateTimeOffset.UtcNow)]));
             AfterPost?.Invoke();
             return Task.FromResult(id);
         }
@@ -184,6 +209,12 @@ public class FakePullRequestSource : IPullRequestSource
         lock (_Gate)
         {
             Replies.Add((threadId, text));
+            if (RetainPublicationEvidence)
+            {
+                var index = Threads.FindIndex(t => t.Id == threadId);
+                if (index >= 0) Threads[index] = Threads[index] with
+                { Comments = [.. Threads[index].Comments, new(User.Id, User.DisplayName, true, text, DateTimeOffset.UtcNow)] };
+            }
             AfterReply?.Invoke(threadId, text);
         }
 
@@ -197,6 +228,7 @@ public class FakePullRequestSource : IPullRequestSource
             StatusChanges.Add((threadId, status));
             var index = Threads.FindIndex(t => t.Id == threadId);
             if (index >= 0) Threads[index] = Threads[index] with { Status = status };
+            AfterStatus?.Invoke();
         }
 
         return Task.CompletedTask;
@@ -363,6 +395,7 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
             [.. Runs.Where(r => r.CompletedAt is null && r.StartedAt < olderThan)]);
 
     public List<(DateTimeOffset OlderThan, int MinRunsPerPr)> PruneCalls { get; } = [];
+    public HashSet<Guid> LiveQueuedRunIds { get; } = [];
 
     public virtual Task<int> PruneAsync(DateTimeOffset olderThan, int minRunsPerPr, CancellationToken ct)
     {
@@ -374,10 +407,17 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
                 g.Reverse().Take(Math.Max(0, minRunsPerPr)).Select(r => r.Id)
                     .Concat(g.Reverse().Where(r => r.CompletedAt is not null && r.Success).Take(1).Select(r => r.Id)))
                 .ToHashSet();
-            var removed = Runs.Where(r => r.StartedAt < olderThan && !retained.Contains(r.Id)).Select(r => r.Id).ToHashSet();
+            var removed = Runs.Where(r => r.StartedAt < olderThan && !retained.Contains(r.Id) && !LiveQueuedRunIds.Contains(r.Id)
+                && (!_FixContinuations.TryGetValue(r.Id, out var continuation) || continuation.IsComplete)
+                && !PushedFixes.Any(f => f.RunId == r.Id && !f.ReplyPosted)
+                && !ResolveActions.Any(a => a.RunId == r.Id && !a.ReplyPosted))
+                .Select(r => r.Id).ToHashSet();
             Runs.RemoveAll(r => removed.Contains(r.Id));
             RecentRuns.RemoveAll(r => removed.Contains(r.Id));
             _FindingDecisions.RemoveAll(d => removed.Contains(d.RunId));
+            foreach (var id in removed) _FixContinuations.Remove(id);
+            PushedFixes.RemoveAll(f => removed.Contains(f.RunId));
+            ResolveActions.RemoveAll(a => removed.Contains(a.RunId));
             return Task.FromResult(removed.Count);
         }
     }
@@ -480,6 +520,7 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
     }
 
     public Exception? ThrowOnPublicationIntent { get; set; }
+    public Action<Guid, string, bool>? AfterFindingPublicationAttempted { get; set; }
 
     public virtual Task SetFindingPublicationAttemptedAsync(Guid runId, string dedupeKey, bool attempted, CancellationToken ct)
     {
@@ -499,6 +540,7 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
                         ? o with { PublicationAttempted = attempted } : o).ToArray() };
             }
         }
+        AfterFindingPublicationAttempted?.Invoke(runId, dedupeKey, attempted);
         return Task.CompletedTask;
     }
 
@@ -570,23 +612,72 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
                 .Where(a => threadIds.Count == 0 || threadIds.Contains(a.ThreadId))
         ]);
 
+    public Action? AfterResolveActionsSave { get; set; }
     public virtual Task SaveResolveActionsAsync(
         PrKey pr, Guid runId, IReadOnlyList<ResolveAction> actions, CancellationToken ct)
     {
+        UpsertResolveActions(pr, runId, actions);
+        AfterResolveActionsSave?.Invoke();
+        return Task.CompletedTask;
+    }
+
+    public Action? BeforeRejectedResolveAbandon { get; set; }
+    public Task SaveRejectedResolveActionsAsync(PrKey pr, Guid runId, IReadOnlyList<ResolveAction> actions, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        RejectedResolveBatch.Validate(runId, actions,
+            ResolveActions.Where(a => a.RunId == runId && _ResolveActionPrs.GetValueOrDefault(a.Id) == pr).ToArray(),
+            PushedFixes.Where(p => p.RunId == runId && PushedFixMatchesPr(p, pr)).ToArray());
+        var staged = ResolveActions.ToList();
+        UpsertResolveActions(pr, runId, actions, staged);
+        BeforeRejectedResolveAbandon?.Invoke();
+        ct.ThrowIfCancellationRequested();
+        PushedFixes.RemoveAll(p => p.RunId == runId && !p.Pushed && PushedFixMatchesPr(p, pr));
+        ResolveActions.Clear();
+        ResolveActions.AddRange(staged);
+        AfterResolveActionsSave?.Invoke();
+        return Task.CompletedTask;
+    }
+
+    private void UpsertResolveActions(PrKey pr, Guid runId, IReadOnlyList<ResolveAction> actions, List<ResolveAction>? target = null)
+    {
+        target ??= ResolveActions;
+        if (actions.Any(action => target.Any(existing => existing.ThreadId == action.ThreadId
+            && _ResolveActionPrs.GetValueOrDefault(existing.Id) == pr && existing.RunId != runId && !existing.ReplyPosted)))
+            throw new InvalidOperationException("Another run has an unreplied resolve outcome.");
         foreach (var action in actions)
         {
-            var index = ResolveActions.FindIndex(a =>
+            var index = target.FindIndex(a =>
                 _ResolveActionPrs.TryGetValue(a.Id, out var key) && key == pr && a.ThreadId == action.ThreadId);
+            if (index >= 0 && target[index] is { ReplyAttempted: true } previous && previous.RunId == runId)
+            {
+                if (previous.ReplyText != action.ReplyText || previous.CommitSha != action.CommitSha
+                    || previous.Outcome != action.Outcome || previous.Verdict != action.Verdict)
+                    throw new InvalidOperationException("Attempted resolve reply bindings are immutable.");
+                continue;
+            }
             var saved = action with
             {
-                Id = index >= 0 ? ResolveActions[index].Id : _NextResolveActionId++,
-                RunId = runId, ReplyPosted = false
+                Id = index >= 0 ? target[index].Id : _NextResolveActionId++,
+                RunId = runId, ReplyPosted = false, ReplyAttempted = false
             };
-            if (index >= 0) ResolveActions[index] = saved;
-            else ResolveActions.Add(saved);
+            if (index >= 0) target[index] = saved;
+            else target.Add(saved);
             _ResolveActionPrs[saved.Id] = pr;
         }
 
+    }
+
+    public bool ThrowOnResolveReplyAttempt { get; set; }
+    public Action? AfterResolveReplyAttempt { get; set; }
+    public virtual Task MarkResolveActionReplyAttemptedAsync(int id, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (ThrowOnResolveReplyAttempt) throw new IOException("reply attempt persistence failed");
+        var index = ResolveActions.FindIndex(a => a.Id == id && a.ReplyText is not null);
+        if (index < 0) throw new InvalidOperationException("Missing durable resolve reply body.");
+        ResolveActions[index] = ResolveActions[index] with { ReplyAttempted = true };
+        AfterResolveReplyAttempt?.Invoke();
         return Task.CompletedTask;
     }
 
@@ -606,21 +697,37 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
     public List<PushedFix> PushedFixes { get; } = [];
 
     private int _NextPushedFixId = 1;
+    private readonly Dictionary<int, PrKey> _PushedFixPrs = [];
+    private bool PushedFixMatchesPr(PushedFix fix, PrKey pr)
+        => !_PushedFixPrs.TryGetValue(fix.Id, out var owner) || owner == pr;
 
+    public Action? AfterSavePushedIntent { get; set; }
+    public bool ThrowOnPushedFixSave { get; set; }
     public virtual Task SavePushedFixesAsync(PrKey pr, Guid runId, IReadOnlyList<PushedFix> fixes, CancellationToken ct)
     {
+        if (ThrowOnPushedFixSave) throw new IOException("canonical intent save failed");
         foreach (var fix in fixes)
         {
-            PushedFixes.Add(fix with {Id = _NextPushedFixId++, RunId = runId, Pushed = false, ReplyPosted = false});
+            var id = _NextPushedFixId++;
+            PushedFixes.Add(fix with {Id = id, RunId = runId, Pushed = false, ReplyPosted = false});
+            _PushedFixPrs[id] = pr;
         }
-
+        AfterSavePushedIntent?.Invoke();
         return Task.CompletedTask;
     }
 
     public Exception? ThrowOnConfirmPushedFixes { get; set; }
 
+    public bool ThrowOnPushedFixRead { get; set; }
+    public virtual Task<IReadOnlyList<PushedFix>> GetPushedFixesAsync(PrKey pr, Guid runId, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (ThrowOnPushedFixRead) throw new IOException("canonical intent read failed");
+        return Task.FromResult<IReadOnlyList<PushedFix>>([.. PushedFixes.Where(f => f.RunId == runId && PushedFixMatchesPr(f, pr))]);
+    }
+
     public virtual Task<IReadOnlyList<PushedFix>> GetUnconfirmedPushedFixesAsync(PrKey pr, CancellationToken ct)
-        => Task.FromResult<IReadOnlyList<PushedFix>>([.. PushedFixes.Where(f => !f.Pushed)]);
+        => Task.FromResult<IReadOnlyList<PushedFix>>([.. PushedFixes.Where(f => !f.Pushed && PushedFixMatchesPr(f, pr))]);
 
     public virtual Task ConfirmPushedFixesAsync(PrKey pr, Guid runId, CancellationToken ct)
     {
@@ -628,7 +735,7 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
         if (ThrowOnConfirmPushedFixes is { } error) return Task.FromException(error);
         for (var i = 0; i < PushedFixes.Count; i++)
         {
-            if (PushedFixes[i].RunId == runId && !PushedFixes[i].Pushed)
+            if (PushedFixes[i].RunId == runId && !PushedFixes[i].Pushed && PushedFixMatchesPr(PushedFixes[i], pr))
             {
                 PushedFixes[i] = PushedFixes[i] with {Pushed = true};
             }
@@ -639,12 +746,12 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
 
     public virtual Task AbandonPushedFixesAsync(PrKey pr, Guid runId, CancellationToken ct)
     {
-        PushedFixes.RemoveAll(f => f.RunId == runId && !f.Pushed);
+        PushedFixes.RemoveAll(f => f.RunId == runId && !f.Pushed && PushedFixMatchesPr(f, pr));
         return Task.CompletedTask;
     }
 
     public virtual Task<IReadOnlyList<PushedFix>> GetUnrepliedPushedFixesAsync(PrKey pr, CancellationToken ct)
-        => Task.FromResult<IReadOnlyList<PushedFix>>([.. PushedFixes.Where(f => f.Pushed && !f.ReplyPosted)]);
+        => Task.FromResult<IReadOnlyList<PushedFix>>([.. PushedFixes.Where(f => f.Pushed && !f.ReplyPosted && PushedFixMatchesPr(f, pr))]);
 
     public virtual Task MarkPushedFixRepliedAsync(int pushedFixId, CancellationToken ct)
     {
@@ -684,6 +791,7 @@ public class FakeGitOps : IGitOps
 
     /// <summary>Recorded commits: message + staged paths (null = whole worktree).</summary>
     public List<(string Message, IReadOnlyList<string>? Paths)> Commits { get; } = [];
+    public List<(string Name, string Email)> CommitAuthors { get; } = [];
 
     /// <summary>Recorded pushes: branch + expected tip the caller pinned.</summary>
     public List<(string Branch, string ExpectedTip)> Pushes { get; } = [];
@@ -701,6 +809,11 @@ public class FakeGitOps : IGitOps
     /// <summary>Optional exception for push failure tests.</summary>
     public Exception? ThrowOnPush { get; set; }
 
+    public Action? AfterCommit { get; set; }
+    public Action? BeforePush { get; set; }
+    public Action? AfterPush { get; set; }
+    public Action? BeforeRemoteTip { get; set; }
+    public Action? BeforeLocalHead { get; set; }
     private int _CommitCount;
 
     public virtual Task<string> CommitAsync(
@@ -715,13 +828,18 @@ public class FakeGitOps : IGitOps
         lock (_Gate)
         {
             Commits.Add((message, paths));
-            return Task.FromResult($"fake-{++_CommitCount:D40}");
+            CommitAuthors.Add((authorName, authorEmail));
+            var sha = $"fake-{++_CommitCount:D40}";
+            if (LocalHeadSha is not null) LocalHeadSha = sha;
+            AfterCommit?.Invoke();
+            return Task.FromResult(sha);
         }
     }
 
     public virtual Task PushAsync(
         string repoPath, string cloneUrl, string remoteBranch, string expectedRemoteTipSha, string? pat, CancellationToken ct)
     {
+        BeforePush?.Invoke();
         if (ThrowOnPush is { } error)
         {
             return Task.FromException(error);
@@ -737,13 +855,16 @@ public class FakeGitOps : IGitOps
 
             Pushes.Add((remoteBranch, expectedRemoteTipSha));
         }
-
+        AfterPush?.Invoke();
         return Task.CompletedTask;
     }
 
     public virtual Task<string?> GetRemoteTipAsync(
         string repoPath, string cloneUrl, string remoteBranch, string? pat, CancellationToken ct)
-        => Task.FromResult(RemoteTip);
+    {
+        BeforeRemoteTip?.Invoke();
+        return Task.FromResult(RemoteTip);
+    }
 
     public HashSet<string> RemoteBranchCommits { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Exception? ThrowOnRemoteBranchCommits { get; set; }
@@ -788,17 +909,24 @@ public class FakeGitOps : IGitOps
         finally { Interlocked.Decrement(ref _ActiveClones); }
     }
 
+    public Action<string>? AfterCheckout { get; set; }
     public virtual Task CheckoutAsync(string repoPath, string commitSha, CancellationToken ct)
     {
         lock (_Gate)
         {
             Checkouts.Add(commitSha);
         }
+        AfterCheckout?.Invoke(repoPath);
 
         return Task.CompletedTask;
     }
 
-    public virtual Task<string?> GetHeadShaAsync(string repoPath, CancellationToken ct) => Task.FromResult<string?>(null);
+    public string? LocalHeadSha { get; set; }
+    public virtual Task<string?> GetHeadShaAsync(string repoPath, CancellationToken ct)
+    {
+        BeforeLocalHead?.Invoke();
+        return Task.FromResult(LocalHeadSha);
+    }
 
     public virtual Task EnsureCommitsAsync(string repoPath, string cloneUrl, string baseSha, string headSha, string? pat, CancellationToken ct)
     {

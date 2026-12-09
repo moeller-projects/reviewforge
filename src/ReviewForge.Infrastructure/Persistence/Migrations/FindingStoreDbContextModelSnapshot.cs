@@ -15,7 +15,7 @@ partial class FindingStoreDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261205202636_DropModelProfiling";
+    public override string LastMigrationId => "20261208135932_AddFixThreadScope";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -161,6 +161,9 @@ partial class FindingStoreDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("Project")
                     .IsRequired()
                     .HasColumnType("TEXT");
+
+                b.Property<bool>("ReplyAttempted")
+                    .HasColumnType("INTEGER");
 
                 b.Property<bool>("ReplyPosted")
                     .HasColumnType("INTEGER");

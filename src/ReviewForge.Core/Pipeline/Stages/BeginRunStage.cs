@@ -22,6 +22,8 @@ public sealed class BeginRunStage(IFindingStore store, ILogger<BeginRunStage>? l
         // Rows: accepted findings (with deterministic-fix JSON) + carry-forward prior
         // identities. Commanded-fix audit rows are added by the finalize stage, once the
         // suggestion thread ids exist.
+        if (ctx.ResumeFixContinuation && ctx.FixContinuation?.Selection.SourceReview is { } frozen)
+            return store.SaveRunAsync(frozen.Run, ct);
         var findings = AppliedFixPersistence.BuildRows(ctx);
         logger?.LogDebug("beginning persisted run shell for {Pr}: findingRows={FindingCount}, kind={Kind}",
             ctx.Pr, findings.Count, ctx.Classification.Kind);

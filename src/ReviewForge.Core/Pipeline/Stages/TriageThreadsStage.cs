@@ -16,7 +16,7 @@ namespace ReviewForge.Core.Pipeline.Stages;
 /// "reply then status" is the unit that must never tear mid-shutdown, the claim guard is
 /// re-checked before every write, and the remaining work is bounded. The publish stages
 /// apply the same policy.</remarks>
-public sealed class TriageThreadsStage(IPullRequestSource source, ILogger<TriageThreadsStage> logger) : IReviewStage
+public sealed class TriageThreadsStage(IPullRequestSource source, ILogger<TriageThreadsStage> logger, IFindingStore? store = null) : IReviewStage
 {
     public string Name => "triage-threads";
 
@@ -51,28 +51,7 @@ public sealed class TriageThreadsStage(IPullRequestSource source, ILogger<Triage
             throw new PrHeadChangedException(reviewed, current.SourceCommitSha);
         }
 
-        ctx.Triage = ctx.Triage with
-        {
-            Plan = ThreadTriage.Plan(
-                botThreads,
-                currentKeys,
-                agentActions,
-                CommentFormatter.WithBotPreamble,
-                ctx.Reasoning.Collector.RegressedKeys.ToHashSet(StringComparer.Ordinal),
-                ctx.Fetch.PullRequest!.SourceCommitSha),
-            UnansweredThreads = ThreadTriage.Unanswered(botThreads, agentActions),
-        };
-        var duplicates = ctx.Validation.AcceptedFindings.Where(f => f.IsDuplicate).ToArray();
-        var protectedThreads = duplicates.SelectMany(f => f.Comparison!.ThreadIds).ToHashSet();
-        var duplicateKeys = duplicates.Select(f => f.DedupeKey).ToHashSet(StringComparer.Ordinal);
-        var suppressedRegressions = botThreads.Where(t => duplicateKeys.Contains(t.DedupeKey)
-            && t.Status is ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed).Select(t => t.Id).ToHashSet();
-        // Keep the covering discussion open; do not surface a second report by reopening another thread.
-        ctx.Triage = ctx.Triage with { Plan = ctx.Triage.Plan.Where(op =>
-            (!protectedThreads.Contains(op.ThreadId) || op.NewStatus is not (ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed))
-            && (!suppressedRegressions.Contains(op.ThreadId) || op.Op != TriageOp.Reopen)).ToArray() };
-        var effectiveActions = agentActions.Where(a => ctx.Triage.Plan.Any(op => op.ThreadId == a.ThreadId && op.Op != TriageOp.None)).ToArray();
-        ctx.Triage = ctx.Triage with { UnansweredThreads = ThreadTriage.Unanswered(botThreads, effectiveActions) };
+        if (!ctx.ResumeFixContinuation) ctx.Triage = ComputePlan(ctx);
         var opCount = ctx.Triage.Plan.Count(o => o.Op != TriageOp.None);
         logger.LogInformation("triage plan: {BotThreads} bot threads, {Actions} agent actions, {Ops} ops, {Unanswered} unanswered", botThreads.Count, agentActions.Length, opCount, ctx.Triage.UnansweredThreads.Count);
         if (logger.IsEnabled(LogLevel.Debug))
@@ -82,6 +61,17 @@ public sealed class TriageThreadsStage(IPullRequestSource source, ILogger<Triage
                 ctx.Triage.Plan.Count(o => o.NewStatus is not null),
                 ctx.Triage.Plan.Count(o => o.Op == TriageOp.None),
                 currentKeys.Count);
+
+        if (ctx.FixContinuation?.Selection.SourceReview is { } frozen)
+        {
+            var delivery = new SourceReviewDelivery(source, store ?? throw new InvalidOperationException("Missing source delivery store."));
+            // Source progress shares a revision fence; serialize these writes, not unrelated legacy triage.
+            if (frozen.ThreadOperations.Count(op => op.Op != TriageOp.None) != frozen.Writes.Count(w => w.Id.StartsWith("triage-", StringComparison.Ordinal)))
+                throw new InvalidOperationException("Frozen triage lacks source delivery intents.");
+            foreach (var write in frozen.Writes.Where(w => w.Id.StartsWith("triage-", StringComparison.Ordinal)))
+                await delivery.ApplyAsync(ctx, write.Id, superseded: false, ct).ConfigureAwait(false);
+            return;
+        }
 
         // Threads are independent; only reply-then-status per thread must stay sequential.
         using var gate = new SemaphoreSlim(4, 4);
@@ -94,6 +84,28 @@ public sealed class TriageThreadsStage(IPullRequestSource source, ILogger<Triage
         {
             logger.LogWarning("thread {ThreadId} has a pending human reply the agent did not answer", threadId);
         }
+    }
+
+    /// <summary>Pure planning also freezes the source summary before continuation publication starts.</summary>
+    public static TriageOutcome ComputePlan(ReviewContext ctx)
+    {
+        var botThreads = ctx.Fetch.Threads.Where(t => t.DedupeKey is not null).ToList();
+        var agentActions = ctx.RequireResult().Narrative.ThreadActions ?? [];
+        var currentKeys = ctx.Validation.AcceptedFindings.Select(f => f.DedupeKey!).ToHashSet(StringComparer.Ordinal);
+        currentKeys.UnionWith(ctx.Reasoning.Collector.RedetectedKeys);
+        var plan = ThreadTriage.Plan(botThreads, currentKeys, agentActions, CommentFormatter.WithBotPreamble,
+            ctx.Reasoning.Collector.RegressedKeys.ToHashSet(StringComparer.Ordinal), ctx.RequirePullRequest().SourceCommitSha);
+        var duplicates = ctx.Validation.AcceptedFindings.Where(f => f.IsDuplicate).ToArray();
+        var protectedThreads = duplicates.SelectMany(f => f.Comparison!.ThreadIds).ToHashSet();
+        var duplicateKeys = duplicates.Select(f => f.DedupeKey).ToHashSet(StringComparer.Ordinal);
+        var suppressedRegressions = botThreads.Where(t => duplicateKeys.Contains(t.DedupeKey)
+            && t.Status is ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed).Select(t => t.Id).ToHashSet();
+        // Keep the covering discussion open; do not surface a second report by reopening another thread.
+        plan = plan.Where(op =>
+            (!protectedThreads.Contains(op.ThreadId) || op.NewStatus is not (ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed))
+            && (!suppressedRegressions.Contains(op.ThreadId) || op.Op != TriageOp.Reopen)).ToArray();
+        var effectiveActions = agentActions.Where(a => plan.Any(op => op.ThreadId == a.ThreadId && op.Op != TriageOp.None)).ToArray();
+        return new() { Plan = plan, UnansweredThreads = ThreadTriage.Unanswered(botThreads, effectiveActions) };
     }
 
     private async Task ApplyAsync(ReviewContext ctx, TriageOperation op, SemaphoreSlim gate, CancellationToken ct)

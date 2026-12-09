@@ -67,13 +67,29 @@ public sealed class SqliteMigrationsTests : IDisposable
             .UseSqlite(ConnectionString).ReplaceService<IMigrationsAssembly, FutureMigrationsAssembly>().Options);
         Execute("CREATE TABLE MigrationProbe (Value TEXT); INSERT INTO MigrationProbe VALUES ('preserve')");
         await Assert.ThrowsAsync<SqliteException>(() => db.Database.MigrateAsync(ct));
-        Assert.Equal(2, (await db.Database.GetAppliedMigrationsAsync(ct)).Count());
+        Assert.Equal(5, (await db.Database.GetAppliedMigrationsAsync(ct)).Count());
         Execute("DROP TABLE MigrationProbe");
 
         await db.Database.MigrateAsync(ct);
         await db.Database.MigrateAsync(ct);
 
-        Assert.Equal(3, (await db.Database.GetAppliedMigrationsAsync(ct)).Count());
+        Assert.Equal(6, (await db.Database.GetAppliedMigrationsAsync(ct)).Count());
+    }
+
+    [Fact]
+    public async Task Resolve_reply_attempt_upgrade_defaults_existing_rows_without_losing_bodies()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var db = Context();
+        await db.GetService<IMigrator>().MigrateAsync("20261205202637_AddFixContinuations", ct);
+        Execute("""
+            INSERT INTO ResolveActions (RunId, Org, Project, RepositoryId, PrId, ThreadId, Verdict, Outcome, CommitSha, ReplyPosted, CreatedAt, ReplyText)
+            VALUES ('11111111-1111-1111-1111-111111111111', 'o', 'p', 'r', 1, 7, 'Actionable', 'PushFailed', 'local', 0, '2026-01-01', 'immutable body')
+            """);
+        await InitializeAsync(ct);
+        Assert.Equal(0L, Scalar("SELECT ReplyAttempted FROM ResolveActions"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM ResolveActions WHERE ReplyText = 'immutable body'"));
+        Assert.False(db.Database.HasPendingModelChanges());
     }
 
     [Fact]
@@ -114,7 +130,7 @@ public sealed class SqliteMigrationsTests : IDisposable
         await db.GetService<IMigrator>().MigrateAsync("0", TestContext.Current.CancellationToken);
         Assert.Empty(await db.Database.GetAppliedMigrationsAsync(TestContext.Current.CancellationToken));
         await InitializeAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(2, (await db.Database.GetAppliedMigrationsAsync(TestContext.Current.CancellationToken)).Count());
+        Assert.Equal(5, (await db.Database.GetAppliedMigrationsAsync(TestContext.Current.CancellationToken)).Count());
     }
 
     [Fact]
@@ -163,6 +179,30 @@ public sealed class SqliteMigrationsTests : IDisposable
         Assert.Equal(111L, Scalar($"SELECT CompletedTicks FROM RunExecutions WHERE RunId='{existing:D}'"));
     }
 
+    [Fact]
+    public async Task Fix_checkpoint_upgrade_preserves_prior_rows_and_down_up_has_coherent_schema()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var db = Context();
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync("20261205202636_DropModelProfiling", ct);
+        var id = Guid.NewGuid();
+        Execute($"INSERT INTO RunExecutions (RunId,CompletedTicks) VALUES ('{id:D}',123)");
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name='FixContinuations'"));
+        await migrator.MigrateAsync(null, ct);
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name='FixContinuations'"));
+        Execute($"INSERT INTO FixContinuations VALUES ('{id:D}','selection','progress',0,0)");
+        await InitializeAsync(ct);
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM FixContinuations"));
+        Assert.Equal(123L, Scalar($"SELECT CompletedTicks FROM RunExecutions WHERE RunId='{id:D}'"));
+        await migrator.MigrateAsync("20261205202636_DropModelProfiling", ct);
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name='FixContinuations'"));
+        await migrator.MigrateAsync(null, ct);
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM FixContinuations"));
+        Assert.Equal(123L, Scalar($"SELECT CompletedTicks FROM RunExecutions WHERE RunId='{id:D}'"));
+        Assert.False(db.Database.HasPendingModelChanges());
+    }
+
     private long Scalar(string sql)
     {
         using var connection = new SqliteConnection(ConnectionString);
@@ -188,7 +228,10 @@ public sealed class SqliteMigrationsTests : IDisposable
         {
             ["20261205202635_InitialSqliteSchema"] = typeof(InitialSqliteSchema).GetTypeInfo(),
             ["20261205202636_DropModelProfiling"] = typeof(DropModelProfiling).GetTypeInfo(),
-            ["20261205202637_Probe"] = typeof(ProbeMigration).GetTypeInfo(),
+            ["20261205202637_AddFixContinuations"] = typeof(AddFixContinuations).GetTypeInfo(),
+            ["20261208135931_AddResolveReplyAttempt"] = typeof(AddResolveReplyAttempt).GetTypeInfo(),
+            ["20261208135932_AddFixThreadScope"] = typeof(AddFixThreadScope).GetTypeInfo(),
+            ["20261208135933_Probe"] = typeof(ProbeMigration).GetTypeInfo(),
         };
         public ModelSnapshot ModelSnapshot { get; } = new FutureSnapshot();
         public Assembly Assembly => typeof(ProbeMigration).Assembly;
@@ -204,10 +247,10 @@ public sealed class SqliteMigrationsTests : IDisposable
 
     private sealed class FutureSnapshot : FindingStoreDbContextModelSnapshot
     {
-        public override string LastMigrationId => "20261205202637_Probe";
+        public override string LastMigrationId => "20261208135933_Probe";
     }
 
-    [Migration("20261205202637_Probe")]
+    [Migration("20261208135933_Probe")]
     public sealed class ProbeMigration : Migration
     {
         protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("CREATE TABLE MigrationProbe (Value TEXT)");

@@ -247,6 +247,31 @@ public class HashLineEditor
         WriteAtomic(rel, full!, string.Join(newLine, lines) + newLine);
     }
 
+    /// <summary>Byte-exact prepared-edit binding, never exposed as an agent tool.</summary>
+    internal string Fingerprint(string relativePath)
+    {
+        var relative = RepoPath.Normalize(relativePath);
+        var full = _Guard.Resolve(relative, out _) ?? throw new InvalidOperationException("File outside checkout.");
+        if (!_Writable.Contains(relative)) throw new InvalidOperationException("File not writable.");
+        if (!EnsureStablePath(relative, full, out var error)) throw new IOException(error);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(full)));
+    }
+
+    /// <summary>Captures an authorized file before invoking an editor that may throw before
+    /// returning its own session. Missing files cannot be edited and need no rollback.</summary>
+    public bool CaptureSnapshot(string relativePath)
+    {
+        var rel = RepoPath.Normalize(relativePath);
+        var full = _Guard.Resolve(rel, out var error);
+        if (full is null || !_Writable.Contains(rel))
+            throw new InvalidOperationException(error ?? $"access denied: {relativePath}");
+        if (!File.Exists(full)) return false;
+        if (!EnsureStablePath(rel, full, out error))
+            throw new IOException(error);
+        _OriginalRaw.TryAdd(rel, File.ReadAllBytes(full));
+        return true;
+    }
+
     /// <summary>Restores the exact bytes first observed by this edit session. Used by the
     /// pipeline when an edit pass is declined or host verification fails; never exposed as an
     /// agent tool.</summary>
@@ -258,6 +283,10 @@ public class HashLineEditor
         if (!_OriginalRaw.TryGetValue(rel, out var original))
             throw new InvalidOperationException($"no original snapshot is available for {rel}");
         WriteAtomic(rel, full!, original);
+        if (!EnsureStablePath(rel, full!, out error))
+            throw new IOException(error);
+        if (!File.ReadAllBytes(full!).AsSpan().SequenceEqual(original))
+            throw new IOException($"revert failed for {rel}: checkout is left dirty");
         _Sessions.Remove(rel);
         _RawCache.Remove(rel);
     }
@@ -291,6 +320,31 @@ public class HashLineEditor
             : 0;
         var replacement = string.Join('\n', current.Skip(Math.Max(0, range.StartLine - 1)).Take(length));
         return (range.StartLine, range.EndLine, replacement);
+    }
+
+    /// <summary>One detached replacement against the session's original lines, not its edited extent.</summary>
+    public virtual (int StartLine, int EndLine, string Replacement)? GetOriginalSessionChange(string relativePath)
+    {
+        if (GetSessionChange(relativePath) is null) return null;
+        var rel = RepoPath.Normalize(relativePath);
+        static string Content(string line) => line.EndsWith("\r\n", StringComparison.Ordinal)
+            ? line[..^2] : line.EndsWith('\n') ? line[..^1] : line;
+        var original = SplitKeepEndings(Encoding.UTF8.GetString(_OriginalRaw[rel])).Select(Content).ToArray();
+        var current = _RawCache[rel].Raw.Select(Content).ToArray();
+        var prefix = 0;
+        while (prefix < original.Length && prefix < current.Length && original[prefix] == current[prefix]) prefix++;
+        if (prefix == original.Length && prefix == current.Length) return null;
+        var suffix = 0;
+        while (suffix < original.Length - prefix && suffix < current.Length - prefix
+               && original[^(suffix + 1)] == current[^(suffix + 1)]) suffix++;
+        // A suggestion needs an existing anchor: include an adjacent line for a pure insertion.
+        if (original.Length - prefix - suffix == 0 && original.Length > 0)
+        {
+            if (suffix > 0) suffix--;
+            else prefix--;
+        }
+        return (prefix + 1, original.Length - suffix,
+            string.Join('\n', current.Skip(prefix).Take(current.Length - prefix - suffix)));
     }
 
     private bool TryResolveWritable(string? path, out string rel, out string? full, out string? error)

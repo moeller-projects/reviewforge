@@ -20,7 +20,7 @@ public sealed class PersistRunStage(
     private readonly TimeProvider _Clock = clock ?? TimeProvider.System;
     public string Name => "persist-run";
 
-    public Task ExecuteAsync(ReviewContext ctx, CancellationToken ct)
+    public async Task ExecuteAsync(ReviewContext ctx, CancellationToken ct)
     {
         // Checked for symmetry with stages 8/9: a cancel requested before the finalize
         // write must not persist a run the publish stages never ran.
@@ -43,18 +43,28 @@ public sealed class PersistRunStage(
             ctx.Pr,
             ctx.RequirePullRequest().SourceCommitSha,
             ctx.Classification.Kind,
-            ctx.StartedAt,
+            ctx.FixContinuation?.Selection.SourceReview?.Run.StartedAt ?? ctx.StartedAt,
             _Clock.GetUtcNow(),
             Success: true,
             findings,
-            LastObservedCommentAt: lastObservedComment,
+            LastObservedCommentAt: ctx.FixCommentWatermark ?? ctx.FixContinuation?.Selection.SourceReview?.Run.LastObservedCommentAt ?? lastObservedComment,
             Pipeline: ctx.RunKind.ToString(),
-            FindingObservations: ctx.SnapshotFindingObservations(),
-            Diagnostics: ctx.SnapshotDiagnostics());
+            FindingObservations: ctx.ResumeFixContinuation
+                ? ctx.FixContinuation?.Selection.SourceReview?.Run.FindingObservations : ctx.SnapshotFindingObservations(),
+            Diagnostics: ctx.ResumeFixContinuation
+                ? ctx.FixContinuation?.Selection.SourceReview?.Run.Diagnostics : ctx.SnapshotDiagnostics());
 
         _Logger?.LogDebug(
             "persist-run: saving completed run with {FindingCount} finding rows, {PostedThreadCount} posted thread ids, observed human-comment watermark {LastObservedCommentAt}",
             findings.Count, ctx.Published.PostedThreadIds.Count, lastObservedComment);
-        return store.SaveRunAsync(run, ct);
+        if (ctx.FixContinuation is not null) PublishGuardChecks.ThrowIfClaimLost(ctx, "before source review persistence");
+        await store.SaveRunAsync(run, ct).ConfigureAwait(false);
+        if (ctx.FixContinuation is not null && store is IFixContinuationStore checkpoints)
+        {
+            PublishGuardChecks.ThrowIfClaimLost(ctx, "after source review persistence");
+            var checkpoint = (await checkpoints.GetFixContinuationAsync(ctx.RunId, ct).ConfigureAwait(false))!;
+            ctx.FixContinuation = await checkpoints.AdvanceFixContinuationAsync(ctx.RunId, checkpoint.Revision,
+                checkpoint.Selection.Items[0].Key, checkpoint.Progress[0] with { SourceReviewPersisted = true }, ct).ConfigureAwait(false);
+        }
     }
 }

@@ -12,7 +12,7 @@ internal static class PipelineBuilderTestFactory
 {
     public static IPipelineBuilder Create(
         FakePullRequestSource source,
-        FakeFindingStore store,
+        IFindingStore store,
         IGitOps git,
         IChatClientFactory chatClientFactory,
         string workDir,

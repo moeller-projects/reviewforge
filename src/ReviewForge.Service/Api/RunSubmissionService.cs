@@ -38,6 +38,8 @@ public sealed class RunSubmissionService(
             errors.Add("forceReview is supported only for manual ordinary reviews.");
         }
 
+        if (request.FixThreadId is not null && kind != RunKind.Review)
+            errors.Add("fixThreadId is supported only for ordinary reviews.");
         if (errors.Count > 0)
         {
             return new SubmitOutcome.Invalid(errors);
@@ -55,7 +57,7 @@ public sealed class RunSubmissionService(
         try
         {
             var queuedRequest = new ReviewRequest(
-                runId, pr, clock.GetUtcNow(), Trigger: EnqueueTrigger.Manual, Kind: kind, ForceReview: request.ForceReview);
+                runId, pr, clock.GetUtcNow(), Trigger: EnqueueTrigger.Manual, Kind: kind, ForceReview: request.ForceReview, FixThreadId: request.FixThreadId);
             tracker.Register(queuedRequest);
             var result = queue.TryEnqueue(queuedRequest);
             if (!result.Accepted)
@@ -78,8 +80,9 @@ public sealed class RunSubmissionService(
     }
 
     /// <summary>Tracker first (authoritative while the process lives); then the durable queue
-    /// row (Queued read-through after restart); then the store's run row (Completed/Failed
-    /// read-through after restart or tracker retention expiry). Null when the run is unknown.</summary>
+    /// row (Queued read-through after restart); then any unfulfilled fix checkpoint, before the
+    /// source run's Completed/Failed row. Source persistence or an old marker alone cannot hide
+    /// pending output. Null when the run is unknown.</summary>
     public async Task<RunStatus?> GetStatusAsync(Guid runId, CancellationToken ct)
     {
         if (tracker.Get(runId) is { } status)
@@ -97,6 +100,16 @@ public sealed class RunSubmissionService(
             };
         }
 
+        if (store is IFixContinuationStore checkpoints
+            && await checkpoints.GetFixContinuationAsync(runId, ct) is { Selection.SourceReview: { } source } checkpoint)
+        {
+            var fulfilled = checkpoint.IsComplete && store is IRunExecutionStore executions
+                && await executions.IsExecutionFinalizedAsync(runId, ct);
+            if (!fulfilled)
+                return new RunStatus(runId, source.Run.Pr, RunState.Running,
+                    checkpoint.IsComplete ? "execution finalization pending" : "fix continuation pending", clock.GetUtcNow(),
+                    ParseRunKind(source.Run.Pipeline)) { HeadSha = checkpoint.Selection.HeadSha, StartedAt = source.Run.StartedAt };
+        }
         var run = await store.GetRunAsync(runId, ct);
         if (run is null) return null;
         var state = run.CompletedAt is null ? RunState.Running : run.Success ? RunState.Completed : RunState.Failed;

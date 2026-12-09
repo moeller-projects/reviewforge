@@ -6,6 +6,7 @@ using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Resolve.Domain;
 using ReviewForge.Core.Templates;
+using ReviewForge.Core.Workspaces;
 
 namespace ReviewForge.Core.Resolve.Stages;
 
@@ -25,6 +26,11 @@ public sealed class ResolveCommitPushStage(
     public async Task ExecuteAsync(ReviewContext ctx, CancellationToken ct)
     {
         var resolve = ctx.RequireResolveState();
+        var previous = await store.GetResolveActionsAsync(ctx.Pr, resolve.ResolvableComments.Select(c => c.ThreadId).ToArray(), ct).ConfigureAwait(false);
+        if (previous.Any(action => !action.ReplyPosted && action.RunId != ctx.RunId))
+            throw new InvalidOperationException("Reconcile the previous run's pending resolve outcome before replacing it.");
+        var canonical = await store.GetPushedFixesAsync(ctx.Pr, ctx.RunId, ct).ConfigureAwait(false);
+        if (canonical.Count != 0) throw new InvalidOperationException("Recover this run's canonical push intent; never recommit or repush it.");
         var applied = resolve.AppliedResolutions.ToArray();
         logger?.LogDebug("resolve publish starting: appliedResolutions={AppliedResolutionCount}, commitGranularity={CommitGranularity}",
             applied.Length, commitGranularity);
@@ -57,16 +63,21 @@ public sealed class ResolveCommitPushStage(
     {
         var resolve = ctx.RequireResolveState();
         PublishGuardChecks.ThrowIfClaimLost(ctx, "before resolve commit");
+        var expectedLocal = pr.SourceCommitSha;
+        await CheckLocalAsync(ctx, expectedLocal, ct).ConfigureAwait(false);
         var single = commitGranularity == ResolveCommitGranularity.Single;
         var groups = single
             ? [applied]
             : applied.GroupBy(r => string.Join("\0", r.Files.Order(RepoPath.PathComparer)), StringComparer.Ordinal)
                 .OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => g.ToArray()).ToArray();
         logger?.LogDebug("resolve commit groups: groupCount={GroupCount}, singleCommit={SingleCommit}", groups.Length, single);
+        var intentAttempted = false;
         try
         {
             foreach (var group in groups)
             {
+                await CheckLocalAsync(ctx, expectedLocal, ct).ConfigureAwait(false);
+                PublishGuardChecks.ThrowIfClaimLost(ctx, "before each resolve commit");
                 var representative = group[0];
                 var verdict = resolve.ThreadVerdicts.FirstOrDefault(v => v.ThreadId == representative.ThreadId);
                 var threadIds = group.Select(r => r.ThreadId).Order().ToArray();
@@ -75,6 +86,8 @@ public sealed class ResolveCommitPushStage(
                     representative.Files[0], representative.Rationale, verdict?.Evidence ?? string.Empty, threadIds);
                 var paths = single ? group.SelectMany(r => r.Files).Distinct(RepoPath.PathComparer).ToArray() : representative.Files;
                 var sha = await git.CommitAsync(ctx.RequireRepoDir(), message, authorName, authorEmail, paths, ct).ConfigureAwait(false);
+                expectedLocal = sha;
+                PublishGuardChecks.ThrowIfClaimLost(ctx, "after resolve commit");
                 var subject = ConventionalCommitBuilder.SubjectOf(message);
                 logger?.LogDebug("resolve commit created: threadCount={ThreadCount}, fileCount={FileCount}",
                     threadIds.Length, paths.Count);
@@ -85,25 +98,41 @@ public sealed class ResolveCommitPushStage(
                 }
             }
 
-            var tip = await git.GetRemoteTipAsync(ctx.RequireRepoDir(), pr.CloneUrl, branch, pat, ct).ConfigureAwait(false);
-            if (!string.Equals(tip, pr.SourceCommitSha, StringComparison.OrdinalIgnoreCase))
-                throw new PrHeadChangedException(pr.SourceCommitSha, tip ?? "<missing>");
-            // The claim can be lost during the commit loop and the asynchronous tip read
-            // above; re-check it at the irreversible boundary itself, directly before push.
-            logger?.LogDebug("resolve push boundary: groups={GroupCount}", groups.Length);
-            PublishGuardChecks.ThrowIfClaimLost(ctx, "at resolve push");
-            await git.PushAsync(ctx.RequireRepoDir(), pr.CloneUrl, branch, pr.SourceCommitSha, pat, ct).ConfigureAwait(false);
+            resolve.AppliedResolutions = applied;
+            // Freeze the full resolve-specific body before any push; recovery never needs an agent.
+            await PersistActionsAsync(ctx, ct).ConfigureAwait(false);
+            var push = new GuardedPush(git, store, pat);
+            var rows = applied.Select(item => new PushedFix(0, ctx.RunId, $"resolve:{item.ThreadId}",
+                item.CommitSha!, item.CommitSubject!, item.ThreadId, false, true, false, default)).ToArray();
+            intentAttempted = true;
+            await push.SaveIntentAsync(ctx.Pr, ctx.RunId, rows, () => CommitGuard(ctx), ct).ConfigureAwait(false);
+            await push.PushAsync(ctx.Pr, ctx.RunId, ctx.RequireRepoDir(), pr.CloneUrl, branch, pr.SourceCommitSha,
+                () => CommitGuard(ctx), ct, expectedLocal).ConfigureAwait(false);
         }
         catch (PrHeadChangedException)
         {
             ResolveTelemetry.ResolvePushFailures.Add(1, new TagList {{"reason", "pin"}});
-            await PersistPushFailureAsync(ctx, applied, ct).ConfigureAwait(false);
+            using var audit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            try
+            {
+                await PersistPushFailureAsync(ctx, applied, audit.Token, rejected: true).ConfigureAwait(false);
+            }
+            catch (Exception error) { logger?.LogWarning(error, "Failed to persist definite resolve rejection"); }
             throw;
         }
         catch
         {
-            ResolveTelemetry.ResolvePushFailures.Add(1, new TagList {{"reason", "rejected"}});
-            await PersistPushFailureAsync(ctx, applied, ct).ConfigureAwait(false);
+            // A failed save response is not proof of absent intent; read durable state.
+            using var audit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            try
+            {
+                if (intentAttempted)
+                    await ResolveIntentRecovery.ReconcileAsync(ctx, store, audit.Token).ConfigureAwait(false);
+                else
+                    await PersistPushFailureAsync(ctx, applied, audit.Token).ConfigureAwait(false);
+            }
+            catch (Exception error) { logger?.LogWarning(error, "Failed to reconcile pre-push resolve failure"); }
+            ResolveTelemetry.ResolvePushFailures.Add(1, new TagList {{"reason", "unknown"}});
             throw;
         }
 
@@ -112,7 +141,24 @@ public sealed class ResolveCommitPushStage(
         resolve.AppliedResolutions = applied;
     }
 
-    private async Task PersistPushFailureAsync(ReviewContext ctx, AppliedResolution[] applied, CancellationToken ct)
+    private static bool CommitGuard(ReviewContext ctx) => (ctx.PublishGuard?.Invoke() ?? true)
+        && ctx.RepoLease is RepoCheckout { IsDisposed: false } checkout
+        && checkout.PrivateRunId == ctx.RunId && checkout.RepositoryId == ctx.Pr.RepositoryId;
+
+    private async Task CheckLocalAsync(ReviewContext ctx, string expected, CancellationToken ct)
+    {
+        if (ctx.RepoLease is not RepoCheckout checkout || !checkout.IsPrivate || checkout.IsDisposed
+            || checkout.PrivateRunId != ctx.RunId || checkout.RepositoryId != ctx.Pr.RepositoryId
+            || checkout.Path != ctx.RequireRepoDir())
+            throw new InvalidOperationException("Resolve commits require this run's live private checkout.");
+        PublishGuardChecks.ThrowIfClaimLost(ctx, "before local head read");
+        var actual = await git.GetHeadShaAsync(checkout.Path, ct).ConfigureAwait(false);
+        PublishGuardChecks.ThrowIfClaimLost(ctx, "after local head read");
+        if (checkout.IsDisposed || !string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Resolve local HEAD drifted from pinned or own committed progress.");
+    }
+
+    private async Task PersistPushFailureAsync(ReviewContext ctx, AppliedResolution[] applied, CancellationToken ct, bool rejected = false)
     {
         var resolve = ctx.RequireResolveState();
         var outcomes = new Dictionary<int, ResolutionOutcome>(resolve.ResolutionOutcomes);
@@ -126,10 +172,10 @@ public sealed class ResolveCommitPushStage(
         resolve.ResolutionOutcomes = outcomes;
         resolve.ResolutionDetails = details;
         resolve.AppliedResolutions = applied;
-        await PersistActionsAsync(ctx, ct).ConfigureAwait(false);
+        await PersistActionsAsync(ctx, ct, rejected).ConfigureAwait(false);
     }
 
-    private async Task PersistActionsAsync(ReviewContext ctx, CancellationToken ct)
+    private async Task PersistActionsAsync(ReviewContext ctx, CancellationToken ct, bool rejected = false)
     {
         var resolve = ctx.RequireResolveState();
         var verdicts = resolve.ThreadVerdicts.ToDictionary(v => v.ThreadId);
@@ -141,10 +187,18 @@ public sealed class ResolveCommitPushStage(
             var outcome = resolve.ResolutionOutcomes.GetValueOrDefault(comment.ThreadId, ResolutionOutcome.OutOfScope);
             var commit = resolutions.GetValueOrDefault(comment.ThreadId)?.CommitSha;
             if (outcome == ResolutionOutcome.Fixed && commit is null) outcome = ResolutionOutcome.OutOfScope;
-            return new ResolveAction(0, ctx.RunId, comment.ThreadId, verdict.Verdict, outcome, commit, false, _Clock.GetUtcNow());
+            var created = resolve.ResolveActions.FirstOrDefault(a => a.RunId == ctx.RunId && a.ThreadId == comment.ThreadId)?.CreatedAt
+                ?? _Clock.GetUtcNow();
+            var action = new ResolveAction(0, ctx.RunId, comment.ThreadId, verdict.Verdict, outcome, commit, false, created);
+            var body = ResolveReplyFormatter.Format(ctx, action);
+            body += $"\n\n<!-- reviewforge-resolve:{ctx.RunId:N} -->";
+            return action with { ReplyText = body };
         }).ToArray();
         logger?.LogDebug("resolve actions persisted: actionCount={ActionCount}", actions.Length);
-        await store.SaveResolveActionsAsync(ctx.Pr, ctx.RunId, actions, ct).ConfigureAwait(false);
+        if (rejected)
+            await store.SaveRejectedResolveActionsAsync(ctx.Pr, ctx.RunId, actions, ct).ConfigureAwait(false);
+        else
+            await store.SaveResolveActionsAsync(ctx.Pr, ctx.RunId, actions, ct).ConfigureAwait(false);
         resolve.ResolveActions = await store.GetResolveActionsAsync(ctx.Pr, actions.Select(a => a.ThreadId).ToArray(), ct).ConfigureAwait(false);
     }
 }

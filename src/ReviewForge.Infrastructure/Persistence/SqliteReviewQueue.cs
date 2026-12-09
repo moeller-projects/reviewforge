@@ -81,8 +81,8 @@ public sealed class SqliteReviewQueue : IReviewQueue
         using var insert = connection.CreateCommand();
         insert.Transaction = transaction;
         insert.CommandText =
-            "INSERT INTO QueuedRuns (RunId, Org, Project, RepositoryId, PrId, EnqueuedAt, HeadSha, TraceParent, TraceState, Trigger, Kind, ForceReview) " +
-            "VALUES ($runId, $org, $project, $repo, $prId, $enqueuedAt, $headSha, $traceParent, $traceState, $trigger, $kind, $forceReview);";
+            "INSERT INTO QueuedRuns (RunId, Org, Project, RepositoryId, PrId, EnqueuedAt, HeadSha, TraceParent, TraceState, Trigger, Kind, ForceReview, FixThreadId) " +
+            "VALUES ($runId, $org, $project, $repo, $prId, $enqueuedAt, $headSha, $traceParent, $traceState, $trigger, $kind, $forceReview, $fixThreadId);";
         insert.Parameters.AddWithValue("$runId", request.RunId.ToString());
         insert.Parameters.AddWithValue("$org", request.Pr.Org);
         insert.Parameters.AddWithValue("$project", request.Pr.Project);
@@ -95,6 +95,7 @@ public sealed class SqliteReviewQueue : IReviewQueue
         insert.Parameters.AddWithValue("$trigger", request.Trigger.ToString());
         insert.Parameters.AddWithValue("$kind", request.Kind.ToString());
         insert.Parameters.AddWithValue("$forceReview", request.ForceReview);
+        insert.Parameters.AddWithValue("$fixThreadId", (object?)request.FixThreadId ?? DBNull.Value);
         insert.ExecuteNonQuery();
         transaction.Commit();
         // No fallible IO after commit: callers must not roll back an accepted enqueue.
@@ -143,7 +144,7 @@ public sealed class SqliteReviewQueue : IReviewQueue
         using var connection = Open();
         using var cmd = connection.CreateCommand();
         cmd.CommandText =
-            "SELECT RunId, Org, Project, RepositoryId, PrId, EnqueuedAt, HeadSha, TraceParent, TraceState, Trigger, Kind, ForceReview " +
+            "SELECT RunId, Org, Project, RepositoryId, PrId, EnqueuedAt, HeadSha, TraceParent, TraceState, Trigger, Kind, ForceReview, FixThreadId " +
             "FROM QueuedRuns WHERE RunId = $runId AND ClaimedBy IS NULL";
         cmd.Parameters.AddWithValue("$runId", runId.ToString());
         using var reader = cmd.ExecuteReader();
@@ -171,13 +172,13 @@ public sealed class SqliteReviewQueue : IReviewQueue
             cmd.CommandText = $"""
                 WITH wanted(Org,Project,RepositoryId,PrId) AS (VALUES {string.Join(',', values)})
                 SELECT q.RunId,q.Org,q.Project,q.RepositoryId,q.PrId,q.EnqueuedAt,q.HeadSha,
-                    q.TraceParent,q.TraceState,q.Trigger,q.Kind,q.ForceReview,q.ClaimedBy IS NOT NULL
+                    q.TraceParent,q.TraceState,q.Trigger,q.Kind,q.ForceReview,q.FixThreadId,q.ClaimedBy IS NOT NULL
                 FROM QueuedRuns q JOIN wanted w ON q.Org=w.Org AND q.Project=w.Project
                     AND q.RepositoryId=w.RepositoryId AND q.PrId=w.PrId
                 """;
             await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
-                result.Add(new(ReadRequest(reader), reader.GetBoolean(12)));
+                result.Add(new(ReadRequest(reader), reader.GetBoolean(13)));
         }
         return result;
     }
@@ -189,14 +190,14 @@ public sealed class SqliteReviewQueue : IReviewQueue
         using var cmd = connection.CreateCommand();
         cmd.CommandText = """
             SELECT RunId,Org,Project,RepositoryId,PrId,EnqueuedAt,HeadSha,
-                TraceParent,TraceState,Trigger,Kind,ForceReview,ClaimedBy IS NOT NULL
+                TraceParent,TraceState,Trigger,Kind,ForceReview,FixThreadId,ClaimedBy IS NOT NULL
             FROM QueuedRuns ORDER BY EnqueuedAt DESC,RunId DESC LIMIT $count
             """;
         cmd.Parameters.AddWithValue("$count", count);
         var result = new List<QueueRunSnapshot>();
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
-            result.Add(new(ReadRequest(reader), reader.GetBoolean(12)));
+            result.Add(new(ReadRequest(reader), reader.GetBoolean(13)));
         return result;
     }
 
@@ -211,7 +212,7 @@ public sealed class SqliteReviewQueue : IReviewQueue
         {
             select.Transaction = transaction;
             select.CommandText =
-                "SELECT RunId, Org, Project, RepositoryId, PrId, EnqueuedAt, HeadSha, TraceParent, TraceState, Trigger, Kind, ForceReview, " +
+                "SELECT RunId, Org, Project, RepositoryId, PrId, EnqueuedAt, HeadSha, TraceParent, TraceState, Trigger, Kind, ForceReview, FixThreadId, " +
                 "ClaimedBy IS NOT NULL FROM QueuedRuns " +
                 "WHERE ClaimedBy IS NULL OR ClaimedAt < $reclaimBefore ORDER BY rowid LIMIT 1;";
             select.Parameters.AddWithValue("$reclaimBefore", Stamp(now - _ClaimTtl));
@@ -222,7 +223,7 @@ public sealed class SqliteReviewQueue : IReviewQueue
             }
 
             request = ReadRequest(reader);
-            reclaimed = reader.GetBoolean(12);
+            reclaimed = reader.GetBoolean(13);
         }
 
         using (var update = connection.CreateCommand())
@@ -311,6 +312,7 @@ public sealed class SqliteReviewQueue : IReviewQueue
             reader.IsDBNull(6) ? null : reader.GetString(6),
             trigger,
             kind,
-            reader.GetBoolean(11));
+            reader.GetBoolean(11),
+            reader.IsDBNull(12) ? null : reader.GetInt32(12));
     }
 }

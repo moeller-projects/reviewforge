@@ -79,6 +79,57 @@ public class ReviewWorkerTests
     }
 
     [Fact]
+    public async Task Resolve_worker_recovers_disconnected_reply_before_new_work_without_finalizing_skipped_retry()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var source = new FakePullRequestSource { RetainPublicationEvidence = true,
+            Threads = [new(7, null, ReviewThreadStatus.Active, [])] };
+        var store = new FakeFindingStore();
+        var git = new FakeGitOps();
+        git.RemoteBranchCommits.Add("accepted-commit");
+        var original = Guid.NewGuid();
+        var body = $"durable outcome\n<!-- reviewforge-resolve:{original:N} -->";
+        await store.SaveResolveActionsAsync(Key, original,
+            [new(0, original, 7, TriageVerdict.Actionable, ResolutionOutcome.Fixed, "accepted-commit", false, DateTimeOffset.UtcNow, body)], ct);
+        await store.SavePushedFixesAsync(Key, original,
+            [new(0, original, "resolve:7", "accepted-commit", "subject", 7, false, true, false, default)], ct);
+        var chat = new ScriptedChatClient { ThrowOnResponse = new InvalidOperationException("recovery must not call a model") };
+        var options = new ResolveOptions { Enabled = true, AllowedAuthors = [source.Pr.CreatorId], RequireCommand = true };
+        source.AfterReply = (_, _) => throw new IOException("accepted then disconnected");
+        using (var first = new Harness(source: source, store: store, git: git, resolveOptions: options, chat: chat))
+        {
+            var acknowledged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            first.Queue.OnAcknowledge = _ => acknowledged.TrySetResult();
+            first.Queue.TryEnqueue(new(original, Key, first.Clock.GetUtcNow(), Kind: RunKind.Resolve));
+            await first.Worker.StartAsync(ct);
+            await acknowledged.Task.WaitAsync(TimeSpan.FromSeconds(15), ct);
+            await first.Worker.StopAsync(ct);
+            Assert.Equal(RunState.Failed, first.Tracker.Get(original)!.State);
+        }
+        source.AfterReply = null;
+        var retry = Guid.NewGuid();
+        using (var second = new Harness(source: source, store: store, git: git, resolveOptions: options, chat: chat))
+        {
+            var acknowledged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            second.Queue.OnAcknowledge = _ => acknowledged.TrySetResult();
+            second.Queue.TryEnqueue(new(retry, Key, second.Clock.GetUtcNow(), Kind: RunKind.Resolve));
+            await second.Worker.StartAsync(ct);
+            await acknowledged.Task.WaitAsync(TimeSpan.FromSeconds(15), ct);
+            await second.Worker.StopAsync(ct);
+            Assert.Equal(RunState.Skipped, second.Tracker.Get(retry)!.State);
+            Assert.Equal(nameof(StageId.RecoverResolve), second.Tracker.Get(retry)!.CurrentStage);
+        }
+        Assert.True(Assert.Single(store.ResolveActions).ReplyPosted);
+        Assert.True(Assert.Single(store.PushedFixes).ReplyPosted);
+        Assert.Single(source.Replies);
+        Assert.DoesNotContain(store.Runs, run => run.Id == retry);
+        Assert.False(await store.IsExecutionFinalizedAsync(retry, ct));
+        Assert.Empty(git.Commits);
+        Assert.Empty(git.Pushes);
+        Assert.Equal(0, chat.Calls);
+    }
+
+    [Fact]
     public async Task Successful_run_writes_independent_execution_marker()
     {
         using var h = new Harness(

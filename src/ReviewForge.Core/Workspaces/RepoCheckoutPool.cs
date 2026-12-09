@@ -150,7 +150,7 @@ public sealed class RepoCheckoutPool
             CheckoutTelemetry.CheckoutAcquireMilliseconds.Record(
                 Stopwatch.GetElapsedTime(started).TotalMilliseconds,
                 new TagList {{ReviewForgeTelemetry.TagKind, "private"}});
-            return new RepoCheckout(repoPath, new PrivateCheckoutLease(lockLease, _Eviction, path));
+            return new RepoCheckout(repoPath, new PrivateCheckoutLease(lockLease, _Eviction, path), runId, repositoryId);
         }
         catch
         {

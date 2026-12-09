@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using ReviewForge.Core.AutoFix;
 using ReviewForge.Core.Commits;
 using ReviewForge.Core.Domain;
+using ReviewForge.Core.Comments;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Telemetry;
 

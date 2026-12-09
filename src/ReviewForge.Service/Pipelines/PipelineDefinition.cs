@@ -32,6 +32,10 @@ public enum StageId
     ResolveCommitPush,
     ReplyComments,
     PersistRun,
+    RecoverResolve,
+    ContinueReviewFixes,
+    BindReviewFixTargets,
+    ResumeReviewSource,
 }
 
 public sealed record PipelineFeatures(
@@ -60,9 +64,9 @@ public static class Pipelines
             throw new InvalidOperationException("IGitOps is required when AutoFix:PublishMode is CommitOnHead");
 
         var features = new PipelineFeatures(
-            CheckoutMode: autoFix.IsCommitOnHead ? CheckoutMode.Private : CheckoutMode.Pooled,
+            CheckoutMode: CheckoutMode.Pooled,
             IncludeVerifyFindings: verifyFindings.Enabled,
-            IncludeCommitFixes: hasGitOps,
+            IncludeCommitFixes: false,
             IncludeVerifyBuild: false,
             CleanRunVote: cleanRunVote);
         var stages = new List<StageId>
@@ -78,9 +82,7 @@ public static class Pipelines
         if (features.IncludeVerifyFindings)
             stages.Add(StageId.VerifyFindings);
         stages.AddRange([StageId.CompareFindings, StageId.AutoFixFindings, StageId.BeginRun]);
-        if (features.IncludeCommitFixes)
-            stages.Add(StageId.CommitFixes);
-        stages.AddRange([StageId.TriageThreads, StageId.PublishFindings, StageId.PersistRun]);
+        stages.AddRange([StageId.TriageThreads, StageId.PublishFindings, StageId.BindReviewFixTargets, StageId.PersistRun, StageId.ContinueReviewFixes]);
 
         return new PipelineDefinition(RunKind.Review, stages, features);
     }
@@ -130,6 +132,7 @@ public static class Pipelines
             StageId.FetchPrContext,
             StageId.ResolveGate,
             StageId.PrepareRepository,
+            StageId.RecoverResolve,
             StageId.CollectComments,
             StageId.TriageComments,
             StageId.PlanFixes,

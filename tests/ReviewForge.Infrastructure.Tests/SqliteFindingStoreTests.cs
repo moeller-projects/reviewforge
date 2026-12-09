@@ -858,7 +858,7 @@ public class SqliteFindingStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Prune_deletes_pushed_fixes_with_their_run()
+    public async Task Prune_deletes_completed_pushed_fixes_with_their_run()
     {
         var now = DateTimeOffset.UtcNow;
         var oldRun = Run("old", now.AddDays(-10), success: false, "old-key");
@@ -870,6 +870,9 @@ public class SqliteFindingStoreTests : IDisposable
             oldRun.Id,
             [new PushedFix(0, oldRun.Id, "old-key", "deadbeef", "fix: old", null, false, false, false, now.AddDays(-10))],
             CancellationToken.None);
+        await _Store.ConfirmPushedFixesAsync(Key, oldRun.Id, CancellationToken.None);
+        var row = Assert.Single(await _Store.GetPushedFixesAsync(Key, oldRun.Id, CancellationToken.None));
+        await _Store.MarkPushedFixRepliedAsync(row.Id, CancellationToken.None);
 
         var pruned = await _Store.PruneAsync(now.AddDays(-1), minRunsPerPr: 1, CancellationToken.None);
 

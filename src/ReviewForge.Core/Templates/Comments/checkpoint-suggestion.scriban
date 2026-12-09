@@ -1,0 +1,13 @@
+{{ preamble }}
+
+### 🔧 Suggested fix
+
+{{ rationale }}
+
+**AI-assisted fix — verify before accepting**
+
+{{ fence }}suggestion
+{{ replacement }}
+{{ fence }}
+
+{{ marker }}

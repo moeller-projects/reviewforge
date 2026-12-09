@@ -59,6 +59,13 @@ public sealed class DiscoveryService(
 
     public CompletedDiscoverySweep? LatestCompletedSweep => Volatile.Read(ref _LatestCompletedSweep);
 
+    private static bool IsFixitThread(ReviewThread thread)
+    {
+        var text = thread.Comments.LastOrDefault(c => c.IsHuman)?.Text.Trim();
+        return text is not null && text.StartsWith("/fixit", StringComparison.OrdinalIgnoreCase)
+            && (text.Length == 6 || char.IsWhiteSpace(text[6]));
+    }
+
     public async Task<DiscoveryReport> RunSweepAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -190,6 +197,7 @@ public sealed class DiscoveryService(
                 Skip(candidate.Key, cheap.Reason);
                 return;
             }
+            var prior = await store.GetLastCompletedRunAsync(candidate.Key, token);
             IReadOnlyList<ReviewThread>? threads = null;
             ResolveCommand? resolveCommand = null;
             var resolveRun = false;
@@ -201,14 +209,14 @@ public sealed class DiscoveryService(
                 threads = await source.GetThreadsAsync(candidate.Key, token);
                 resolveCommand = ResolveCommandDetector.Scan(threads, candidate.Pr.CreatorId, resolveWatermark)
                     .OrderBy(c => c.PublishedAt).LastOrDefault();
-                var newHumanComment = threads.SelectMany(t => t.Comments)
+                var newHumanComment = threads.Where(t => !IsFixitThread(t)).SelectMany(t => t.Comments)
                     .Any(c => c.IsHuman && (resolveWatermark is null || c.PublishedAt > resolveWatermark));
                 var deferredThreadIds = (await store.GetResolveActionsAsync(candidate.Key, [], token)
                         .ConfigureAwait(false))
                     .Where(action => action.Outcome == ResolutionOutcome.Deferred)
                     .Select(action => action.ThreadId).ToHashSet();
                 var hasDeferredActions = threads.Any(thread =>
-                    deferredThreadIds.Contains(thread.Id)
+                    !IsFixitThread(thread) && deferredThreadIds.Contains(thread.Id)
                     && thread.Status is not (ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed)
                     && thread.Comments.Any(comment => comment.IsHuman));
                 if (_Resolve.RequireCommand)
@@ -221,15 +229,24 @@ public sealed class DiscoveryService(
                 }
             }
 
+            FixCommand? fixCommand = null;
+            if (autoFix is { Enabled: true, EnableThreadFixCommands: true } && !candidate.Pr.IsDraft)
+            {
+                threads ??= await source.GetThreadsAsync(candidate.Key, token);
+                fixCommand = FixCommandDetector.Scan(threads, candidate.Pr.CreatorId, prior?.LastObservedCommentAt)
+                    .OrderBy(c => threads.Single(t => t.Id == c.ThreadId).LastNonSystemComment!.PublishedAt)
+                    .ThenBy(c => c.ThreadId).LastOrDefault();
+                // Reserved author commands enter only their own exact review continuation, never PR-wide resolve.
+                if (fixCommand is not null) { resolveRun = false; resolveCommand = null; }
+            }
             var workItems = await source.GetLinkedWorkItemsAsync(candidate.Key, token);
             var workItemDecision = DiscoveryFilter.Evaluate(candidate, workItems.Count, lastReviewedHeadSha: null, _Rules);
-            if (!workItemDecision.Interesting && !resolveRun)
+            if (!workItemDecision.Interesting && !resolveRun && fixCommand is null)
             {
                 Skip(candidate.Key, workItemDecision.Reason);
                 return;
             }
 
-            var prior = await store.GetLastCompletedRunAsync(candidate.Key, token);
             var hasNewHumanComments = false;
             if (prior is not null
                 && string.Equals(candidate.Pr.SourceCommitSha, prior.HeadSha, StringComparison.Ordinal))
@@ -241,7 +258,7 @@ public sealed class DiscoveryService(
                     .Any(c => c.IsHuman && c.PublishedAt > watermark);
             }
 
-            if (!resolveRun)
+            if (!resolveRun && fixCommand is null)
             {
                 var headDecision = DiscoveryFilter.Evaluate(
                     candidate, workItems.Count, prior?.HeadSha, _Rules, hasNewHumanComments);
@@ -262,7 +279,7 @@ public sealed class DiscoveryService(
                 return;
             }
 
-            if (resolveCommand is null)
+            if (resolveCommand is null && fixCommand is null)
             {
                 var recentRuns = await store.GetRecentRunsAsync(candidate.Key, count: 10, token);
                 var blockedUntil = FailureBackoff.BlockedUntil(
@@ -277,7 +294,7 @@ public sealed class DiscoveryService(
 
             // Loop guard suppresses discovery-triggered runs only. An author-issued resolve
             // command is manual and may intentionally address the bot's preceding commit.
-            if (resolveCommand is null && autoFix is not null && _Pool is not null)
+            if (resolveCommand is null && fixCommand is null && autoFix is not null && _Pool is not null)
             {
                 var headInfo = await _Pool.GetMirrorCommitInfoAsync(
                     candidate.Key.RepositoryId, candidate.Pr.SourceCommitSha, token);
@@ -323,8 +340,9 @@ public sealed class DiscoveryService(
                         _Clock.GetUtcNow(),
                         Activity.Current?.Context,
                         candidate.Pr.SourceCommitSha,
-                        Trigger: resolveCommand is null ? EnqueueTrigger.Discovery : EnqueueTrigger.ResolveCommand,
-                        Kind: kind);
+                        Trigger: fixCommand is not null ? EnqueueTrigger.FixCommand
+                            : resolveCommand is null ? EnqueueTrigger.Discovery : EnqueueTrigger.ResolveCommand,
+                        Kind: kind, FixThreadId: fixCommand?.ThreadId);
                     tracker.Register(request);
                     if (!queue.TryEnqueue(request).Accepted)
                     {

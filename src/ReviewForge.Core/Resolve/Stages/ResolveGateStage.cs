@@ -18,12 +18,14 @@ public sealed class ResolveGateStage(
     {
         var resolve = ctx.RequireResolveState();
         var pr = ctx.RequirePullRequest();
-        if (!string.IsNullOrWhiteSpace(resolve.RequestedHeadSha)
+        var priorActions = await store.GetResolveActionsAsync(ctx.Pr, [], ct).ConfigureAwait(false);
+        var recovery = priorActions.Any(action => !action.ReplyPosted)
+            || (await store.GetPushedFixesAsync(ctx.Pr, ctx.RunId, ct).ConfigureAwait(false)).Count != 0;
+        if (!recovery && !string.IsNullOrWhiteSpace(resolve.RequestedHeadSha)
             && !string.Equals(resolve.RequestedHeadSha, pr.SourceCommitSha, StringComparison.OrdinalIgnoreCase))
             throw new PrHeadChangedException(resolve.RequestedHeadSha, pr.SourceCommitSha);
         var apiManual = ctx.RunKind == RunKind.Resolve && ctx.Trigger == EnqueueTrigger.Manual;
         var lastResolveRun = apiManual ? null : await store.GetLastCompletedResolveRunAsync(ctx.Pr, ct).ConfigureAwait(false);
-        var priorActions = await store.GetResolveActionsAsync(ctx.Pr, [], ct).ConfigureAwait(false);
         var activeThreads = ctx.Fetch.Threads
             .Where(thread => thread.Status is not (ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed)
                              && thread.Comments.Any(comment => comment.IsHuman))
@@ -42,6 +44,9 @@ public sealed class ResolveGateStage(
             apiManual || allowedAuthors.Contains(pr.CreatorId), deferredThreadIds,
             requireCommand, pr.CreatorId);
         logger?.LogDebug("resolve gate decision: {Decision}", decision);
+        // Recovery consumes only existing immutable outcomes, not newly eligible comments.
+        if (decision is ResolveGateDecision.NoComments or ResolveGateDecision.NoNewComments
+            && recovery) return;
         if (decision != ResolveGateDecision.Continue)
         {
             logger?.LogInformation("resolve gate terminated run: {Decision}", decision);

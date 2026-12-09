@@ -3,6 +3,7 @@ using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using ReviewForge.Core.AutoFix;
 using ReviewForge.Core.Domain;
+using ReviewForge.Core.Comments;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Telemetry;
 using ReviewForge.Core.Templates;
@@ -40,6 +41,7 @@ public sealed class PublishFindingsStage(
         // every write; the remaining work is bounded (one HTTP round-trip per write).
         ct.ThrowIfCancellationRequested();
         ct = CancellationToken.None;
+        var publishSuggestedFix = ctx.FixContinuation?.Selection.SourceReview?.IncludeSuggestedFix ?? includeSuggestedFix;
 
         var pushedFixRowIds = new Dictionary<string, int>(StringComparer.Ordinal);
 
@@ -71,28 +73,34 @@ public sealed class PublishFindingsStage(
         var legacyKeys = ctx.Validation.AcceptedFindings.Where(f => f.Comparison is null)
             .Select(f => f.DedupeKey).ToHashSet(StringComparer.Ordinal);
         var liveThreadKeys = publicationThreads
+            .Where(t => ctx.FixContinuation is null || (t.Comments.Count > 0 && t.Comments[0].IsBot
+                && t.Comments[0].AuthorId == ctx.Fetch.CurrentUser!.Id))
             .Where(t => t.DedupeKey is not null
                         && t.Status is ReviewThreadStatus.Active or ReviewThreadStatus.Pending)
             .Select(t => t.DedupeKey!)
             .ToHashSet(StringComparer.Ordinal);
 
         var regressedThreadIds = publicationThreads
+            .Where(t => ctx.FixContinuation is null || (t.Comments.Count > 0 && t.Comments[0].IsBot
+                && t.Comments[0].AuthorId == ctx.Fetch.CurrentUser!.Id))
             .Where(t => t.DedupeKey is not null
                         && legacyKeys.Contains(t.DedupeKey)
                         && ctx.Reasoning.Collector.RegressedKeys.Contains(t.DedupeKey)
                         && t.Status is ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed)
             .ToDictionary(t => t.DedupeKey!, t => t.Id, StringComparer.Ordinal);
 
-        var updates = ctx.Validation.AcceptedFindings.Where(f => !f.IsDuplicate && f.Comparison is not null
-                && f.DedupeKey is not null && !regressedThreadIds.ContainsKey(f.DedupeKey))
-            .Where(f => FindingPublication.FindPosted(publicationThreads, ctx.RunId, ctx.RequirePullRequest().SourceCommitSha, f, ctx.Fetch.CurrentUser!.Id) is not null
-                || FindingPublication.FindUpdateTarget(publicationThreads, f, ctx.Fetch.CurrentUser!.Id) is not null)
+        var updates = ctx.Validation.AcceptedFindings.Where(f => !f.IsDuplicate)
+            .Where(f => SourceIntent(ctx, f) is { } intent ? intent.ExistingThreadId is not null
+                : f.Comparison is not null && f.DedupeKey is not null && !regressedThreadIds.ContainsKey(f.DedupeKey)
+                    && (FindSourcePosted(ctx, publicationThreads, f) is not null
+                        || FindingPublication.FindUpdateTarget(publicationThreads, f, ctx.Fetch.CurrentUser!.Id) is not null))
             .ToList();
         var updateKeys = updates.Select(f => f.DedupeKey!).ToHashSet(StringComparer.Ordinal);
         var toPost = ctx.Validation.AcceptedFindings.Where(f => !f.IsDuplicate)
-            .Where(f => f.DedupeKey is null || (!updateKeys.Contains(f.DedupeKey)
-                && !regressedThreadIds.ContainsKey(f.DedupeKey)
-                && (f.Comparison is not null || !liveThreadKeys.Contains(f.DedupeKey))))
+            .Where(f => SourceIntent(ctx, f) is { } intent ? intent.ExistingThreadId is null
+                : f.DedupeKey is null || (!updateKeys.Contains(f.DedupeKey)
+                    && !regressedThreadIds.ContainsKey(f.DedupeKey)
+                    && (f.Comparison is not null || !liveThreadKeys.Contains(f.DedupeKey))))
             .ToList();
         foreach (var finding in toPost.Concat(updates).Where(f => f.Comparison is not null))
             finding.PublicationMarker = FindingPublication.Marker(ctx.RunId, ctx.RequirePullRequest().SourceCommitSha, finding);
@@ -145,7 +153,9 @@ public sealed class PublishFindingsStage(
                      !f.IsDuplicate && f.Comparison is null && f.DedupeKey is not null && liveThreadKeys.Contains(f.DedupeKey)))
         {
             var thread = publicationThreads.First(t => t.DedupeKey == finding.DedupeKey
-                && t.Status is ReviewThreadStatus.Active or ReviewThreadStatus.Pending);
+                && t.Status is ReviewThreadStatus.Active or ReviewThreadStatus.Pending
+                && (ctx.FixContinuation is null || (t.Comments.Count > 0 && t.Comments[0].IsBot
+                    && t.Comments[0].AuthorId == ctx.Fetch.CurrentUser!.Id)));
             await store.MarkFindingPublishedAsync(ctx.RunId, finding.DedupeKey!, thread.Id, ct).ConfigureAwait(false);
             posted[finding.DedupeKey!] = thread.Id;
         }
@@ -185,9 +195,19 @@ public sealed class PublishFindingsStage(
                                 fix.Proposal.FilePath, fix.Proposal.StartLine, fix.Proposal.EndLine)
                         }
                         : finding;
-                    if (!includeSuggestedFix)
+                    if (!publishSuggestedFix)
                         toPublish = toPublish with { Suggestion = null };
-                    var threadId = await source.PostFindingThreadAsync(ctx.Pr, toPublish, ct).ConfigureAwait(false);
+                    if (SourceIntent(ctx, finding) is { } intent)
+                        toPublish = toPublish with { RenderedPublicationBody = intent.NewBody,
+                            Anchor = intent.NewAnchor is { } frozenAnchor ? new(frozenAnchor.FilePath, frozenAnchor.StartLine, frozenAnchor.EndLine) : null };
+                    var reconciled = await ReconcileSourceFindingAsync(ctx, finding,
+                        toPublish.RenderedPublicationBody ?? CommentFormatter.FormatFinding(toPublish), ct).ConfigureAwait(false);
+                    if (ctx.FixContinuation is not null)
+                    {
+                        if (reconciled is null) await EnsureHeadUnchangedAsync(ctx, ct).ConfigureAwait(false);
+                        PublishGuardChecks.ThrowIfClaimLost(ctx, "before source finding write");
+                    }
+                    var threadId = reconciled ?? await source.PostFindingThreadAsync(ctx.Pr, toPublish, ct).ConfigureAwait(false);
                     newlyPosted[finding.DedupeKey!] = threadId;
                     posted[finding.DedupeKey!] = threadId;
                     // Persist before any follow-up write (including pushed-fix bookkeeping).
@@ -221,7 +241,8 @@ public sealed class PublishFindingsStage(
                 try
                 {
                     PublishGuardChecks.ThrowIfClaimLost(ctx, "during publish");
-                    var body = CommentFormatter.FormatFinding(finding, includeSuggestedFix);
+                    var body = SourceIntent(ctx, finding)?.NewBody ?? CommentFormatter.FormatFinding(finding, publishSuggestedFix);
+                    var reconciled = await ReconcileSourceFindingAsync(ctx, finding, body, ct).ConfigureAwait(false);
                     var committedRowId = finding.AppliedFix?.CommitSha is not null
                                          && finding.DedupeKey is { } key
                                          && pushedFixRowIds.TryGetValue(key, out var rowId)
@@ -236,8 +257,10 @@ public sealed class PublishFindingsStage(
                         return;
                     }
 
+                    if (ctx.FixContinuation is not null && reconciled is null)
+                        await EnsureHeadUnchangedAsync(ctx, ct).ConfigureAwait(false);
                     PublishGuardChecks.ThrowIfClaimLost(ctx, "before general finding");
-                    var threadId = await source.PostGeneralCommentAsync(ctx.Pr, body, finding.DedupeKey, ct)
+                    var threadId = reconciled ?? await source.PostGeneralCommentAsync(ctx.Pr, body, finding.DedupeKey, ct)
                         .ConfigureAwait(false);
                     newlyPosted[finding.DedupeKey!] = threadId;
                     posted[finding.DedupeKey!] = threadId;
@@ -268,14 +291,23 @@ public sealed class PublishFindingsStage(
         {
             var key = finding.DedupeKey!;
             var currentThreads = await source.GetThreadsAsync(ctx.Pr, ct).ConfigureAwait(false);
-            var thread = FindingPublication.FindPosted(currentThreads, ctx.RunId, ctx.RequirePullRequest().SourceCommitSha, finding, ctx.Fetch.CurrentUser!.Id);
+            var intent = SourceIntent(ctx, finding);
+            var thread = FindSourcePosted(ctx, currentThreads, finding);
             if (thread is null)
             {
-                thread = FindingPublication.FindUpdateTarget(currentThreads, finding, ctx.Fetch.CurrentUser!.Id)
-                    ?? throw new InvalidOperationException("Finding update target is no longer an owned open thread.");
+                thread = FindSourceUpdateTarget(ctx, currentThreads, finding)
+                    ?? throw new InvalidOperationException("Finding update target is no longer the frozen owned thread.");
                 await EnsureHeadUnchangedAsync(ctx, ct).ConfigureAwait(false);
                 PublishGuardChecks.ThrowIfClaimLost(ctx, "before finding update");
-                await source.ReplyToThreadAsync(ctx.Pr, thread.Id, FindingPublication.FormatUpdate(finding, includeSuggestedFix), ct).ConfigureAwait(false);
+                var updateBody = intent?.UpdateBody ?? FindingPublication.FormatUpdate(finding, publishSuggestedFix);
+                var reconciled = await ReconcileSourceFindingAsync(ctx, finding, updateBody, ct, thread.Id).ConfigureAwait(false);
+                if (ctx.FixContinuation is not null)
+                {
+                    if (reconciled is null) await EnsureHeadUnchangedAsync(ctx, ct).ConfigureAwait(false);
+                    PublishGuardChecks.ThrowIfClaimLost(ctx, "before source finding update");
+                }
+                if (reconciled is null)
+                    await source.ReplyToThreadAsync(ctx.Pr, thread.Id, updateBody, ct).ConfigureAwait(false);
                 ReviewTelemetry.ThreadsReplied.Add(1);
                 if (finding.AppliedFix is { } applied)
                 {
@@ -360,7 +392,16 @@ public sealed class PublishFindingsStage(
         // and, in CommitOnHead mode, stage 10's "Fixed in {sha}" replies. A reply that has a
         // pushed-fix row ("thread-{id}" key) marks it replied — including the already-posted
         // skip path (exactly-once convergence).
-        foreach (var (threadId, text) in ctx.AutoFix.FixCommandReplies)
+        if (ctx.FixContinuation?.Selection.SourceReview is { } frozenSource)
+        {
+            var writes = frozenSource.Writes.Where(w => w.Id.StartsWith("command-", StringComparison.Ordinal)).ToArray();
+            if (writes.Length != frozenSource.CommandReplies.Length)
+                throw new InvalidOperationException("Frozen command replies lack source delivery intents.");
+            var delivery = new SourceReviewDelivery(source, store);
+            foreach (var write in writes)
+                await delivery.ApplyAsync(ctx, write.Id, superseded: false, ct).ConfigureAwait(false);
+        }
+        foreach (var (threadId, text) in ctx.FixContinuation is null ? ctx.AutoFix.FixCommandReplies : [])
         {
             PublishGuardChecks.ThrowIfClaimLost(ctx, $"before fix command reply on thread {threadId}");
             var body = CommentFormatter.WithBotPreamble(text);
@@ -390,21 +431,16 @@ public sealed class PublishFindingsStage(
 
         // Summary must post AFTER findings (readers of the PR see findings first).
         PublishGuardChecks.ThrowIfClaimLost(ctx, "before summary");
-        var summaryThreadId = await source.PostGeneralCommentAsync(
-                ctx.Pr,
-                CommentFormatter.FormatSummary(
-                    ctx.RequireResult(), ctx.Fetch.WorkItems, ctx.Triage.UnansweredThreads, ctx.Classification.Kind,
-                    appliedFixCount: publishedFixCount,
-                    duplicateCount: ctx.Validation.AcceptedFindings.Count(f => f.IsDuplicate)),
-                dedupeKey: null,
-                ct: ct)
-            .ConfigureAwait(false);
+        var summaryBody = ctx.FixContinuation?.Selection.SourceReview?.SummaryBody ?? CommentFormatter.FormatSummary(
+            ctx.RequireResult(), ctx.Fetch.WorkItems, ctx.Triage.UnansweredThreads, ctx.Classification.Kind,
+            appliedFixCount: publishedFixCount,
+            duplicateCount: ctx.Validation.AcceptedFindings.Count(f => f.IsDuplicate));
+        var summaryThreadId = await PublishSourceSummaryAsync(ctx, summaryBody, ct).ConfigureAwait(false);
 
         var acceptanceCriteria = ctx.RequireResult().Narrative.AcceptanceCriteria ?? [];
-        var workItemsWithCriteria = ctx.Fetch.WorkItems
-            .Where(item => !string.IsNullOrWhiteSpace(item.AcceptanceCriteria))
-            .Select(item => item.Id)
-            .ToHashSet();
+        var workItemsWithCriteria = ctx.FixContinuation?.Selection.SourceReview?.RequiredCriteriaIds.ToHashSet()
+            ?? ctx.Fetch.WorkItems.Where(item => !string.IsNullOrWhiteSpace(item.AcceptanceCriteria))
+                .Select(item => item.Id).ToHashSet();
         var criteriaReportedForEveryWorkItem = workItemsWithCriteria.All(id => acceptanceCriteria.Any(v => v.WorkItemId == id));
         var allAcceptanceCriteriaMet = criteriaReportedForEveryWorkItem
                                        && acceptanceCriteria.All(v => v.Status == AcStatus.Met);
@@ -489,6 +525,98 @@ public sealed class PublishFindingsStage(
     /// Re-fetch the thread immediately before replying: a previous attempt or a
     /// competing run may have posted this exact reply after ctx.Fetch.Threads was fetched.
     /// </summary>
+    private static FixSourceTargetIntent? SourceIntent(ReviewContext ctx, RichFinding finding)
+        => finding.DedupeKey is { } key
+            ? ctx.FixContinuation?.Selection.SourceReview?.FindingTargets.GetValueOrDefault(key)
+                ?? ctx.FixContinuation?.Selection.Items.FirstOrDefault(item => item.Key == key)?.SourceTarget : null;
+
+    private static ReviewThread? FindSourceUpdateTarget(ReviewContext ctx, IReadOnlyList<ReviewThread> threads, RichFinding finding)
+        => SourceIntent(ctx, finding) is { } intent
+            ? threads.SingleOrDefault(t => intent.ExistingThreadId is not null
+                && t.Status is ReviewThreadStatus.Active or ReviewThreadStatus.Pending
+                && intent.Matches(t, finding.DedupeKey!, ctx.Fetch.CurrentUser!))
+            : FindingPublication.FindUpdateTarget(threads, finding, ctx.Fetch.CurrentUser!.Id);
+
+    private static ReviewThread? FindSourcePosted(ReviewContext ctx, IReadOnlyList<ReviewThread> threads, RichFinding finding)
+    {
+        if (SourceIntent(ctx, finding) is not { } intent)
+            return FindingPublication.FindPosted(threads, ctx.RunId, ctx.RequirePullRequest().SourceCommitSha, finding, ctx.Fetch.CurrentUser!.Id);
+        return threads.SingleOrDefault(t => intent.Matches(t, finding.DedupeKey!, ctx.Fetch.CurrentUser!)
+            && (intent.ExistingThreadId is null ? t.Comments[0].Text == intent.NewBody
+                : t.Id == intent.ExistingThreadId && t.Comments.Any(c => c.IsBot
+                    && c.AuthorId == ctx.Fetch.CurrentUser!.Id && c.Text == intent.UpdateBody)));
+    }
+
+    private async Task<int?> ReconcileSourceFindingAsync(ReviewContext ctx, RichFinding finding, string body,
+        CancellationToken ct, int? updateTarget = null)
+    {
+        if (ctx.FixContinuation is null) return null;
+        var threads = await source.GetThreadsAsync(ctx.Pr, ct).ConfigureAwait(false);
+        var intent = SourceIntent(ctx, finding);
+        if (intent is not null && intent.ExistingThreadId != updateTarget)
+            throw new InvalidOperationException("Finding publication cannot change its frozen root/update operation.");
+        var anchor = intent?.NewAnchor ?? (finding is { Anchor: not null, AnchorDowngraded: false }
+            ? new ThreadAnchor(finding.Anchor.FilePath, finding.Anchor.StartLine, finding.Anchor.EndLine) : null);
+        var evidence = threads.SingleOrDefault(t => (updateTarget is null ? t.DedupeKey == finding.DedupeKey : t.Id == updateTarget)
+            && (updateTarget is not null && intent is not null ? intent.Matches(t, finding.DedupeKey!, ctx.Fetch.CurrentUser!) : t.Anchor == anchor)
+            && (updateTarget is null
+                ? t.Comments.Count > 0 && t.Comments[0].IsBot && t.Comments[0].AuthorId == ctx.Fetch.CurrentUser!.Id && t.Comments[0].Text == body
+                : t.Comments.Any(c => c.IsBot && c.AuthorId == ctx.Fetch.CurrentUser!.Id && c.Text == body)));
+        if (evidence is not null)
+        {
+            await store.MarkFindingPublishedAsync(ctx.RunId, finding.DedupeKey!, evidence.Id, ct).ConfigureAwait(false);
+            return evidence.Id;
+        }
+        if (updateTarget is not null && FindSourceUpdateTarget(ctx, threads, finding)?.Id != updateTarget)
+            throw new InvalidOperationException("Finding update target changed before publication intent.");
+        var run = await store.GetRunAsync(ctx.RunId, ct).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("Missing source publication shell.");
+        var row = run.Findings.Single(f => f.DedupeKey == finding.DedupeKey);
+        if (row.PublicationAttempted || row.Published)
+            throw new InvalidOperationException("Source finding attempt is unobserved; no blind repost is allowed.");
+        PublishGuardChecks.ThrowIfClaimLost(ctx, "before source finding intent");
+        await store.SetFindingPublicationAttemptedAsync(ctx.RunId, finding.DedupeKey!, true, ct).ConfigureAwait(false);
+        PublishGuardChecks.ThrowIfClaimLost(ctx, "after source finding intent");
+        if (updateTarget is not null)
+        {
+            var currentThreads = await source.GetThreadsAsync(ctx.Pr, ct).ConfigureAwait(false);
+            PublishGuardChecks.ThrowIfClaimLost(ctx, "after final source finding target read");
+            if (FindSourceUpdateTarget(ctx, currentThreads, finding)?.Id != updateTarget)
+                throw new InvalidOperationException("Finding update target changed after publication intent.");
+        }
+        return null;
+    }
+
+    private async Task<int> PublishSourceSummaryAsync(ReviewContext ctx, string body, CancellationToken ct)
+    {
+        if (ctx.FixContinuation is null)
+            return await source.PostGeneralCommentAsync(ctx.Pr, body, null, ct).ConfigureAwait(false);
+        var checkpoints = (IFixContinuationStore)store;
+        var checkpoint = (await checkpoints.GetFixContinuationAsync(ctx.RunId, ct).ConfigureAwait(false))!;
+        var progress = checkpoint.Progress[0];
+        if (progress.SourceSummaryThreadId is { } known) return known;
+        var threads = await source.GetThreadsAsync(ctx.Pr, ct).ConfigureAwait(false);
+        var evidence = threads.SingleOrDefault(t => t.Anchor is null && t.Comments.Count > 0
+            && t.Comments[0].IsBot && t.Comments[0].AuthorId == ctx.Fetch.CurrentUser!.Id && t.Comments[0].Text == body);
+        int id;
+        if (evidence is not null) id = evidence.Id;
+        else
+        {
+            if (progress.SourceSummaryAttempted)
+                throw new InvalidOperationException("Source summary attempt is unobserved; reconciliation pending.");
+            checkpoint = await checkpoints.AdvanceFixContinuationAsync(ctx.RunId, checkpoint.Revision, checkpoint.Selection.Items[0].Key,
+                progress with { SourceSummaryAttempted = true }, ct).ConfigureAwait(false);
+            progress = checkpoint.Progress[0];
+            await EnsureHeadUnchangedAsync(ctx, ct).ConfigureAwait(false);
+            PublishGuardChecks.ThrowIfClaimLost(ctx, "before source summary write");
+            id = await source.PostGeneralCommentAsync(ctx.Pr, body, null, ct).ConfigureAwait(false);
+        }
+        PublishGuardChecks.ThrowIfClaimLost(ctx, "before source summary confirmation");
+        await checkpoints.AdvanceFixContinuationAsync(ctx.RunId, checkpoint.Revision, checkpoint.Selection.Items[0].Key,
+            progress with { SourceSummaryAttempted = true, SourceSummaryThreadId = id }, ct).ConfigureAwait(false);
+        return id;
+    }
+
     private async Task<bool> AlreadyRepliedAsync(ReviewContext ctx, int threadId, string text, CancellationToken ct)
     {
         var threads = await source.GetThreadsAsync(ctx.Pr, ct).ConfigureAwait(false);

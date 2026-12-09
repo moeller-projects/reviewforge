@@ -455,6 +455,11 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
         "WITH Prunable AS (" +
         "SELECT r.Id FROM Runs r " +
         "WHERE r.StartedAt < $olderThan " +
+        // Recovery still needs the pinned run and its findings, even after ordinary history expires.
+        "AND NOT EXISTS (SELECT 1 FROM FixContinuations fc WHERE fc.RunId = r.Id AND fc.Completed = 0) " +
+        "AND NOT EXISTS (SELECT 1 FROM QueuedRuns q WHERE q.RunId = r.Id COLLATE NOCASE) " +
+        "AND NOT EXISTS (SELECT 1 FROM PushedFixes pf WHERE pf.RunId = r.Id AND pf.ReplyPosted = 0) " +
+        "AND NOT EXISTS (SELECT 1 FROM ResolveActions ra WHERE ra.RunId = r.Id AND ra.ReplyPosted = 0) " +
         // Never the latest completed run of a PR — dedupe continuity depends on it.
         "AND r.Id NOT IN (" +
         "SELECT r2.Id FROM Runs r2 " +
@@ -509,6 +514,14 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
                 deleteDecisions.CommandText = PrunableRunsCte + "DELETE FROM FindingDecisions WHERE RunId IN (SELECT Id FROM Prunable)";
                 AddPruneParameters(deleteDecisions, olderThan, minRunsPerPr);
                 await deleteDecisions.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+
+            await using (var deleteContinuations = connection.CreateCommand())
+            {
+                deleteContinuations.Transaction = tx;
+                deleteContinuations.CommandText = PrunableRunsCte + "DELETE FROM FixContinuations WHERE RunId IN (SELECT Id FROM Prunable)";
+                AddPruneParameters(deleteContinuations, olderThan, minRunsPerPr);
+                await deleteContinuations.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
 
             var pruned = 0;

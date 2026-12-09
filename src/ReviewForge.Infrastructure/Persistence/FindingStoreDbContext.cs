@@ -68,6 +68,7 @@ public sealed class ResolveActionEntity
     public bool ReplyPosted { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public string? ReplyText { get; set; }
+    public bool ReplyAttempted { get; set; }
 }
 
 /// <summary>Durable pushed-fix record (CommitOnHead): written by the commit stage as a push

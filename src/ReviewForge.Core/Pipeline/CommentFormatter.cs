@@ -1,5 +1,6 @@
 using ReviewForge.Core.AutoFix;
 using ReviewForge.Core.Domain;
+using ReviewForge.Core.Comments;
 using ReviewForge.Core.Templates;
 
 namespace ReviewForge.Core.Pipeline;
@@ -8,7 +9,7 @@ namespace ReviewForge.Core.Pipeline;
 public static class CommentFormatter
 {
     /// <summary>Stable attribution and retry-dedupe marker, never agent-controlled.</summary>
-    public static string BotPreamble { get; } = ScribanTextTemplateRenderer.Default.Render("Comments/bot-preamble");
+    public static string BotPreamble => FixCommentFormatter.BotPreamble;
 
     public static string WithBotPreamble(string text) => WithBotPreamble(text, ScribanTextTemplateRenderer.Default);
 

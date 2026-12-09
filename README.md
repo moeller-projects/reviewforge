@@ -39,7 +39,7 @@ tests/
 
 ## The review pipeline
 
-14 stages (plus optional finding verification) run in the injected list order; stage numbering is rebased to clean integers
+15 stages (plus optional finding verification) run in the injected list order; stage numbering is rebased to clean integers
 (fractional numbers retired). Every stage is a class in `Core/Pipeline/Stages/` and a
 failed stage fails the run.
 
@@ -53,12 +53,13 @@ failed stage fails the run.
 | 6  | execute-reasoning  | agent loop: repo read tools + record_finding/record_uncertainty/task_done, sliding-window compaction, iteration cap, findings streamed to per-run `findings/{runId}.jsonl` files                                                            |
 | 7  | validate-findings  | re-anchors via snippet (AnchorResolver); rejects missing anchors and findings outside changed lines; weak snippets are downgraded to general comments                                                                                       |
 | 8  | compare-findings   | bounded fast-tier comparison against fresh Active/Pending discussions from any reviewer; clear duplicates stay visible but receive no repeated finding comment or automatic fix |
-| 9  | auto-fix-findings  | fixes (off by default): deterministic rule fixers + author-commanded `/fixit` passes; published as suggestions (default) or committed by `commit-fixes` (`AutoFix:PublishMode=CommitOnHead`)                                                     |
+| 9  | select-review-fixes | read-only deterministic proposals and exact creator-authorized `/fixit` selection; freezes policy, accepted-fix budget, ordered candidates and source publication context before finding writes |
 | 10 | begin-run          | persists the in-flight run shell (run row + finding keys, `Success=false`) so an interrupted run stays visible and later stages backfill durable rows; finalized by PersistRunStage or the startup ShellReaperService                       |
-| 11 | commit-fixes       | CommitOnHead only (no-op otherwise): commits the materialized fixes in the run's private checkout, pushes fast-forward-only to the PR source branch (claim check + head pin + server-side CAS), persists pushed_fixes rows before any reply |
-| 12 | triage-threads     | answers/resolves/reopens threads per agent decision, auto-resolves vanished findings, flags unanswered threads                                                                                                                              |
-| 13 | publish-findings   | inline or general comments, summary comment with AC verdicts, reviewer vote **-5 (waiting for author)** when findings/AC-unmet/unanswered exist; clean runs get `Review:CleanRunVote` (default NoResponse)                                  |
-| 14 | persist-run        | finalizes the run row (Success, CompletedAt); skipped runs are never persisted                                                                                                                                                              |
+| 11 | triage-threads     | answers/resolves/reopens threads per agent decision, auto-resolves vanished findings, flags unanswered threads |
+| 12 | publish-findings   | plain inline/general findings, summary with AC verdicts and reviewer vote; selected source writes use durable attempt/evidence reconciliation |
+| 13 | bind-review-fix-targets | binds selected fixes to exact current-bot body/anchor/key evidence or their exact commanded thread |
+| 14 | persist-run        | finalizes the source review row (Success, CompletedAt); gate-skipped runs are never persisted |
+| 15 | continue-review-fixes | prepares bounded edits in a private source-run checkout, then publishes suggestions or guarded commits through the shared resolve boundary; reconciles every command reply before execution finalization and queue acknowledgement |
 
 `ReviewContext` stores stage outputs in typed groups: `Fetch`, `Repository`, `Classification`, `Reasoning`, `Validation`, `AutoFix`, `Triage`, and `Published`. Resolve runs additionally initialize `Resolve`; review runs leave it null. Repository preparation owns its overlapping thread-refresh and enrichment work, canceling and observing those tasks when the context is disposed.
 
@@ -221,11 +222,17 @@ a sandbox: isolate the service identity and do not expose secrets to verificatio
 | Stage | Behavior |
 |---|---|
 | gate | draft, author allowlist, watermark, and requested-head checks |
-| prepare / collect | acquire a private checkout and refresh eligible human comments |
+| prepare / recover / collect | acquire a private checkout; reconcile stored outcomes before any new work, then collect eligible human comments |
 | triage / plan | read-only evidence review; enforce commenter, anchor, manifest, and run budgets |
 | apply / verify | edit only planned files; optionally run the configured argv command |
 | commit / push | commit by configured granularity; require claim, head pin, and fast-forward CAS |
-| reply / persist | persist outcomes before replies; deduplicate retries; keep human threads open by default |
+| reply / persist | persist outcomes and managed reply-attempt fences before host writes; keep human threads open by default |
+
+`recover-resolve` also handles requests with no new eligible comments. It confirms canonical
+push intent by positive commit ancestry and reconciles exact current-bot replies without a
+model, editor, commit, or push. Recovery requests stop after reconciliation; unresolved push
+or attempted-reply outcomes fail visibly and block new work. A disconnected reply with no
+safe visible evidence remains pending rather than being posted again.
 
 For a triage-only rollout, set `Resolve:MaxWritableFiles=0`; no fix can enter the writable
 set. Enable writes only after reviewing triage and evidence-downgrade metrics.
@@ -381,10 +388,10 @@ Runtime and EF tooling share configuration and database-path resolution. See
 ## Auto-fix (off by default)
 
 In the default **Suggestion** mode every fix ReviewForge produces is an ADO ` ```suggestion `
-block the PR author applies with one click; the pipeline performs zero checkout writes and
-the PAT keeps comment-only permissions. In **CommitOnHead** mode
+block the PR author applies with one click; temporary edits are restored in a private checkout and
+the PAT keeps comment-only permissions. The initial review checkout is always pooled and read-only. In **CommitOnHead** mode
 (`AutoFix:PublishMode=CommitOnHead`) accepted fixes are committed in a run-scoped private
-checkout and pushed fast-forward-only to the PR source branch (`commit-fixes`: claim re-check
+checkout and pushed fast-forward-only to the PR source branch (`continue-review-fixes`: claim re-check
 immediately before push, remote-tip pin, server-side compare-and-swap — never a force-push).
 CommitOnHead additionally requires the PAT to have **Contribute** on the target repos, and a
 branch-policy rejection fails the run visibly (a configuration fact, not a transient error).
@@ -393,8 +400,7 @@ ReviewForge never rebases, never force-pushes, and never opens pull requests.
 Two fix sources, gated by `AutoFix` configuration (env overrides use `AutoFix__…`):
 
 - **Deterministic** — a validated finding whose rule has a registered, enabled fixer
-  (`homoglyph/mixed-script-identifier`, `homoglyph/confusable-keyword`) gets a pure-C# proposal. Suggestion mode performs **zero checkout
-  writes**; CommitOnHead materializes accepted fixes in a run-scoped private checkout.
+  (`homoglyph/mixed-script-identifier`, `homoglyph/confusable-keyword`) gets a pure-C# proposal without a command. Both modes materialize it only in a run-scoped private checkout; Suggestion restores the original bytes.
 - **Commanded** — the PR author replies `/fixit` on any thread (human, bot, or a
   ReviewForge finding). Only commands from the PR author, newer than the last completed
   run's comment watermark, on active file-anchored threads trigger a constrained agent
@@ -421,8 +427,15 @@ Two fix sources, gated by `AutoFix` configuration (env overrides use `AutoFix__�
 ```
 In Suggestion mode fixes are published as suggestions; human acceptance is the verification
 step. In CommitOnHead mode the push is the run's point of no return: pushed-fix rows are
-persisted before any reply, and a later run's publish stage reconciles missing
-"Fixed in {sha}" replies after a crash. The bot's own commits never re-trigger automation:
+persisted before any reply. The original durable queued execution resumes pending source publication,
+commit/suggestion output and replies without rerunning the review model or head gate. Started work is recovery-only:
+no blind recommit, repush or repost. Declines and budget replies have separate durable intent, attempt and delivery
+state; a preparation outcome alone cannot acknowledge the request. Unobserved attempts remain pending.
+AutoFix remains independent of `Resolve:Enabled` and never invokes `Resolve:VerifyCommand`; ordinary `/resolve`
+keeps its existing gates, verification and commit default. The accepted-fix budget is separate from the complete
+ordered candidate snapshot; declined/incomplete attempts do not spend it. Discovery and optional manual
+`fixThreadId` scope target exactly one command, never the first thread selected by a count limit.
+Legacy pushed-fix recovery and the active `PushedFixes` table remain operational. The bot's own commits never re-trigger automation:
 discovery suppresses heads whose exact `ReviewForge-Run:` trailer and author email both match
 (manual `POST /reviews` still reviews them).
 
@@ -679,8 +692,8 @@ production code, so it carries no coverlet threshold.
 
 - Agent filesystem is read-only, rooted at the checkout, escape-proof, deny-regex for
   `.git`, `.env*`, `*.pem`, `*.key`, `secrets`. No shell tool exists.
-- Azure DevOps writes happen in `commit-fixes` (push), `triage-threads` and
-  `publish-findings` (review pipeline), `resolve-commit-push` and `reply-comments` (resolve
+- Azure DevOps writes happen in `continue-review-fixes` (suggestions/push/replies), `triage-threads` and
+  `publish-findings` (review pipeline), `resolve-commit-push`, `recover-resolve` and `reply-comments` (resolve
   pipeline), and outside pipelines in explicit draft publication and pushed-fix recovery.
   The PAT is never logged.
 - Codex auth file is rewritten atomically (temp + move) on token rotation.

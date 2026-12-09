@@ -29,6 +29,9 @@ public sealed class ReviewPipelineBuilder(
         if (request.Kind != kind)
             throw new ArgumentException("The requested run kind does not match the pipeline kind.", nameof(kind));
 
+        if (request.FixThreadId is <= 0 || (request.FixThreadId is not null && kind != RunKind.Review))
+            throw new ArgumentException("Exact /fixit scope is supported only for ordinary reviews.", nameof(request));
+        context.FixThreadId = request.FixThreadId;
         var definition = kind switch
         {
             RunKind.Review => Pipelines.Review(
@@ -40,6 +43,21 @@ public sealed class ReviewPipelineBuilder(
             RunKind.Resolve => Pipelines.Resolve(resolveOptions.Value),
             _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown run kind."),
         };
+
+        if (context.ResumeFixContinuation && context.FixContinuation?.Selection.SourceReview is { } frozen)
+        {
+            context.Fetch = new() { PullRequest = frozen.PullRequest, CurrentUser = frozen.User };
+            context.Validation = new() { AcceptedFindings = frozen.Findings };
+            context.Reasoning = new() { Result = new() { Narrative = frozen.Narrative,
+                Findings = frozen.Findings, Uncertainties = frozen.Uncertainties } };
+            context.Classification = new() { Kind = frozen.Run.Kind };
+            context.Triage = new() { UnansweredThreads = frozen.UnansweredThreadIds, Plan = frozen.ThreadOperations };
+            context.AutoFix = new() { FixCommandReplies = frozen.CommandReplies.Select(reply => (reply.ThreadId, reply.Text)).ToArray() };
+            var resumeStages = context.SourceReviewPersisted && context.FixContinuation.SourceDeliveriesComplete
+                ? new[] { StageId.ContinueReviewFixes }
+                : new[] { StageId.ResumeReviewSource, StageId.ContinueReviewFixes };
+            definition = definition with { Stages = resumeStages };
+        }
 
         progress?.DefinitionLoaded(definition.Stages);
         context.PlannedStages = definition.Stages.Select(id => id.ToString()).ToArray();

@@ -22,6 +22,8 @@ public sealed class ReviewContext(PrKey pr, DateTimeOffset startedAt, Guid? runI
 
     /// <summary>Explicit manual ordinary-review opt-in to bypass same-head suppression only.</summary>
     public bool ForceReview { get; set; }
+    public int? FixThreadId { get; set; }
+    public DateTimeOffset? FixCommentWatermark { get; set; }
 
 
     public IReadOnlyList<string> PlannedStages { get; set; } = [];
@@ -84,6 +86,9 @@ public sealed class ReviewContext(PrKey pr, DateTimeOffset startedAt, Guid? runI
     /// <summary>Fresh comparison input, never a processed-comment watermark or reasoning snapshot.</summary>
     public IReadOnlyList<ReviewThread>? ComparisonThreads { get; set; }
     public AutoFixOutcome AutoFix { get; set; } = new();
+    public FixContinuation? FixContinuation { get; set; }
+    public bool ResumeFixContinuation { get; set; }
+    public bool SourceReviewPersisted { get; set; }
     public TriageOutcome Triage { get; set; } = new();
     public PublishOutcome Published { get; set; } = new();
 

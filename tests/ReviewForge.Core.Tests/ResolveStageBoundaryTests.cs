@@ -33,6 +33,7 @@ public sealed class ResolveStageBoundaryTests : IDisposable
             },
             Resolve = new ResolveState(),
         };
+        ctx.RepoLease = new ReviewForge.Core.Workspaces.RepoCheckout(_Root, ctx.Repository, ctx.RunId, Key.RepositoryId);
         return ctx;
     }
 
@@ -147,6 +148,28 @@ public sealed class ResolveStageBoundaryTests : IDisposable
     }
 
     [Fact]
+    public async Task Apply_provider_failure_after_edit_restores_exact_original_bytes()
+    {
+        var path = Path.Combine(_Root, "A.cs");
+        var original = System.Text.Encoding.UTF8.GetPreamble()
+            .Concat(System.Text.Encoding.UTF8.GetBytes("old\r\n")).ToArray();
+        File.WriteAllBytes(path, original);
+        var chat = new ScriptedChatClient(ScriptedChatClient.FunctionCalls(
+            ("EditFile", new Dictionary<string, object?> { ["path"] = "A.cs",
+                ["edits"] = new[] { new LineEdit(null, null, 1, 1, "new") } })))
+        { ThrowOnResponse = new InvalidOperationException("provider failed"), ThrowOnResponseAfterCalls = 1 };
+        var ctx = Context();
+        ctx.Resolve!.ResolvePlan = new ResolvePlan(
+            [new PlannedFix(1, new ThreadAnchor("A.cs", 1, 1), "fix", "A.cs:1", ["A.cs"])],
+            new HashSet<string> { "A.cs" }, []);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new ApplyFixesStage(new NativeReviewAgent(new FakeChatClientFactory(chat)), 5)
+                .ExecuteAsync(ctx, CancellationToken.None));
+        Assert.Equal(original, File.ReadAllBytes(path));
+        Assert.Empty(ctx.Resolve.AppliedResolutions);
+    }
+
+    [Fact]
     public async Task Verify_failure_reverts_files_and_single_commit_downgrades_survivors()
     {
         var first = Path.Combine(_Root, "A.cs");
@@ -172,6 +195,83 @@ public sealed class ResolveStageBoundaryTests : IDisposable
         Assert.Equal("b\n", File.ReadAllText(second));
     }
 
+    [Theory]
+    [InlineData(ResolveCommitGranularity.Single)]
+    [InlineData(ResolveCommitGranularity.PerThread)]
+    public async Task Ordinary_resolve_preserves_grouped_files_and_its_own_commit_messages(ResolveCommitGranularity granularity)
+    {
+        var store = new FakeFindingStore();
+        var git = new FakeGitOps { LocalHeadSha = "head-sha" };
+        var ctx = Context();
+        ctx.Resolve!.ResolvableComments = [Comment(1), Comment(2), Comment(3)];
+        ctx.Resolve.ThreadVerdicts = [new(1, TriageVerdict.Actionable, "evidence", "high", "docs"),
+            new(2, TriageVerdict.Actionable, "evidence2", "high"), new(3, TriageVerdict.Actionable, "evidence3", "high")];
+        ctx.Resolve.AppliedResolutions = [new(1, "document behavior", ["A.cs"]), new(2, "second fix", ["A.cs"]), new(3, "third fix", ["B.cs"])];
+        ctx.Resolve.ResolutionOutcomes = new Dictionary<int, ResolutionOutcome> { [1] = ResolutionOutcome.Fixed, [2] = ResolutionOutcome.Fixed, [3] = ResolutionOutcome.Fixed };
+        git.BeforePush = () => Assert.Equal(3, store.PushedFixes.Count);
+        await new ResolveCommitPushStage(git, store, granularity, "Resolve Bot", "resolve@example").ExecuteAsync(ctx, CancellationToken.None);
+        Assert.Equal(granularity == ResolveCommitGranularity.Single ? 1 : 2, git.Commits.Count);
+        var related = granularity == ResolveCommitGranularity.Single ? new[] { 1, 2, 3 } : new[] { 1, 2 };
+        Assert.Equal(ReviewForge.Core.Commits.ConventionalCommitBuilder.BuildResolve(ctx.RunId, Key.PrId, 1, "docs", "A.cs",
+            "document behavior", "evidence", related), git.Commits[0].Message);
+        Assert.Equal(new[] { "A.cs", "B.cs" }, git.Commits.SelectMany(commit => commit.Paths!).Order().ToArray());
+        Assert.All(git.CommitAuthors, author => Assert.Equal(("Resolve Bot", "resolve@example"), author));
+        Assert.All(store.PushedFixes, row => Assert.True(row.Pushed));
+        Assert.All(store.ResolveActions, action => Assert.Contains("Fixed in", action.ReplyText));
+    }
+
+    [Fact]
+    public async Task Ordinary_resolve_recovers_canonical_push_before_specific_reply_and_never_uses_legacy_reply()
+    {
+        var store = new FakeFindingStore();
+        var source = new FakePullRequestSource { RetainPublicationEvidence = true };
+        source.Threads = [new(1, null, ReviewThreadStatus.Active,
+            [new("human", "human", false, "please fix", DateTimeOffset.UtcNow)], new("A.cs", 1, 1))];
+        var git = new FakeGitOps { LocalHeadSha = "head-sha", AfterPush = () => throw new IOException("accepted then disconnected") };
+        var ctx = Context();
+        ctx.Resolve!.ResolvableComments = [Comment(1)];
+        ctx.Resolve.ThreadVerdicts = [new ThreadVerdict(1, TriageVerdict.Actionable, "A.cs:1", "high")];
+        ctx.Resolve.AppliedResolutions = [new AppliedResolution(1, "fixed", ["A.cs"])];
+        ctx.Resolve.ResolutionOutcomes = new Dictionary<int, ResolutionOutcome> { [1] = ResolutionOutcome.Fixed };
+        git.BeforePush = () =>
+        {
+            Assert.False(Assert.Single(store.PushedFixes).Pushed);
+            Assert.Contains("Fixed in", Assert.Single(store.ResolveActions).ReplyText);
+        };
+        await Assert.ThrowsAsync<IOException>(() => new ResolveCommitPushStage(git, store, ResolveCommitGranularity.Single,
+            "bot", "bot@example").ExecuteAsync(ctx, CancellationToken.None));
+        await new ReplyCommentsStage(source, store, false, git: git).ExecuteAsync(ctx, CancellationToken.None);
+        Assert.Empty(source.Replies);
+        Assert.Empty(source.GeneralComments);
+        git.RemoteTip = "descendant";
+        git.RemoteBranchCommits.Add(Assert.Single(store.PushedFixes).CommitSha);
+        await new ReplyCommentsStage(source, store, false, git: git).ExecuteAsync(ctx, CancellationToken.None);
+        Assert.True(Assert.Single(store.PushedFixes).Pushed);
+        Assert.True(Assert.Single(store.PushedFixes).ReplyPosted);
+        Assert.True(Assert.Single(store.ResolveActions).ReplyPosted);
+        Assert.Equal(Assert.Single(store.ResolveActions).ReplyText, Assert.Single(source.Replies).Text);
+        Assert.Single(git.Commits);
+        Assert.Single(git.Pushes);
+    }
+
+    [Fact]
+    public async Task Resolve_ambiguous_push_retains_canonical_intent_and_complete_success_reply()
+    {
+        var store = new FakeFindingStore();
+        var git = new FakeGitOps { ThrowOnPush = new IOException("lost response"), LocalHeadSha = "head-sha" };
+        var ctx = Context();
+        ctx.Resolve!.ResolvableComments = [Comment(1)];
+        ctx.Resolve.ThreadVerdicts = [new ThreadVerdict(1, TriageVerdict.Actionable, "A.cs:1", "high")];
+        ctx.Resolve.AppliedResolutions = [new AppliedResolution(1, "fixed", ["A.cs"])];
+        ctx.Resolve.ResolutionOutcomes = new Dictionary<int, ResolutionOutcome> { [1] = ResolutionOutcome.Fixed };
+        await Assert.ThrowsAsync<IOException>(() => new ResolveCommitPushStage(git, store, ResolveCommitGranularity.Single,
+            "bot", "bot@example").ExecuteAsync(ctx, CancellationToken.None));
+        Assert.False(Assert.Single(store.PushedFixes).Pushed);
+        var action = Assert.Single(store.ResolveActions);
+        Assert.Equal(ResolutionOutcome.Fixed, action.Outcome);
+        Assert.Contains("Fixed in", action.ReplyText);
+    }
+
     [Fact]
     public async Task Commit_push_downgrades_when_source_ref_is_missing_and_does_not_commit()
     {
@@ -195,7 +295,7 @@ public sealed class ResolveStageBoundaryTests : IDisposable
     public async Task Commit_push_rejects_claim_loss_and_remote_pin_mismatch_before_push()
     {
         var store = new FakeFindingStore();
-        var git = new FakeGitOps();
+        var git = new FakeGitOps { LocalHeadSha = "head-sha" };
         var ctx = Context();
         ctx.Resolve!.ResolvableComments = [Comment(1)];
         ctx.Resolve!.ThreadVerdicts = [new ThreadVerdict(1, TriageVerdict.Actionable, "A.cs:1", "high")];
@@ -205,6 +305,7 @@ public sealed class ResolveStageBoundaryTests : IDisposable
         Assert.Empty(git.Commits);
 
         ctx.PublishGuard = null;
+        ctx.Resolve.ResolutionOutcomes = new Dictionary<int, ResolutionOutcome> { [1] = ResolutionOutcome.Fixed };
         git.RemoteTip = "moved";
         await Assert.ThrowsAsync<PrHeadChangedException>(() => new ResolveCommitPushStage(git, store, ResolveCommitGranularity.PerThread, "bot", "bot@example").ExecuteAsync(ctx, CancellationToken.None));
         Assert.Empty(git.Pushes);
@@ -213,31 +314,75 @@ public sealed class ResolveStageBoundaryTests : IDisposable
         Assert.NotNull(audit.CommitSha);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task Definitive_rejection_response_loss_recovers_without_orphaned_intent(bool sameRun, bool cas)
+    {
+        var store = new FakeFindingStore();
+        var git = new FakeGitOps { LocalHeadSha = "head-sha", RemoteTip = cas ? "head-sha" : "moved",
+            ThrowOnPush = cas ? new PrHeadChangedException("head-sha", "moved") : null };
+        var ctx = Context();
+        ctx.Resolve!.ResolvableComments = [Comment(1), Comment(2)];
+        ctx.Resolve.ThreadVerdicts = [new(1, TriageVerdict.Actionable, "A.cs:1", "high")];
+        ctx.Resolve.AppliedResolutions = [new(1, "fixed", ["A.cs"])];
+        ctx.Resolve.ResolutionOutcomes = new Dictionary<int, ResolutionOutcome>
+            { [1] = ResolutionOutcome.Fixed, [2] = ResolutionOutcome.Deferred };
+        store.AfterResolveActionsSave = () =>
+        {
+            if (store.ResolveActions.Any(a => a.Outcome == ResolutionOutcome.PushFailed))
+                throw new IOException("durable rejection response lost");
+        };
+        await Assert.ThrowsAsync<PrHeadChangedException>(() => new ResolveCommitPushStage(git, store,
+            ResolveCommitGranularity.Single, "bot", "bot@example").ExecuteAsync(ctx, CancellationToken.None));
+        Assert.Empty(store.PushedFixes);
+        var actions = store.ResolveActions.ToArray();
+        Assert.Equal(ResolutionOutcome.PushFailed, actions[0].Outcome);
+        Assert.Equal(ResolutionOutcome.Deferred, actions[1].Outcome);
+        store.AfterResolveActionsSave = null;
+        var source = new FakePullRequestSource { RetainPublicationEvidence = true,
+            Threads = [new(1, null, ReviewThreadStatus.Active, []), new(2, null, ReviewThreadStatus.Active, [])] };
+        using var recovery = Context(sameRun ? ctx.RunId : Guid.NewGuid());
+        await new RecoverResolveStage(source, store, git, false).ExecuteAsync(recovery, CancellationToken.None);
+        Assert.True(recovery.Terminated);
+        Assert.All(store.ResolveActions, action => Assert.True(action.ReplyPosted));
+        Assert.Equal(actions.Select(a => a.ReplyText), source.Replies.Select(r => r.Text));
+        Assert.Empty(store.PushedFixes);
+        Assert.Single(git.Commits);
+        Assert.Empty(git.Pushes);
+        Assert.Empty(store.Runs);
+        Assert.False(await store.IsExecutionFinalizedAsync(recovery.RunId, CancellationToken.None));
+    }
+
     [Fact]
     public async Task Commit_push_rejects_claim_loss_at_the_push_boundary()
     {
         var store = new FakeFindingStore();
-        var git = new FakeGitOps();
+        var git = new FakeGitOps { LocalHeadSha = "head-sha" };
         var ctx = Context();
         ctx.Resolve!.ResolvableComments = [Comment(1)];
         ctx.Resolve!.ThreadVerdicts = [new ThreadVerdict(1, TriageVerdict.Actionable, "A.cs:1", "high")];
         ctx.Resolve!.AppliedResolutions = [new AppliedResolution(1, "fixed", ["A.cs"])];
-        var calls = 0;
-        ctx.PublishGuard = () => ++calls < 2; // holds "before resolve commit", lost "at resolve push"
+        var held = true;
+        ctx.PublishGuard = () => held;
+        git.BeforeRemoteTip = () => held = false;
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => new ResolveCommitPushStage(git, store, ResolveCommitGranularity.PerThread, "bot", "bot@example").ExecuteAsync(ctx, CancellationToken.None));
 
         Assert.Single(git.Commits);
         Assert.Empty(git.Pushes);
         var audit = Assert.Single(store.ResolveActions);
-        Assert.Equal(ResolutionOutcome.PushFailed, audit.Outcome);
+        Assert.NotEqual(ResolutionOutcome.PushFailed, audit.Outcome);
+        Assert.False(Assert.Single(store.PushedFixes).Pushed);
     }
 
     [Fact]
     public async Task Commit_failure_persists_unpublished_outcome_before_failing()
     {
         var store = new FakeFindingStore();
-        var git = new FakeGitOps {ThrowOnCommit = new InvalidOperationException("commit failed")};
+        var git = new FakeGitOps {ThrowOnCommit = new InvalidOperationException("commit failed"), LocalHeadSha = "head-sha" };
         var ctx = Context();
         ctx.Resolve!.ResolvableComments = [Comment(1)];
         ctx.Resolve!.ThreadVerdicts = [new ThreadVerdict(1, TriageVerdict.Actionable, "A.cs:1", "high")];

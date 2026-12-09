@@ -63,6 +63,9 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton<IRunExecutionStore>(sp =>
             sp.GetRequiredService<IFindingStore>() as IRunExecutionStore
             ?? throw new InvalidOperationException("The registered finding store must support execution completion."));
+        services.AddSingleton<IFixContinuationStore>(sp =>
+            sp.GetRequiredService<IFindingStore>() as IFixContinuationStore
+            ?? throw new InvalidOperationException("The registered finding store must support fix continuation."));
         services.AddSingleton<IRunHistoryStore>(sp =>
             sp.GetRequiredService<IFindingStore>() as IRunHistoryStore
             ?? throw new InvalidOperationException("The registered finding store must support run history."));

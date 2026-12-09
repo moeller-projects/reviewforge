@@ -13,6 +13,7 @@ public enum EnqueueTrigger
     Manual,
     Discovery,
     ResolveCommand,
+    FixCommand,
 }
 
 /// <summary>A review run waiting in the ingest queue.</summary>
@@ -24,7 +25,8 @@ public sealed record ReviewRequest(
     string? HeadSha = null,
     EnqueueTrigger Trigger = EnqueueTrigger.Manual,
     RunKind Kind = RunKind.Review,
-    bool ForceReview = false);
+    bool ForceReview = false,
+    int? FixThreadId = null);
 
 /// <summary>Read-only pending/claimed row; claimed does not imply resumed pipeline progress.</summary>
 public sealed record QueueRunSnapshot(ReviewRequest Request, bool IsClaimed);

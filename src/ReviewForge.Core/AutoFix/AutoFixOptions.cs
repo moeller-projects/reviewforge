@@ -1,18 +1,7 @@
 using System.ComponentModel.DataAnnotations;
+using ReviewForge.Core.Domain;
 
 namespace ReviewForge.Core.AutoFix;
-
-public enum AutoFixCommitGranularity
-{
-    PerFix,
-    Single,
-}
-
-public enum AutoFixPublishMode
-{
-    Suggestion,
-    CommitOnHead,
-}
 
 /// <summary>Configuration for the auto-fix feature (section "AutoFix"). Suggestion mode
 /// is the default; with <see cref="Enabled"/> false the pipeline is byte-identical to a run
