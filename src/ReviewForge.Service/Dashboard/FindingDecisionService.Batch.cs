@@ -40,7 +40,7 @@ public sealed partial class FindingDecisionService
             claimedPr = run.Pr;
             run = await store.GetRunAsync(runId, ct).ConfigureAwait(false);
             if (run is null) return Failure("run-not-found");
-            if (run.Pr != claimedPr || run.Pipeline != RunKind.ReviewDraft.ToString() || run.CompletedAt is null || !run.Success)
+            if (run.Pr != claimedPr || !await IsCompletedReviewAsync(store, run, ct).ConfigureAwait(false))
                 return Failure("run-not-editable");
             if (!string.Equals(run.HeadSha, request.HeadSha, StringComparison.Ordinal)) return Failure("revision-mismatch");
             var ids = ResolveFindings(run).Select(f => f.Id).ToHashSet(StringComparer.Ordinal);

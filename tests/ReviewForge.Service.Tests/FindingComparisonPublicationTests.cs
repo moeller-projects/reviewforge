@@ -113,7 +113,7 @@ public sealed class FindingComparisonPublicationTests
     [InlineData("changed-during-comparison", "head-changed")]
     [InlineData("provider", "comparison-unavailable")]
     [InlineData("storage", "comparison-unavailable")]
-    [InlineData("ordinary", "run-not-publishable")]
+    [InlineData("resolve", "run-not-publishable")]
     [InlineData("failed", "run-not-publishable")]
     [InlineData("missing", "run-not-found")]
     [InlineData("gone", "run-not-found")]
@@ -132,7 +132,7 @@ public sealed class FindingComparisonPublicationTests
         }
         if (scenario == "provider") _Chat.ThrowOnResponse = new IOException("private provider details");
         if (scenario == "storage") _Store.ThrowOnComparisonSave = new IOException("private storage details");
-        if (scenario == "ordinary") _Store.Runs[0] = run with { Pipeline = nameof(RunKind.Review) };
+        if (scenario == "resolve") _Store.Runs[0] = run with { Pipeline = nameof(RunKind.Resolve) };
         if (scenario == "failed") _Store.Runs[0] = run with { Success = false };
         if (scenario == "lookup") _Store.BeforeGetRun = _ => throw new IOException("private lookup failure");
         if (scenario == "busy") Assert.True(_Claims.TryClaim(run.Pr, Guid.NewGuid(), out _));

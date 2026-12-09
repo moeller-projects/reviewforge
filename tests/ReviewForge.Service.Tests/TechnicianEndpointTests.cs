@@ -13,13 +13,15 @@ public sealed class TechnicianEndpointTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    [Fact]
-    public async Task Batch_endpoint_returns_typed_partial_outcomes_without_host_writes()
+    [Theory]
+    [InlineData(RunKind.Review)]
+    [InlineData(RunKind.ReviewDraft)]
+    public async Task Batch_endpoint_returns_typed_partial_outcomes_without_host_writes(RunKind kind)
     {
         using var factory = new ReviewForgeFactory().WithoutWorkers(); using var client = factory.CreateClient();
         var runId = Guid.NewGuid(); var store = factory.Services.GetRequiredService<IFindingStore>();
         await store.SaveRunAsync(new(runId, new("o", "p", "r", 2), "head", ReviewKind.Full, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, true,
-            [new StoredFinding("id", "r", "high", "title", null, null, null, FindingJson: "{}")], Pipeline: "ReviewDraft"), Ct);
+            [new StoredFinding("id", "r", "high", "title", null, null, null, FindingJson: "{}")], Pipeline: kind.ToString()), Ct);
         var path = $"/reviews/{runId}/decisions/batch";
         var request = new BatchFindingDecisionRequest("head", [new("id", 0, FindingDecisionState.Rejected, "reason"), new("foreign", 0, FindingDecisionState.Approved, null)]);
         var response = await HttpClientJsonExtensions.PostAsJsonAsync(client, path, request, Ct);
@@ -32,14 +34,16 @@ public sealed class TechnicianEndpointTests
         Assert.Empty(factory.Source.PostedFindings);
     }
 
-    [Fact]
-    public async Task Comparison_endpoint_checks_head_and_uses_submit_rate_limit_without_host_writes()
+    [Theory]
+    [InlineData(RunKind.Review)]
+    [InlineData(RunKind.ReviewDraft)]
+    public async Task Comparison_endpoint_checks_head_and_uses_submit_rate_limit_without_host_writes(RunKind kind)
     {
         using var factory = new ReviewForgeFactory().WithoutWorkers().WithSubmitLimit(2, 600);
         using var client = factory.CreateClient();
         var id = Guid.NewGuid();
         await factory.Services.GetRequiredService<IFindingStore>().SaveRunAsync(new(id, new("o", "p", "r", 2), "head-sha", ReviewKind.Full,
-            DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, true, [], Pipeline: nameof(RunKind.ReviewDraft)), Ct);
+            DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, true, [], Pipeline: kind.ToString()), Ct);
         var path = $"/reviews/{id}/compare";
         Assert.Equal(HttpStatusCode.Conflict, (await HttpClientJsonExtensions.PostAsJsonAsync(client, path, new CompareDraftRequest("wrong"), Ct)).StatusCode);
         var response = await HttpClientJsonExtensions.PostAsJsonAsync(client, path, new CompareDraftRequest("head-sha"), Ct);
@@ -144,8 +148,10 @@ public sealed class TechnicianEndpointTests
         Assert.Equal(HttpStatusCode.TooManyRequests, (await HttpClientJsonExtensions.PostAsJsonAsync(client, path, request, Ct)).StatusCode);
     }
 
-    [Fact]
-    public async Task Explicit_publication_rejects_missing_selection_and_returns_safe_conflicts()
+    [Theory]
+    [InlineData(RunKind.Review)]
+    [InlineData(RunKind.ReviewDraft)]
+    public async Task Explicit_publication_rejects_missing_selection_and_returns_safe_conflicts(RunKind kind)
     {
         using var factory = new ReviewForgeFactory().WithoutWorkers();
         using var client = factory.CreateClient();
@@ -157,7 +163,7 @@ public sealed class TechnicianEndpointTests
         var observation = FindingEvidence.Model(f);
         var findingId = observation.Id.ToString("N");
         await store.SaveRunAsync(new(id, pr, "head-sha", ReviewKind.Full, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, true,
-            [new("key", "r", "high", "title", null, null, null, FindingJson: JsonSerializer.Serialize(f, new JsonSerializerOptions(JsonSerializerDefaults.Web)))], Pipeline: "ReviewDraft", FindingObservations: [observation]), Ct);
+            [new("key", "r", "high", "title", null, null, null, FindingJson: JsonSerializer.Serialize(f, new JsonSerializerOptions(JsonSerializerDefaults.Web)))], Pipeline: kind.ToString(), FindingObservations: [observation]), Ct);
         var path = $"/reviews/{id}/publish";
         foreach (var request in new[] { new PublishSelectedDraftRequest("head-sha", null), new PublishSelectedDraftRequest("head-sha", []) })
         {

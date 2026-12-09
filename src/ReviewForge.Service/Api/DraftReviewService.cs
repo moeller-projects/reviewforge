@@ -46,7 +46,7 @@ public sealed record ReconcileDraftRequest(IReadOnlyList<string> FindingIds);
 public sealed record CompareDraftRequest(string HeadSha);
 public sealed record CompareDraftResult(bool Accepted, string? ErrorCode, int ComparedCount = 0);
 
-/// <summary>Durable query and explicit publication operations for review drafts.</summary>
+/// <summary>Durable query and explicit plain publication for completed normal reviews and drafts.</summary>
 public sealed class DraftReviewService(
     IFindingStore store,
     IPullRequestSource source,
@@ -64,12 +64,14 @@ public sealed class DraftReviewService(
         var run = await store.GetRunAsync(runId, ct).ConfigureAwait(false);
         if (run is null)
             return new DraftFindingsResult(false, await MissingRunErrorAsync(runId, ct).ConfigureAwait(false), null, []);
-        if (!string.Equals(run.Pipeline, RunKind.ReviewDraft.ToString(), StringComparison.Ordinal))
-            return new DraftFindingsResult(false, "run is not a review draft", null, []);
+        if (run.Pipeline is not (nameof(RunKind.Review) or nameof(RunKind.ReviewDraft)))
+            return new DraftFindingsResult(false, "run is not a review", null, []);
         if (run.CompletedAt is null)
             return new DraftFindingsResult(false, await IncompleteRunErrorAsync(runId, ct).ConfigureAwait(false), run.HeadSha, []);
         if (!run.Success)
             return new DraftFindingsResult(false, "review draft failed", run.HeadSha, []);
+        if (!await FindingDecisionService.IsCompletedReviewAsync(store, run, ct).ConfigureAwait(false))
+            return new DraftFindingsResult(false, "review output is still pending", run.HeadSha, []);
 
         var findings = new List<DraftFindingResult>();
         foreach (var resolved in FindingDecisionService.ResolveFindings(run).Where(f => f.PublicationEligible))
@@ -114,7 +116,7 @@ public sealed class DraftReviewService(
         {
             run = await store.GetRunAsync(runId, ct).ConfigureAwait(false);
             if (run is null) return new(false, "run-not-found");
-            if (run.Pipeline != nameof(RunKind.ReviewDraft) || run.CompletedAt is null || !run.Success)
+            if (run.Pr != pr || !await FindingDecisionService.IsCompletedReviewAsync(store, run, ct).ConfigureAwait(false))
                 return new(false, "run-not-publishable");
             if (!string.Equals(request.HeadSha, run.HeadSha, StringComparison.Ordinal)) return new(false, "head-changed");
             var current = await source.GetPullRequestAsync(pr, ct).ConfigureAwait(false);
@@ -145,12 +147,14 @@ public sealed class DraftReviewService(
         var run = await store.GetRunAsync(runId, ct).ConfigureAwait(false);
         if (run is null)
             return Rejected(await MissingRunErrorAsync(runId, ct).ConfigureAwait(false));
-        if (!string.Equals(run.Pipeline, RunKind.ReviewDraft.ToString(), StringComparison.Ordinal))
-            return Rejected("run is not a review draft");
+        if (run.Pipeline is not (nameof(RunKind.Review) or nameof(RunKind.ReviewDraft)))
+            return Rejected("run is not a review");
         if (run.CompletedAt is null)
             return Rejected(await IncompleteRunErrorAsync(runId, ct).ConfigureAwait(false));
         if (!run.Success)
             return Rejected("review draft failed");
+        if (!await FindingDecisionService.IsCompletedReviewAsync(store, run, ct).ConfigureAwait(false))
+            return Rejected("run-not-publishable");
 
         var rows = run.Findings.Where(f => f.FindingJson is not null).ToArray();
         var selectedIds = findingIds?.ToHashSet(StringComparer.Ordinal);
@@ -169,6 +173,8 @@ public sealed class DraftReviewService(
             // Re-read publication intents under the claim, not from a pre-claim snapshot.
             run = await store.GetRunAsync(runId, ct).ConfigureAwait(false);
             if (run is null) return Rejected(await MissingRunErrorAsync(runId, ct).ConfigureAwait(false));
+            if (run.Pr != pr || !await FindingDecisionService.IsCompletedReviewAsync(store, run, ct).ConfigureAwait(false))
+                return Rejected("run-not-publishable");
             rows = run.Findings.Where(f => f.FindingJson is not null).ToArray();
             if (!rows.Any(r => HasAttempt(run, r) || r.PublicationIntent is not null))
             {
@@ -224,10 +230,10 @@ public sealed class DraftReviewService(
             if (run is null)
                 return Reject(await runs.GetStatusAsync(runId, ct).ConfigureAwait(false) is null
                     ? "run-not-found" : "run-not-publishable");
+            if (!await FindingDecisionService.IsCompletedReviewAsync(store, run, ct).ConfigureAwait(false))
+                return Reject("run-not-publishable");
         }
         catch (Exception) { return Reject("publication-unavailable"); }
-        if (run.Pipeline != nameof(RunKind.ReviewDraft) || run.CompletedAt is null || !run.Success)
-            return Reject("run-not-publishable");
         var claimId = Guid.NewGuid();
         var pr = run.Pr;
         if (!claims.TryClaim(pr, claimId, out _)) return Reject("busy");
@@ -235,10 +241,10 @@ public sealed class DraftReviewService(
         {
             // Re-read durable state only after acquiring exclusion, not from a stale browser projection.
             run = await store.GetRunAsync(runId, ct).ConfigureAwait(false);
-            if (run is null || run.Pipeline != nameof(RunKind.ReviewDraft) || run.CompletedAt is null || !run.Success)
+            if (run is null || run.Pr != pr || !await FindingDecisionService.IsCompletedReviewAsync(store, run, ct).ConfigureAwait(false))
                 return Reject("run-not-publishable");
             var status = await runs.GetStatusAsync(runId, ct).ConfigureAwait(false);
-            if (status is null || status.State != RunState.Completed || status.Kind != RunKind.ReviewDraft)
+            if (status is null || status.State != RunState.Completed || status.Kind is not (RunKind.Review or RunKind.ReviewDraft))
                 return Reject("run-not-publishable");
             if (!string.Equals(run.HeadSha, request.HeadSha, StringComparison.Ordinal)) return Reject("head-changed");
             var findings = FindingDecisionService.ResolveFindings(run);
@@ -286,16 +292,20 @@ public sealed class DraftReviewService(
             || ids.Distinct(StringComparer.Ordinal).Count() != ids.Count) return Reject("invalid-selection");
         var run = await store.GetRunAsync(runId, ct).ConfigureAwait(false);
         if (run is null) return Reject("run-not-found");
-        if (run.Pipeline != nameof(RunKind.ReviewDraft) || run.CompletedAt is null || !run.Success) return Reject("run-not-publishable");
+        if (!await FindingDecisionService.IsCompletedReviewAsync(store, run, ct).ConfigureAwait(false)) return Reject("run-not-publishable");
         var selected = FindingDecisionService.ResolveFindings(run).Where(f => ids.Contains(f.Id, StringComparer.Ordinal)).ToArray();
         if (selected.Length != ids.Count || selected.Any(f => f.AcceptedFinding is null)) return Reject("invalid-selection");
         var claimId = Guid.NewGuid();
-        if (!claims.TryClaim(run.Pr, claimId, out _)) return Reject("busy");
+        var pr = run.Pr;
+        if (!claims.TryClaim(pr, claimId, out _)) return Reject("busy");
         try
         {
-            return await _Publisher.ReconcileAsync(run.Id, ids, () => claims.IsHeldBy(run.Pr, claimId), ct).ConfigureAwait(false);
+            run = await store.GetRunAsync(runId, ct).ConfigureAwait(false);
+            if (run is null || run.Pr != pr || !await FindingDecisionService.IsCompletedReviewAsync(store, run, ct).ConfigureAwait(false))
+                return Reject("run-not-publishable");
+            return await _Publisher.ReconcileAsync(run.Id, ids, () => claims.IsHeldBy(pr, claimId), ct).ConfigureAwait(false);
         }
-        finally { claims.Release(run.Pr, claimId); }
+        finally { claims.Release(pr, claimId); }
     }
 
     private static IReadOnlyList<RichFinding> ComparisonCandidates(ReviewRun run, IEnumerable<StoredFinding> rows)
@@ -314,8 +324,8 @@ public sealed class DraftReviewService(
         var status = await runs.GetStatusAsync(runId, ct).ConfigureAwait(false);
         if (status is null)
             return "unknown run id";
-        if (status.Kind != RunKind.ReviewDraft)
-            return "run is not a review draft";
+        if (status.Kind is not (RunKind.Review or RunKind.ReviewDraft))
+            return "run is not a review";
         return status.State switch
         {
             RunState.Queued or RunState.Running => "review draft is still running",

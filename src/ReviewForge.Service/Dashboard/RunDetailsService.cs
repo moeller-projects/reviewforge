@@ -50,7 +50,8 @@ public sealed class RunDetailsService(RunSubmissionService runs, IFindingStore s
         var metadata = source is null ? null : await source.GetAsync(status.Pr, ct).ConfigureAwait(false);
         if (run is null) return new(SafeStatus(status), status.HeadSha, false, null, []) { Source = metadata };
         var latest = await decisions.GetFindingDecisionsAsync(runId, ct).ConfigureAwait(false);
-        var editable = status.State == RunState.Completed && run.Success && run.CompletedAt is not null && status.Kind == RunKind.ReviewDraft;
+        var editable = status.State == RunState.Completed && status.Kind is RunKind.Review or RunKind.ReviewDraft &&
+            await FindingDecisionService.IsCompletedReviewAsync(store, run, ct).ConfigureAwait(false);
         var findings = new List<RunFindingDto>();
         foreach (var f in FindingDecisionService.ResolveFindings(run))
         {

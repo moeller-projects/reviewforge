@@ -113,14 +113,11 @@ public sealed class FindingObservationWorkerTests
         Assert.Equal("insufficient-context", finding.Evidence.VerificationReason);
         Assert.Equal("Caller code is unavailable.", finding.Evidence.VerificationExplanation);
         Assert.True(finding.PublicationEligible);
-        Assert.Equal(kind == RunKind.ReviewDraft, finding.CanDecide);
-        if (kind == RunKind.ReviewDraft)
-        {
-            var decision = await new FindingDecisionService(store, store, TimeProvider.System, new InFlightClaims())
-                .DecideAsync(run.Id, finding.FindingId, run.HeadSha, FindingDecisionState.Approved, null, "header-key", 0, ct);
-            Assert.Equal(FindingDecisionStatus.Saved, decision.Status);
-            Assert.True(Assert.Single(FindingDecisionService.ResolveFindings(run)).PublicationEligible);
-        }
+        Assert.True(finding.CanDecide);
+        var decision = await new FindingDecisionService(store, store, TimeProvider.System, new InFlightClaims())
+            .DecideAsync(run.Id, finding.FindingId, run.HeadSha, FindingDecisionState.Approved, null, "header-key", 0, ct);
+        Assert.Equal(FindingDecisionStatus.Saved, decision.Status);
+        Assert.True(Assert.Single(FindingDecisionService.ResolveFindings(run)).PublicationEligible);
         await using var rendering = new BunitContext();
         var card = rendering.Render<RunFindingCard>(p => p.Add(c => c.Finding, finding).Add(c => c.HeadSha, run.HeadSha));
         Assert.Contains("Unverified", card.Markup);

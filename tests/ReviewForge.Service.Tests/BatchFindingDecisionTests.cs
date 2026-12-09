@@ -40,7 +40,7 @@ public sealed class BatchFindingDecisionTests
             Assert.Equal("invalid-selection", (await service.DecideBatchAsync(run.Id, request, "header-key", Ct)).ErrorCode);
         Assert.Equal("invalid-actor", (await service.DecideBatchAsync(run.Id, Request(Item(0)), "untrusted-name", Ct)).ErrorCode);
         Assert.Equal("run-not-found", (await service.DecideBatchAsync(Guid.NewGuid(), Request(Item(0)), "header-key", Ct)).ErrorCode);
-        foreach (var invalid in new[] { run with { Pipeline = "Review" }, run with { Pipeline = "Resolve" }, run with { CompletedAt = null }, run with { Success = false } })
+        foreach (var invalid in new[] { run with { Pipeline = "unknown" }, run with { Pipeline = "Resolve" }, run with { CompletedAt = null }, run with { Success = false } })
         {
             await store.SaveRunAsync(invalid, Ct);
             Assert.Equal("run-not-editable", (await service.DecideBatchAsync(run.Id, Request(Item(0)), "header-key", Ct)).ErrorCode);
@@ -101,7 +101,7 @@ public sealed class BatchFindingDecisionTests
 
     [Theory]
     [InlineData("removed", "run-not-found")]
-    [InlineData("ordinary", "run-not-editable")]
+    [InlineData("resolve", "run-not-editable")]
     [InlineData("revision", "revision-mismatch")]
     [InlineData("storage", "storage-failure")]
     public async Task Eligibility_is_reread_under_claim_before_any_append(string change, string error)
@@ -113,7 +113,7 @@ public sealed class BatchFindingDecisionTests
             Assert.Equal(1, claims.ActiveCount);
             if (change == "storage") throw new IOException("private store error");
             store.Runs.Clear();
-            if (change != "removed") store.Runs.Add(change == "ordinary" ? run with { Pipeline = "Review" } : run with { HeadSha = "next" });
+            if (change != "removed") store.Runs.Add(change == "resolve" ? run with { Pipeline = "Resolve" } : run with { HeadSha = "next" });
         };
         var result = await Service(store, claims).DecideBatchAsync(run.Id, Request(Item(0)), "header-key", Ct);
         Assert.Equal(error, result.ErrorCode); Assert.Equal(BatchFindingDecisionStatus.NotAttempted, Assert.Single(result.Items).Status);

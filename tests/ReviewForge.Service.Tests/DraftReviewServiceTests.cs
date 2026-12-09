@@ -9,7 +9,7 @@ using Xunit;
 
 namespace ReviewForge.Service.Tests;
 
-public sealed class DraftReviewServiceTests
+public sealed partial class DraftReviewServiceTests
 {
     private static readonly PrKey Key = new("org", "project", "repo", 1);
     private readonly FakeFindingStore _Store = new();
@@ -78,17 +78,17 @@ public sealed class DraftReviewServiceTests
     }
 
     [Fact]
-    public async Task Query_rejects_unknown_non_draft_running_and_failed_runs()
+    public async Task Query_rejects_unknown_non_review_running_and_failed_runs()
     {
         Assert.False((await _Service.GetFindingsAsync(Guid.NewGuid(), CancellationToken.None)).Success);
-        var ordinary = Draft([]) with {Pipeline = nameof(RunKind.Review)};
+        var ordinary = Draft([]) with {Pipeline = nameof(RunKind.Resolve)};
         var running = Draft([]) with {CompletedAt = null};
         var failed = Draft([]) with {Success = false};
         var failedShell = Draft([]) with {CompletedAt = null, Success = false};
         _Store.Runs.AddRange([ordinary, running, failed, failedShell]);
         _Tracker.Set(failedShell.Id, Key, RunState.Failed, kind: RunKind.ReviewDraft);
 
-        Assert.Contains("not a review draft", (await _Service.GetFindingsAsync(ordinary.Id, CancellationToken.None)).Error);
+        Assert.Contains("not a review", (await _Service.GetFindingsAsync(ordinary.Id, CancellationToken.None)).Error);
         Assert.Contains("still running", (await _Service.GetFindingsAsync(running.Id, CancellationToken.None)).Error);
         Assert.Contains("failed", (await _Service.GetFindingsAsync(failed.Id, CancellationToken.None)).Error);
         Assert.Contains("failed", (await _Service.GetFindingsAsync(failedShell.Id, CancellationToken.None)).Error);
@@ -126,11 +126,11 @@ public sealed class DraftReviewServiceTests
     public async Task Publish_rejects_invalid_run_and_selection_before_writing()
     {
         Assert.Contains("unknown run", (await _Service.PublishAsync(Guid.NewGuid(), null, CancellationToken.None)).Error);
-        var ordinary = Draft([Finding("key-1")]) with {Pipeline = nameof(RunKind.Review)};
+        var ordinary = Draft([Finding("key-1")]) with {Pipeline = nameof(RunKind.Resolve)};
         var running = Draft([Finding("key-1")]) with {CompletedAt = null};
         var failed = Draft([Finding("key-1")]) with {Success = false};
         _Store.Runs.AddRange([ordinary, running, failed]);
-        Assert.Contains("not a review draft", (await _Service.PublishAsync(ordinary.Id, null, CancellationToken.None)).Error);
+        Assert.Contains("not a review", (await _Service.PublishAsync(ordinary.Id, null, CancellationToken.None)).Error);
         Assert.Contains("still running", (await _Service.PublishAsync(running.Id, null, CancellationToken.None)).Error);
         Assert.Contains("failed", (await _Service.PublishAsync(failed.Id, null, CancellationToken.None)).Error);
 
@@ -434,7 +434,7 @@ public sealed class DraftReviewServiceTests
         var queued = Guid.NewGuid();
         _Tracker.Set(queued, Key, RunState.Queued, kind: RunKind.ReviewDraft);
         Assert.Equal("run-not-publishable", (await _Service.PublishSelectedAsync(queued, new("head-sha", [new("one", 1)]), CancellationToken.None)).ErrorCode);
-        foreach (var run in new[] { Draft([Finding("one")]) with { Pipeline = "Review" }, Draft([Finding("one")]) with { CompletedAt = null }, Draft([Finding("one")]) with { Success = false } })
+        foreach (var run in new[] { Draft([Finding("one")]) with { Pipeline = "Resolve" }, Draft([Finding("one")]) with { CompletedAt = null }, Draft([Finding("one")]) with { Success = false } })
         {
             _Store.Runs.Add(run);
             Assert.Equal("run-not-publishable", (await _Service.PublishSelectedAsync(run.Id, new("head-sha", [new("one", 1)]), CancellationToken.None)).ErrorCode);
@@ -519,12 +519,14 @@ public sealed class DraftReviewServiceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Ambiguous_host_write_has_durable_intent_and_explicit_reconciliation_never_reposts(bool captured)
+    [InlineData(false, RunKind.Review)]
+    [InlineData(true, RunKind.Review)]
+    [InlineData(false, RunKind.ReviewDraft)]
+    [InlineData(true, RunKind.ReviewDraft)]
+    public async Task Ambiguous_host_write_has_durable_intent_and_explicit_reconciliation_never_reposts(bool captured, RunKind kind)
     {
         var finding = Finding("ambiguous");
-        var run = Draft([finding]) with { FindingObservations = captured
+        var run = Draft([finding]) with { Pipeline = kind.ToString(), FindingObservations = captured
             ? [VerifiedObservation(finding)] : null };
         _Store.Runs.Add(run);
         var id = captured ? run.FindingObservations![0].Id.ToString("N") : "ambiguous";

@@ -53,7 +53,7 @@ public sealed class FindingDecisionServiceTests
             return await service.DecideAsync(r.Id, id ?? observation.Id.ToString("N"), head, state, reason, actor, version, ct);
         }
         Assert.Equal(FindingDecisionStatus.RunNotFound, (await service.DecideAsync(Guid.NewGuid(), "id", "head", FindingDecisionState.Pending, null, "header-key", 0, ct)).Status);
-        foreach (var invalid in new[] { run with { Pipeline = "Review" }, run with { Pipeline = "Resolve" }, run with { Success = false }, run with { CompletedAt = null } })
+        foreach (var invalid in new[] { run with { Pipeline = "unknown" }, run with { Pipeline = "Resolve" }, run with { Success = false }, run with { CompletedAt = null } })
             Assert.Equal(FindingDecisionStatus.RunNotEditable, (await Decide(invalid)).Status);
         Assert.Equal(FindingDecisionStatus.RevisionMismatch, (await Decide(run, head: "new-head")).Status);
         Assert.Equal(FindingDecisionStatus.FindingNotFound, (await Decide(run, id: "key")).Status);

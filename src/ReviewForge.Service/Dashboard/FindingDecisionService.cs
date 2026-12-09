@@ -33,6 +33,19 @@ public sealed partial class FindingDecisionService(IFindingStore store, IFinding
             .ToArray();
     }
 
+    /// <summary>A completed source row is not a completed execution while durable fix output or its marker is pending.</summary>
+    internal static async Task<bool> IsCompletedReviewAsync(IFindingStore store, ReviewRun run, CancellationToken ct)
+    {
+        if (run.Pipeline is not (nameof(RunKind.Review) or nameof(RunKind.ReviewDraft)) || run.CompletedAt is null || !run.Success)
+            return false;
+        if (store is not IFixContinuationStore checkpoints ||
+            await checkpoints.GetFixContinuationAsync(run.Id, ct).ConfigureAwait(false) is not { } checkpoint)
+            return true;
+        return checkpoint.Selection.HeadSha == run.HeadSha && (checkpoint.Selection.Pr is null || checkpoint.Selection.Pr == run.Pr) &&
+            checkpoint.IsComplete && store is IRunExecutionStore executions &&
+            await executions.IsExecutionFinalizedAsync(run.Id, ct).ConfigureAwait(false);
+    }
+
     public async Task<FindingDecisionResult> DecideAsync(Guid runId, string findingId, string headSha,
         FindingDecisionState state, string? reason, string authenticatedActor, long expectedVersion, CancellationToken ct)
     {
@@ -45,7 +58,7 @@ public sealed partial class FindingDecisionService(IFindingStore store, IFinding
         {
             run = await store.GetRunAsync(runId, ct).ConfigureAwait(false);
             if (run is null) return new(FindingDecisionStatus.RunNotFound);
-            if (run.Pipeline != RunKind.ReviewDraft.ToString() || run.CompletedAt is null || !run.Success)
+            if (run.Pr != pr || !await IsCompletedReviewAsync(store, run, ct).ConfigureAwait(false))
                 return new(FindingDecisionStatus.RunNotEditable);
             if (!string.Equals(run.HeadSha, headSha, StringComparison.Ordinal))
                 return new(FindingDecisionStatus.RevisionMismatch);

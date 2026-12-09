@@ -42,7 +42,7 @@ public sealed class RunDetailsServiceTests
         Assert.Equal(42, row.ThreadId);
         Assert.Equal(1, row.DecisionVersion);
         Assert.Equal(FindingDecisionState.Deferred, row.Decision!.State);
-        Assert.Equal(success && pipeline == "ReviewDraft", row.CanDecide);
+        Assert.Equal(success && pipeline is "Review" or "ReviewDraft", row.CanDecide);
         Assert.Equal(new FindingObservationCounts(1, 1, 0, 0, 1), details.Counts);
         Assert.DoesNotContain("confidence", JsonSerializer.Serialize(details), StringComparison.OrdinalIgnoreCase);
     }

@@ -40,9 +40,11 @@ public sealed class ReviewForgeMcpToolsTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Draft_findings_expose_verification_and_explanation_or_explicit_legacy_unavailability(bool captured)
+    [InlineData(true, RunKind.Review)]
+    [InlineData(false, RunKind.Review)]
+    [InlineData(true, RunKind.ReviewDraft)]
+    [InlineData(false, RunKind.ReviewDraft)]
+    public async Task Review_findings_expose_verification_and_explanation_or_explicit_legacy_unavailability(bool captured, RunKind kind)
     {
         var ct = TestContext.Current.CancellationToken;
         var jsonOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
@@ -68,7 +70,7 @@ public sealed class ReviewForgeMcpToolsTests
             DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, true,
             findings.Select(f => new StoredFinding(f.DedupeKey!, f.RuleId, f.Severity, f.Title, null, null, null,
                 FindingJson: JsonSerializer.Serialize(f, jsonOptions))).ToArray(),
-            Pipeline: nameof(RunKind.ReviewDraft), FindingObservations: captured ? observations : null));
+            Pipeline: kind.ToString(), FindingObservations: captured ? observations : null));
 
         var result = await CreateTools().GetReviewFindings(id, ct);
 
@@ -88,6 +90,42 @@ public sealed class ReviewForgeMcpToolsTests
             Assert.Empty(result.Findings);
         }
         Assert.Empty(_Source.PostedFindings);
+    }
+
+    [Theory]
+    [InlineData(RunKind.Review)]
+    [InlineData(RunKind.ReviewDraft)]
+    public async Task Mcp_publication_never_approves_or_starts_fixes_and_uses_plain_shared_writer(RunKind kind)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var finding = new RichFinding { DedupeKey = "pending", RuleId = "rule", Title = "claim", Severity = "high",
+            Category = "bug", Description = "evidence", Anchor = new("code.cs", 1, 1) };
+        var observation = FindingEvidence.Model(finding, FindingVerificationStatus.Unverified) with
+            { VerificationReason = "disabled", VerificationProvenance = "verification-policy" };
+        var run = new ReviewRun(Guid.NewGuid(), new("org", "proj", "repo", 42), "head-sha", ReviewKind.Full,
+            DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, true,
+            [new(finding.DedupeKey!, finding.RuleId, finding.Severity, finding.Title, null, null, null,
+                FindingJson: JsonSerializer.Serialize(finding, new JsonSerializerOptions(JsonSerializerDefaults.Web)))],
+            Pipeline: kind.ToString(), FindingObservations: [observation]);
+        _Source.Pr = _Source.Pr with { Id = run.Pr.PrId };
+        _Store.Runs.Add(run);
+        var tools = CreateTools();
+        Assert.True((await tools.GetReviewFindings(run.Id, ct)).Success);
+        Assert.Equal(0, (await tools.PublishReviewFindings(run.Id, cancellationToken: ct)).PublishedCount);
+        Assert.Empty(await _Store.GetFindingDecisionsAsync(run.Id, ct));
+        Assert.Empty(_Source.PostedFindings);
+        var decisions = new FindingDecisionService(_Store, _Store, TimeProvider.System, _Claims);
+        Assert.Equal(FindingDecisionStatus.Saved, (await decisions.DecideAsync(run.Id, observation.Id.ToString("N"), run.HeadSha,
+            FindingDecisionState.Approved, null, "header-key", 0, ct)).Status);
+        Assert.Equal(1, (await tools.PublishReviewFindings(run.Id, [finding.DedupeKey!], ct)).PublishedCount);
+        Assert.Equal(1, (await tools.PublishReviewFindings(run.Id, cancellationToken: ct)).AlreadyPublishedCount);
+        Assert.Single(_Source.PostedFindings);
+        Assert.Null(await _Store.GetFixContinuationAsync(run.Id, ct));
+        Assert.Empty(await _Queue.GetPendingAsync([run.Pr], ct));
+        Assert.Empty(_Source.GeneralComments);
+        Assert.Empty(_Source.Replies);
+        Assert.Empty(_Source.StatusChanges);
+        Assert.Empty(_Source.Votes);
     }
 
     [Fact]

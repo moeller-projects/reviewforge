@@ -85,24 +85,25 @@ public sealed class ReviewForgeMcpTools(
             : new EnqueueReviewResult(false, null, null, "review draft requires VerifyFindings:Enabled=true");
 
     [McpServerTool(Name = "get_review_findings"),
-     Description("Get validated findings, including unverified findings, from a completed review draft. "
+     Description("Get validated findings, including unverified findings, from a completed normal review or review draft. "
                  + "Each finding includes verification status and explanation, or null when unavailable for legacy runs. "
                  + "Use each findingId to select findings for explicit publication. Unverified findings "
                  + "require human approval for the reviewed head before publication.")]
     public Task<DraftFindingsResult> GetReviewFindings(
-        [Description("Run id returned by enqueue_review_draft")]
+        [Description("Run id returned by enqueue_review or enqueue_review_draft")]
         Guid runId,
         CancellationToken cancellationToken)
         => drafts.GetFindingsAsync(runId, cancellationToken);
 
     [McpServerTool(Name = "publish_review_findings"),
-     Description("Post eligible findings from a completed review draft, or only the selected "
+     Description("Post plain approved findings from a completed normal review or review draft, or only the selected "
                  + "findingIds. Unverified findings require current-head human approval; publish-all "
                  + "skips them until approved. Publication is rejected if the PR head changed. Repeating the "
                  + "call safely reconciles already-posted findings. Fresh comparison suppresses clear duplicates "
-                 + "of open PR discussions; per-finding outcomes explain suppression.")]
+                 + "of open PR discussions; per-finding outcomes explain suppression. "
+                 + "Never approves findings, starts fixes, or refreshes the source summary or vote.")]
     public async Task<PublishReviewFindingsResult> PublishReviewFindings(
-        [Description("Run id returned by enqueue_review_draft")]
+        [Description("Run id returned by enqueue_review or enqueue_review_draft")]
         Guid runId,
         [Description("Optional findingIds from get_review_findings; omit to publish all eligible findings")]
         IReadOnlyList<string>? findingIds = null,
