@@ -34,6 +34,7 @@ public static class CommentFormatter
             finding.RuleId,
             finding.Category,
             Likelihood = finding.Likelihood == FindingLikelihood.Unknown ? string.Empty : finding.Likelihood.ToString(),
+            LikelihoodIcon = LikelihoodIcon(finding.Likelihood),
             Description = finding.Description.Trim(),
             Suggestion = includeSuggestedFix ? Present(finding.Suggestion) : string.Empty,
             finding.AnchorDowngraded,
@@ -86,6 +87,15 @@ public static class CommentFormatter
         });
 
     private static string Present(string? value) => string.IsNullOrWhiteSpace(value) ? string.Empty : value.Trim();
+
+    private static string LikelihoodIcon(FindingLikelihood likelihood)
+        => likelihood switch
+        {
+            FindingLikelihood.Expected => "👣",
+            FindingLikelihood.Plausible => "🔎",
+            FindingLikelihood.Theoretical => "💭",
+            _ => string.Empty,
+        };
 
     private static string SeverityIcon(string severity)
         => severity.ToLowerInvariant() switch

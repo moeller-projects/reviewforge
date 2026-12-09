@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Pipeline.Stages;
+using ReviewForge.Core.Templates;
 using ReviewForge.Testing;
 using Xunit;
 
@@ -23,19 +24,30 @@ public sealed class LikelihoodPublicationTests
     };
 
     [Theory]
-    [InlineData(FindingLikelihood.Unknown)]
-    [InlineData(FindingLikelihood.Expected)]
-    [InlineData(FindingLikelihood.Plausible)]
-    [InlineData(FindingLikelihood.Theoretical)]
-    public void Ordinary_comments_show_known_likelihood_without_trigger_or_severity_changes(FindingLikelihood likelihood)
+    [InlineData(FindingLikelihood.Unknown, false, "### 🤔 Unusual input (<small>`low` / `general.other` / `bug`</small>)")]
+    [InlineData(FindingLikelihood.Expected, false, "### 🤔 👣 Unusual input (<small>`low` / `Expected` / `general.other` / `bug`</small>)")]
+    [InlineData(FindingLikelihood.Plausible, false, "### 🤔 🔎 Unusual input (<small>`low` / `Plausible` / `general.other` / `bug`</small>)")]
+    [InlineData(FindingLikelihood.Theoretical, false, "### 🤔 💭 Unusual input (<small>`low` / `Theoretical` / `general.other` / `bug`</small>)")]
+    [InlineData(FindingLikelihood.Theoretical, true, "### 🤔 💭 ⚠️ regressed: Unusual input (<small>`low` / `Theoretical` / `general.other` / `bug`</small>)")]
+    public void Ordinary_comment_heading_combines_icons_and_metadata(FindingLikelihood likelihood, bool regression, string heading)
     {
-        var body = CommentFormatter.FormatFinding(Finding(likelihood));
+        var body = CommentFormatter.FormatFinding(Finding(likelihood) with { IsRegression = regression });
         Assert.StartsWith(CommentFormatter.BotPreamble, body);
-        Assert.Contains("`low`", body);
-        if (likelihood == FindingLikelihood.Unknown) Assert.DoesNotContain("Likelihood:", body);
-        else Assert.Contains($"Likelihood: {likelihood}", body);
+        Assert.Contains(heading + "\n\nClaim", body);
+        Assert.DoesNotContain("Likelihood:", body);
         Assert.DoesNotContain("caller.cs:4", body);
         Assert.DoesNotContain("Edge case", body);
+    }
+
+    [Theory]
+    [InlineData(FindingLikelihood.Unknown, "", "")]
+    [InlineData(FindingLikelihood.Expected, "👣", "Expected")]
+    [InlineData(FindingLikelihood.Plausible, "🔎", "Plausible")]
+    [InlineData(FindingLikelihood.Theoretical, "💭", "Theoretical")]
+    public void Render_model_exposes_likelihood_icon_separately_from_label(FindingLikelihood likelihood, string icon, string label)
+    {
+        var renderer = new ScribanTextTemplateRenderer(_ => "{{ likelihood_icon }}|{{ likelihood }}");
+        Assert.Equal($"{icon}|{label}", CommentFormatter.FormatFinding(Finding(likelihood), renderer: renderer));
     }
 
     [Theory]
