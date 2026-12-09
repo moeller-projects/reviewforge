@@ -39,26 +39,6 @@ public sealed class ReviewFixRoutingTests : IDisposable
     }
     public void Dispose() => Directory.Delete(_Root, true);
 
-    [Theory]
-    [InlineData(FindingLikelihood.Unknown)]
-    [InlineData(FindingLikelihood.Expected)]
-    [InlineData(FindingLikelihood.Plausible)]
-    [InlineData(FindingLikelihood.Theoretical)]
-    public async Task Likelihood_does_not_change_automatic_fix_eligibility(FindingLikelihood likelihood)
-    {
-        using var ctx = Context(false);
-        ctx.Validation = ctx.Validation with
-        {
-            AcceptedFindings = [ctx.Validation.AcceptedFindings[0] with { Likelihood = likelihood }],
-        };
-        await Selector(Options()).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
-        Assert.Single(ctx.FixContinuation!.Selection.Items);
-        await Source(ctx);
-        await Continue(ctx);
-        Assert.Single(_Source.PostedSuggestions);
-        Assert.Equal("old\n", File.ReadAllText(Path.Combine(_Root, "a.cs")));
-    }
-
     private AutoFixOptions Options(AutoFixPublishMode mode = AutoFixPublishMode.Suggestion,
         bool enabled = true, string[]? authors = null, string[]? rules = null) => new()
     {
@@ -466,6 +446,26 @@ public sealed class ReviewFixRoutingTests : IDisposable
         Assert.Equal(mode == AutoFixPublishMode.Suggestion ? 1 : 0, _Source.PostedSuggestions.Count);
         Assert.Equal(command ? 2 : 0, _Chat.Calls);
         Assert.True(Assert.Single(_Store.Runs).Success);
+    }
+
+    [Theory]
+    [InlineData(FindingLikelihood.Unknown)]
+    [InlineData(FindingLikelihood.Expected)]
+    [InlineData(FindingLikelihood.Plausible)]
+    [InlineData(FindingLikelihood.Theoretical)]
+    public async Task Likelihood_does_not_change_automatic_fix_eligibility(FindingLikelihood likelihood)
+    {
+        using var ctx = Context(false);
+        ctx.Validation = ctx.Validation with
+        {
+            AcceptedFindings = [ctx.Validation.AcceptedFindings[0] with { Likelihood = likelihood }],
+        };
+        await Selector(Options()).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        Assert.Single(ctx.FixContinuation!.Selection.Items);
+        await Source(ctx);
+        await Continue(ctx);
+        Assert.Single(_Source.PostedSuggestions);
+        Assert.Equal("old\n", File.ReadAllText(Path.Combine(_Root, "a.cs")));
     }
 
     [Theory]

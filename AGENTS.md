@@ -5,10 +5,10 @@ Guidance for coding agents working in this repository. Read this before editing.
 ## What this is
 
 Automated PR review and autonomous comment resolution as a service (.NET 11, ASP.NET
-minimal API). Review requests run the 15-stage source-review and same-claim fix-continuation pipeline; opt-in resolution requests
+minimal API). Review requests run the persisted source-review and same-claim fix-continuation pipeline; opt-in resolution requests
 run a separate pipeline that fetches context → gates → prepares a private checkout → reconciles stored outcomes →
 collects comments → read-only triage → bounded edits → verification → commit/push →
-replies → persist. See `README.md` for the stage table.
+replies → persist. See `docs/architecture.md` for the review lifecycle and durable authority.
 
 ## Layout
 
