@@ -408,6 +408,7 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
                     .Concat(g.Reverse().Where(r => r.CompletedAt is not null && r.Success).Take(1).Select(r => r.Id)))
                 .ToHashSet();
             var removed = Runs.Where(r => r.StartedAt < olderThan && !retained.Contains(r.Id) && !LiveQueuedRunIds.Contains(r.Id)
+                && !r.Findings.Any(f => f.PublicationIntent is not null && !f.Published)
                 && (!_FixContinuations.TryGetValue(r.Id, out var continuation) || continuation.IsComplete)
                 && !PushedFixes.Any(f => f.RunId == r.Id && !f.ReplyPosted)
                 && !ResolveActions.Any(a => a.RunId == r.Id && !a.ReplyPosted))
@@ -476,7 +477,11 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
                 run = run with
                 {
                     Findings = existing.Findings.Concat(run.Findings.Where(f => !knownKeys.Contains(f.DedupeKey))).ToArray(),
-                    FindingObservations = run.FindingObservations?.ToArray() ?? existing.FindingObservations,
+                    FindingObservations = run.FindingObservations?.Select(o =>
+                        existing.Findings.FirstOrDefault(f => f.DedupeKey == o.DedupeKey && f.PublicationIntent is not null) is { } row
+                            ? o with { PublicationAttempted = row.PublicationAttempted,
+                                NewlyPosted = row.Published && row.PublicationIntent!.Target.ExistingThreadId is null }
+                            : o).ToArray() ?? existing.FindingObservations,
                     Diagnostics = run.Diagnostics ?? existing.Diagnostics,
                 };
             }
@@ -519,8 +524,42 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
         return Task.CompletedTask;
     }
 
+    public Action? AfterFindingIntentCreated { get; set; }
+    public Exception? ThrowOnPublicationReceipt { get; set; }
+
+    public Task<FindingPublicationIntent> CreateFindingPublicationIntentAsync(Guid runId, FindingPublicationIntent intent, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        intent.Validate();
+        if ((ThrowOnPublicationIntent ?? ThrowOnSave) is { } error) return Task.FromException<FindingPublicationIntent>(error);
+        FindingPublicationIntent result;
+        lock (Runs)
+        {
+            var run = Runs.Single(r => r.Id == runId);
+            var row = run.Findings.Single(f => f.DedupeKey == intent.DedupeKey);
+            if (row.PublicationIntent is { } existing) return Task.FromResult(existing);
+            if (run.HeadSha != intent.HeadSha || row.Published || row.PublicationAttempted)
+                throw new InvalidOperationException("Cannot replace historical publication state.");
+            result = intent;
+            UpdateFinding(runId, intent.DedupeKey, f => f with { PublicationIntent = intent });
+        }
+        AfterFindingIntentCreated?.Invoke();
+        return Task.FromResult(result);
+    }
+
     public Exception? ThrowOnPublicationIntent { get; set; }
     public Action<Guid, string, bool>? AfterFindingPublicationAttempted { get; set; }
+
+    public Task AttemptFindingPublicationAsync(Guid runId, FindingPublicationIntent intent, CancellationToken ct)
+    {
+        lock (Runs)
+        {
+            var run = Runs.Single(r => r.Id == runId);
+            if (run.HeadSha != intent.HeadSha || run.Findings.Single(f => f.DedupeKey == intent.DedupeKey).PublicationIntent != intent)
+                throw new InvalidOperationException("Publication intent changed or is missing.");
+            return SetFindingPublicationAttemptedAsync(runId, intent.DedupeKey, true, ct);
+        }
+    }
 
     public virtual Task SetFindingPublicationAttemptedAsync(Guid runId, string dedupeKey, bool attempted, CancellationToken ct)
     {
@@ -547,11 +586,19 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
     public virtual Task RecordFindingPublicationAsync(Guid runId, string dedupeKey, int threadId, bool newlyPosted, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        if (ThrowOnPublicationReceipt is { } error) return Task.FromException(error);
         lock (Runs)
         {
             var run = Runs.Single(r => r.Id == runId);
             if (!run.Findings.Any(f => f.DedupeKey == dedupeKey))
                 throw new InvalidOperationException("Publication finding is not stored in this run.");
+            if (run.Findings.Single(f => f.DedupeKey == dedupeKey) is { PublicationIntent: { } intent } row)
+            {
+                if (!row.PublicationAttempted || row.Published && row.ThreadId != threadId ||
+                    intent.Target.ExistingThreadId is { } target && target != threadId)
+                    throw new InvalidOperationException("Receipt does not match an attempted operation.");
+                newlyPosted = intent.Target.ExistingThreadId is null;
+            }
             ThreadIdBackfills.Add((runId, dedupeKey, threadId));
             UpdateFinding(runId, dedupeKey, f => f with { Published = true, ThreadId = threadId });
             if (newlyPosted)

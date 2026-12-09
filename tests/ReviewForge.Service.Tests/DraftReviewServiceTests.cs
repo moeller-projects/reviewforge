@@ -32,7 +32,8 @@ public sealed class DraftReviewServiceTests
         var finding = JsonSerializer.Deserialize<RichFinding>(run.Findings.Single(f => f.DedupeKey == key).FindingJson!, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
         finding.PublicationMarker = FindingPublication.Marker(run.Id, run.HeadSha, finding);
         return new(threadId, key, ReviewThreadStatus.Active,
-            [new(_Source.User.Id, "ReviewForge", true, CommentFormatter.FormatFinding(finding), DateTimeOffset.UtcNow)]);
+            [new(_Source.User.Id, "ReviewForge", true, CommentFormatter.FormatFinding(finding), DateTimeOffset.UtcNow)],
+            finding.Anchor is { } anchor && !finding.AnchorDowngraded ? new(anchor.FilePath, anchor.StartLine, anchor.EndLine) : null);
     }
 
     [Fact]
@@ -389,8 +390,8 @@ public sealed class DraftReviewServiceTests
         Assert.Equal(1, retry.PostedCount);
         Assert.Equal(2, retry.AlreadyPostedCount);
         var latest = _Store.Runs.Single();
-        Assert.False(latest.FindingObservations![1].NewlyPosted);
-        Assert.Equal(2, FindingObservationCounts.From(latest.FindingObservations!).NewlyPosted);
+        Assert.True(latest.FindingObservations![1].NewlyPosted);
+        Assert.Equal(3, FindingObservationCounts.From(latest.FindingObservations!).NewlyPosted);
         Assert.Equal(77, latest.Findings[1].ThreadId);
     }
 
@@ -600,10 +601,9 @@ public sealed class DraftReviewServiceTests
         }
         using var browser = new CancellationTokenSource();
         var otherClaim = Guid.NewGuid();
-        var fetches = 0;
         _Source.BeforeGetPullRequest = () =>
         {
-            if (++fetches != 3) return; // The pin check after durable intent has been written.
+            if (!_Store.Runs.Single().Findings[0].PublicationAttempted) return; // Final pin follows the durable attempt.
             Assert.True(_Store.Runs.Single().Findings[0].PublicationAttempted);
             switch (failure)
             {
@@ -647,8 +647,8 @@ public sealed class DraftReviewServiceTests
         var request = Selection(run, "one");
         _Store.ThrowOnPublicationIntent = new InvalidOperationException("private store failure");
         var failed = await _Service.PublishSelectedAsync(run.Id, request, CancellationToken.None);
-        Assert.Equal("publication-unknown", failed.ErrorCode);
-        Assert.Equal(PublishFindingStatus.Unknown, Assert.Single(failed.Findings).Status);
+        Assert.Equal("publication-failed", failed.ErrorCode);
+        Assert.Equal(PublishFindingStatus.Failed, Assert.Single(failed.Findings).Status);
         Assert.Empty(_Source.PostedFindings);
         Assert.False(_Store.Runs.Single().Findings[0].PublicationAttempted);
         _Store.ThrowOnPublicationIntent = null;
@@ -663,10 +663,9 @@ public sealed class DraftReviewServiceTests
         _Store.Runs.Add(run);
         await Approve(run, "one");
         var request = Selection(run, "one");
-        var fetches = 0;
         _Source.BeforeGetPullRequest = () =>
         {
-            if (++fetches != 3) return;
+            if (!_Store.Runs.Single().Findings[0].PublicationAttempted) return;
             _Store.ThrowOnPublicationIntent = new InvalidOperationException("cleanup unavailable");
             _Source.ThrowOnGetPullRequest = new InvalidOperationException("prewrite failure");
         };
@@ -703,10 +702,9 @@ public sealed class DraftReviewServiceTests
             Assert.Empty(_Source.PostedFindings);
             return;
         }
-        var fetches = 0;
         _Source.BeforeGetPullRequest = () =>
         {
-            if (++fetches != 5) return; // Second finding's pin check, after its durable intent.
+            if (!_Store.Runs.Single().Findings[1].PublicationAttempted) return; // Second finding's final pin.
             Assert.True(_Store.Runs.Single().Findings[0].Published);
             Assert.True(_Store.Runs.Single().Findings[1].PublicationAttempted);
             _Store.ThrowOnPublicationIntent = new InvalidOperationException("cleanup unavailable");
@@ -906,6 +904,37 @@ public sealed class DraftReviewServiceTests
         Assert.Empty(_Source.Replies);
         Assert.Empty(_Source.StatusChanges);
         Assert.Empty(_Source.Votes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Legacy_publish_all_handles_more_than_one_hundred_eligible_findings(bool alreadyPublished)
+    {
+        var findings = Enumerable.Range(1, 101).Select(index => Finding($"finding-{index}")).ToArray();
+        var run = Draft(findings);
+        if (alreadyPublished)
+            run = run with { Findings = run.Findings.Select((row, index) => row with
+                { Published = true, ThreadId = index + 1000 }).ToArray() };
+        _Store.Runs.Add(run);
+        foreach (var observation in run.FindingObservations!)
+            await Approve(run, observation.Id.ToString("N"));
+
+        var result = await _Service.PublishAsync(run.Id, null, CancellationToken.None);
+
+        Assert.True(result.Accepted, result.Error);
+        Assert.Equal(alreadyPublished ? 0 : 101, result.PublishedCount);
+        Assert.Equal(alreadyPublished ? 101 : 0, result.AlreadyPublishedCount);
+        Assert.Equal(findings.Select(finding => finding.DedupeKey), result.Findings.Select(finding => finding.FindingId));
+        Assert.All(result.Findings, finding => Assert.Equal(alreadyPublished
+            ? PublishFindingStatus.AlreadyPosted : PublishFindingStatus.Posted, finding.Status));
+        Assert.Equal(alreadyPublished ? 0 : 101, _Source.PostedFindings.Count);
+        Assert.All(_Store.Runs.Single().Findings, finding => Assert.True(finding.Published));
+        Assert.Empty(_Source.Replies);
+        Assert.Empty(_Source.GeneralComments);
+        var nextClaim = Guid.NewGuid();
+        Assert.True(_Claims.TryClaim(Key, nextClaim, out _));
+        _Claims.Release(Key, nextClaim);
     }
 
     private static PublishSelectedDraftRequest Selection(ReviewRun run, params string[] keys) =>

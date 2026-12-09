@@ -200,6 +200,145 @@ public sealed class FindingComparisonPublicationTests
         Assert.Equal(FindingComparisonStatus.NoMatch, Assert.Single((await _Drafts.GetFindingsAsync(run.Id, TestContext.Current.CancellationToken)).Findings).Comparison!.Status);
     }
 
+    [Theory]
+    [InlineData("closed", false)]
+    [InlineData("missing", false)]
+    [InlineData("owner", false)]
+    [InlineData("root", false)]
+    [InlineData("anchor", false)]
+    [InlineData("status", false)]
+    [InlineData("closed", true)]
+    [InlineData("missing", true)]
+    [InlineData("owner", true)]
+    [InlineData("root", true)]
+    [InlineData("anchor", true)]
+    [InlineData("status", true)]
+    public async Task Frozen_update_never_substitutes_a_competing_same_key_target(string drift, bool afterIntent)
+    {
+        var (run, id) = await Draft();
+        OwnDiscussion(); Verdict("NoMatch");
+        var original = _Source.Threads[0];
+        void ChangeTarget()
+        {
+            var changed = drift switch
+            {
+                "closed" => original with { Status = ReviewThreadStatus.Closed },
+                "status" => original with { Status = ReviewThreadStatus.Pending },
+                "owner" => original with { Comments = [original.Comments[0] with { AuthorId = "other" }] },
+                "root" => original with { Comments = [original.Comments[0] with { Text = "changed" }] },
+                "anchor" => original with { Anchor = new("b.cs", 8, 8) },
+                _ => original,
+            };
+            _Source.Threads = drift == "missing" ? [original with { Id = 99 }]
+                : [changed, original with { Id = 99 }];
+        }
+        if (afterIntent) _Store.AfterFindingIntentCreated = ChangeTarget;
+        else _Store.AfterFindingPublicationAttempted = (_, _, attempted) => { if (attempted) ChangeTarget(); };
+        var result = await _Drafts.PublishSelectedAsync(run.Id, new(run.HeadSha, [new(id, 1)]), TestContext.Current.CancellationToken);
+        Assert.False(result.Accepted);
+        Assert.Empty(_Source.Replies);
+        Assert.Empty(_Source.PostedFindings);
+        Assert.False(_Store.Runs[0].Findings[0].PublicationAttempted);
+    }
+
+    [Fact]
+    public async Task New_root_attempt_cannot_reconcile_a_marker_only_reply_on_an_old_thread()
+    {
+        var (run, id) = await Draft();
+        _Source.AfterPost = () => throw new IOException("accepted but disconnected");
+        var request = new PublishSelectedDraftRequest(run.HeadSha, [new(id, 1)]);
+        Assert.Equal(PublishFindingStatus.Unknown, Assert.Single((await _Drafts.PublishSelectedAsync(run.Id, request, TestContext.Current.CancellationToken)).Findings).Status);
+        var posted = Assert.Single(_Source.PostedFindings);
+        OwnDiscussion();
+        _Source.Threads[0] = _Source.Threads[0] with { Comments = [.. _Source.Threads[0].Comments,
+            new(_Source.User.Id, "ReviewForge", true, posted.Finding.PublicationMarker!, DateTimeOffset.UtcNow)] };
+        var retry = await _Drafts.ReconcileSelectedAsync(run.Id, new([id]), TestContext.Current.CancellationToken);
+        Assert.Equal(PublishFindingStatus.Unknown, Assert.Single(retry.Findings).Status);
+        Assert.Single(_Source.PostedFindings);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Frozen_actual_body_survives_display_policy_changes_and_old_head_reconciliation(bool update)
+    {
+        var (run, id) = await Draft();
+        var payload = JsonSerializer.Deserialize<RichFinding>(run.Findings[0].FindingJson!, JsonOptions)! with { Suggestion = "Use a null guard" };
+        var observation = FindingEvidence.Model(payload) with { Id = run.FindingObservations![0].Id };
+        _Store.Runs[0] = run with { Findings = [run.Findings[0] with { FindingJson = JsonSerializer.Serialize(payload, JsonOptions) }], FindingObservations = [observation] };
+        if (update) { OwnDiscussion(); Verdict("NoMatch"); }
+        var withoutSuggestion = new DraftReviewService(_Store, _Source, _Claims, _Runs, _Store,
+            Options.Create(new ReviewOptions { IncludeSuggestedFix = false }), new FakeChatClientFactory(_Chat));
+        _Store.AfterFindingIntentCreated = () => _Source.Pr = _Source.Pr with { SourceCommitSha = "moved" };
+        var request = new PublishSelectedDraftRequest(run.HeadSha, [new(id, 1)]);
+        Assert.False((await withoutSuggestion.PublishSelectedAsync(run.Id, request, TestContext.Current.CancellationToken)).Accepted);
+        var frozen = _Store.Runs[0].Findings[0].PublicationIntent!;
+        Assert.DoesNotContain("Use a null guard", frozen.Target.NewBody);
+        Assert.False(_Store.Runs[0].Findings[0].PublicationAttempted);
+        _Source.Pr = _Source.Pr with { SourceCommitSha = run.HeadSha };
+        _Store.AfterFindingIntentCreated = null;
+        _Source.AfterPost = () => throw new IOException("disconnected");
+        _Source.AfterReply = (_, _) => throw new IOException("disconnected");
+        Assert.Equal(PublishFindingStatus.Unknown, Assert.Single((await _Drafts.PublishSelectedAsync(run.Id, request, TestContext.Current.CancellationToken)).Findings).Status);
+        var actual = update ? Assert.Single(_Source.Replies).Text : Assert.Single(_Source.PostedFindingBodies);
+        Assert.Equal(update ? frozen.Target.UpdateBody : frozen.Target.NewBody, actual);
+        Assert.DoesNotContain("Use a null guard", actual);
+        // Retry with invisible evidence never repeats the call, even after a later human rejection.
+        await _Store.TryAppendFindingDecisionAsync(FindingDecision.Record(run.Id, id, run.HeadSha, FindingDecisionState.Rejected,
+            "Not needed", "header-key", DateTimeOffset.UtcNow, 2), 1, TestContext.Current.CancellationToken);
+        _Source.Pr = _Source.Pr with { SourceCommitSha = "moved" };
+        Assert.Equal(PublishFindingStatus.Unknown, Assert.Single((await _Drafts.PublishSelectedAsync(run.Id, request, TestContext.Current.CancellationToken)).Findings).Status);
+        if (update) _Source.Threads[0] = _Source.Threads[0] with { Comments = [.. _Source.Threads[0].Comments,
+            new(_Source.User.Id, "ReviewForge", true, actual, DateTimeOffset.UtcNow), new("human", "Reviewer", false, "later", DateTimeOffset.UtcNow)] };
+        else _Source.Threads.Add(new(80, "key", ReviewThreadStatus.Active,
+            [new(_Source.User.Id, "ReviewForge", true, actual, DateTimeOffset.UtcNow)], frozen.Target.NewAnchor));
+        Assert.Equal(PublishFindingStatus.AlreadyPosted, Assert.Single((await _Drafts.PublishSelectedAsync(run.Id, request, TestContext.Current.CancellationToken)).Findings).Status);
+        Assert.Equal(!update, _Store.Runs[0].FindingObservations![0].NewlyPosted);
+        Assert.Same(frozen, _Store.Runs[0].Findings[0].PublicationIntent);
+    }
+
+    [Theory]
+    [InlineData("head")]
+    [InlineData("target")]
+    [InlineData("claim")]
+    [InlineData("duplicate-drift")]
+    [InlineData("duplicate-copy")]
+    public async Task Metadata_awaits_keep_current_head_claim_and_original_target_facts(string drift)
+    {
+        var (run, id) = await Draft();
+        OwnDiscussion(); Verdict(drift.StartsWith("duplicate", StringComparison.Ordinal) ? "Duplicate" : "NoMatch");
+        var original = _Source.Threads[0];
+        _Store.AfterFindingComparisonsSave = () =>
+        {
+            if (drift == "head") _Source.Pr = _Source.Pr with { SourceCommitSha = "moved" };
+            if (drift == "claim") _Claims.Release(run.Pr, _Claims.Snapshot()[run.Pr]);
+            if (drift is "target" or "duplicate-drift") _Source.Threads = [original with { Status = ReviewThreadStatus.Closed }, original with { Id = 99 }];
+            if (drift == "duplicate-copy") _Source.Threads = [original with { Comments = original.Comments.Select(c => c with { }).ToArray() }];
+        };
+        var result = await _Drafts.PublishSelectedAsync(run.Id, new(run.HeadSha, [new(id, 1)]), TestContext.Current.CancellationToken);
+        Assert.Equal(drift == "duplicate-copy", result.Accepted);
+        if (drift == "duplicate-copy") Assert.Equal(PublishFindingStatus.SuppressedDuplicate, Assert.Single(result.Findings).Status);
+        Assert.Empty(_Source.Replies);
+        Assert.Empty(_Source.PostedFindings);
+        Assert.False(_Store.Runs[0].Findings[0].PublicationAttempted);
+    }
+
+    [Fact]
+    public async Task Decision_change_during_intent_save_blocks_write_and_new_version_can_retry_same_intent()
+    {
+        var (run, id) = await Draft();
+        _Store.AfterFindingIntentCreated = () => _Store.TryAppendFindingDecisionAsync(FindingDecision.Record(run.Id, id, run.HeadSha,
+            FindingDecisionState.Approved, null, "header-key", DateTimeOffset.UtcNow, 2), 1, CancellationToken.None).GetAwaiter().GetResult();
+        var first = await _Drafts.PublishSelectedAsync(run.Id, new(run.HeadSha, [new(id, 1)]), TestContext.Current.CancellationToken);
+        Assert.Equal("approval-conflict", first.ErrorCode);
+        Assert.Empty(_Source.PostedFindings);
+        var intent = _Store.Runs[0].Findings[0].PublicationIntent;
+        Assert.False(_Store.Runs[0].Findings[0].PublicationAttempted);
+        var retry = await _Drafts.PublishSelectedAsync(run.Id, new(run.HeadSha, [new(id, 2)]), TestContext.Current.CancellationToken);
+        Assert.Equal(1, retry.PostedCount);
+        Assert.Same(intent, _Store.Runs[0].Findings[0].PublicationIntent);
+    }
+
     private void OwnDiscussion()
     {
         Discussion();

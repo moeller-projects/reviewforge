@@ -56,4 +56,5 @@ public sealed record StoredFinding(
     bool Published = false,
     // Durable host-write intent, independent of candidate-observation availability.
     // An unconfirmed attempt is reconciled, never automatically reposted.
-    bool PublicationAttempted = false);
+    bool PublicationAttempted = false,
+    FindingPublicationIntent? PublicationIntent = null);

@@ -34,6 +34,18 @@ public sealed class ArchitectureTests
     }
 
     [Fact]
+    public void Draft_publication_has_one_core_writer_and_uses_existing_ports()
+    {
+        Assert.Null(Service.GetType("ReviewForge.Service.DraftFindingPublisher"));
+        Assert.True(typeof(FindingPublisher).IsPublic);
+        Assert.Equal(Core, typeof(PublishFindingSelection).Assembly);
+        Assert.Equal(Core, typeof(PublishSelectedDraftResult).Assembly);
+        var dependencies = typeof(FindingPublisher).GetConstructors().Single().GetParameters().Select(p => p.ParameterType).ToArray();
+        Assert.Equal([typeof(IFindingStore), typeof(IPullRequestSource), typeof(IFindingDecisionStore), typeof(IChatClientFactory)], dependencies);
+        Assert.Contains(typeof(FindingPublisher).GetMethod(nameof(FindingPublisher.PublishAsync))!.GetParameters(), p => p.ParameterType == typeof(Func<bool>));
+    }
+
+    [Fact]
     public void Core_does_not_depend_on_adapters_or_hosts()
         => AssertRule(
             Types.InAssembly(Core).ShouldNot().HaveDependencyOnAny(

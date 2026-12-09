@@ -66,6 +66,12 @@ public interface IFindingStore
     /// or run throws. Run finalization must preserve this store-owned flag.</summary>
     Task SetFindingPublicationAttemptedAsync(Guid runId, string dedupeKey, bool attempted, CancellationToken ct);
 
+    /// <summary>Atomically create once or read the original immutable operation. Never upgrades a legacy attempt.</summary>
+    Task<FindingPublicationIntent> CreateFindingPublicationIntentAsync(Guid runId, FindingPublicationIntent intent, CancellationToken ct);
+
+    /// <summary>Fence a new-format attempt only when its immutable intent is already stored.</summary>
+    Task AttemptFindingPublicationAsync(Guid runId, FindingPublicationIntent intent, CancellationToken ct);
+
     /// <summary>Atomically updates only comparison metadata in existing finding payloads and available
     /// observation snapshots. Requires a matching run/head and stored keys; preserves publication audit.</summary>
     Task SaveFindingComparisonsAsync(Guid runId, string headSha,

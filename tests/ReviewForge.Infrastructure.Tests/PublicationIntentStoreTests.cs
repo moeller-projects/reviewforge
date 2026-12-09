@@ -1,5 +1,9 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using System.Text.Json;
+using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
 using ReviewForge.Infrastructure.Persistence;
@@ -91,6 +95,121 @@ public sealed class PublicationIntentStoreTests : IDisposable
         await store.SetFindingPublicationAttemptedAsync(run.Id, "key", true, ct);
         store = new SqliteFindingStore(ConnectionString);
         Assert.True(Assert.Single((await store.GetRunAsync(run.Id, ct))!.Findings).PublicationAttempted);
+    }
+
+    private static ReviewRun CapturedRun()
+    {
+        var finding = new RichFinding { DedupeKey = "key", RuleId = "bug", Title = "Issue", Severity = "high", Category = "bug", Description = "claim", Anchor = new("a.cs", 3, 3) };
+        return new(Guid.NewGuid(), Key, "head", ReviewKind.Full, DateTimeOffset.UtcNow.AddDays(-3), DateTimeOffset.UtcNow.AddDays(-2), true,
+            [new("key", "bug", "high", "Issue", "a.cs", 3, null, FindingJson: JsonSerializer.Serialize(finding, new JsonSerializerOptions(JsonSerializerDefaults.Web)))],
+            FindingObservations: [FindingEvidence.Model(finding)]);
+    }
+    private static FindingPublicationIntent Frozen(ReviewRun run, bool update)
+        => new(1, run.HeadSha, "bot", run.FindingObservations![0].Id.ToString("N"), "key",
+            new(new("a.cs", 3, 3), "literal root", update ? 7 : null, update ? new("a.cs", 1, 1) : null,
+                update ? "old root" : null, "literal update"),
+            update ? FixSourceComment.From(new("bot", "bot", true, "old root", DateTimeOffset.UtcNow)) : null,
+            update ? ReviewThreadStatus.Active : null, false);
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Frozen_operations_are_create_once_attempt_bound_atomic_receipts_and_retention_owned(bool sqlite, bool update)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        IFindingStore store = sqlite ? new SqliteFindingStore(ConnectionString) : new FakeFindingStore();
+        var run = CapturedRun();
+        var intent = Frozen(run, update);
+        await store.SaveRunAsync(run, ct);
+        var decisions = (IFindingDecisionStore)store;
+        await decisions.TryAppendFindingDecisionAsync(FindingDecision.Record(run.Id, intent.FindingId, run.HeadSha,
+            FindingDecisionState.Approved, null, "header-key", DateTimeOffset.UtcNow, 1), 0, ct);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.AttemptFindingPublicationAsync(run.Id, intent, ct));
+        Assert.Equal(intent, await store.CreateFindingPublicationIntentAsync(run.Id, intent, ct));
+        Assert.Equal(intent, await store.CreateFindingPublicationIntentAsync(run.Id,
+            intent with { Target = intent.Target with { NewBody = "replacement body", ExistingThreadId = update ? 99 : null } }, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.AttemptFindingPublicationAsync(run.Id, intent with { WriterId = "other" }, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.RecordFindingPublicationAsync(run.Id, "key", update ? 7 : 99, false, ct));
+        await store.SaveRunAsync(run with { Id = Guid.NewGuid(), StartedAt = DateTimeOffset.UtcNow, CompletedAt = DateTimeOffset.UtcNow }, ct);
+        Assert.Equal(0, await store.PruneAsync(DateTimeOffset.UtcNow.AddDays(-1), 0, ct));
+        Assert.Single(await decisions.GetFindingDecisionsAsync(run.Id, ct));
+        await store.AttemptFindingPublicationAsync(run.Id, intent, ct);
+        await store.SaveRunAsync(run with { FindingObservations = null }, ct);
+        if (sqlite) store = new SqliteFindingStore(ConnectionString);
+        var pending = (await store.GetRunAsync(run.Id, ct))!;
+        Assert.Equal(intent, pending.Findings[0].PublicationIntent);
+        Assert.True(pending.Findings[0].PublicationAttempted);
+        Assert.Equal(intent, (await store.GetRecentRunsAsync(Key, 10, ct)).Single(r => r.Id == run.Id).Findings[0].PublicationIntent);
+        if (update) await Assert.ThrowsAsync<InvalidOperationException>(() => store.RecordFindingPublicationAsync(run.Id, "key", 99, true, ct));
+        await store.RecordFindingPublicationAsync(run.Id, "key", update ? 7 : 99, update, ct); // Attribution comes from the operation, not caller hints.
+        await store.SaveRunAsync(run, ct); // A stale finalizer cannot erase the store-owned receipt/attribution.
+        if (sqlite) store = new SqliteFindingStore(ConnectionString);
+        var saved = (await store.GetRunAsync(run.Id, ct))!;
+        Assert.True(saved.Findings[0].Published);
+        Assert.True(saved.FindingObservations![0].PublicationAttempted);
+        Assert.Equal(!update, saved.FindingObservations[0].NewlyPosted);
+        Assert.Equal(intent, saved.Findings[0].PublicationIntent);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.RecordFindingPublicationAsync(run.Id, "key", 100, true, ct));
+        Assert.Equal(1, await store.PruneAsync(DateTimeOffset.UtcNow.AddDays(-1), 0, ct));
+        Assert.Null(await store.GetRunAsync(run.Id, ct));
+        Assert.Empty(await decisions.GetFindingDecisionsAsync(run.Id, ct));
+    }
+
+    [Fact]
+    public async Task New_operation_receipt_and_root_attribution_rollback_together_then_reopen_reconciles()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = new SqliteFindingStore(ConnectionString);
+        var run = CapturedRun();
+        var intent = Frozen(run, false);
+        await store.SaveRunAsync(run, ct);
+        await store.CreateFindingPublicationIntentAsync(run.Id, intent, ct);
+        await store.AttemptFindingPublicationAsync(run.Id, intent, ct);
+        await using var connection = new SqliteConnection(ConnectionString);
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "CREATE TRIGGER FailReceiptAudit BEFORE UPDATE OF FindingObservationsJson ON Runs BEGIN SELECT RAISE(ABORT,'audit unavailable'); END;";
+        await command.ExecuteNonQueryAsync(ct);
+        await Assert.ThrowsAsync<DbUpdateException>(() => store.RecordFindingPublicationAsync(run.Id, "key", 42, true, ct));
+        store = new SqliteFindingStore(ConnectionString);
+        var pending = (await store.GetRunAsync(run.Id, ct))!;
+        Assert.False(pending.Findings[0].Published);
+        Assert.Null(pending.Findings[0].ThreadId);
+        Assert.False(pending.FindingObservations![0].NewlyPosted);
+        command.CommandText = "DROP TRIGGER FailReceiptAudit";
+        await command.ExecuteNonQueryAsync(ct);
+        var source = new FakePullRequestSource { User = new("bot", "bot"), Threads = [new(42, "key", ReviewThreadStatus.Active,
+            [new("bot", "bot", true, intent.Target.NewBody, DateTimeOffset.UtcNow)], intent.Target.NewAnchor)] };
+        var publisher = new FindingPublisher(store, source, store, new FakeChatClientFactory(new ScriptedChatClient()));
+        Assert.Equal(1, (await publisher.ReconcileAsync(run.Id, [intent.FindingId], () => true, ct)).AlreadyPostedCount);
+        Assert.True((await new SqliteFindingStore(ConnectionString).GetRunAsync(run.Id, ct))!.FindingObservations![0].NewlyPosted);
+        Assert.Empty(source.PostedFindings);
+    }
+
+    [Fact]
+    public async Task Populated_upgrade_preserves_legacy_attempts_without_inventing_frozen_intents()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var options = new DbContextOptionsBuilder<FindingStoreDbContext>().UseSqlite(ConnectionString).Options;
+        await using (var db = new FindingStoreDbContext(options))
+            await db.GetService<IMigrator>().MigrateAsync("20261208135933_AddDecisionOrigin", ct);
+        await using (var connection = new SqliteConnection(ConnectionString))
+        {
+            await connection.OpenAsync(ct);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "INSERT INTO Runs (Id,Org,Project,RepositoryId,PrId,HeadSha,Kind,Pipeline,StartedAt,StartedAtUtcTicks,Success) VALUES ('11111111-1111-1111-1111-111111111111','org','project','repo',1,'old','Full','ReviewDraft','2026-01-01',0,1); INSERT INTO Findings (RunId,DedupeKey,RuleId,Severity,Title,Published,PublicationAttempted) VALUES ('11111111-1111-1111-1111-111111111111','key','bug','high','Issue',0,1);";
+            await command.ExecuteNonQueryAsync(ct);
+        }
+        await new SqliteDatabaseInitializer(ConnectionString).InitializeAsync(ct);
+        var store = new SqliteFindingStore(ConnectionString);
+        var legacy = (await store.GetRunAsync(Guid.Parse("11111111-1111-1111-1111-111111111111"), ct))!;
+        Assert.True(legacy.Findings[0].PublicationAttempted);
+        Assert.Null(legacy.Findings[0].PublicationIntent);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.CreateFindingPublicationIntentAsync(legacy.Id, Frozen(CapturedRun(), false) with { HeadSha = "old" }, ct));
+        await new SqliteDatabaseInitializer(ConnectionString).InitializeAsync(ct);
+        Assert.Null((await new SqliteFindingStore(ConnectionString).GetRunAsync(legacy.Id, ct))!.Findings[0].PublicationIntent);
     }
 
     public void Dispose()

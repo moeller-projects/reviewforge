@@ -141,7 +141,7 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
             [
                 .. run.Findings.Select(f => new StoredFinding(
                     f.DedupeKey, f.RuleId, f.Severity, f.Title, f.FilePath, f.Line, f.ThreadId, f.AppliedFixJson,
-                    f.FindingJson, f.Published, f.PublicationAttempted))
+                    f.FindingJson, f.Published, f.PublicationAttempted, ReadPublicationIntent(f.PublicationIntentJson)))
             ],
             run.LastObservedCommentAt);
     }
@@ -174,7 +174,7 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
             [
                 .. run.Findings.Select(f => new StoredFinding(
                     f.DedupeKey, f.RuleId, f.Severity, f.Title, f.FilePath, f.Line, f.ThreadId, f.AppliedFixJson,
-                    f.FindingJson, f.Published, f.PublicationAttempted))
+                    f.FindingJson, f.Published, f.PublicationAttempted, ReadPublicationIntent(f.PublicationIntentJson)))
             ],
             run.LastObservedCommentAt,
             run.Pipeline,
@@ -316,7 +316,14 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
                 existing.DiagnosticsJson = JsonSerializer.Serialize(run.Diagnostics, ObservationJsonOptions);
             // Reaper/legacy callers without a snapshot must not erase a captured shell.
             if (run.FindingObservations is not null)
-                existing.FindingObservationsJson = JsonSerializer.Serialize(run.FindingObservations, ObservationJsonOptions);
+            {
+                var operations = existing.Findings.Where(f => f.PublicationIntentJson is not null).ToDictionary(f => f.DedupeKey, StringComparer.Ordinal);
+                existing.FindingObservationsJson = JsonSerializer.Serialize(run.FindingObservations.Select(o =>
+                    o.DedupeKey is { } key && operations.TryGetValue(key, out var row)
+                        ? o with { PublicationAttempted = row.PublicationAttempted,
+                            NewlyPosted = row.Published && ReadPublicationIntent(row.PublicationIntentJson)!.Target.ExistingThreadId is null }
+                        : o).ToArray(), ObservationJsonOptions);
+            }
             existing.CompletedAt = run.CompletedAt;
             existing.LastObservedCommentAt = run.LastObservedCommentAt;
             existing.Success = run.Success;
@@ -344,6 +351,7 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
         FindingJson = f.FindingJson,
         Published = f.Published,
         PublicationAttempted = f.PublicationAttempted,
+        PublicationIntentJson = f.PublicationIntent is null ? null : JsonSerializer.Serialize(f.PublicationIntent, ObservationJsonOptions),
     };
 
     public async Task SetThreadIdAsync(Guid runId, string dedupeKey, int threadId, CancellationToken ct)
@@ -362,7 +370,13 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
                 .SetProperty(f => f.ThreadId, f => threadId ?? f.ThreadId), ct).ConfigureAwait(false);
     }
 
-    public async Task SetFindingPublicationAttemptedAsync(Guid runId, string dedupeKey, bool attempted, CancellationToken ct)
+    public Task SetFindingPublicationAttemptedAsync(Guid runId, string dedupeKey, bool attempted, CancellationToken ct)
+        => SetPublicationAttemptAsync(runId, dedupeKey, attempted, null, ct);
+
+    public Task AttemptFindingPublicationAsync(Guid runId, FindingPublicationIntent intent, CancellationToken ct)
+        => SetPublicationAttemptAsync(runId, intent.DedupeKey, true, intent, ct);
+
+    private async Task SetPublicationAttemptAsync(Guid runId, string dedupeKey, bool attempted, FindingPublicationIntent? expected, CancellationToken ct)
     {
         await using var db = CreateContext();
         await using var transaction = await db.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
@@ -370,6 +384,8 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
         var findings = run?.Findings.Where(f => f.DedupeKey == dedupeKey).ToArray();
         if (findings is null || findings.Length == 0)
             throw new InvalidOperationException("Publication finding is not stored in this run.");
+        if (expected is not null && (run!.HeadSha != expected.HeadSha || findings.Any(f => ReadPublicationIntent(f.PublicationIntentJson) != expected)))
+            throw new InvalidOperationException("Publication intent changed or is missing.");
         foreach (var finding in findings) finding.PublicationAttempted = attempted;
         if (ReadObservations(run!.FindingObservationsJson) is { } observations)
             run.FindingObservationsJson = JsonSerializer.Serialize(observations.Select(o => o.DedupeKey == dedupeKey
@@ -387,6 +403,13 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
         if (findings.Length == 0) throw new InvalidOperationException("Publication finding is not stored in this run.");
         foreach (var finding in findings)
         {
+            if (ReadPublicationIntent(finding.PublicationIntentJson) is { } intent)
+            {
+                if (!finding.PublicationAttempted || finding.Published && finding.ThreadId != threadId ||
+                    intent.Target.ExistingThreadId is { } target && target != threadId)
+                    throw new InvalidOperationException("Receipt does not match an attempted operation.");
+                newlyPosted = intent.Target.ExistingThreadId is null;
+            }
             finding.Published = true;
             finding.ThreadId = threadId;
         }
@@ -429,7 +452,7 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
                     [
                         .. r.Findings.Select(f => new StoredFinding(
                             f.DedupeKey, f.RuleId, f.Severity, f.Title, f.FilePath, f.Line, f.ThreadId,
-                            f.AppliedFixJson, f.FindingJson, f.Published, f.PublicationAttempted))
+                            f.AppliedFixJson, f.FindingJson, f.Published, f.PublicationAttempted, ReadPublicationIntent(f.PublicationIntentJson)))
                     ],
                     r.LastObservedCommentAt, r.Pipeline, ReadObservations(r.FindingObservationsJson)))
         ];
@@ -461,6 +484,7 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
         "SELECT r.Id FROM Runs r " +
         "WHERE r.StartedAt < $olderThan " +
         // Recovery still needs the pinned run and its findings, even after ordinary history expires.
+        "AND NOT EXISTS (SELECT 1 FROM Findings fi WHERE fi.RunId = r.Id AND fi.PublicationIntentJson IS NOT NULL AND fi.Published = 0) " +
         "AND NOT EXISTS (SELECT 1 FROM FixContinuations fc WHERE fc.RunId = r.Id AND fc.Completed = 0) " +
         "AND NOT EXISTS (SELECT 1 FROM QueuedRuns q WHERE q.RunId = r.Id COLLATE NOCASE) " +
         "AND NOT EXISTS (SELECT 1 FROM PushedFixes pf WHERE pf.RunId = r.Id AND pf.ReplyPosted = 0) " +

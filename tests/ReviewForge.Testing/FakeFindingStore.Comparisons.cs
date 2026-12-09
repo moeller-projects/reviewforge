@@ -7,6 +7,7 @@ namespace ReviewForge.Testing;
 public partial class FakeFindingStore
 {
     public Exception? ThrowOnComparisonSave { get; set; }
+    public Action? AfterFindingComparisonsSave { get; set; }
 
     public Task SaveFindingComparisonsAsync(Guid runId, string headSha,
         IReadOnlyDictionary<string, FindingComparison> comparisons, CancellationToken ct)
@@ -43,6 +44,7 @@ public partial class FakeFindingStore
                 };
             }
         }
+        AfterFindingComparisonsSave?.Invoke();
         return Task.CompletedTask;
     }
 }

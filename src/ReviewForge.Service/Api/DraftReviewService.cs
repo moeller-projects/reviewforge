@@ -2,8 +2,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Options;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
-using ReviewForge.Core.Reasoning;
-using ReviewForge.Core.Templates;
+using ReviewForge.Core.Pipeline;
 
 namespace ReviewForge.Service;
 
@@ -42,24 +41,10 @@ public sealed record PublishDraftResult(bool Accepted, int PublishedCount, int A
     public IReadOnlyList<PublishFindingOutcome> Findings { get; init; } = [];
 }
 
-public sealed record PublishFindingSelection(string FindingId, long ExpectedDecisionVersion);
 public sealed record PublishSelectedDraftRequest(string HeadSha, IReadOnlyList<PublishFindingSelection>? Selections);
 public sealed record ReconcileDraftRequest(IReadOnlyList<string> FindingIds);
 public sealed record CompareDraftRequest(string HeadSha);
 public sealed record CompareDraftResult(bool Accepted, string? ErrorCode, int ComparedCount = 0);
-public enum PublishFindingStatus { Posted, AlreadyPosted, Failed, Unknown, NotAttempted, SuppressedDuplicate }
-public sealed record PublishFindingOutcome(string FindingId, PublishFindingStatus Status, int? ThreadId = null)
-{
-    public FindingComparison? Comparison { get; init; }
-}
-public sealed record PublishSelectedDraftResult(bool Accepted, string? ErrorCode, IReadOnlyList<PublishFindingOutcome> Findings)
-{
-    public int PostedCount => Findings.Count(f => f.Status == PublishFindingStatus.Posted);
-    public int AlreadyPostedCount => Findings.Count(f => f.Status == PublishFindingStatus.AlreadyPosted);
-    public int FailedCount => Findings.Count(f => f.Status == PublishFindingStatus.Failed);
-    public int UnknownCount => Findings.Count(f => f.Status == PublishFindingStatus.Unknown);
-    public int NotAttemptedCount => Findings.Count(f => f.Status == PublishFindingStatus.NotAttempted);
-}
 
 /// <summary>Durable query and explicit publication operations for review drafts.</summary>
 public sealed class DraftReviewService(
@@ -72,7 +57,7 @@ public sealed class DraftReviewService(
     IChatClientFactory chatFactory)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-    private readonly DraftFindingPublisher _Publisher = new(store, source, claims, reviewOptions);
+    private readonly FindingPublisher _Publisher = new(store, source, decisions, chatFactory);
 
     public async Task<DraftFindingsResult> GetFindingsAsync(Guid runId, CancellationToken ct)
     {
@@ -110,18 +95,9 @@ public sealed class DraftReviewService(
     }
 
     /// <summary>Compare supplied findings with fresh discussion and return updated copies; never persists or publishes.</summary>
-    public async Task<(IReadOnlyList<RichFinding> Findings, IReadOnlyList<ReviewThread> Threads)> CompareAsync(
+    public Task<(IReadOnlyList<RichFinding> Findings, IReadOnlyList<ReviewThread> Threads)> CompareAsync(
         PrKey pr, string headSha, IReadOnlyList<RichFinding> findings, CancellationToken ct)
-    {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(120));
-        timeout.Token.ThrowIfCancellationRequested();
-        var threads = await source.GetThreadsAsync(pr, timeout.Token).ConfigureAwait(false);
-        var updated = await new FindingComparer(chatFactory, ScribanTextTemplateRenderer.Default)
-            .CompareAsync(findings, threads, headSha, timeout.Token).ConfigureAwait(false);
-        timeout.Token.ThrowIfCancellationRequested();
-        return (updated, threads);
-    }
+        => _Publisher.CompareAsync(pr, headSha, findings, ct);
 
     /// <summary>Refresh discussion coverage only; never approves, publishes or changes an unknown publication intent.</summary>
     public async Task<CompareDraftResult> CompareAsync(Guid runId, CompareDraftRequest request, CancellationToken ct)
@@ -194,24 +170,35 @@ public sealed class DraftReviewService(
             run = await store.GetRunAsync(runId, ct).ConfigureAwait(false);
             if (run is null) return Rejected(await MissingRunErrorAsync(runId, ct).ConfigureAwait(false));
             rows = run.Findings.Where(f => f.FindingJson is not null).ToArray();
+            if (!rows.Any(r => HasAttempt(run, r)))
+            {
+                var currentPr = await source.GetPullRequestAsync(run.Pr, ct).ConfigureAwait(false);
+                if (!string.Equals(currentPr.SourceCommitSha, run.HeadSha, StringComparison.OrdinalIgnoreCase))
+                    return Rejected("pull request head changed; enqueue a new review draft");
+            }
             // Legacy publish-all must not bypass human approval of unverified findings.
             var latest = await decisions.GetFindingDecisionsAsync(runId, ct).ConfigureAwait(false);
             var eligibleKeys = FindingDecisionService.ResolveFindings(run).Where(f =>
-                    f.CanPublish(latest.FirstOrDefault(d => d.FindingId == f.Id)))
+                    f.AcceptedFinding is { } row && (HasAttempt(run, row) || row.Published || f.CanPublish(latest.FirstOrDefault(d => d.FindingId == f.Id))))
                 .Select(f => f.AcceptedFinding!.DedupeKey).ToHashSet(StringComparer.Ordinal);
             if (selectedIds is not null && selectedIds.Except(eligibleKeys, StringComparer.Ordinal).Any())
                 return Rejected("one or more selected findings are ineligible or require human approval");
             rows = rows.Where(r => eligibleKeys.Contains(r.DedupeKey)).ToArray();
 
-            var currentPr = await source.GetPullRequestAsync(run.Pr, ct).ConfigureAwait(false);
-            if (!string.Equals(currentPr.SourceCommitSha, run.HeadSha, StringComparison.OrdinalIgnoreCase))
-                return Rejected("pull request head changed; enqueue a new review draft");
-
             var selected = rows.Where(r => selectedIds is null || selectedIds.Contains(r.DedupeKey))
                 .Select(r => (Id: r.DedupeKey, Row: r)).ToArray();
-            var result = await _Publisher.PublishRowsAsync(run, selected, claimId, throwOnFailure: true,
-                token => CompareAsync(run.Pr, run.HeadSha, ComparisonCandidates(run, selected.Select(s => s.Row)), token), ct).ConfigureAwait(false);
-            return new(result.Accepted, result.PostedCount, result.AlreadyPostedCount, result.ErrorCode) { Findings = result.Findings };
+            var resolved = FindingDecisionService.ResolveFindings(run);
+            var publicationSelections = selected.Select(s =>
+            {
+                var id = resolved.Single(f => f.AcceptedFinding?.DedupeKey == s.Row.DedupeKey).Id;
+                return new PublishFindingSelection(id, latest.SingleOrDefault(d => d.FindingId == id)?.Version ?? 0);
+            }).ToArray();
+            var result = await _Publisher.PublishAsync(run.Id, run.HeadSha, publicationSelections,
+                () => claims.IsHeldBy(pr, claimId), reviewOptions.Value.IncludeSuggestedFix, ct, throwOnFailure: true).ConfigureAwait(false);
+            var legacyIds = publicationSelections.Select((s, i) => (s.FindingId, selected[i].Id))
+                .ToDictionary(s => s.FindingId, s => s.Id, StringComparer.Ordinal);
+            return new(result.Accepted, result.PostedCount, result.AlreadyPostedCount, result.ErrorCode)
+                { Findings = result.Findings.Select(f => f with { FindingId = legacyIds[f.FindingId] }).ToArray() };
         }
         finally
         {
@@ -261,6 +248,11 @@ public sealed class DraftReviewService(
             {
                 var finding = findings.FirstOrDefault(f => string.Equals(f.Id, selection.FindingId, StringComparison.Ordinal));
                 if (finding is null) return Reject("invalid-selection");
+                if (finding.AcceptedFinding is { } existing && (existing.Published || HasAttempt(run, existing)))
+                {
+                    selected.Add((finding.Id, existing));
+                    continue;
+                }
                 if (!finding.PublicationEligible) return Reject("ineligible-finding");
                 var decision = latest.FirstOrDefault(d => string.Equals(d.FindingId, finding.Id, StringComparison.Ordinal));
                 if (!finding.CanPublish(decision) || decision is null ||
@@ -270,8 +262,8 @@ public sealed class DraftReviewService(
             }
             if (selected.Select(s => s.Row.DedupeKey).Distinct(StringComparer.Ordinal).Count() != selected.Count)
                 return Reject("invalid-selection");
-            return await _Publisher.PublishRowsAsync(run, selected, claimId, throwOnFailure: false,
-                token => CompareAsync(run.Pr, run.HeadSha, ComparisonCandidates(run, selected.Select(s => s.Row)), token), ct).ConfigureAwait(false);
+            return await _Publisher.PublishAsync(run.Id, request.HeadSha, selections,
+                () => claims.IsHeldBy(pr, claimId), reviewOptions.Value.IncludeSuggestedFix, ct).ConfigureAwait(false);
         }
         catch (Exception)
         {
@@ -301,7 +293,7 @@ public sealed class DraftReviewService(
         if (!claims.TryClaim(run.Pr, claimId, out _)) return Reject("busy");
         try
         {
-            return await _Publisher.ReconcileSelectedAsync(run, selected, claimId, ct).ConfigureAwait(false);
+            return await _Publisher.ReconcileAsync(run.Id, ids, () => claims.IsHeldBy(run.Pr, claimId), ct).ConfigureAwait(false);
         }
         finally { claims.Release(run.Pr, claimId); }
     }
@@ -311,6 +303,9 @@ public sealed class DraftReviewService(
                 run.FindingObservations?.Any(o => o.DedupeKey == row.DedupeKey && o.PublicationAttempted) != true)
             .Select(row => JsonSerializer.Deserialize<RichFinding>(row.FindingJson!, JsonOptions)
                 ?? throw new InvalidOperationException("invalid stored finding")).ToArray();
+
+    private static bool HasAttempt(ReviewRun run, StoredFinding row) => row.PublicationAttempted ||
+        run.FindingObservations?.Any(o => o.DedupeKey == row.DedupeKey && o.PublicationAttempted) == true;
 
     private static PublishDraftResult Rejected(string error) => new(false, 0, 0, error);
 

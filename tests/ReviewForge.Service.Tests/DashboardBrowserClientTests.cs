@@ -1,4 +1,5 @@
 using System.Text.Json;
+using ReviewForge.Core.Domain;
 using Bunit;
 using Microsoft.JSInterop;
 using Microsoft.Extensions.DependencyInjection;

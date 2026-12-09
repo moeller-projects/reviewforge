@@ -181,6 +181,58 @@ public sealed class TechnicianEndpointTests
         Assert.Equal(1, (await posted.Content.ReadFromJsonAsync<PublishSelectedDraftResult>(Ct))!.PostedCount);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Configured_publication_routes_use_frozen_core_operations_and_read_only_recovery(bool update)
+    {
+        using var factory = new ReviewForgeFactory().WithoutWorkers();
+        using var client = factory.CreateClient();
+        var runId = Guid.NewGuid();
+        var pr = new PrKey("o", "p", "r", 9);
+        var finding = new RichFinding { RuleId = "bug", Title = "Issue", Severity = "high", Category = "bug", Description = "claim", DedupeKey = "key", Anchor = new("code.cs", 1, 1) };
+        var observation = FindingEvidence.Model(finding);
+        var id = observation.Id.ToString("N");
+        await factory.Store.SaveRunAsync(new(runId, pr, "head-sha", ReviewKind.Full, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, true,
+            [new("key", "bug", "high", "Issue", "code.cs", 1, null, FindingJson: JsonSerializer.Serialize(finding, new JsonSerializerOptions(JsonSerializerDefaults.Web)))],
+            Pipeline: "ReviewDraft", FindingObservations: [observation]), Ct);
+        var approved = await HttpClientJsonExtensions.PostAsJsonAsync(client, $"/reviews/{runId}/decisions",
+            new SetFindingDecisionRequest(id, "head-sha", FindingDecisionState.Approved, null, 0), Ct);
+        Assert.Equal(HttpStatusCode.OK, approved.StatusCode);
+        if (update)
+        {
+            var original = new ReviewThread(7, "key", ReviewThreadStatus.Active,
+                [new(factory.Source.User.Id, "bot", true, "old finding", DateTimeOffset.UtcNow)], new("old.cs", 2, 2));
+            factory.Source.Threads = [original];
+            factory.Chat.Reset(ScriptedChatClient.Text("""{"key":"key","status":"NoMatch","threadIds":[],"reason":"New impact"}"""));
+            factory.Store.AfterFindingIntentCreated = () => factory.Source.Threads = [original with { Status = ReviewThreadStatus.Closed }, original with { Id = 99 }];
+        }
+        else factory.Source.AfterPost = () => throw new IOException("transport disconnected");
+        var request = new PublishSelectedDraftRequest("head-sha", [new(id, 1)]);
+        var response = await HttpClientJsonExtensions.PostAsJsonAsync(client, $"/reviews/{runId}/publish", request, Ct);
+        var outcome = (await response.Content.ReadFromJsonAsync<PublishSelectedDraftResult>(Ct))!;
+        Assert.False(outcome.Accepted);
+        var row = factory.Store.Runs.Single().Findings[0];
+        Assert.NotNull(row.PublicationIntent);
+        Assert.Equal(update ? 7 : null, row.PublicationIntent.Target.ExistingThreadId);
+        Assert.Empty(factory.Source.Replies);
+        if (update) Assert.Empty(factory.Source.PostedFindings);
+        else
+        {
+            Assert.Single(factory.Source.PostedFindings);
+            factory.Source.Pr = factory.Source.Pr with { SourceCommitSha = "moved" };
+            factory.Source.Threads = [new(80, "key", ReviewThreadStatus.Active,
+                [new(factory.Source.User.Id, "bot", true, row.PublicationIntent.Target.NewBody, DateTimeOffset.UtcNow)], row.PublicationIntent.Target.NewAnchor)];
+            var recovered = await HttpClientJsonExtensions.PostAsJsonAsync(client, $"/reviews/{runId}/reconcile", new ReconcileDraftRequest([id]), Ct);
+            Assert.Equal(HttpStatusCode.OK, recovered.StatusCode);
+            Assert.Equal(1, (await recovered.Content.ReadFromJsonAsync<PublishSelectedDraftResult>(Ct))!.AlreadyPostedCount);
+            Assert.True(factory.Store.Runs.Single().FindingObservations![0].NewlyPosted);
+            Assert.Single(factory.Source.PostedFindings);
+        }
+        Assert.Empty(factory.Source.StatusChanges);
+        Assert.Empty(factory.Source.Votes);
+    }
+
     [Fact]
     public async Task Legacy_payload_is_unavailable_and_failed_status_does_not_leak_detail()
     {
