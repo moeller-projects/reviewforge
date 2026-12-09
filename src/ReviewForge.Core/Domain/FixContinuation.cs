@@ -55,7 +55,8 @@ public sealed record FixSourceComment(string AuthorId, ThreadCommentOrigin Origi
         : new(comment.AuthorId, comment.Origin, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(comment.Text))), comment.PublishedAt);
 }
 public sealed record FixSourceDelivery(string Id, bool ReplyAttempted = false, bool ReplyDelivered = false,
-    bool ReplySuperseded = false, bool StatusAttempted = false, bool StatusSettled = false, bool StatusSuperseded = false);
+    bool ReplySuperseded = false, bool StatusAttempted = false, bool StatusSettled = false, bool StatusSuperseded = false,
+    bool ReplyNotAttempted = false, long ReplyAttemptRevision = 0);
 public sealed record FixSourceReply(int ThreadId, string Text);
 
 public sealed record FixPlainDelivery(string Body, int ThreadId, DateTimeOffset SourceCommentAt,
@@ -283,7 +284,7 @@ public sealed record FixContinuation(FixContinuationSelection Selection, long Re
         if (progress is not null && (progress.SourceDeliveries.IsDefault
             || (index != 0 && !progress.SourceDeliveries.IsEmpty)
             || (index == 0 && !progress.SourceDeliveries.Select(d => d.Id).SequenceEqual(Selection.SourceReview?.Writes.Select(w => w.Id) ?? []))
-            || progress.SourceDeliveries.Any(d => (d.ReplyDelivered && !d.ReplyAttempted)
+            || progress.SourceDeliveries.Any(d => d.ReplyNotAttempted || d.ReplyAttemptRevision != 0 || (d.ReplyDelivered && !d.ReplyAttempted)
                 || (d.ReplySuperseded && (d.ReplyAttempted || d.ReplyDelivered)) || (d.StatusSuperseded && !d.StatusSettled))))
             throw new ArgumentException("Malformed source delivery evidence.");
         if (progress is not null && (progress.SourceSummaryThreadId is <= 0

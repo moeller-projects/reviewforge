@@ -37,7 +37,7 @@ public sealed class PersistenceOrderingWorkerTests : IDisposable
                 ("TaskDone", new Dictionary<string, object?> { ["reviewSummary"] = "Original narrative" })),
             ScriptedChatClient.Text("malformed verifier response"));
         var builder = PipelineBuilderTestFactory.Create(source, store, git, new FakeChatClientFactory(chat), _Root,
-            verification: new() { Enabled = true });
+            verification: new() { Enabled = true }, autoFix: new() { Enabled = true });
         var request = new ReviewRequest(Guid.NewGuid(), new("o", "p", "r", 1), DateTimeOffset.UtcNow);
         var writes = 0;
         source.BeforeHostWrite = () =>
@@ -98,7 +98,7 @@ public sealed class PersistenceOrderingWorkerTests : IDisposable
                 ["filePath"] = "a.cs", ["startLine"] = 1 }),
                 ("TaskDone", new Dictionary<string, object?> { ["reviewSummary"] = "Original narrative" })));
         var builder = PipelineBuilderTestFactory.Create(source, store, git, new FakeChatClientFactory(chat), _Root,
-            autoFix: new AutoFixOptions { Enabled = false });
+            autoFix: new AutoFixOptions { Enabled = true });
         ReviewRun? beforeWrite = null;
         var writes = 0;
         source.BeforeHostWrite = () =>

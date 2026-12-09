@@ -56,7 +56,7 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
         _Environment.Set("AutoFix__MaxFixesPerRun", "3");
     }
 
-    public FakePullRequestSource Source { get; } = new();
+    public FakePullRequestSource Source { get; } = new() { MatchRequestedPrId = true };
     public FakeFindingStore Store { get; } = new();
     public FakePersistenceInitializer Persistence { get; } = new();
     public FakeGitOps Git { get; } = new();
@@ -340,8 +340,8 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
             Assert.Equal(HttpStatusCode.Accepted, submit.StatusCode);
             Assert.Equal(RunState.Completed, status.State);
             Assert.Equal(0, _Factory.Chat.Calls); // zero LLM calls on the trivial path
-            Assert.Single(_Factory.Source.Votes);
-            Assert.Equal(ReviewerVote.NoResponse, _Factory.Source.Votes[0].Vote); // clean-run vote
+            Assert.Equal(2, _Factory.Source.Votes.Count);
+            Assert.All(_Factory.Source.Votes, v => Assert.Equal(ReviewerVote.NoResponse, v.Vote)); // conservative reset then final clean vote
             var run = Assert.Single(_Factory.Store.Runs);
             Assert.True(run.Success); // head is marked reviewed for the gate
         }
@@ -351,8 +351,8 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
         {
             var firstPr = new PrKey("o", "p", "r", 51);
             var secondPr = new PrKey("o", "p", "r", 52);
-            _Factory.Source.PullRequestsByKey[firstPr] = new PullRequest(51, "one", null, "head-one", "base", "url", false, "creator-1", "PR Author");
-            _Factory.Source.PullRequestsByKey[secondPr] = new PullRequest(52, "two", null, "head-two", "base", "url", false, "creator-1", "PR Author");
+            _Factory.Source.PullRequestsByKey[firstPr] = new PullRequest(51, "one", null, "head-one", "base", "https://clone", false, "creator-1", "PR Author");
+            _Factory.Source.PullRequestsByKey[secondPr] = new PullRequest(52, "two", null, "head-two", "base", "https://clone", false, "creator-1", "PR Author");
             var cloning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var arrivals = 0;
             _Factory.Git.BeforeClone = async ct =>
@@ -480,6 +480,7 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
         [Fact]
         public async Task Second_run_on_same_pr_does_not_resolve_or_repost()
         {
+            _Factory.WithAutoFix(); // Explicit legacy graph control; new no-fix publication has its own runtime contracts.
             var pr = new PrKey("o", "p", "r", 42);
             _Factory.Source.ChangedFiles = [new ChangedFile("src/A.cs", ChangedFileType.Edit)];
             _Factory.Git.Diff = "+++ b/src/A.cs\n@@ -1,1 +2,1 @@\n+bad code here\n";
@@ -552,6 +553,7 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
         [Fact]
         public async Task Regressed_resolved_finding_reopens_thread_instead_of_reposting()
         {
+            _Factory.WithAutoFix();
             // F1 scenario (P1-11): run 1 posts finding K → thread auto-resolved (Fixed) →
             // run 2 re-detects K verbatim → thread 7 reopens and receives current finding
             // evidence, no duplicate thread, store row keeps thread id 7.
@@ -630,6 +632,7 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
         [Fact]
         public async Task Rerun_after_partial_failure_posts_no_duplicates()
         {
+            _Factory.WithAutoFix();
             var pr = new PrKey("o", "p", "r", 42);
             _Factory.Source.ChangedFiles = [new ChangedFile("src/A.cs", ChangedFileType.Edit)];
             _Factory.Git.Diff = "+++ b/src/A.cs\n@@ -1,1 +2,2 @@\n+bad code here\n+worse code here\n";
@@ -743,8 +746,11 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
             var body = await submit.Content.ReadFromJsonAsync<SubmitReviewResponse>(cancellationToken: TestContext.Current.CancellationToken);
             await WaitForState(body!.RunId, RunState.Completed);
 
-            Assert.Single(_Factory.Source.PostedFindings); // plain finding, no fix label
-            Assert.DoesNotContain("Fix available", _Factory.Source.PostedFindingBodies[0]);
+            Assert.Empty(_Factory.Source.PostedFindings); // disabled verification waits for explicit human approval
+            Assert.Empty(_Factory.Source.PostedFindingBodies);
+            var pending = Assert.Single(_Factory.Store.Runs.Single().FindingObservations!);
+            Assert.Equal(FindingVerificationStatus.Unverified, pending.Verification);
+            Assert.Equal("disabled", pending.VerificationReason);
             Assert.Empty(_Factory.Source.PostedSuggestions);
             Assert.DoesNotContain(_Factory.Source.GeneralComments, c => c.Contains("Auto-fixes"));
             // The checkout was untouched by the auto-fix stage.

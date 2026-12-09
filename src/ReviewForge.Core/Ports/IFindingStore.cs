@@ -82,6 +82,12 @@ public interface IFindingStore
     /// <summary>Strict operational read; missing is null, malformed/version/context conflicts throw. No legacy fallback.</summary>
     Task<SourcePublicationEnvelope?> GetSourcePublicationAsync(Guid runId, CancellationToken ct);
 
+    /// <summary>Pending source authority for this exact PR, including zero-work bootstraps.</summary>
+    Task<IReadOnlyList<SourcePublicationEnvelope>> GetPendingSourcePublicationsAsync(PrKey pr, CancellationToken ct);
+
+    /// <summary>Atomically persist original DATA and its initial bootstrap; no policy or host-effect crash gap.</summary>
+    Task<SourcePublicationEnvelope> SaveSourcePublicationDataAsync(ReviewRun run, SourcePublicationEnvelope envelope, CancellationToken ct);
+
     /// <summary>Create initial source authority against already-durable DATA (format 2 may precede decisions),
     /// or read the original identical snapshot with its latest progress. Format 1 requires approved bindings at creation.
     /// Never backfills old source checkpoints.</summary>

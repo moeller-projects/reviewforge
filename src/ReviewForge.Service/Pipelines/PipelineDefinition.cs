@@ -34,6 +34,7 @@ public enum StageId
     BindReviewFixTargets,
     ResumeReviewSource,
     CompleteReviewSource,
+    PublishReviewSource,
 }
 
 public sealed record PipelineFeatures(
@@ -76,10 +77,14 @@ public static class Pipelines
             StageId.ExecuteReasoning,
             StageId.ValidateFindings,
         };
-        if (features.IncludeVerifyFindings)
+        if (features.IncludeVerifyFindings || !autoFix.Enabled)
             stages.Add(StageId.VerifyFindings);
-        stages.AddRange([StageId.CompareFindings, StageId.SelectReviewFixes, StageId.PersistRun]);
-        stages.AddRange([StageId.TriageThreads, StageId.PublishFindings, StageId.BindReviewFixTargets, StageId.CompleteReviewSource, StageId.ContinueReviewFixes]);
+        if (autoFix.Enabled)
+        {
+            stages.AddRange([StageId.CompareFindings, StageId.SelectReviewFixes, StageId.PersistRun]);
+            stages.AddRange([StageId.TriageThreads, StageId.PublishFindings, StageId.BindReviewFixTargets, StageId.CompleteReviewSource, StageId.ContinueReviewFixes]);
+        }
+        else stages.AddRange([StageId.CompareFindings, StageId.PersistRun, StageId.PublishReviewSource]);
 
         return new PipelineDefinition(RunKind.Review, stages, features);
     }

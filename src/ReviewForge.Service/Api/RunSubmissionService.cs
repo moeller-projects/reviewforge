@@ -100,6 +100,16 @@ public sealed class RunSubmissionService(
             };
         }
 
+        if (await store.GetSourcePublicationAsync(runId, ct) is { } envelope)
+        {
+            var fulfilled = envelope.IsComplete && store is IRunExecutionStore sourceExecutions
+                && await sourceExecutions.IsExecutionFinalizedAsync(runId, ct);
+            if (!fulfilled)
+                return new RunStatus(runId, envelope.Snapshot.Run.Pr, RunState.Running,
+                    envelope.IsComplete ? "execution finalization pending" : "source publication pending", clock.GetUtcNow(),
+                    ParseRunKind(envelope.Snapshot.Run.Pipeline))
+                { HeadSha = envelope.Snapshot.Run.HeadSha, StartedAt = envelope.Snapshot.Run.StartedAt };
+        }
         if (store is IFixContinuationStore checkpoints
             && await checkpoints.GetFixContinuationAsync(runId, ct) is { Selection.SourceReview: { } source } checkpoint)
         {

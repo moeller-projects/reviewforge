@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Options;
 using ReviewForge.Core.AutoFix;
+using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Pipeline.Stages;
 using ReviewForge.Core.Ports;
@@ -131,6 +132,9 @@ public sealed class StageCatalog
                 _VerifyFindingsOptions,
                 _LoggerFactory.CreateLogger<VerifyFindingsStage>()),
             StageId.CompareFindings => new CompareFindingsStage(_Source, _ChatClientFactory, ScribanTextTemplateRenderer.Default),
+            StageId.PublishReviewSource => new PublishReviewSourceStage(_Store, _Source,
+                new FindingPublisher(_Store, _Source, _Store as IFindingDecisionStore ?? throw new InvalidOperationException("Missing decision store."), _ChatClientFactory),
+                (IFindingDecisionStore)_Store, _Clock),
             StageId.CompleteReviewSource => new CompleteReviewSourceStage(_Store, _Clock),
             StageId.SelectReviewFixes => new SelectReviewFixesStage(_FixerRegistry, _AutoFixOptions, _Store, _ReviewOptions.IncludeSuggestedFix, _GitOps, _PushCredentials.Pat),
             StageId.BindReviewFixTargets => new BindReviewFixTargetsStage(_Source, _Store),
@@ -189,7 +193,10 @@ public sealed class StageCatalog
                 _Store,
                 _ResolveOptions.SetFixedStatus,
                 _LoggerFactory.CreateLogger<ReplyCommentsStage>(), git: _GitOps, pat: _PushCredentials.Pat),
-            StageId.PersistRun => new PersistRunStage(_Store, _Clock, _LoggerFactory.CreateLogger<PersistRunStage>()),
+            StageId.PersistRun => new PersistRunStage(_Store, _Clock, _LoggerFactory.CreateLogger<PersistRunStage>(),
+                build.Definition.Kind == RunKind.Review && !_AutoFixOptions.Enabled
+                    ? new(build.Request.Kind, build.Request.Trigger.ToString(), build.Request.ForceReview, build.Request.FixThreadId,
+                        build.Request.EnqueuedAt, build.Request.HeadSha, [], [], false, features.CleanRunVote, _ReviewOptions.IncludeSuggestedFix) : null),
             _ => throw new ArgumentOutOfRangeException(nameof(id), id, "Unknown review stage."),
         };
     }

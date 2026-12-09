@@ -38,6 +38,9 @@ public sealed partial class FindingDecisionService(IFindingStore store, IFinding
     {
         if (run.Pipeline is not (nameof(RunKind.Review) or nameof(RunKind.ReviewDraft)) || run.CompletedAt is null || !run.Success)
             return false;
+        if (await store.GetSourcePublicationAsync(run.Id, ct).ConfigureAwait(false) is { } source)
+            return source.Snapshot.Run.Pr == run.Pr && source.Snapshot.Run.HeadSha == run.HeadSha && source.IsComplete
+                && store is IRunExecutionStore markers && await markers.IsExecutionFinalizedAsync(run.Id, ct).ConfigureAwait(false);
         if (store is not IFixContinuationStore checkpoints ||
             await checkpoints.GetFixContinuationAsync(run.Id, ct).ConfigureAwait(false) is not { } checkpoint)
             return true;

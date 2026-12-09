@@ -132,7 +132,7 @@ public sealed class SelectReviewFixesStage(FindingFixerRegistry registry, AutoFi
         }, StringComparer.Ordinal);
     }
 
-    private static FixSourceWrite[] FreezeWrites(ReviewContext ctx, List<(int ThreadId, string Text)> denied)
+    internal static FixSourceWrite[] FreezeWrites(ReviewContext ctx, List<(int ThreadId, string Text)> denied)
     {
         FixSourceWrite Freeze(string id, int threadId, string? text, ReviewThreadStatus? status)
         {

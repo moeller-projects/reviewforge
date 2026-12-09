@@ -2,6 +2,7 @@ using Microsoft.Extensions.Options;
 using ReviewForge.Core.AutoFix;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
+using ReviewForge.Core.Pipeline.Stages;
 using ReviewForge.Core.Ports;
 
 namespace ReviewForge.Service;
@@ -32,7 +33,9 @@ public sealed class ReviewPipelineBuilder(
         if (request.FixThreadId is <= 0 || (request.FixThreadId is not null && kind != RunKind.Review))
             throw new ArgumentException("Exact /fixit scope is supported only for ordinary reviews.", nameof(request));
         context.FixThreadId = request.FixThreadId;
-        var definition = kind switch
+        var definition = context.ResumeSourcePublication
+            ? new PipelineDefinition(RunKind.Review, [StageId.PublishReviewSource], new(CheckoutMode.Pooled, false, false, null))
+            : kind switch
         {
             RunKind.Review => Pipelines.Review(
                 reviewOptions.Value,
@@ -44,6 +47,20 @@ public sealed class ReviewPipelineBuilder(
             _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown run kind."),
         };
 
+        if (context.ResumeSourcePublication)
+        {
+            var source = context.SourcePublication ?? throw new InvalidOperationException("Missing source recovery authority.");
+            if (source.Format != 2 || source.Snapshot.Request is not { AutomaticFixesEnabled: false, Kind: RunKind.Review })
+                throw new InvalidOperationException("Unknown source recovery format or policy.");
+            context.Fetch = new() { PullRequest = source.Snapshot.PullRequest, CurrentUser = source.Snapshot.User,
+                ChangedFileManifest = source.Snapshot.ChangedFileManifest ?? [] };
+            context.Reasoning = new() { Result = new() { Narrative = source.Snapshot.Narrative,
+                Findings = source.Snapshot.Run.Findings.Select(f => FindingEligibility.ReadPayload(f.FindingJson)).OfType<RichFinding>().ToArray(),
+                Uncertainties = source.Snapshot.Uncertainties, RuleBookVersion = source.Snapshot.RuleBookVersion,
+                ReviewDepth = source.Snapshot.ReviewDepth ?? "agentic tool loop" } };
+            context.Classification = new() { Kind = source.Snapshot.Run.Kind };
+            context.FixThreadId = source.Snapshot.Request.FixThreadId;
+        }
         if (context.ResumeFixContinuation && context.FixContinuation?.Selection.SourceReview is { } frozen)
         {
             context.Fetch = new() { PullRequest = frozen.PullRequest, CurrentUser = frozen.User };

@@ -17,17 +17,19 @@ public sealed class PipelineDefinitionTests
     {
         var stages = Pipelines.Review(new(), new(), new(), true).Stages.ToList();
         Assert.Equal(StageId.BeginRun, stages[2]);
-        Assert.True(stages.IndexOf(StageId.PersistRun) < stages.IndexOf(StageId.TriageThreads));
-        Assert.True(stages.IndexOf(StageId.PersistRun) < stages.IndexOf(StageId.PublishFindings));
+        Assert.True(stages.IndexOf(StageId.PersistRun) < stages.IndexOf(StageId.PublishReviewSource));
+        Assert.Contains(StageId.VerifyFindings, stages);
+        Assert.DoesNotContain(StageId.SelectReviewFixes, stages);
+        Assert.DoesNotContain(StageId.PublishFindings, stages);
     }
 
     [Fact]
     public void Review_definition_preserves_stage_order_and_optional_stage_positions()
     {
         var standard = Pipelines.Review(
-            new ReviewOptions(), new AutoFixOptions(), new VerifyFindingsOptions(), hasGitOps: true);
+            new ReviewOptions(), new AutoFixOptions { Enabled = true }, new VerifyFindingsOptions(), hasGitOps: true);
         var verified = Pipelines.Review(
-            new ReviewOptions(), new AutoFixOptions(), new VerifyFindingsOptions {Enabled = true}, hasGitOps: true);
+            new ReviewOptions(), new AutoFixOptions { Enabled = true }, new VerifyFindingsOptions {Enabled = true}, hasGitOps: true);
 
         Assert.Equal(
             [
@@ -53,7 +55,7 @@ public sealed class PipelineDefinitionTests
         var standard = Pipelines.Review(
             new ReviewOptions(), new AutoFixOptions(), new VerifyFindingsOptions(), hasGitOps: false);
         Assert.Equal(CheckoutMode.Pooled, standard.Features.CheckoutMode);
-        Assert.Contains(StageId.SelectReviewFixes, standard.Stages);
+        Assert.Contains(StageId.PublishReviewSource, standard.Stages);
 
         var commitOnHead = new AutoFixOptions {Enabled = true, PublishMode = AutoFixOptions.ModeCommitOnHead};
         Assert.Throws<InvalidOperationException>(() =>

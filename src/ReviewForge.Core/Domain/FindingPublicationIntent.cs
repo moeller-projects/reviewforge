@@ -13,7 +13,7 @@ public sealed record FindingPublicationIntent(int Format, string HeadSha, string
             string.IsNullOrWhiteSpace(Target.NewBody) || string.IsNullOrWhiteSpace(Target.UpdateBody) ||
             !ValidAnchor(Target.NewAnchor) || !ValidAnchor(Target.ExistingAnchor) || Target.ExistingThreadId is <= 0 ||
             (Target.ExistingThreadId is not null && (ExistingRoot is not { Origin: ThreadCommentOrigin.Bot } ||
-                ExistingRoot.AuthorId != WriterId || ExistingStatus is not (ReviewThreadStatus.Active or ReviewThreadStatus.Pending) || Target.ExistingBody is null ||
+                ExistingRoot.AuthorId != WriterId || ExistingStatus is not (ReviewThreadStatus.Active or ReviewThreadStatus.Pending or ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed) || Target.ExistingBody is null ||
                 FixSourceComment.From(new(WriterId, string.Empty, ThreadCommentOrigin.Bot, Target.ExistingBody, ExistingRoot.PublishedAt)) != ExistingRoot)) ||
             (Target.ExistingThreadId is null && (ExistingRoot is not null || ExistingStatus is not null || Target.ExistingBody is not null || Target.ExistingAnchor is not null)))
             throw new InvalidOperationException("Invalid frozen finding publication intent.");

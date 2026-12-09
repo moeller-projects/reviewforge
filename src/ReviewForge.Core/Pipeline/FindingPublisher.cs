@@ -67,9 +67,91 @@ public sealed class FindingPublisher(IFindingStore store, IPullRequestSource sou
         }
     }
 
-    public async Task<PublishSelectedDraftResult> PublishAsync(Guid runId, string headSha,
+    public Task<PublishSelectedDraftResult> PublishAsync(Guid runId, string headSha,
         IReadOnlyList<PublishFindingSelection> selections, Func<bool> guard, bool includeSuggestedFix,
         CancellationToken ct, bool throwOnFailure = false)
+        => PublishAsync(runId, headSha, selections, guard, includeSuggestedFix, ct, throwOnFailure, sourceOwned: false);
+
+    public async Task<PublishSelectedDraftResult> PublishSourceAsync(Guid runId, Func<bool> guard, CancellationToken ct)
+    {
+        var envelope = await ActiveSourceAsync(runId, ct).ConfigureAwait(false);
+        if (!envelope.PlanFrozen) throw new InvalidOperationException("Source plan is not frozen.");
+        return await PublishAsync(runId, envelope.Snapshot.Run.HeadSha,
+            envelope.FindingBindings.Select(b => new PublishFindingSelection(b.Intent.FindingId, b.DecisionVersion)).ToArray(),
+            guard, false, ct, false, sourceOwned: true).ConfigureAwait(false);
+    }
+
+    private async Task<SourcePublicationEnvelope> ActiveSourceAsync(Guid runId, CancellationToken ct)
+    {
+        var envelope = await store.GetSourcePublicationAsync(runId, ct).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("Missing active source authority.");
+        if (envelope.Format != 2 || envelope.Snapshot.Request is not { Kind: RunKind.Review, AutomaticFixesEnabled: false }
+            || envelope.IsComplete || envelope.Snapshot.Run.Pipeline != nameof(RunKind.Review))
+            throw new InvalidOperationException("Not an owning no-fix source execution.");
+        return envelope;
+    }
+
+    /// <summary>One-time operation allocation inside the same publisher, after real initial policy decisions.</summary>
+    public async Task<SourcePublicationEnvelope> PlanSourceAsync(Guid runId, Func<bool> guard, bool includeSuggestedFix, CancellationToken ct)
+    {
+        var envelope = await ActiveSourceAsync(runId, ct).ConfigureAwait(false);
+        if (envelope.PlanFrozen) return envelope;
+        var run = (await store.GetRunAsync(runId, ct).ConfigureAwait(false))!;
+        var latest = await decisions.GetFindingDecisionsAsync(runId, ct).ConfigureAwait(false);
+        var writer = await source.GetCurrentUserAsync(ct).ConfigureAwait(false);
+        if (writer.Id != envelope.Snapshot.User.Id) throw new InvalidOperationException("Source writer changed.");
+        var bindings = new List<SourceFindingBinding>();
+        foreach (var decision in latest.Where(d => FindingEligibility.CanPublish(run, d.FindingId, d)))
+        {
+            if (!guard()) throw new InvalidOperationException("Source guard lost.");
+            var row = Row(run, decision.FindingId)!;
+            if (row.PublicationIntent is not null || Attempted(run, row) || row.Published)
+                throw new InvalidOperationException("Unfrozen source already has a finding effect.");
+            var finding = FindingEligibility.ReadPayload(row.FindingJson)!;
+            // Comparison already ran before atomic DATA. A policy/plan restart never reruns a model.
+            var metadata = FindingEligibility.ReadPayload(envelope.Snapshot.Run.Findings.Single(f => f.DedupeKey == row.DedupeKey).FindingJson)?.Comparison
+                ?? throw new InvalidOperationException("Source comparison evidence is missing.");
+            if (metadata.HeadSha != run.HeadSha || !Enum.IsDefined(metadata.Status) || metadata.ThreadIds is null
+                || metadata.ThreadIds.Any(id => id <= 0) || metadata.CheckedAt == default
+                || metadata.Status == FindingComparisonStatus.Duplicate && metadata.ThreadIds.Count == 0)
+                throw new InvalidOperationException("Source comparison evidence changed.");
+            var threads = await source.GetThreadsAsync(run.Pr, ct).ConfigureAwait(false);
+            if (metadata.Status == FindingComparisonStatus.Duplicate)
+            {
+                if (!metadata.ThreadIds.All(id => threads.Any(t => t.Id == id
+                    && t.Status is ReviewThreadStatus.Active or ReviewThreadStatus.Pending
+                    && t.Comments.All(c => c.PublishedAt <= metadata.CheckedAt))))
+                    throw new InvalidOperationException("Duplicate discussion changed before source allocation.");
+                continue;
+            }
+            var update = FindingPublication.FindUpdateTarget(threads, finding, writer.Id);
+            update ??= threads.FirstOrDefault(t => t.DedupeKey == row.DedupeKey
+                && t.Status is ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed
+                && t.Comments.FirstOrDefault(c => c.Origin != ThreadCommentOrigin.System) is { IsBot: true } root && root.AuthorId == writer.Id);
+            var intent = BuildIntent(runId, run.HeadSha, finding, decision.FindingId, writer.Id, update, includeSuggestedFix);
+            intent.Validate();
+            bindings.Add(new(intent, decision.Version, decision.Origin, decision.Actor));
+        }
+        if (!guard()) throw new InvalidOperationException("Source guard lost.");
+        return await store.AdvanceSourcePublicationAsync(runId, envelope.Revision,
+            envelope.Progress with { Allocations = bindings.ToArray() }, ct).ConfigureAwait(false);
+    }
+
+    private static FindingPublicationIntent BuildIntent(Guid runId, string head, RichFinding finding, string id,
+        string writer, ReviewThread? update, bool includeSuggestedFix)
+    {
+        finding.PublicationMarker = FindingPublication.Marker(runId, head, finding);
+        var display = includeSuggestedFix ? finding : finding with { Suggestion = null };
+        var root = update?.Comments.First(c => c.Origin != ThreadCommentOrigin.System);
+        var target = new FixSourceTargetIntent(
+            finding.Anchor is { } a && !finding.AnchorDowngraded ? new(a.FilePath, a.StartLine, a.EndLine) : null,
+            CommentFormatter.FormatFinding(display), update?.Id, update?.Anchor, root?.Text, FindingPublication.FormatUpdate(display));
+        return new(1, head, writer, id, finding.DedupeKey!, target, FixSourceComment.From(root), update?.Status, includeSuggestedFix);
+    }
+
+    private async Task<PublishSelectedDraftResult> PublishAsync(Guid runId, string headSha,
+        IReadOnlyList<PublishFindingSelection> selections, Func<bool> guard, bool includeSuggestedFix,
+        CancellationToken ct, bool throwOnFailure, bool sourceOwned)
     {
         var outcomes = selections.Select(s => new PublishFindingOutcome(s.FindingId, PublishFindingStatus.NotAttempted)).ToArray();
         var index = 0;
@@ -131,7 +213,10 @@ public sealed class FindingPublisher(IFindingStore store, IPullRequestSource sou
                 if (row is null) return await ResultAsync("invalid-selection").ConfigureAwait(false);
                 activeIntent = row.PublicationIntent;
                 if (row.PublicationRetiredReason is not null || await RetireDriftAsync(run, row, guard, ct).ConfigureAwait(false))
+                {
+                    if (sourceOwned) continue;
                     return await ResultAsync("publication-retired").ConfigureAwait(false);
+                }
                 if (row.Published)
                 {
                     outcomes[index] = new(selection.FindingId, PublishFindingStatus.AlreadyPosted, row.ThreadId);
@@ -152,8 +237,17 @@ public sealed class FindingPublisher(IFindingStore store, IPullRequestSource sou
                     }
                     continue;
                 }
-                if (await AuthorityErrorAsync(runId, headSha, selection, ct).ConfigureAwait(false) is { } authorityError)
+                if (await AuthorityErrorAsync(runId, headSha, selection, sourceOwned, ct).ConfigureAwait(false) is { } authorityError)
+                {
+                    if (sourceOwned && authorityError == "approval-conflict")
+                    {
+                        var owning = await ActiveSourceAsync(runId, ct).ConfigureAwait(false);
+                        activeIntent = await store.CreateFindingPublicationIntentAsync(runId,
+                            owning.FindingBindings.Single(b => b.Intent.FindingId == selection.FindingId).Intent, ct).ConfigureAwait(false);
+                        driftReason = "approval-changed";
+                    }
                     return await ResultAsync(authorityError).ConfigureAwait(false);
+                }
                 var currentPr = await source.GetPullRequestAsync(run.Pr, ct).ConfigureAwait(false);
                 if (currentPr.Id != run.Pr.PrId || string.IsNullOrWhiteSpace(currentPr.SourceCommitSha))
                     throw new InvalidOperationException("Publication PR identity or head is unavailable.");
@@ -164,6 +258,13 @@ public sealed class FindingPublisher(IFindingStore store, IPullRequestSource sou
                 }
                 var finding = FindingEligibility.ReadPayload(row.FindingJson)!;
                 var intent = row.PublicationIntent;
+                if (sourceOwned)
+                {
+                    var authority = await ActiveSourceAsync(runId, ct).ConfigureAwait(false);
+                    var binding = authority.FindingBindings.Single(b => b.Intent.FindingId == selection.FindingId);
+                    if (intent is not null && intent != binding.Intent) throw new InvalidOperationException("Source operation changed.");
+                    intent ??= await store.CreateFindingPublicationIntentAsync(runId, binding.Intent, ct).ConfigureAwait(false);
+                }
                 if (intent is null)
                 {
                     (IReadOnlyList<RichFinding> Findings, IReadOnlyList<ReviewThread> Threads) compared;
@@ -194,17 +295,9 @@ public sealed class FindingPublisher(IFindingStore store, IPullRequestSource sou
                     {
                         return await ResultAsync("comparison-unavailable").ConfigureAwait(false);
                     }
-                    finding.PublicationMarker = FindingPublication.Marker(runId, headSha, finding);
-                    var update = FindingPublication.FindUpdateTarget(threads, finding, writer.Id);
-                    var display = includeSuggestedFix ? finding : finding with { Suggestion = null };
-                    var target = new FixSourceTargetIntent(
-                        finding.Anchor is { } a && !finding.AnchorDowngraded ? new(a.FilePath, a.StartLine, a.EndLine) : null,
-                        CommentFormatter.FormatFinding(display), update?.Id, update?.Anchor,
-                        update?.Comments.First(c => c.Origin != ThreadCommentOrigin.System).Text,
-                        FindingPublication.FormatUpdate(display));
-                    intent = new(1, headSha, writer.Id, selection.FindingId, row.DedupeKey, target,
-                        FixSourceComment.From(update?.Comments.First(c => c.Origin != ThreadCommentOrigin.System)), update?.Status, includeSuggestedFix);
-                    await ValidateTargetAsync(run.Pr, intent, guard, ct).ConfigureAwait(false);
+                    intent = BuildIntent(runId, headSha, finding, selection.FindingId, writer.Id,
+                        FindingPublication.FindUpdateTarget(threads, finding, writer.Id), includeSuggestedFix);
+                    await ValidateTargetAsync(run.Id, run.Pr, intent, guard, ct).ConfigureAwait(false);
                     intent = await store.CreateFindingPublicationIntentAsync(runId, intent, ct).ConfigureAwait(false);
                 }
                 activeIntent = intent;
@@ -212,9 +305,12 @@ public sealed class FindingPublisher(IFindingStore store, IPullRequestSource sou
                 if (intent.HeadSha != headSha || intent.FindingId != selection.FindingId || intent.DedupeKey != row.DedupeKey ||
                     !intent.Target.NewBody.Contains(FindingPublication.Marker(runId, headSha, finding), StringComparison.Ordinal))
                     throw new InvalidOperationException("Frozen finding payload changed.");
-                await ValidateTargetAsync(run.Pr, intent, guard, ct).ConfigureAwait(false);
-                if (await AuthorityErrorAsync(runId, headSha, selection, ct).ConfigureAwait(false) is { } changed)
+                await ValidateTargetAsync(run.Id, run.Pr, intent, guard, ct).ConfigureAwait(false);
+                if (await AuthorityErrorAsync(runId, headSha, selection, sourceOwned, ct).ConfigureAwait(false) is { } changed)
+                {
+                    if (sourceOwned && changed == "approval-conflict") driftReason = "approval-changed";
                     return await ResultAsync(changed).ConfigureAwait(false);
+                }
                 if (!guard()) return await ResultAsync("busy").ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 attemptAuditUncertain = true;
@@ -223,9 +319,12 @@ public sealed class FindingPublisher(IFindingStore store, IPullRequestSource sou
                 attemptAuditUncertain = false;
                 // A failed/unknown audit await is not proof that the durable attempt was never stored.
                 attemptKey = row.DedupeKey;
-                if (await AuthorityErrorAsync(runId, headSha, selection, ct).ConfigureAwait(false) is { } finalAuthority)
+                if (await AuthorityErrorAsync(runId, headSha, selection, sourceOwned, ct).ConfigureAwait(false) is { } finalAuthority)
+                {
+                    if (sourceOwned && finalAuthority == "approval-conflict") driftReason = "approval-changed";
                     return await ResultAsync(finalAuthority).ConfigureAwait(false);
-                await ValidateTargetAsync(run.Pr, intent, guard, ct).ConfigureAwait(false);
+                }
+                await ValidateTargetAsync(run.Id, run.Pr, intent, guard, ct).ConfigureAwait(false);
                 // Final HEAD follows every awaited target/store read; original claim+lease immediately precedes write.
                 var pinned = await source.GetPullRequestAsync(run.Pr, ct).ConfigureAwait(false);
                 if (pinned.Id != run.Pr.PrId || string.IsNullOrWhiteSpace(pinned.SourceCommitSha))
@@ -286,7 +385,7 @@ public sealed class FindingPublisher(IFindingStore store, IPullRequestSource sou
             throw new InvalidOperationException("Publication PR identity or head is unavailable.");
         var reason = provenReason ?? (!string.Equals(pr.SourceCommitSha, intent.HeadSha, StringComparison.OrdinalIgnoreCase) ? "head-changed"
             : writer.Id != intent.WriterId ? "writer-changed"
-            : intent.Target.ExistingThreadId is not null && !threads.Any(t => intent.MatchesTarget(t) && t.Status == intent.ExistingStatus)
+            : intent.Target.ExistingThreadId is not null && !await TargetMatchesAsync(run.Id, intent, threads, ct).ConfigureAwait(false)
                 ? "target-changed" : null);
         if (reason is null) return false;
         ct.ThrowIfCancellationRequested();
@@ -295,17 +394,43 @@ public sealed class FindingPublisher(IFindingStore store, IPullRequestSource sou
         return true;
     }
 
-    private async Task<string?> AuthorityErrorAsync(Guid runId, string head, PublishFindingSelection selection, CancellationToken ct)
+    private async Task<string?> AuthorityErrorAsync(Guid runId, string head, PublishFindingSelection selection, bool sourceOwned, CancellationToken ct)
     {
         var run = await store.GetRunAsync(runId, ct).ConfigureAwait(false);
-        if (run is null || run.HeadSha != head || !run.Success) return "head-changed";
+        if (run is null || run.HeadSha != head) return "head-changed";
+        if (sourceOwned)
+        {
+            var envelope = await ActiveSourceAsync(runId, ct).ConfigureAwait(false);
+            if (!envelope.PlanFrozen || !envelope.FindingBindings.Any(b => b.Intent.FindingId == selection.FindingId
+                && b.DecisionVersion == selection.ExpectedDecisionVersion)) return "approval-conflict";
+        }
+        else
+        {
+            if (!run.Success || run.CompletedAt is null) return "run-not-publishable";
+            if (await store.GetSourcePublicationAsync(runId, ct).ConfigureAwait(false) is { } sourceEnvelope
+                && (!sourceEnvelope.IsComplete || store is not IRunExecutionStore executions
+                    || !await executions.IsExecutionFinalizedAsync(runId, ct).ConfigureAwait(false)))
+                return "run-not-publishable";
+        }
         var latest = await decisions.GetFindingDecisionsAsync(runId, ct).ConfigureAwait(false);
         var decision = latest.SingleOrDefault(d => d.FindingId == selection.FindingId);
         return decision?.Version == selection.ExpectedDecisionVersion && FindingEligibility.CanPublish(run, selection.FindingId, decision)
             ? null : "approval-conflict";
     }
 
-    private async Task ValidateTargetAsync(PrKey pr, FindingPublicationIntent intent, Func<bool> guard, CancellationToken ct)
+    private async Task<bool> TargetMatchesAsync(Guid runId, FindingPublicationIntent intent, IReadOnlyList<ReviewThread> threads, CancellationToken ct)
+    {
+        var target = threads.SingleOrDefault(intent.MatchesTarget);
+        if (target is null) return false;
+        if (target.Status == intent.ExistingStatus) return true;
+        var envelope = await store.GetSourcePublicationAsync(runId, ct).ConfigureAwait(false);
+        return envelope is not null && envelope.FindingBindings.Any(b => b.Intent == intent)
+            && envelope.Snapshot.Writes.Any(w => w.ThreadId == target.Id && w.Status == target.Status
+                && w.Anchor == target.Anchor && w.Root == intent.ExistingRoot
+                && envelope.Progress.Deliveries.Any(d => d.Id == w.Id && d.StatusSettled && !d.StatusSuperseded));
+    }
+
+    private async Task ValidateTargetAsync(Guid runId, PrKey pr, FindingPublicationIntent intent, Func<bool> guard, CancellationToken ct)
     {
         if (!guard()) throw new InvalidOperationException("Publication guard lost.");
         var writer = await source.GetCurrentUserAsync(ct).ConfigureAwait(false);
@@ -314,7 +439,7 @@ public sealed class FindingPublisher(IFindingStore store, IPullRequestSource sou
         if (intent.Target.ExistingThreadId is not null)
         {
             var threads = await source.GetThreadsAsync(pr, ct).ConfigureAwait(false);
-            if (!threads.Any(t => intent.MatchesTarget(t) && t.Status == intent.ExistingStatus))
+            if (!await TargetMatchesAsync(runId, intent, threads, ct).ConfigureAwait(false))
                 throw new PublicationDriftException("target-changed");
         }
     }

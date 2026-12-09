@@ -78,6 +78,8 @@ public class FakePullRequestSource : IPullRequestSource
     /// <summary>Optional exception for linked work-item fetch tests.</summary>
     public Exception? ThrowOnGetLinkedWorkItems { get; set; }
 
+    public bool MatchRequestedPrId { get; set; }
+
     public virtual Task<PullRequest> GetPullRequestAsync(PrKey pr, CancellationToken ct)
     {
         BeforeGetPullRequest?.Invoke();
@@ -86,7 +88,8 @@ public class FakePullRequestSource : IPullRequestSource
             return Task.FromException<PullRequest>(error);
         }
 
-        return Task.FromResult(PullRequestsByKey.TryGetValue(pr, out var pullRequest) ? pullRequest : Pr);
+        return Task.FromResult(PullRequestsByKey.TryGetValue(pr, out var pullRequest) ? pullRequest
+            : MatchRequestedPrId ? Pr with { Id = pr.PrId } : Pr);
     }
 
     public virtual Task<IReadOnlyList<PullRequestCandidate>> GetOpenPullRequestsAsync(CancellationToken ct)

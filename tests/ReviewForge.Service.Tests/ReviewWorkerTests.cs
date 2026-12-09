@@ -33,7 +33,8 @@ public class ReviewWorkerTests
             string cleanVote = "Approved",
             int workerCount = 1,
             ResolveOptions? resolveOptions = null,
-            ScriptedChatClient? chat = null)
+            ScriptedChatClient? chat = null,
+            bool legacyReview = false)
         {
             _WorkDir = Path.Combine(Path.GetTempPath(), "reviewforge-worker-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Path.Combine(_WorkDir, "findings"));
@@ -50,7 +51,7 @@ public class ReviewWorkerTests
                 chatClientFactory,
                 _WorkDir,
                 new ReviewOptions {CleanRunVote = cleanVote},
-                resolveOptions);
+                resolveOptions, autoFix: new() { Enabled = legacyReview });
             Worker = new ReviewWorker(
                 Queue,
                 Options.Create(new HostOptions {WorkerCount = workerCount}),
@@ -686,7 +687,7 @@ public class ReviewWorkerTests
     public async Task Failed_status_does_not_imply_cleanup_is_finished_but_stop_awaits_claim_release()
     {
         var store = new BlockingFailureStore();
-        using var h = new Harness(source: new HeadChangingSource(), store: store);
+        using var h = new Harness(source: new HeadChangingSource(), store: store, legacyReview: true);
         var runId = Guid.NewGuid();
         Assert.True(h.Claims.TryClaim(Key, runId, out _));
         Assert.True(h.Queue.TryEnqueue(new ReviewRequest(runId, Key, h.Clock.GetUtcNow())).Accepted);
@@ -708,7 +709,7 @@ public class ReviewWorkerTests
     [Fact]
     public async Task Worker_marks_superseded_run_failed_without_error_log()
     {
-        using var h = new Harness(source: new HeadChangingSource());
+        using var h = new Harness(source: new HeadChangingSource(), legacyReview: true);
         var runId = Guid.NewGuid();
         Assert.True(h.Claims.TryClaim(Key, runId, out _));
         Assert.True(h.Queue.TryEnqueue(new ReviewRequest(runId, Key, h.Clock.GetUtcNow())).Accepted);

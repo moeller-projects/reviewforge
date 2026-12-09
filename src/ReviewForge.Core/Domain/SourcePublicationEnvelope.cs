@@ -6,11 +6,14 @@ namespace ReviewForge.Core.Domain;
 /// <summary>Original review inputs only. Finding attempts and receipts remain on the finding rows.</summary>
 public sealed record SourcePublicationSnapshot(ReviewRun Run, PullRequest PullRequest, CurrentUser User,
     ReviewNarrative Narrative, ReviewUncertainty[] Uncertainties, int[] RequiredCriteriaIds,
-    FixSourceWrite[] Writes, SourceFindingBinding[] Findings, SourcePublicationRequest? Request = null);
+    FixSourceWrite[] Writes, SourceFindingBinding[] Findings, SourcePublicationRequest? Request = null,
+    int[]? UnansweredThreadIds = null, string? RuleBookVersion = null, string? ReviewDepth = null,
+    ChangedFile[]? ChangedFileManifest = null);
 
 /// <summary>Original trusted queue scope, without tracing context or configuration.</summary>
 public sealed record SourcePublicationRequest(RunKind Kind, string Trigger, bool ForceReview, int? FixThreadId,
-    DateTimeOffset EnqueuedAt, string? RequestedHeadSha, SourceCommandScope[] Commands, string[] ChangedFiles);
+    DateTimeOffset EnqueuedAt, string? RequestedHeadSha, SourceCommandScope[] Commands, string[] ChangedFiles,
+    bool? AutomaticFixesEnabled = null, ReviewerVote? CleanVote = null, bool IncludeSuggestedFix = true);
 
 /// <summary>Original creator command facts, not a finding approval or an automatic fix selection.</summary>
 public sealed record SourceCommandScope(FixCommand Command, string AuthorId, DateTimeOffset PublishedAt);
@@ -20,7 +23,8 @@ public sealed record SourceFindingBinding(FindingPublicationIntent Intent, long 
 
 public sealed record SourcePublicationProgress(bool DraftReady, bool SourceReviewPersisted, bool SourceCompleted,
     FixSourceDelivery[] Deliveries, string? SummaryBody = null, bool SummaryAttempted = false, int? SummaryThreadId = null,
-    bool SourceSuperseded = false, SourceFindingBinding[]? Allocations = null);
+    bool SourceSuperseded = false, SourceFindingBinding[]? Allocations = null, bool SummaryNotAttempted = false,
+    long SummaryAttemptRevision = 0);
 
 /// <summary>Run-owned source authority, independent of fix selection. Not activated for legacy PR08 checkpoints.</summary>
 public sealed record SourcePublicationEnvelope(int Format, long Revision, SourcePublicationSnapshot Snapshot,
@@ -32,7 +36,7 @@ public sealed record SourcePublicationEnvelope(int Format, long Revision, Source
     [JsonIgnore] public SourceFindingBinding[] FindingBindings => Format == 1 ? Snapshot.Findings : Progress.Allocations ?? [];
     public bool IsComplete => PlanFrozen && Progress.SourceCompleted && Progress.SourceReviewPersisted && DeliveriesComplete;
     private bool DeliveriesComplete => (Snapshot.Run.Pipeline == nameof(RunKind.ReviewDraft)
-        || Progress.SummaryThreadId is not null || Progress.SourceSuperseded && !Progress.SummaryAttempted) && Snapshot.Writes.All(w =>
+        || Progress.SummaryThreadId is not null || Progress.SourceSuperseded && (!Progress.SummaryAttempted || Progress.SummaryNotAttempted)) && Snapshot.Writes.All(w =>
         Progress.Deliveries.Any(d => d.Id == w.Id && (w.Body is null || d.ReplyDelivered || d.ReplySuperseded)
             && (w.Status is null || d.StatusSettled)));
 
@@ -102,6 +106,7 @@ public sealed record SourcePublicationEnvelope(int Format, long Revision, Source
             || !Uri.TryCreate(pr.CloneUrl, UriKind.Absolute, out var clone) || clone.UserInfo.Length != 0 || clone.Query.Length != 0 || clone.Fragment.Length != 0
             || string.IsNullOrWhiteSpace(user.Id) || Snapshot.Narrative is null || Snapshot.Uncertainties is null
             || Snapshot.RequiredCriteriaIds is null || Snapshot.RequiredCriteriaIds.Any(id => id <= 0)
+            || Snapshot.UnansweredThreadIds?.Any(id => id <= 0) == true
             || Snapshot.Writes is null || Snapshot.Findings is null || Progress is null || !Progress.DraftReady)
             throw new ArgumentException("Malformed source publication snapshot or version.");
         if (run.Findings.Select(f => f.DedupeKey).Distinct(StringComparer.Ordinal).Count() != run.Findings.Count
@@ -116,6 +121,7 @@ public sealed record SourcePublicationEnvelope(int Format, long Revision, Source
             || Format == 2 && (Snapshot.Findings.Length != 0 || Snapshot.Request is not { } request
                 || request.Kind.ToString() != run.Pipeline || request.EnqueuedAt == default
                 || request.Trigger is not ("Manual" or "Discovery" or "ResolveCommand" or "FixCommand")
+                || request.CleanVote is not (null or ReviewerVote.NoResponse or ReviewerVote.Approved or ReviewerVote.ApprovedWithSuggestions)
                 || request.FixThreadId is <= 0 || request.Trigger == "FixCommand" && request.FixThreadId is null
                 || request.RequestedHeadSha is not null && request.RequestedHeadSha != run.HeadSha
                 || request.Commands is null || request.ChangedFiles is null
@@ -129,6 +135,9 @@ public sealed record SourcePublicationEnvelope(int Format, long Revision, Source
                     || c.Command.Instruction?.Length > ResolveCommandDetector.MaxFixInstructionChars
                     || c.Command.QuotedComment is null || c.Command.QuotedComment.Length > ResolveCommandDetector.MaxFixQuotedCommentChars + 1)))
             throw new ArgumentException("Malformed source bootstrap scope or allocation authority.");
+        if (Snapshot.ChangedFileManifest is { } manifest && (manifest.Any(f => f is null || string.IsNullOrWhiteSpace(f.Path)
+            || !Enum.IsDefined(f.ChangeType)) || Snapshot.Request is { } scope && !manifest.Select(f => f.Path).SequenceEqual(scope.ChangedFiles)))
+            throw new ArgumentException("Source changed-file manifest conflicts with original request scope.");
         SourcePublicationValidation.Validate(Snapshot.Writes, FindingBindings.ToDictionary(f => f.Intent.DedupeKey, f => f.Intent.Target));
         static bool ValidComment(FixSourceComment c) => !string.IsNullOrWhiteSpace(c.AuthorId) && Enum.IsDefined(c.Origin)
             && c.PublishedAt != default && c.BodyHash is { Length: 64 } && c.BodyHash.All(Uri.IsHexDigit);
@@ -155,10 +164,17 @@ public sealed record SourcePublicationEnvelope(int Format, long Revision, Source
                     || w.Status is null && (d.StatusAttempted || d.StatusSettled || d.StatusSuperseded);
             }).Any()
             || Progress.Deliveries.Any(d => d.ReplyDelivered && !d.ReplyAttempted
-                || d.ReplySuperseded && (d.ReplyAttempted || d.ReplyDelivered) || d.StatusSuperseded && !d.StatusSettled)
+                || d.ReplySuperseded && (d.ReplyAttempted && !d.ReplyNotAttempted || d.ReplyDelivered)
+                || d.ReplyNotAttempted && (Format != 2 || !d.ReplyAttempted || d.ReplyDelivered)
+                || d.ReplyAttemptRevision < 0 || d.ReplyAttemptRevision > Revision
+                || d.ReplyAttemptRevision > 0 && (Format != 2 || !d.ReplyAttempted)
+                || d.StatusSuperseded && !d.StatusSettled)
             || Progress.SummaryThreadId is <= 0 || Progress.SummaryThreadId is not null && !Progress.SummaryAttempted
             || Progress.SummaryBody is not null && string.IsNullOrWhiteSpace(Progress.SummaryBody)
             || Progress.SummaryAttempted && Progress.SummaryBody is null
+            || Progress.SummaryNotAttempted && (Format != 2 || !Progress.SummaryAttempted || Progress.SummaryThreadId is not null)
+            || Progress.SummaryAttemptRevision < 0 || Progress.SummaryAttemptRevision > Revision
+            || Progress.SummaryAttemptRevision > 0 && (Format != 2 || !Progress.SummaryAttempted)
             || run.Pipeline == nameof(RunKind.ReviewDraft) && (Snapshot.Writes.Length != 0 || FindingBindings.Length != 0
                 || Progress.SummaryBody is not null || Progress.SummaryAttempted || Progress.SummaryThreadId is not null)
             || !PlanFrozen && (Progress.SourceReviewPersisted || Progress.SourceCompleted || Progress.SummaryBody is not null
@@ -166,6 +182,16 @@ public sealed record SourcePublicationEnvelope(int Format, long Revision, Source
                 || Progress.Deliveries.Any(d => d.ReplyAttempted || d.ReplyDelivered || d.ReplySuperseded || d.StatusAttempted || d.StatusSettled))
             || Progress.SourceCompleted && (!PlanFrozen || !Progress.SourceReviewPersisted || !DeliveriesComplete))
             throw new ArgumentException("Malformed source delivery progress.");
+    }
+
+    // A positive no-call proof belongs to one reservation, never to a future retry or a legacy unknown attempt.
+    private bool ValidAttemptTransition(long stamp, bool attempted, bool noCall, bool terminal,
+        long nextStamp, bool nextAttempted, bool nextNoCall, bool nextTerminal)
+    {
+        if (nextStamp != stamp)
+            return Format == 2 && !terminal && (!attempted || noCall && stamp > 0)
+                && nextStamp == checked(Revision + 1) && nextAttempted && !nextNoCall && !nextTerminal;
+        return !(noCall && !nextNoCall) && !(nextNoCall && !noCall && (stamp == 0 || !attempted));
     }
 
     public SourcePublicationEnvelope Advance(long expectedRevision, SourcePublicationProgress next)
@@ -177,6 +203,9 @@ public sealed record SourcePublicationEnvelope(int Format, long Revision, Source
             || Progress.SourceReviewPersisted && !next.SourceReviewPersisted
             || Progress.SourceCompleted && !next.SourceCompleted || Progress.SourceSuperseded && !next.SourceSuperseded
             || Progress.SummaryAttempted && !next.SummaryAttempted
+            || !ValidAttemptTransition(Progress.SummaryAttemptRevision, Progress.SummaryAttempted, Progress.SummaryNotAttempted,
+                Progress.SummaryThreadId is not null || Progress.SourceSuperseded, next.SummaryAttemptRevision,
+                next.SummaryAttempted, next.SummaryNotAttempted, next.SummaryThreadId is not null || next.SourceSuperseded)
             || Progress.SummaryBody is not null && next.SummaryBody != Progress.SummaryBody
             || Progress.SummaryThreadId is not null && next.SummaryThreadId != Progress.SummaryThreadId
             || next.Deliveries is null || next.Deliveries.Length != Progress.Deliveries.Length
@@ -184,7 +213,10 @@ public sealed record SourcePublicationEnvelope(int Format, long Revision, Source
             {
                 var n = next.Deliveries[i];
                 return d.Id != n.Id || d.ReplyAttempted && !n.ReplyAttempted || d.ReplyDelivered && !n.ReplyDelivered
-                    || d.ReplySuperseded && !n.ReplySuperseded || d.StatusAttempted && !n.StatusAttempted
+                    || d.ReplySuperseded && !n.ReplySuperseded
+                    || !ValidAttemptTransition(d.ReplyAttemptRevision, d.ReplyAttempted, d.ReplyNotAttempted,
+                        d.ReplyDelivered || d.ReplySuperseded, n.ReplyAttemptRevision, n.ReplyAttempted,
+                        n.ReplyNotAttempted, n.ReplyDelivered || n.ReplySuperseded) || d.StatusAttempted && !n.StatusAttempted
                     || d.StatusSettled && (n.StatusSettled != d.StatusSettled || n.StatusSuperseded != d.StatusSuperseded);
             }).Any())
             throw new InvalidOperationException("Source publication evidence cannot be replaced.");

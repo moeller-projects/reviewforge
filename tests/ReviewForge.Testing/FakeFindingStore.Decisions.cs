@@ -26,6 +26,7 @@ public partial class FakeFindingStore
     }
 
     public Func<FindingDecision, CancellationToken, Task>? BeforeFindingDecisionAppend { get; set; }
+    public Action? AfterFindingDecisionAppend { get; set; }
 
     public async Task<bool> TryAppendFindingDecisionAsync(FindingDecision decision, long expectedVersion, CancellationToken ct)
     {
@@ -44,6 +45,7 @@ public partial class FakeFindingStore
                 .Select(d => d.Version).DefaultIfEmpty(0).Max();
             if (current != expectedVersion) return false;
             _FindingDecisions.Add(decision);
+            AfterFindingDecisionAppend?.Invoke();
             return true;
         }
     }

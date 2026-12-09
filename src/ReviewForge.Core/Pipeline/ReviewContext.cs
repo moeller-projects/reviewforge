@@ -87,6 +87,8 @@ public sealed class ReviewContext(PrKey pr, DateTimeOffset startedAt, Guid? runI
     public IReadOnlyList<ReviewThread>? ComparisonThreads { get; set; }
     public AutoFixOutcome AutoFix { get; set; } = new();
     public FixContinuation? FixContinuation { get; set; }
+    public SourcePublicationEnvelope? SourcePublication { get; set; }
+    public bool ResumeSourcePublication { get; set; }
     public bool ResumeFixContinuation { get; set; }
     public bool SourceReviewPersisted { get; set; }
     public TriageOutcome Triage { get; set; } = new();

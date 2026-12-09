@@ -274,9 +274,15 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
 
     public async Task SaveRunAsync(ReviewRun run, CancellationToken ct)
     {
-        foreach (var finding in run.Findings) FindingPublicationRetirement.Validate(finding);
         await using var db = CreateContext();
         await using var transaction = await db.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await SaveRunAsync(db, run, ct).ConfigureAwait(false);
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+    }
+
+    private static async Task SaveRunAsync(FindingStoreDbContext db, ReviewRun run, CancellationToken ct)
+    {
+        foreach (var finding in run.Findings) FindingPublicationRetirement.Validate(finding);
         var source = await ReadSourcePublicationAsync(db, run.Id, ct).ConfigureAwait(false);
         source?.ValidateStoredRun(run);
         var existing = await db.Runs
@@ -337,7 +343,6 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
         }
 
         await db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct).ConfigureAwait(false);
     }
 
     public async Task CompleteRunAsync(Guid runId, PrKey pr, string headSha, DateTimeOffset startedAt,

@@ -14,7 +14,7 @@ public static class FindingPublicationRetirement
 
     public static void ValidateReason(string reason)
     {
-        if (reason is not ("head-changed" or "writer-changed" or "target-changed"))
+        if (reason is not ("head-changed" or "writer-changed" or "target-changed" or "approval-changed"))
             throw new ArgumentException("Unknown publication retirement reason.");
     }
 }

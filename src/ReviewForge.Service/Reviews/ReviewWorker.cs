@@ -50,8 +50,9 @@ public sealed class ReviewWorker(
 
     private async Task ProcessQueueAsync(CancellationToken stoppingToken)
     {
-        await foreach (var request in queue.ReadAllAsync(stoppingToken))
+        await foreach (var queuedRequest in queue.ReadAllAsync(stoppingToken))
         {
+            var request = queuedRequest;
             using var runScope = logger.BeginScope(new Dictionary<string, object>
             {
                 ["RunId"] = request.RunId,
@@ -74,15 +75,35 @@ public sealed class ReviewWorker(
                 // same execution again. Finalized is independent of diagnostic capture,
                 // expiry, emptiness and completeness. Check before execution claim validation:
                 // a newer run may already hold the PR claim. Marker-only interruptions still resume.
+                var sourceEnvelope = await store.GetSourcePublicationAsync(request.RunId, stoppingToken);
+                if (sourceEnvelope is not null)
+                {
+                    if (sourceEnvelope.Snapshot.Run.Pr != request.Pr || sourceEnvelope.Format != 2
+                        || sourceEnvelope.Snapshot.Request is not { Kind: RunKind.Review, AutomaticFixesEnabled: false } original)
+                        throw new InvalidOperationException("Unknown source execution format or original policy.");
+                    request = request with { Kind = original.Kind, Trigger = Enum.Parse<EnqueueTrigger>(original.Trigger),
+                        ForceReview = original.ForceReview, FixThreadId = original.FixThreadId,
+                        EnqueuedAt = original.EnqueuedAt, HeadSha = original.RequestedHeadSha };
+                }
                 var checkpoint = store is IFixContinuationStore checkpoints
                     ? await checkpoints.GetFixContinuationAsync(request.RunId, stoppingToken) : null;
+                if (sourceEnvelope is not null && checkpoint is not null)
+                    throw new InvalidOperationException("Conflicting source authorities.");
                 if (checkpoint is { IsComplete: false, Selection.SourceReview: null })
                     throw new InvalidOperationException("Pending checkpoint lacks frozen source publication context; refusing a review-model rerun.");
-                var supersededByContinuation = false;
-                if (checkpoint is null)
+                // A fulfilled execution can finish its marker/ack even while a newer source owns the PR.
+                if (sourceEnvelope is null && checkpoint is null
+                    && (await store.GetRunAsync(request.RunId, stoppingToken))?.CompletedAt is null)
                 {
-                    // A pending older continuation owns the PR's mutation slot even between process leases.
+                    var pendingSources = await store.GetPendingSourcePublicationsAsync(request.Pr, stoppingToken);
+                    if (pendingSources.Any(e => e.RunId != request.RunId))
+                    {
+                        tracker.Set(request.RunId, request.Pr, RunState.Skipped, "pending source publication owns this PR", request.Kind);
+                        queue.Acknowledge(request.RunId);
+                        continue;
+                    }
                     var pending = await queue.GetPendingAsync([request.Pr], stoppingToken);
+                    var supersededByContinuation = false;
                     foreach (var queued in pending.Where(p => p.Request.RunId != request.RunId))
                     {
                         var older = store is IFixContinuationStore checkpointStore
@@ -93,12 +114,12 @@ public sealed class ReviewWorker(
                         supersededByContinuation = true;
                         break;
                     }
+                    if (supersededByContinuation) continue;
                 }
-                if (supersededByContinuation) continue;
-                if (checkpoint is not { IsComplete: false } && store is IRunExecutionStore executions)
+                if (sourceEnvelope is not { IsComplete: false } && checkpoint is not { IsComplete: false } && store is IRunExecutionStore executions)
                 {
                     var finalized = await executions.IsExecutionFinalizedAsync(request.RunId, stoppingToken);
-                    if (!finalized && checkpoint is { IsComplete: true, Selection.SourceReview: not null })
+                    if (!finalized && (sourceEnvelope is { IsComplete: true } || checkpoint is { IsComplete: true, Selection.SourceReview: not null }))
                     {
                         // Every external obligation is durably fulfilled. Only the independent marker remains;
                         // no PR mutation/claim acquisition or diagnostic write is needed to finish this crash gap.
@@ -121,6 +142,9 @@ public sealed class ReviewWorker(
                 }
                 if (checkpoint is { Selection.SourceReview: null })
                     throw new InvalidOperationException("Checkpoint lacks source publication context; refusing a review-model rerun.");
+                if (sourceEnvelope is null && checkpoint is null
+                    && await store.GetRunAsync(request.RunId, stoppingToken) is { FindingObservations: not null })
+                    throw new InvalidOperationException("Untracked source DATA has no known recovery authority; refusing reasoning replay.");
 
                 // A restart clears in-process claims, not durable queued requests. Only unfinished
                 // runs need an execution claim: re-claim if free, skip if another run holds it.
@@ -133,18 +157,20 @@ public sealed class ReviewWorker(
                     tracker.Set(request.RunId, request.Pr, RunState.Skipped, "claim lost while queued", request.Kind);
                     // The request was already dequeued (claimed) from the queue; without this
                     // ack a durable row would stay claimed and be reclaimed forever.
-                    if (checkpoint is null) queue.Acknowledge(request.RunId);
+                    if (checkpoint is null && sourceEnvelope is null) queue.Acknowledge(request.RunId);
                     continue; // pending continuation remains durable and reclaimable
                 }
 
                 lease = new QueueLeaseHeartbeat(queue, request.RunId, TimeSpan.FromMinutes(3), _Clock);
-                ctx = new ReviewContext(request.Pr, _Clock.GetUtcNow(), request.RunId)
+                ctx = new ReviewContext(request.Pr, sourceEnvelope?.Snapshot.Run.StartedAt ?? _Clock.GetUtcNow(), request.RunId)
                 {
                     RunKind = request.Kind,
                     PublishGuard = () => claims.IsHeldBy(request.Pr, request.RunId) && !lease.Lost,
                     EnqueueContext = request.EnqueueContext,
                     Trigger = request.Trigger,
                     ForceReview = request.ForceReview,
+                    SourcePublication = sourceEnvelope,
+                    ResumeSourcePublication = sourceEnvelope is not null,
                     FixContinuation = checkpoint,
                     ResumeFixContinuation = checkpoint?.Selection.SourceReview is not null,
                     SourceReviewPersisted = checkpoint is not null
@@ -179,6 +205,8 @@ public sealed class ReviewWorker(
                         new TrackedRunProgress(tracker, request.RunId)).RunAsync(ctx, runCts.Token);
                     if (!ctx.Terminated)
                     {
+                        if (await store.GetSourcePublicationAsync(request.RunId, runCts.Token) is { IsComplete: false })
+                            throw new InvalidOperationException("Source publication obligations remain pending.");
                         if (store is IFixContinuationStore checkpointStore
                             && await checkpointStore.GetFixContinuationAsync(request.RunId, runCts.Token) is { IsComplete: false })
                             throw new InvalidOperationException("Fix output obligations remain pending.");
@@ -206,8 +234,11 @@ public sealed class ReviewWorker(
                 pipelineFailure?.Throw();
 
                 var state = ctx.Terminated ? RunState.Skipped
-                    : ctx.FixContinuation?.Progress[0].SourceSuperseded == true ? RunState.Failed : RunState.Completed;
-                var reason = state == RunState.Failed ? "source branch changed before publication" : ctx.TerminationReason;
+                    : ctx.SourcePublication?.Progress.SourceSuperseded == true || ctx.FixContinuation?.Progress[0].SourceSuperseded == true ? RunState.Failed : RunState.Completed;
+                var reason = state == RunState.Failed
+                    ? ctx.SourcePublication?.Progress.SummaryNotAttempted == true
+                        ? "source publication abandoned before host write" : "source branch changed before publication"
+                    : ctx.TerminationReason;
                 tracker.Set(request.RunId, request.Pr, state, reason, request.Kind);
                 logger.LogInformation("run {RunId} {State}: {Reason}",
                     request.RunId, state, reason ?? "ok");
@@ -270,9 +301,12 @@ public sealed class ReviewWorker(
                         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                         var pending = store is IFixContinuationStore checkpointStore
                             ? await checkpointStore.GetFixContinuationAsync(request.RunId, timeout.Token) : null;
-                        if (pending is null || (pending.IsComplete && (executionFinalized
+                        var sourcePending = await store.GetSourcePublicationAsync(request.RunId, timeout.Token);
+                        if ((sourcePending is null || ctx.PublishGuard?.Invoke() == true)
+                            && ((sourcePending is null && pending is null) || (sourcePending is not { IsComplete: false }
+                            && pending is not { IsComplete: false } && (executionFinalized
                             || (store is IRunExecutionStore executions
-                                && await executions.IsExecutionFinalizedAsync(request.RunId, timeout.Token)))))
+                                && await executions.IsExecutionFinalizedAsync(request.RunId, timeout.Token))))))
                             queue.Acknowledge(request.RunId);
                     }
                 }
@@ -305,6 +339,18 @@ public sealed class ReviewWorker(
         try
         {
             using var timeoutCts = new CancellationTokenSource(timeout);
+            var sourceEnvelope = await store.GetSourcePublicationAsync(request.RunId, timeoutCts.Token);
+            if (sourceEnvelope is not null)
+            {
+                // DATA and in-flight output survive diagnostics failures; pending source never gets a completion marker.
+                if (ctx is not null)
+                {
+                    try { await store.UpdateRunDiagnosticsAsync(request.RunId, ctx.SnapshotDiagnostics(), timeoutCts.Token); }
+                    catch (Exception diagnosticsEx) { logger.LogWarning(diagnosticsEx, "failed to persist failure diagnostics for run {RunId}", request.RunId); }
+                    if (sourceEnvelope.IsComplete && ctx.PublishGuard?.Invoke() == true) await FinalizeExecutionAsync(ctx, timeout);
+                }
+                return;
+            }
             // Source review payload/completion is independent of continuation failures and recovery contexts.
             if (store is IFixContinuationStore checkpointStore
                 && await checkpointStore.GetFixContinuationAsync(request.RunId, timeoutCts.Token) is { } checkpoint)

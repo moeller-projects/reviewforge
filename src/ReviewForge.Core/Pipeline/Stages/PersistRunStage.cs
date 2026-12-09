@@ -8,7 +8,7 @@ namespace ReviewForge.Core.Pipeline.Stages;
 
 /// <summary>Persists review data before source effects. Only explicit drafts and resolve finish here.</summary>
 public sealed class PersistRunStage(IFindingStore store, TimeProvider? clock = null,
-    ILogger<PersistRunStage>? logger = null) : IReviewStage
+    ILogger<PersistRunStage>? logger = null, SourcePublicationRequest? sourceRequest = null) : IReviewStage
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     public string Name => "persist-run";
@@ -22,7 +22,13 @@ public sealed class PersistRunStage(IFindingStore store, TimeProvider? clock = n
             || existing.Pipeline != ctx.RunKind.ToString() || frozen is not null && existing.StartedAt != frozen.StartedAt))
             throw new InvalidOperationException("Persisted source identity conflicts with the request.");
         // A non-null observation snapshot (including []) is durable data, not an empty early shell.
-        if (ctx.RunKind == RunKind.Review && existing?.FindingObservations is not null) return;
+        if (ctx.RunKind == RunKind.Review && existing?.FindingObservations is not null)
+        {
+            if (sourceRequest is not null)
+                ctx.SourcePublication = await store.GetSourcePublicationAsync(ctx.RunId, ct).ConfigureAwait(false)
+                    ?? throw new InvalidOperationException("Source DATA has no publication authority; refusing legacy fallback.");
+            return;
+        }
         if (frozen is not null)
         {
             PublishGuardChecks.ThrowIfClaimLost(ctx, "before source data recovery");
@@ -35,6 +41,12 @@ public sealed class PersistRunStage(IFindingStore store, TimeProvider? clock = n
                 f.DedupeKey!, f.RuleId, f.Severity, f.Title, f.Anchor?.FilePath, f.Anchor?.StartLine, null,
                 FindingJson: JsonSerializer.Serialize(f, JsonOptions))).ToArray()
             : AppliedFixPersistence.BuildFinalRows(ctx, key => ctx.Published.PostedThreadIds.TryGetValue(key, out var id) ? id : null).ToArray();
+        var commands = sourceRequest is null ? [] : ResolveCommandDetector.ScanFixCommands(ctx.Fetch.Threads,
+            ctx.RequirePullRequest().CreatorId, ctx.Fetch.PriorRun?.LastObservedCommentAt).OrderBy(c => c.ThreadId).ToArray();
+        // No command was selected in this slice. Do not consume it through the ordinary comment watermark.
+        if (commands.Length > 0)
+            ctx.FixCommentWatermark = ctx.Fetch.Threads.Where(t => commands.Any(c => c.ThreadId == t.Id))
+                .Select(t => t.LastNonSystemComment!.PublishedAt).Min().AddTicks(-1);
         var watermark = ctx.FixCommentWatermark ?? ctx.Fetch.Threads.SelectMany(t => t.Comments).Where(c => c.IsHuman)
             .Select(c => (DateTimeOffset?)c.PublishedAt).Max();
         var complete = ctx.RunKind != RunKind.Review;
@@ -43,6 +55,22 @@ public sealed class PersistRunStage(IFindingStore store, TimeProvider? clock = n
             complete, findings, watermark, ctx.RunKind.ToString(), ctx.SnapshotFindingObservations(), ctx.SnapshotDiagnostics());
         logger?.LogDebug("persist-run: saving {FindingCount} finding rows for {RunId}", findings.Length, ctx.RunId);
         if (ctx.FixContinuation is not null) PublishGuardChecks.ThrowIfClaimLost(ctx, "before source data persistence");
-        await store.SaveRunAsync(run, ct).ConfigureAwait(false);
+        if (sourceRequest is null) await store.SaveRunAsync(run, ct).ConfigureAwait(false);
+        else
+        {
+            PublishGuardChecks.ThrowIfClaimLost(ctx, "before atomic source DATA bootstrap");
+            ctx.Triage = TriageThreadsStage.ComputePlan(ctx);
+            var request = sourceRequest with { Commands = commands.Select(c => new SourceCommandScope(c,
+                ctx.Fetch.Threads.Single(t => t.Id == c.ThreadId).LastNonSystemComment!.AuthorId,
+                ctx.Fetch.Threads.Single(t => t.Id == c.ThreadId).LastNonSystemComment!.PublishedAt)).ToArray(),
+                ChangedFiles = ctx.Fetch.ChangedFiles.ToArray() };
+            var snapshot = new SourcePublicationSnapshot(run with { Diagnostics = null }, ctx.RequirePullRequest() with { Description = null },
+                ctx.Fetch.CurrentUser!, ctx.RequireResult().Narrative, ctx.RequireResult().Uncertainties.ToArray(),
+                ctx.Fetch.WorkItems.Where(w => !string.IsNullOrWhiteSpace(w.AcceptanceCriteria)).Select(w => w.Id).ToArray(),
+                SelectReviewFixesStage.FreezeWrites(ctx, []).Where(w => w.Root.Origin == ThreadCommentOrigin.Bot
+                    && w.Root.AuthorId == ctx.Fetch.CurrentUser!.Id).ToArray(), [], request, ctx.Triage.UnansweredThreads.ToArray(),
+                ctx.RequireResult().RuleBookVersion, ctx.RequireResult().ReviewDepth, ctx.Fetch.ChangedFileManifest.ToArray());
+            ctx.SourcePublication = await store.SaveSourcePublicationDataAsync(run, SourcePublicationEnvelope.Bootstrap(snapshot), ct).ConfigureAwait(false);
+        }
     }
 }
