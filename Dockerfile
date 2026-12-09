@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
 
-# Pinned by digest (resolved 2026-11-25); Dependabot's docker ecosystem proposes bumps.
+# Pinned by digest (SDK 11.0.101 / ASP.NET 11.0.1); Dependabot's docker ecosystem proposes bumps.
 ARG DOTNET_VERSION=11.0
-ARG SDK_DIGEST=sha256:52556c0fb9d0f609ae9aeab9efeeba96f4acc2f7038f7696f2235ccbdbb8e290
-ARG ASPNET_DIGEST=sha256:d39b72ad1534fa0faf52b488bffb0762df7ba269d120f0338713d4dda2a41bf5
+ARG SDK_DIGEST=sha256:92a0af16d2c12d44bcbac29e985153764654e7242a42f3627cb5e03aa0a71a73
+ARG ASPNET_DIGEST=sha256:2ed709f1f77e0d3fd033bbf28d8b183ad636e0fe7aae11eb6a58c78b5d5ea11c
 
 # ---------- restore: project files only → dependency layer stays cached across code changes ----------
 FROM mcr.microsoft.com/dotnet/sdk:${DOTNET_VERSION}-alpine@${SDK_DIGEST} AS restore
