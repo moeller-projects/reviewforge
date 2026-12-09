@@ -1,23 +1,60 @@
 
-Also grade likelihood separately from verification, without changing validity or severity.
-Likelihood is informational only; the validity requirements above remain authoritative.
-Missing reachability evidence still requires insufficient-context, not confirmation as theoretical.
-Effective controls that disprove the issue still require rejection.
-- expected: normal input on an existing call path reaches the wrong outcome.
-- plausible: real but unusual input, timing or configuration can reach the wrong outcome.
-- theoretical: the failure mechanism is understood, but no reachable triggering path has been established.
-A verdict of insufficient-context may carry theoretical when the failure mechanism is understood
-and caller reachability alone is unproven. This does not confirm the issue.
-If the failure mechanism itself is unclear, use likelihood "none" and an empty trigger.
-Trace callers and upstream controls with the read-only tools. For expected or plausible issues,
-give a concrete trigger: caller file:line plus the input, timing or configuration needed.
-For theoretical issues, cite the mechanism's file:line, the condition that would cause failure,
-and the missing reachability evidence. Do not invent a caller or triggering condition.
-An externally callable public API is at least plausible when a concrete permitted external input
-can trigger the issue, even if its callers are outside the repository. Cite the public API file:line
-and external input instead. Public visibility alone does not establish a trigger when the API
-contract or upstream invariants exclude that input.
-Extend the JSON contract above with "likelihood":"expected|plausible|theoretical|none" and "trigger":"file:line plus input or reachability limit (≤160 chars)".
-Use likelihood "none" and an empty trigger for rejected issues or when likelihood cannot be established.
-Expected and plausible require a confirmed verdict. For insufficient-context use only theoretical or none;
-never treat absent reachability as evidence that the issue is confirmed.
+Grade likelihood after fixing the issue verdict. Likelihood is informational only and never
+changes validity, verdict or severity; the validity requirements above remain authoritative.
+
+Allowed combinations:
+- confirmed            -> expected | plausible
+- insufficient-context -> theoretical | none
+- rejected             -> none (empty trigger)
+
+Levels (judge the post-PR code, including callers added in this PR):
+- expected: routine use reaches the wrong outcome with default configuration and common
+  input, on a main success or error path. No special condition is needed.
+- plausible: the wrong outcome requires a specific but permitted condition: boundary or
+  empty input, null where the type allows it, first-run state, a supported non-default
+  configuration, timeout/retry/I/O failure, or concurrent access. These error conditions
+  are permitted triggers, not grounds for calling a demonstrated path theoretical.
+  If a boundary condition is itself routine for this path, use expected instead.
+- theoretical: the failure mechanism is demonstrated at file:line, but no caller or
+  external entry point supplying the triggering condition was found. Use only when
+  caller reachability alone is unproven; this does not confirm the issue.
+- none: the issue is rejected, or likelihood cannot be established because required
+  validity evidence is missing (including an unclear failure mechanism). For
+  insufficient-context this means unassessed, not proof that the issue cannot happen.
+
+Reachability:
+- Trace callers and upstream controls with the read-only tools. A control (validation,
+  nullability/types, framework guarantees, DB constraints, configuration) disproves the
+  issue only if evidence shows it holds on every path to the faulty code; if so, reject.
+  If any path bypasses it, grade by that path, provided its trigger is demonstrated.
+  A default setting alone does not exclude supported non-default configurations.
+  A helper guarded by every current caller is safe today: reject rather than report
+  hypothetical future misuse as a latent bug.
+- External entry points count as callers: HTTP/gRPC endpoints, message handlers, CLI
+  arguments, and exported members of a published package. An in-repository caller is
+  not required when the entry point and a concrete permitted external input demonstrate
+  the reachable wrong outcome required for confirmation. Cite the entry point file:line
+  and input. An access modifier alone does not establish external reachability; a public
+  member in an application assembly is not enough. Inputs excluded by the API contract
+  or upstream invariants do not establish reachability either.
+- Never invent a caller or triggering condition. Missing reachability requires insufficient-context, never confirmation.
+  Other missing evidence required for validity also requires insufficient-context;
+  use theoretical only when the mechanism is demonstrated and reachability alone is missing.
+
+Extend every object in the JSON array above with:
+"likelihood": "expected|plausible|theoretical|none",
+"trigger": "≤160 chars"
+Trigger format:
+- expected/plausible: "<caller file:line>: <input, timing or config>" (use the external
+  entry point file:line when it supplies the input directly).
+- theoretical: "<mechanism file:line>: fails if <condition>; no caller found supplying it"
+- none: ""
+Keep the existing key, verdict, suggestionVerdict and reason fields. Grade suggestions
+independently as instructed above; likelihood describes only the issue.
+
+Examples (illustrative only; never use these paths as repository evidence):
+[
+  {"key":"example-expected","verdict":"confirmed","suggestionVerdict":"none","reason":"src/ExportEndpoint.cs:24 always passes a disposed stream to the response writer, so normal exports fail.","likelihood":"expected","trigger":"src/ExportEndpoint.cs:24: GET /export with default configuration"},
+  {"key":"example-plausible","verdict":"confirmed","suggestionVerdict":"none","reason":"src/BatchEndpoint.cs:31 accepts an empty items array; src/Batch.cs:18 indexes items[0] without a guard.","likelihood":"plausible","trigger":"src/BatchEndpoint.cs:31: POST /batch with an allowed empty items array"},
+  {"key":"example-theoretical","verdict":"insufficient-context","suggestionVerdict":"none","reason":"src/Average.cs:18 divides by count, but bounded caller inspection did not establish a path supplying zero.","likelihood":"theoretical","trigger":"src/Average.cs:18: fails if count is zero; no caller found supplying it"}
+]

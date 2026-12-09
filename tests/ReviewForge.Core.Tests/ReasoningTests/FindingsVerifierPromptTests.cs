@@ -16,17 +16,63 @@ public sealed class FindingsVerifierPromptTests
         Assert.Contains("expected", instructions);
         Assert.Contains("plausible", instructions);
         Assert.Contains("theoretical", instructions);
-        Assert.Contains("public API", instructions);
+        Assert.Contains("External entry points count as callers", instructions);
         Assert.Contains("caller file:line", instructions);
         Assert.Contains("\"likelihood\"", instructions);
-        Assert.Contains("\"trigger\"", instructions);
+        Assert.Contains("\"trigger\": \"≤160 chars\"", instructions);
         Assert.Contains("Likelihood is informational only", instructions);
-        Assert.Contains("Missing reachability evidence still requires insufficient-context", instructions);
-        Assert.Contains("Effective controls that disprove the issue still require rejection", instructions);
-        Assert.Contains("Use likelihood \"none\" and an empty trigger", instructions);
-        Assert.Contains("insufficient-context may carry theoretical when the failure mechanism is understood", instructions);
-        Assert.Contains("If the failure mechanism itself is unclear, use likelihood \"none\"", instructions);
+        Assert.Contains("confirmed            -> expected | plausible", instructions);
+        Assert.Contains("insufficient-context -> theoretical | none", instructions);
+        Assert.Contains("rejected             -> none (empty trigger)", instructions);
+        Assert.Contains("post-PR code, including callers added in this PR", instructions);
+        Assert.Contains("specific but permitted condition", instructions);
+        Assert.Contains("timeout/retry/I/O failure", instructions);
+        Assert.Contains("holds on every path to the faulty code", instructions);
+        Assert.Contains("If any path bypasses it, grade by that path", instructions);
+        Assert.Contains("exported members of a published package", instructions);
+        Assert.Contains("An access modifier alone does not establish external reachability", instructions);
+        Assert.Contains("Missing reachability requires insufficient-context, never confirmation", instructions);
+        Assert.Contains("likelihood cannot be established because required", instructions);
+        Assert.Contains("validity evidence is missing", instructions);
+        Assert.Contains("unassessed, not proof that the issue cannot happen", instructions);
         Assert.DoesNotContain("a demonstrated reachable wrong outcome requires an exceptional combination", instructions);
+    }
+
+    [Fact]
+    public void Likelihood_examples_follow_the_complete_json_contract()
+    {
+        var instructions = FindingsVerifierPrompt.System;
+        var examplesStart = instructions.IndexOf("Examples (illustrative only", StringComparison.Ordinal);
+        Assert.True(examplesStart >= 0);
+        using var examples = JsonDocument.Parse(instructions[instructions.IndexOf('[', examplesStart)..]);
+        var entries = examples.RootElement.EnumerateArray().ToArray();
+        Assert.Equal(["expected", "plausible", "theoretical"],
+            entries.Select(e => e.GetProperty("likelihood").GetString()).ToArray());
+        foreach (var entry in entries)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(entry.GetProperty("key").GetString()));
+            Assert.Equal(entry.GetProperty("likelihood").GetString() == "theoretical" ? "insufficient-context" : "confirmed",
+                entry.GetProperty("verdict").GetString());
+            Assert.Equal("none", entry.GetProperty("suggestionVerdict").GetString());
+            Assert.InRange(entry.GetProperty("reason").GetString()!.Length, 1, 160);
+            var trigger = entry.GetProperty("trigger").GetString()!;
+            Assert.InRange(trigger.Length, 1, 160);
+            Assert.Matches(@"^[^:]+:\d+: .+", trigger);
+        }
+        Assert.Equal(3, VerdictParser.Parse(examples.RootElement.GetRawText())!.Count);
+    }
+
+    [Theory]
+    [InlineData(159)]
+    [InlineData(160)]
+    public void Parse_preserves_triggers_up_to_the_prompt_limit(int length)
+    {
+        var trigger = "src/Caller.cs:42: " + new string('x', length - "src/Caller.cs:42: ".Length);
+        var json = JsonSerializer.Serialize(new[] { new { key = "k", verdict = "confirmed", likelihood = "plausible", trigger } });
+
+        var verdict = Assert.Single(VerdictParser.Parse(json)!).Value;
+
+        Assert.Equal(trigger, verdict.Trigger);
     }
 
     private static RichFinding Finding(string key, string severity = "high")
