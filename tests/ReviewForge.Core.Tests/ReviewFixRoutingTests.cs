@@ -83,22 +83,27 @@ public sealed class ReviewFixRoutingTests : IDisposable
             Reasoning = new() { Result = new() { Narrative = new() { ReviewSummary = "Reviewed" }, Findings = findings, Uncertainties = [] } },
         };
     }
-    private Task Publish(ReviewContext ctx) => new PublishFindingsStage(_Source, _Store,
-        NullLogger<PublishFindingsStage>.Instance).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+    private async Task Publish(ReviewContext ctx)
+    {
+        await new PersistRunStage(_Store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        await new PublishFindingsStage(_Source, _Store, NullLogger<PublishFindingsStage>.Instance)
+            .ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+    }
     private async Task Source(ReviewContext ctx)
     {
         await new BeginRunStage(_Store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        await new PersistRunStage(_Store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
         await new TriageThreadsStage(_Source, NullLogger<TriageThreadsStage>.Instance, _Store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
         await Publish(ctx);
         await new BindReviewFixTargetsStage(_Source, _Store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
-        await new PersistRunStage(_Store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        await new CompleteReviewSourceStage(_Store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
     }
     private Task Resume(ReviewContext ctx)
     {
         ctx.ResumeFixContinuation = true;
         return new ResumeReviewSourceStage(_Source, _Store,
-            [new BeginRunStage(_Store), new TriageThreadsStage(_Source, NullLogger<TriageThreadsStage>.Instance, _Store), new PublishFindingsStage(_Source, _Store, NullLogger<PublishFindingsStage>.Instance),
-                new BindReviewFixTargetsStage(_Source, _Store), new PersistRunStage(_Store)])
+            [new BeginRunStage(_Store), new PersistRunStage(_Store), new TriageThreadsStage(_Source, NullLogger<TriageThreadsStage>.Instance, _Store), new PublishFindingsStage(_Source, _Store, NullLogger<PublishFindingsStage>.Instance),
+                new BindReviewFixTargetsStage(_Source, _Store), new CompleteReviewSourceStage(_Store)])
             .ExecuteAsync(ctx, TestContext.Current.CancellationToken);
     }
     private Task Continue(ReviewContext ctx) => new ContinueReviewFixesStage(_Source, _Store, _Pool, _Git, _Agent, null)

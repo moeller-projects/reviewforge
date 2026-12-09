@@ -13,6 +13,15 @@ public sealed class PipelineDefinitionTests
     private static readonly PrKey Key = new("org", "project", "repo", 42);
 
     [Fact]
+    public void Normal_shell_is_post_gate_and_data_precedes_every_source_write()
+    {
+        var stages = Pipelines.Review(new(), new(), new(), true).Stages.ToList();
+        Assert.Equal(StageId.BeginRun, stages[2]);
+        Assert.True(stages.IndexOf(StageId.PersistRun) < stages.IndexOf(StageId.TriageThreads));
+        Assert.True(stages.IndexOf(StageId.PersistRun) < stages.IndexOf(StageId.PublishFindings));
+    }
+
+    [Fact]
     public void Review_definition_preserves_stage_order_and_optional_stage_positions()
     {
         var standard = Pipelines.Review(
@@ -22,18 +31,18 @@ public sealed class PipelineDefinitionTests
 
         Assert.Equal(
             [
-                StageId.FetchPrContext, StageId.ReviewGate, StageId.PrepareRepository, StageId.ClassifyRun,
+                StageId.FetchPrContext, StageId.ReviewGate, StageId.BeginRun, StageId.PrepareRepository, StageId.ClassifyRun,
                 StageId.EnrichContext, StageId.ExecuteReasoning, StageId.ValidateFindings,
-                StageId.CompareFindings, StageId.SelectReviewFixes, StageId.BeginRun, StageId.TriageThreads,
-                StageId.PublishFindings, StageId.BindReviewFixTargets, StageId.PersistRun, StageId.ContinueReviewFixes,
+                StageId.CompareFindings, StageId.SelectReviewFixes, StageId.PersistRun, StageId.TriageThreads,
+                StageId.PublishFindings, StageId.BindReviewFixTargets, StageId.CompleteReviewSource, StageId.ContinueReviewFixes,
             ],
             standard.Stages);
         Assert.Equal(
             [
-                StageId.FetchPrContext, StageId.ReviewGate, StageId.PrepareRepository, StageId.ClassifyRun,
+                StageId.FetchPrContext, StageId.ReviewGate, StageId.BeginRun, StageId.PrepareRepository, StageId.ClassifyRun,
                 StageId.EnrichContext, StageId.ExecuteReasoning, StageId.ValidateFindings, StageId.VerifyFindings,
-                StageId.CompareFindings, StageId.SelectReviewFixes, StageId.BeginRun, StageId.TriageThreads,
-                StageId.PublishFindings, StageId.BindReviewFixTargets, StageId.PersistRun, StageId.ContinueReviewFixes,
+                StageId.CompareFindings, StageId.SelectReviewFixes, StageId.PersistRun, StageId.TriageThreads,
+                StageId.PublishFindings, StageId.BindReviewFixTargets, StageId.CompleteReviewSource, StageId.ContinueReviewFixes,
             ],
             verified.Stages);
     }
@@ -80,9 +89,9 @@ public sealed class PipelineDefinitionTests
 
         Assert.Equal(
             [
-                StageId.FetchPrContext, StageId.ReviewGate, StageId.BeginDraftRun, StageId.PrepareRepository, StageId.ClassifyRun,
+                StageId.FetchPrContext, StageId.ReviewGate, StageId.BeginRun, StageId.PrepareRepository, StageId.ClassifyRun,
                 StageId.EnrichContext, StageId.ExecuteReasoning, StageId.ValidateFindings,
-                StageId.VerifyFindings, StageId.CompareFindings, StageId.PersistDraftRun
+                StageId.VerifyFindings, StageId.CompareFindings, StageId.PersistRun
             ],
             draft.Stages);
         Assert.DoesNotContain(StageId.SelectReviewFixes, draft.Stages);

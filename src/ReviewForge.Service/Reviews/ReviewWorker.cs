@@ -314,7 +314,15 @@ public sealed class ReviewWorker(
                     await FinalizeExecutionAsync(ctx, timeout);
                 return;
             }
-            await store.SaveRunAsync(new ReviewRun(
+            var durable = await store.GetRunAsync(request.RunId, timeoutCts.Token);
+            if (durable is { Success: true, CompletedAt: not null })
+            {
+                if (ctx?.PublishGuard?.Invoke() == true) await FinalizeExecutionAsync(ctx, timeout);
+                return;
+            }
+            await store.SaveRunAsync(durable is { FindingObservations: not null }
+                ? durable with { CompletedAt = _Clock.GetUtcNow(), Success = false }
+                : new ReviewRun(
                 request.RunId,
                 request.Pr,
                 ctx?.Fetch.PullRequest?.SourceCommitSha ?? request.HeadSha ?? string.Empty,
@@ -326,7 +334,19 @@ public sealed class ReviewWorker(
                 Pipeline: request.Kind.ToString(),
                 FindingObservations: ctx?.SnapshotFindingObservations(),
                 Diagnostics: ctx?.SnapshotDiagnostics()), timeoutCts.Token);
-            if (ctx is not null) await FinalizeExecutionAsync(ctx, timeout);
+            if (ctx is not null)
+            {
+                try
+                {
+                    using var diagnosticsCts = new CancellationTokenSource(timeout);
+                    await store.UpdateRunDiagnosticsAsync(request.RunId, ctx.SnapshotDiagnostics(), diagnosticsCts.Token);
+                }
+                catch (Exception diagnosticsEx)
+                {
+                    logger.LogWarning(diagnosticsEx, "failed to persist failure diagnostics for run {RunId}", request.RunId);
+                }
+                await FinalizeExecutionAsync(ctx, timeout);
+            }
         }
         catch (Exception storeEx)
         {

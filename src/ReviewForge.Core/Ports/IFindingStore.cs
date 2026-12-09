@@ -51,6 +51,11 @@ public interface IFindingStore
     /// </summary>
     Task SaveRunAsync(ReviewRun run, CancellationToken ct);
 
+    /// <summary>Atomically completes an immutable-identical source row, updating only Success/CompletedAt.
+    /// Existing successful completion is idempotent; payload, observations and receipt audit are untouched.</summary>
+    Task CompleteRunAsync(Guid runId, PrKey pr, string headSha, DateTimeOffset startedAt,
+        DateTimeOffset completedAt, CancellationToken ct);
+
     /// <summary>Updates ONLY the diagnostics of an existing run. Missing rows are a no-op:
     /// journaling must never create gate-skipped runs or overwrite publication/observation snapshots.
     /// SaveRunAsync with null diagnostics preserves any existing snapshot.</summary>

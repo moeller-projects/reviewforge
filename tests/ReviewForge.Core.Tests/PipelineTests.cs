@@ -1537,7 +1537,10 @@ public class StageTests : IDisposable
         var run = Assert.Single(store.Runs);
         Assert.Equal(ctx.RunId, run.Id);
         Assert.Equal("head-sha", run.HeadSha);
-        Assert.True(run.Success);
+        Assert.False(run.Success);
+        Assert.Null(run.CompletedAt);
+        await new CompleteReviewSourceStage(store).ExecuteAsync(ctx, CancellationToken.None);
+        Assert.True(Assert.Single(store.Runs).Success);
         Assert.Equal(1000, run.Findings[0].ThreadId);
     }
 
@@ -1590,7 +1593,7 @@ public class StageTests : IDisposable
     }
 
     [Fact]
-    public async Task BeginRun_persists_inflight_shell_with_all_known_keys()
+    public async Task BeginRun_shell_then_data_persistence_retains_all_known_keys()
     {
         var store = new FakeFindingStore();
         var accepted = FindingOnLine(3); // k3
@@ -1606,6 +1609,12 @@ public class StageTests : IDisposable
         await new BeginRunStage(store).ExecuteAsync(ctx, CancellationToken.None);
 
         var run = Assert.Single(store.Runs);
+        Assert.False(run.Success);
+        Assert.Null(run.CompletedAt);
+        Assert.Empty(run.Findings);
+        Assert.Null(run.FindingObservations);
+        await new PersistRunStage(store).ExecuteAsync(ctx, CancellationToken.None);
+        run = Assert.Single(store.Runs);
         Assert.False(run.Success);
         Assert.Null(run.CompletedAt);
         Assert.Equal(2, run.Findings.Count);

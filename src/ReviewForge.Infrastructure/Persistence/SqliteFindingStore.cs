@@ -340,6 +340,17 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
         await transaction.CommitAsync(ct).ConfigureAwait(false);
     }
 
+    public async Task CompleteRunAsync(Guid runId, PrKey pr, string headSha, DateTimeOffset startedAt,
+        DateTimeOffset completedAt, CancellationToken ct)
+    {
+        await using var db = CreateContext();
+        var updated = await db.Runs.Where(r => r.Id == runId && r.Org == pr.Org && r.Project == pr.Project
+                && r.RepositoryId == pr.RepositoryId && r.PrId == pr.PrId && r.HeadSha == headSha && r.StartedAt == startedAt)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.Success, true)
+                .SetProperty(r => r.CompletedAt, r => r.Success && r.CompletedAt != null ? r.CompletedAt : completedAt), ct).ConfigureAwait(false);
+        if (updated != 1) throw new InvalidOperationException("Source completion identity conflicts with the stored run.");
+    }
+
     private static StoredFinding ReadFinding(FindingEntity f)
     {
         var finding = new StoredFinding(f.DedupeKey, f.RuleId, f.Severity, f.Title, f.FilePath, f.Line, f.ThreadId,

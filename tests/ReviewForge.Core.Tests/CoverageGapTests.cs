@@ -89,8 +89,8 @@ public class CoverageGapTests : IDisposable
             },
         };
 
-        var stage = new PersistDraftRunStage(store);
-        Assert.Equal("persist-draft-run", stage.Name);
+        var stage = new PersistRunStage(store);
+        Assert.Equal("persist-run", stage.Name);
         await stage.ExecuteAsync(ctx, CancellationToken.None);
 
         var saved = Assert.Single(store.Runs);
@@ -112,8 +112,8 @@ public class CoverageGapTests : IDisposable
             RunKind = RunKind.ReviewDraft,
             Fetch = new FetchOutcome {PullRequest = source.Pr},
         };
-        var stage = new BeginDraftRunStage(store);
-        Assert.Equal("begin-draft-run", stage.Name);
+        var stage = new BeginRunStage(store);
+        Assert.Equal("begin-run", stage.Name);
 
         await stage.ExecuteAsync(ctx, CancellationToken.None);
 

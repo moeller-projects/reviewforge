@@ -32,6 +32,7 @@ public class FindingPublicationAuditTests
         var store = new FakeFindingStore();
         var ctx = Context(source, Finding("key", inline));
         await new BeginRunStage(store).ExecuteAsync(ctx, CancellationToken.None);
+        await new PersistRunStage(store).ExecuteAsync(ctx, CancellationToken.None);
 
         await new PublishFindingsStage(source, store, NullLogger<PublishFindingsStage>.Instance)
             .ExecuteAsync(ctx, CancellationToken.None);
@@ -44,7 +45,7 @@ public class FindingPublicationAuditTests
         Assert.Equal(1000, row.ThreadId);
         Assert.Equal(1000, ctx.Published.PostedThreadIds["key"]);
         await store.MarkFindingPublishedAsync(ctx.RunId, "key", null, CancellationToken.None);
-        await new PersistRunStage(store).ExecuteAsync(ctx, CancellationToken.None);
+        await new CompleteReviewSourceStage(store).ExecuteAsync(ctx, CancellationToken.None);
         Assert.Equal(row, Assert.Single((await store.GetRunAsync(ctx.RunId, CancellationToken.None))!.Findings));
         var recent = Assert.Single(await store.GetRecentRunsAsync(ctx.Pr, 1, CancellationToken.None));
         Assert.Equal(row, Assert.Single(recent.Findings));
@@ -60,6 +61,7 @@ public class FindingPublicationAuditTests
         var store = new FakeFindingStore();
         var ctx = Context(source, Finding("posted", inline), Finding("fails"));
         await new BeginRunStage(store).ExecuteAsync(ctx, CancellationToken.None);
+        await new PersistRunStage(store).ExecuteAsync(ctx, CancellationToken.None);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             new PublishFindingsStage(source, store, NullLogger<PublishFindingsStage>.Instance)
@@ -84,6 +86,7 @@ public class FindingPublicationAuditTests
         var store = new FakeFindingStore();
         var ctx = Context(source, Finding("key", false));
         await new BeginRunStage(store).ExecuteAsync(ctx, CancellationToken.None);
+        await new PersistRunStage(store).ExecuteAsync(ctx, CancellationToken.None);
         var stage = new PublishFindingsStage(source, store, NullLogger<PublishFindingsStage>.Instance);
 
         await stage.ExecuteAsync(ctx, CancellationToken.None);
@@ -109,6 +112,7 @@ public class FindingPublicationAuditTests
         var ctx = Context(source, Finding("key"));
         ctx.Reasoning.Collector.MarkRegressed("key");
         await new BeginRunStage(store).ExecuteAsync(ctx, CancellationToken.None);
+        await new PersistRunStage(store).ExecuteAsync(ctx, CancellationToken.None);
         // ctx.Fetch remains the pre-triage snapshot; the source reflects the actual outcome.
         if (reopened)
             source.Threads[0] = source.Threads[0] with {Status = ReviewThreadStatus.Active};

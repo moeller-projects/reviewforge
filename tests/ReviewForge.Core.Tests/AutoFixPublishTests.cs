@@ -357,6 +357,7 @@ public class AutoFixPublishTests
                 [new ThreadComment("b", "bot", true, CommentFormatter.FormatFinding(finding), DateTimeOffset.UtcNow)]));
         }
         await new BeginRunStage(store).ExecuteAsync(ctx, CancellationToken.None);
+        await new PersistRunStage(store).ExecuteAsync(ctx, CancellationToken.None);
 
         await new PublishFindingsStage(
                 source, store, NullLogger<PublishFindingsStage>.Instance,

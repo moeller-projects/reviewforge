@@ -25,6 +25,10 @@ public sealed class ArchitectureTests
     [Fact]
     public void Review_mutation_has_no_legacy_stage_or_detector_entrypoints()
     {
+        Assert.Null(Core.GetType("ReviewForge.Core.Pipeline.Stages.BeginDraftRunStage"));
+        Assert.Null(Core.GetType("ReviewForge.Core.Pipeline.Stages.PersistDraftRunStage"));
+        Assert.DoesNotContain("BeginDraftRun", Enum.GetNames<StageId>());
+        Assert.DoesNotContain("PersistDraftRun", Enum.GetNames<StageId>());
         Assert.Null(Core.GetType("ReviewForge.Core.Pipeline.Stages.AutoFixFindingsStage"));
         Assert.Null(Core.GetType("ReviewForge.Core.Pipeline.Stages.CommitFixesStage"));
         Assert.Null(Core.GetType("ReviewForge.Core.Domain.FixCommandDetector"));

@@ -126,6 +126,71 @@ public sealed class CoreReplayConfiguredTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Followup_checkpoint_between_early_shell_and_data_recovers_without_freezing_full_kind_or_replaying_review(bool moved)
+    {
+        _Source.Threads = [Command(7)];
+        var priorAt = _Request.EnqueuedAt.AddDays(-1);
+        _Store.LastRun = new(Key, "prior-head", priorAt, ["carried"], [new("carried", "rule", "high", "Prior identity", "a.cs", 1, 99)]);
+        var builder = Builder();
+        _Store.AfterFixContinuationCreate = _ => throw new IOException("checkpoint saved before data");
+        await Assert.ThrowsAsync<IOException>(() => Run(builder, false));
+        _Store.AfterFixContinuationCreate = null;
+        var shell = Assert.Single(_Store.Runs);
+        Assert.Null(shell.FindingObservations); Assert.Empty(shell.Findings); Assert.Equal(ReviewKind.Full, shell.Kind);
+        var frozen = (await Checkpoint())!.Selection.SourceReview!;
+        Assert.Equal(ReviewKind.FollowUp, frozen.Run.Kind);
+        Assert.Equal(shell.StartedAt, frozen.Run.StartedAt);
+        if (moved) _Source.Pr = _Source.Pr with { SourceCommitSha = "moved" };
+        await Run(builder, true);
+        var completed = Assert.Single(_Store.Runs);
+        Assert.Equal(!moved, completed.Success); Assert.Equal(ReviewKind.FollowUp, completed.Kind);
+        Assert.Equal(shell.StartedAt, completed.StartedAt);
+        Assert.Equal("carried", Assert.Single(completed.Findings).DedupeKey);
+        Assert.Equal(99, Assert.Single(completed.Findings).ThreadId);
+        Assert.Equal(moved ? 1 : 2, _Chat.Calls);
+        Assert.True((await Checkpoint())!.IsComplete);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Legacy_persisted_bit_never_shortcuts_a_pending_source_journal_or_replaces_durable_data(bool moved)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        _Source.Threads = [Command(7), OldFinding()];
+        var builder = Builder();
+        _Source.RetainPublicationEvidence = false;
+        _Source.AfterReply = (_, _) => throw new IOException("accepted source reply, disconnected");
+        await Assert.ThrowsAsync<IOException>(() => Run(builder, false));
+        _Source.AfterReply = null;
+        var checkpoint = (await Checkpoint())!;
+        var frozen = checkpoint.Selection.SourceReview!;
+        var reply = Assert.Single(_Source.Replies);
+        var summaryId = await _Source.PostGeneralCommentAsync(_Request.Pr, frozen.SummaryBody, null, ct);
+        var data = (await _Store.GetRunAsync(_Request.RunId, ct))!;
+        Assert.False(data.Success); Assert.Null(data.CompletedAt); Assert.NotNull(data.FindingObservations);
+        await _Store.CompleteRunAsync(data.Id, data.Pr, data.HeadSha, data.StartedAt, DateTimeOffset.UtcNow, ct);
+        await _Store.AdvanceFixContinuationAsync(data.Id, checkpoint.Revision, checkpoint.Selection.Items[0].Key,
+            checkpoint.Progress[0] with { SourceSummaryAttempted = true, SourceSummaryThreadId = summaryId, SourceReviewPersisted = true }, ct);
+        using var binding = new ReviewContext(_Request.Pr, data.StartedAt, data.Id) { FixContinuation = checkpoint, PublishGuard = () => true };
+        await new ReviewForge.Core.Pipeline.Stages.BindReviewFixTargetsStage(_Source, _Store).ExecuteAsync(binding, ct);
+        var original = System.Text.Json.JsonSerializer.Serialize(await _Store.GetRunAsync(data.Id, ct));
+        if (moved) _Source.Pr = _Source.Pr with { SourceCommitSha = "moved-after-source-completion" };
+        var calls = _Chat.Calls;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Run(builder, true));
+        Assert.Equal(calls, _Chat.Calls); Assert.Single(_Source.Replies);
+        Assert.Equal(original, System.Text.Json.JsonSerializer.Serialize(await _Store.GetRunAsync(data.Id, ct)));
+        AddEvidence(reply.ThreadId, reply.Text);
+        _Source.RetainPublicationEvidence = true;
+        await Run(builder, true);
+        Assert.True((await Checkpoint())!.IsComplete);
+        Assert.Single(_Source.Replies, r => r.ThreadId == reply.ThreadId);
+        Assert.Equal(original, System.Text.Json.JsonSerializer.Serialize(await _Store.GetRunAsync(data.Id, ct)));
+    }
+
+    [Theory]
     [InlineData("human")]
     [InlineData("anchor")]
     [InlineData("owner")]

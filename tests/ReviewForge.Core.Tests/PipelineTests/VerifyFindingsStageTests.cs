@@ -364,7 +364,7 @@ public sealed class VerifyFindingsStageTests : IDisposable
 
         var store = new FakeFindingStore();
         if (kind == RunKind.ReviewDraft)
-            await new PersistDraftRunStage(store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+            await new PersistRunStage(store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
         else
         {
             await new BeginRunStage(store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
@@ -456,7 +456,7 @@ public sealed class VerifyFindingsStageTests : IDisposable
 
         await Stage(chat).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
         var store = new FakeFindingStore();
-        await new PersistDraftRunStage(store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        await new PersistRunStage(store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
 
         var run = Assert.Single(store.Runs);
         Assert.True(run.Success);

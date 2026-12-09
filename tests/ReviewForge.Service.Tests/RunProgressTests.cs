@@ -24,10 +24,10 @@ public sealed class RunProgressTests
     }
 
     [Theory]
-    [InlineData(false, false, 15)]
-    [InlineData(true, false, 16)]
-    [InlineData(false, true, 15)]
-    [InlineData(true, true, 16)]
+    [InlineData(false, false, 16)]
+    [InlineData(true, false, 17)]
+    [InlineData(false, true, 16)]
+    [InlineData(true, true, 17)]
     public void Progress_uses_actual_definition_and_every_stage(bool verify, bool git, int count)
     {
         var definition = Pipelines.Review(new ReviewOptions(), new AutoFixOptions(),

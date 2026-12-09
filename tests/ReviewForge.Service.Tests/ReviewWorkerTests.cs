@@ -378,7 +378,7 @@ public class ReviewWorkerTests
         Assert.Equal(RunState.Failed, status.State);
         Assert.Equal(nameof(StageId.PrepareRepository), status.CurrentStage);
         Assert.Equal(h.Source.Pr.SourceCommitSha, status.HeadSha);
-        Assert.Equal(2 * 100 / status.LoadedStages.Count, status.ProgressPercent);
+        Assert.Equal(3 * 100 / status.LoadedStages.Count, status.ProgressPercent);
         Assert.NotNull(status.EnqueuedAt);
         Assert.NotNull(status.StartedAt);
         Assert.NotNull(status.CompletedAt);

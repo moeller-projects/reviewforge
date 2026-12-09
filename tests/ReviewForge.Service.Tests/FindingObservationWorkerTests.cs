@@ -92,8 +92,8 @@ public sealed class FindingObservationWorkerTests
         using var context = new ReviewContext(key, DateTimeOffset.UtcNow) { RunKind = kind };
         await pipeline.ExecuteAsync(context, ct);
         var store = new FakeFindingStore();
-        if (kind == RunKind.ReviewDraft) await new PersistDraftRunStage(store).ExecuteAsync(context, ct);
-        else await new PersistRunStage(store).ExecuteAsync(context, ct);
+        await new PersistRunStage(store).ExecuteAsync(context, ct);
+        if (kind == RunKind.Review) await new CompleteReviewSourceStage(store).ExecuteAsync(context, ct);
         var run = Assert.Single(store.Runs);
         Assert.True(run.Success);
         Assert.Equal(kind.ToString(), run.Pipeline);

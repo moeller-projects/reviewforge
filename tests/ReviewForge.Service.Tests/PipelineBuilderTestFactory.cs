@@ -19,7 +19,8 @@ internal static class PipelineBuilderTestFactory
         ReviewOptions? review = null,
         ResolveOptions? resolve = null,
         AutoFixOptions? autoFix = null,
-        IEnumerable<IFindingFixer>? findingFixers = null)
+        IEnumerable<IFindingFixer>? findingFixers = null,
+        VerifyFindingsOptions? verification = null)
     {
         var reviewOptions = Options.Create(review ?? new ReviewOptions());
         var resolveOptions = Options.Create(resolve ?? new ResolveOptions());
@@ -28,7 +29,7 @@ internal static class PipelineBuilderTestFactory
             CommitAuthorName = "ReviewForge",
             CommitAuthorEmail = "bot@example.test",
         };
-        var verifyOptions = Options.Create(new VerifyFindingsOptions());
+        var verifyOptions = Options.Create(verification ?? new VerifyFindingsOptions());
         var workspaceOptions = Options.Create(new WorkspaceOptions {WorkDir = workDir});
         var checkoutPool = new RepoCheckoutPool(git, new FakeWorkspaceFs(), workDir);
         var loggerFactory = NullLoggerFactory.Instance;

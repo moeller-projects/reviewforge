@@ -57,7 +57,7 @@ public sealed class ProgressStage(StageId id, IReviewStage inner, IRunProgress? 
         ctx.StageExecutions[index] = started with {
             CompletedAt = time.GetUtcNow(), DurationMilliseconds = time.GetElapsedTime(timestamp).TotalMilliseconds,
             Outcome = ctx.Terminated ? "skipped" : "completed" };
-        if (id is StageId.BeginRun or StageId.BeginDraftRun or StageId.PersistRun or StageId.PersistDraftRun)
+        if (id is StageId.BeginRun or StageId.PersistRun or StageId.CompleteReviewSource)
             ctx.DiagnosticsShellExists = true;
         try
         {

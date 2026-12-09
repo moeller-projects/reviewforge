@@ -64,9 +64,9 @@ public sealed class LikelihoodPublicationTests
         if (!anchored) finding = finding with { Anchor = null };
         using var ctx = Context(source, finding);
         await new BeginRunStage(store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        await new PersistRunStage(store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
         await new PublishFindingsStage(source, store, NullLogger<PublishFindingsStage>.Instance)
             .ExecuteAsync(ctx, TestContext.Current.CancellationToken);
-        await new PersistRunStage(store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
         if (anchored) Assert.Single(source.PostedFindings);
         else Assert.Empty(source.PostedFindings);
         Assert.Equal(anchored ? 1 : 2, source.GeneralComments.Count);

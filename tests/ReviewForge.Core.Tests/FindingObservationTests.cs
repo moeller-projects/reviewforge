@@ -436,12 +436,13 @@ public sealed class FindingObservationTests : IDisposable
         ctx.RunKind = draft ? RunKind.ReviewDraft : RunKind.Review;
         await new ValidateFindingsStage().ExecuteAsync(ctx, CancellationToken.None);
         var store = new FakeFindingStore();
-        if (draft) await new PersistDraftRunStage(store).ExecuteAsync(ctx, CancellationToken.None);
-        else
+        await new BeginRunStage(store).ExecuteAsync(ctx, CancellationToken.None);
+        Assert.Null(Assert.Single(store.Runs).FindingObservations);
+        await new PersistRunStage(store).ExecuteAsync(ctx, CancellationToken.None);
+        if (!draft)
         {
-            await new BeginRunStage(store).ExecuteAsync(ctx, CancellationToken.None);
-            Assert.Single(Assert.Single(store.Runs).FindingObservations!);
-            await new PersistRunStage(store).ExecuteAsync(ctx, CancellationToken.None);
+            Assert.False(Assert.Single(store.Runs).Success);
+            await new CompleteReviewSourceStage(store).ExecuteAsync(ctx, CancellationToken.None);
         }
         var run = Assert.Single(store.Runs);
         Assert.True(run.Success);

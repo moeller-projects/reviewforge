@@ -99,8 +99,6 @@ public sealed class StageCatalog
                 _Source, _Store, _LoggerFactory.CreateLogger<FetchPrContextStage>()),
             StageId.ReviewGate => new ReviewGateStage(
                 _Clock, _LoggerFactory.CreateLogger<ReviewGateStage>()),
-            StageId.BeginDraftRun => new BeginDraftRunStage(
-                _Store, _LoggerFactory.CreateLogger<BeginDraftRunStage>()),
             StageId.ResolveGate => new ResolveGateStage(
                 _Store,
                 _ResolveOptions.AllowedAuthors.ToHashSet(StringComparer.OrdinalIgnoreCase),
@@ -133,12 +131,11 @@ public sealed class StageCatalog
                 _VerifyFindingsOptions,
                 _LoggerFactory.CreateLogger<VerifyFindingsStage>()),
             StageId.CompareFindings => new CompareFindingsStage(_Source, _ChatClientFactory, ScribanTextTemplateRenderer.Default),
-            StageId.PersistDraftRun => new PersistDraftRunStage(
-                _Store, _Clock, _LoggerFactory.CreateLogger<PersistDraftRunStage>()),
+            StageId.CompleteReviewSource => new CompleteReviewSourceStage(_Store, _Clock),
             StageId.SelectReviewFixes => new SelectReviewFixesStage(_FixerRegistry, _AutoFixOptions, _Store, _ReviewOptions.IncludeSuggestedFix, _GitOps, _PushCredentials.Pat),
             StageId.BindReviewFixTargets => new BindReviewFixTargetsStage(_Source, _Store),
             StageId.ResumeReviewSource => new ResumeReviewSourceStage(_Source, _Store,
-                new[] { StageId.BeginRun, StageId.TriageThreads, StageId.PublishFindings, StageId.BindReviewFixTargets, StageId.PersistRun }
+                new[] { StageId.BeginRun, StageId.PersistRun, StageId.TriageThreads, StageId.PublishFindings, StageId.BindReviewFixTargets, StageId.CompleteReviewSource }
                     .Select(stage => Create(stage, build)).ToArray(), _Clock),
             StageId.ContinueReviewFixes => new ContinueReviewFixesStage(_Source, _Store,
                 _CheckoutPool, _GitOps, build.Agent, _PushCredentials.Pat),

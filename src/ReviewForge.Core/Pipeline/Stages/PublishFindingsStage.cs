@@ -42,6 +42,14 @@ public sealed class PublishFindingsStage(
         ct.ThrowIfCancellationRequested();
         ct = CancellationToken.None;
         var publishSuggestedFix = ctx.FixContinuation?.Selection.SourceReview?.IncludeSuggestedFix ?? includeSuggestedFix;
+        var durable = await store.GetRunAsync(ctx.RunId, ct).ConfigureAwait(false);
+        async Task RecordRootAsync(string key, int threadId)
+        {
+            if (durable?.Findings.Any(f => f.DedupeKey == key) == true)
+                await store.RecordFindingPublicationAsync(ctx.RunId, key, threadId, newlyPosted: true, ct).ConfigureAwait(false);
+            else
+                await store.MarkFindingPublishedAsync(ctx.RunId, key, threadId, ct).ConfigureAwait(false);
+        }
 
         var pushedFixRowIds = new Dictionary<string, int>(StringComparer.Ordinal);
 
@@ -210,8 +218,8 @@ public sealed class PublishFindingsStage(
                     var threadId = reconciled ?? await source.PostFindingThreadAsync(ctx.Pr, toPublish, ct).ConfigureAwait(false);
                     newlyPosted[finding.DedupeKey!] = threadId;
                     posted[finding.DedupeKey!] = threadId;
-                    // Persist before any follow-up write (including pushed-fix bookkeeping).
-                    await store.MarkFindingPublishedAsync(ctx.RunId, finding.DedupeKey!, threadId, ct).ConfigureAwait(false);
+                    // Persist receipt and root attribution before any follow-up write.
+                    await RecordRootAsync(finding.DedupeKey!, threadId).ConfigureAwait(false);
                     FindingsTelemetry.FindingsPosted.Add(1, new TagList {{"kind", "inline"}});
                     if (finding.AppliedFix is { } applied)
                     {
@@ -264,7 +272,7 @@ public sealed class PublishFindingsStage(
                         .ConfigureAwait(false);
                     newlyPosted[finding.DedupeKey!] = threadId;
                     posted[finding.DedupeKey!] = threadId;
-                    await store.MarkFindingPublishedAsync(ctx.RunId, finding.DedupeKey!, threadId, ct).ConfigureAwait(false);
+                    await RecordRootAsync(finding.DedupeKey!, threadId).ConfigureAwait(false);
                     FindingsTelemetry.FindingsPosted.Add(1, new TagList {{"kind", "general"}});
                     if (committedRowId is { } postedRowId)
                     {

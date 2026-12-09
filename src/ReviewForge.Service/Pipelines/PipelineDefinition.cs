@@ -9,7 +9,6 @@ public enum StageId
 {
     FetchPrContext,
     ReviewGate,
-    BeginDraftRun,
     ResolveGate,
     PrepareRepository,
     ClassifyRun,
@@ -27,7 +26,6 @@ public enum StageId
     PlanFixes,
     ApplyFixes,
     VerifyBuild,
-    PersistDraftRun,
     ResolveCommitPush,
     ReplyComments,
     PersistRun,
@@ -35,6 +33,7 @@ public enum StageId
     ContinueReviewFixes,
     BindReviewFixTargets,
     ResumeReviewSource,
+    CompleteReviewSource,
 }
 
 public sealed record PipelineFeatures(
@@ -70,6 +69,7 @@ public static class Pipelines
         {
             StageId.FetchPrContext,
             StageId.ReviewGate,
+            StageId.BeginRun,
             StageId.PrepareRepository,
             StageId.ClassifyRun,
             StageId.EnrichContext,
@@ -78,8 +78,8 @@ public static class Pipelines
         };
         if (features.IncludeVerifyFindings)
             stages.Add(StageId.VerifyFindings);
-        stages.AddRange([StageId.CompareFindings, StageId.SelectReviewFixes, StageId.BeginRun]);
-        stages.AddRange([StageId.TriageThreads, StageId.PublishFindings, StageId.BindReviewFixTargets, StageId.PersistRun, StageId.ContinueReviewFixes]);
+        stages.AddRange([StageId.CompareFindings, StageId.SelectReviewFixes, StageId.PersistRun]);
+        stages.AddRange([StageId.TriageThreads, StageId.PublishFindings, StageId.BindReviewFixTargets, StageId.CompleteReviewSource, StageId.ContinueReviewFixes]);
 
         return new PipelineDefinition(RunKind.Review, stages, features);
     }
@@ -98,7 +98,7 @@ public static class Pipelines
         {
             StageId.FetchPrContext,
             StageId.ReviewGate,
-            StageId.BeginDraftRun,
+            StageId.BeginRun,
             StageId.PrepareRepository,
             StageId.ClassifyRun,
             StageId.EnrichContext,
@@ -106,7 +106,7 @@ public static class Pipelines
             StageId.ValidateFindings,
             StageId.VerifyFindings,
             StageId.CompareFindings,
-            StageId.PersistDraftRun,
+            StageId.PersistRun,
         };
         return new PipelineDefinition(RunKind.ReviewDraft, stages, features);
     }

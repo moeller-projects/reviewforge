@@ -148,6 +148,7 @@ public sealed class CompareFindingsStageTests
         await Stage(source, new(Verdict(status: status, ids: status == "NoMatch" ? [] : [7]))).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
         var store = new FakeFindingStore();
         await new BeginRunStage(store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        await new PersistRunStage(store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
         var publish = new PublishFindingsStage(source, store, NullLogger<PublishFindingsStage>.Instance);
         await publish.ExecuteAsync(ctx, TestContext.Current.CancellationToken);
         var reply = Assert.Single(source.Replies);
@@ -284,7 +285,7 @@ public sealed class CompareFindingsStageTests
         ctx.RunKind = RunKind.ReviewDraft;
         await Stage(new() { Threads = [Thread()] }, new(Verdict())).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
         var store = new FakeFindingStore();
-        await new PersistDraftRunStage(store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        await new PersistRunStage(store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
         var run = Assert.Single(store.Runs);
         var row = Assert.Single(run.Findings);
         Assert.False(row.Published);
@@ -309,6 +310,9 @@ public sealed class CompareFindingsStageTests
         Assert.Equal(FindingComparisonStatus.Duplicate, Assert.Single(run.FindingObservations!).Comparison!.Status);
         Assert.Equal(old.Comments[0].PublishedAt, run.LastObservedCommentAt);
         Assert.Empty(await store.GetKnownDedupeKeysAsync(ctx.Pr, TestContext.Current.CancellationToken));
+        Assert.False(run.Success);
+        await new CompleteReviewSourceStage(store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        run = Assert.Single(store.Runs);
         var prior = new PriorRun(ctx.Pr, run.HeadSha, run.CompletedAt!.Value, [], [], run.LastObservedCommentAt);
         Assert.True(ReviewGate.Evaluate(source.Pr, prior, source.Threads, DateTimeOffset.UtcNow).ShouldReview);
         Assert.Single(ResolveCommandDetector.ScanFixCommands(source.Threads, source.Pr.CreatorId, run.LastObservedCommentAt));

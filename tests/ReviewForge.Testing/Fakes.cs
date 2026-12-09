@@ -50,6 +50,7 @@ public class FakePullRequestSource : IPullRequestSource
 
     /// <summary>Test hook after an external post succeeds (disconnect/concurrency races).</summary>
     public Action? AfterPost { get; set; }
+    public Action? BeforeHostWrite { get; set; }
     public Action? AfterSuggestionPost { get; set; }
     public bool RetainPublicationEvidence { get; set; }
     public Exception? ThrowOnGetThreads { get; set; }
@@ -145,6 +146,7 @@ public class FakePullRequestSource : IPullRequestSource
 
     public virtual Task<int> PostFindingThreadAsync(PrKey pr, RichFinding finding, CancellationToken ct)
     {
+        BeforeHostWrite?.Invoke();
         lock (_Gate)
         {
             if (ThrowOnNthPost is { } nth && ++_PostCount == nth)
@@ -172,6 +174,7 @@ public class FakePullRequestSource : IPullRequestSource
 
     public virtual Task<int> PostSuggestionThreadAsync(PrKey pr, ThreadAnchor anchor, string body, CancellationToken ct)
     {
+        BeforeHostWrite?.Invoke();
         lock (_Gate)
         {
             var id = _NextThreadId++;
@@ -191,6 +194,7 @@ public class FakePullRequestSource : IPullRequestSource
         string? dedupeKey,
         CancellationToken ct)
     {
+        BeforeHostWrite?.Invoke();
         lock (_Gate)
         {
             GeneralComments.Add(text);
@@ -206,6 +210,7 @@ public class FakePullRequestSource : IPullRequestSource
 
     public virtual Task ReplyToThreadAsync(PrKey pr, int threadId, string text, CancellationToken ct)
     {
+        BeforeHostWrite?.Invoke();
         lock (_Gate)
         {
             Replies.Add((threadId, text));
@@ -223,6 +228,7 @@ public class FakePullRequestSource : IPullRequestSource
 
     public virtual Task SetThreadStatusAsync(PrKey pr, int threadId, ReviewThreadStatus status, CancellationToken ct)
     {
+        BeforeHostWrite?.Invoke();
         lock (_Gate)
         {
             StatusChanges.Add((threadId, status));
@@ -236,6 +242,7 @@ public class FakePullRequestSource : IPullRequestSource
 
     public virtual Task SetReviewerVoteAsync(PrKey pr, string reviewerId, ReviewerVote vote, CancellationToken ct)
     {
+        BeforeHostWrite?.Invoke();
         lock (_Gate)
         {
             Votes.Add((reviewerId, vote));
@@ -504,6 +511,28 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
         return Task.CompletedTask;
     }
 
+
+    public Action? AfterRunCompletion { get; set; }
+
+    public Task CompleteRunAsync(Guid runId, PrKey pr, string headSha, DateTimeOffset startedAt,
+        DateTimeOffset completedAt, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (ThrowOnSave is { } error) return Task.FromException(error);
+        lock (Runs)
+        {
+            var index = Runs.FindIndex(r => r.Id == runId);
+            if (index < 0 || Runs[index].Pr != pr || Runs[index].HeadSha != headSha || Runs[index].StartedAt != startedAt)
+                throw new InvalidOperationException("Source completion identity conflicts with the stored run.");
+            var run = Runs[index];
+            run = run with { Success = true, CompletedAt = run.Success && run.CompletedAt is not null ? run.CompletedAt : completedAt };
+            Runs[index] = run;
+            var recent = RecentRuns.FindIndex(r => r.Id == runId);
+            if (recent >= 0) RecentRuns[recent] = run;
+        }
+        AfterRunCompletion?.Invoke();
+        return Task.CompletedTask;
+    }
 
     public virtual Task SetThreadIdAsync(Guid runId, string dedupeKey, int threadId, CancellationToken ct)
     {

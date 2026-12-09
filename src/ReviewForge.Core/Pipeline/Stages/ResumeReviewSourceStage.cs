@@ -15,6 +15,17 @@ public sealed class ResumeReviewSourceStage(IPullRequestSource source, IFindingS
             ?? throw new InvalidOperationException("Missing source checkpoint.");
         ctx.FixContinuation = checkpoint;
         var frozen = checkpoint.Selection.SourceReview ?? throw new InvalidOperationException("Missing frozen source context.");
+        var durable = await store.GetRunAsync(ctx.RunId, ct).ConfigureAwait(false);
+        if (frozen.Run.Id != ctx.RunId || frozen.Run.Pr != ctx.Pr || frozen.Run.Pipeline != ctx.RunKind.ToString()
+            || durable is not null && (durable.Pr != frozen.Run.Pr || durable.HeadSha != frozen.Run.HeadSha
+                || durable.StartedAt != frozen.Run.StartedAt || durable.Pipeline != frozen.Run.Pipeline
+                || durable.FindingObservations is not null && durable.Kind != frozen.Run.Kind))
+            throw new InvalidOperationException("Frozen source identity conflicts with durable review data.");
+        if (frozen.Run.FindingObservations is null)
+            throw new InvalidOperationException("Frozen source context lacks its observation snapshot.");
+        // Hydrate the original payload even when supersession happened between selection and data persistence.
+        if (durable?.FindingObservations is null)
+            await new PersistRunStage(store).ExecuteAsync(ctx, ct).ConfigureAwait(false);
         var current = await source.GetPullRequestAsync(ctx.Pr, ct).ConfigureAwait(false);
         var user = await source.GetCurrentUserAsync(ct).ConfigureAwait(false);
         PublishGuardChecks.ThrowIfClaimLost(ctx, "before source publication recovery");
@@ -24,12 +35,17 @@ public sealed class ResumeReviewSourceStage(IPullRequestSource source, IFindingS
             || !string.Equals(current.SourceCommitSha, checkpoint.Selection.HeadSha, StringComparison.OrdinalIgnoreCase))
         {
             checkpoint = await ReconcileAttemptsAsync(ctx, checkpoint, ct).ConfigureAwait(false);
+            // A completed source stays successful; only its remaining fix work may be superseded.
+            var run = await store.GetRunAsync(ctx.RunId, ct).ConfigureAwait(false) ?? frozen.Run;
+            if (run.Success && run.CompletedAt is not null)
+            {
+                ctx.FixContinuation = checkpoint;
+                ctx.SourceReviewPersisted = true;
+                return;
+            }
             checkpoint = await FixSelectionAbandonment.MarkAsync(store, checkpoint,
                 ctx.PublishGuard!, sourceSuperseded: true, ct).ConfigureAwait(false);
             // Preserve all source findings/observations and publication flags, including accepted partial writes.
-            var run = await store.GetRunAsync(ctx.RunId, ct).ConfigureAwait(false) ?? frozen.Run;
-            if (run.Success && run.CompletedAt is not null)
-                throw new InvalidOperationException("Completed source review cannot be superseded during publication recovery.");
             PublishGuardChecks.ThrowIfClaimLost(ctx, "before superseded source persistence");
             await store.SaveRunAsync(run with { CompletedAt = (clock ?? TimeProvider.System).GetUtcNow(), Success = false }, ct).ConfigureAwait(false);
             PublishGuardChecks.ThrowIfClaimLost(ctx, "after superseded source persistence");
