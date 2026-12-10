@@ -38,7 +38,7 @@ tests/
 
 ## The review pipeline
 
-14 stages (plus optional finding verification) run in the injected list order; stage numbering is rebased to clean integers
+13 stages (plus optional finding verification) run in the injected list order; stage numbering is rebased to clean integers
 (fractional numbers retired). Every stage is a class in `Core/Pipeline/Stages/` and a
 failed stage fails the run.
 
@@ -52,16 +52,15 @@ failed stage fails the run.
 | 6  | execute-reasoning  | agent loop: repo read tools + record_finding/record_uncertainty/task_done, sliding-window compaction, iteration cap, findings streamed to per-run `findings/{runId}.jsonl` files                                                            |
 | 7  | validate-findings  | re-anchors via snippet (AnchorResolver); rejects missing anchors and findings outside changed lines; weak snippets are downgraded to general comments                                                                                       |
 | 8  | compare-findings   | bounded fast-tier comparison against fresh Active/Pending discussions from any reviewer; clear duplicates stay visible but receive no repeated finding comment or automatic fix |
-| 9  | auto-fix-findings  | fixes (off by default): deterministic rule fixers + author-commanded `/fixit` passes; published as suggestions (default) or committed by stage 11 (`AutoFix:PublishMode=CommitOnHead`)                                                     |
+| 9  | auto-fix-findings  | prepares bounded deterministic suggestions for allowlisted authors and rules (off by default); never edits or pushes                                                                                                                     |
 | 10 | begin-run          | persists the in-flight run shell (run row + finding keys, `Success=false`) so an interrupted run stays visible and later stages backfill durable rows; finalized by PersistRunStage or the startup ShellReaperService                       |
-| 11 | commit-fixes       | CommitOnHead only (no-op otherwise): commits the materialized fixes in the run's private checkout, pushes fast-forward-only to the PR source branch (claim check + head pin + server-side CAS), persists pushed_fixes rows before any reply |
-| 12 | triage-threads     | answers/resolves/reopens threads per agent decision, auto-resolves vanished findings, flags unanswered threads                                                                                                                              |
-| 13 | publish-findings   | inline or general comments, summary comment with AC verdicts, reviewer vote **-5 (waiting for author)** when findings/AC-unmet/unanswered exist; clean runs get `Review:CleanRunVote` (default NoResponse)                                  |
-| 14 | persist-run        | finalizes the run row (Success, CompletedAt); skipped runs are never persisted                                                                                                                                                              |
+| 11 | triage-threads     | answers/resolves/reopens threads per agent decision, auto-resolves vanished findings, flags unanswered threads                                                                                                                              |
+| 12 | publish-findings   | inline or general comments, summary comment with AC verdicts, reviewer vote **-5 (waiting for author)** when findings/AC-unmet/unanswered exist; clean runs get `Review:CleanRunVote` (default NoResponse)                                  |
+| 13 | persist-run        | finalizes the run row (Success, CompletedAt); skipped runs are never persisted                                                                                                                                                              |
 
 `ReviewContext` stores stage outputs in typed groups: `Fetch`, `Repository`, `Classification`, `Reasoning`, `Validation`, `AutoFix`, `Triage`, and `Published`. Resolve runs additionally initialize `Resolve`; review runs leave it null. Repository preparation owns its overlapping thread-refresh and enrichment work, canceling and observing those tasks when the context is disposed.
 
-`enqueue_review_draft` runs through validation, required finding verification and discussion comparison, then persists only findings from that draft. It omits autofix, commit, triage, and publication. Draft findings remain separate from ordinary review
+`enqueue_review_draft` runs through validation, required finding verification and discussion comparison, then persists only findings from that draft. It omits autofix, triage, and publication. Draft findings remain separate from ordinary review
 dedupe history. Verification must be enabled with `VerifyFindings:Enabled=true`; draft runs fail if the configured finding cap, prompt budget, unavailable evidence, verifier failure, abstention, or missing verdict prevents complete verification. Ordinary review retains the verifier's
 fail-open behavior. Use `get_review_findings(runId)` to inspect results and `publish_review_findings(runId, findingIds?)` to explicitly post all or selected findings. Publication is rejected if the PR head differs from the reviewed head; retries
 reconcile findings already posted. Both MCP and dashboard publication repeat comparison against fresh discussions before the first write.
@@ -83,7 +82,7 @@ Assessments retain matching thread IDs, a reason and check time in existing find
 from verification and human approval. Ordinary-review duplicates remain observations rather than permanent
 known-key rows; drafts retain them for fresh publication-time assessment. A later check can clear suppression
 when the covering discussion closes. Matching bot threads are protected from triage closure, and comparison
-never advances the processed-comment watermark. Explicit author `/fixit` commands are unchanged.
+never advances the processed-comment watermark. Retired `/fixit` comments never trigger a review or advance the watermark.
 
 Comparison is bounded to 100 findings, 64,000 characters per prompt and 120 seconds overall. Oversized input,
 invalid responses and provider failures stop the run or publication visibly rather than omitting discussions
@@ -234,6 +233,8 @@ set. Enable writes only after reviewing triage and evidence-downgrade metrics.
   "Enabled": false,
   "AllowedAuthors": [],
   "AllowedCommenters": [],
+  "CommitAuthorName": "Review[bot]",
+  "CommitAuthorEmail": "review-bot@email.de",
   "MaxThreadsPerRun": 10,
   "MaxWritableFiles": 8,
   "FixPassMaxIterations": 8,
@@ -247,6 +248,7 @@ set. Enable writes only after reviewing triage and evidence-downgrade metrics.
 }
 ```
 
+`Resolve:CommitAuthorName` and `Resolve:CommitAuthorEmail` are required when resolution is enabled.
 `AllowedCommenters` limits who may drive edits; empty means PR creator only. With
 `Resolve:RequireCommand=false`, other eligible human comments can still be triaged and
 answered. `/resolve` on an active PR thread queues an author-commanded resolve run.
@@ -330,7 +332,7 @@ Runtime and EF tooling share configuration and database-path resolution. See
   Stale persisted run shells can be reaped as failures.
 - `Review:Sharding` was removed (unused); large diffs use the `MaxDiffChars` truncation path.
 - `Reasoning:FollowUpModel` — optional cheaper/faster model for the Fast tier: follow-up
-  reviews and `/fixit` passes route to it; full reviews keep `Reasoning:Model`. Must carry
+  reviews route to it; full reviews keep `Reasoning:Model`. Must carry
   the same provider routing prefix (`openai-codex:…` with `openai-codex:…`); mismatches fail
   startup validation. Unset (default) aliases the Fast tier to the full model — identical
   behavior, zero config. Token metrics carry a `model` tag, so per-tier cost splits out
@@ -384,58 +386,32 @@ Runtime and EF tooling share configuration and database-path resolution. See
 
 ## Auto-fix (off by default)
 
-In the default **Suggestion** mode every fix ReviewForge produces is an ADO ` ```suggestion `
-block the PR author applies with one click; the pipeline performs zero checkout writes and
-the PAT keeps comment-only permissions. In **CommitOnHead** mode
-(`AutoFix:PublishMode=CommitOnHead`) accepted fixes are committed in a run-scoped private
-checkout and pushed fast-forward-only to the PR source branch (stage 11: claim re-check
-immediately before push, remote-tip pin, server-side compare-and-swap — never a force-push).
-CommitOnHead additionally requires the PAT to have **Contribute** on the target repos, and a
-branch-policy rejection fails the run visibly (a configuration fact, not a transient error).
-ReviewForge never rebases, never force-pushes, and never opens pull requests.
-
-Two fix sources, gated by `AutoFix` configuration (env overrides use `AutoFix__…`):
-
-- **Deterministic** — a validated finding whose rule has a registered, enabled fixer
-  (`homoglyph/mixed-script-identifier`, `homoglyph/confusable-keyword`) gets a pure-C#
-  proposal. Suggestion mode performs **zero checkout
-  writes**; CommitOnHead materializes accepted fixes in a run-scoped private checkout.
-- **Commanded** — the PR author replies `/fixit` on any thread (human, bot, or a
-  ReviewForge finding). Only commands from the PR author, newer than the last completed
-  run's comment watermark, on active file-anchored threads trigger a constrained agent
-  fix pass: hash-anchored line edits, a one-file writable set, no shell, no findings
-  tools. Suggestion-mode writes are reverted before the stage ends; CommitOnHead retains
-  accepted edits only in its private checkout.
+The review pipeline is read-only. For allowlisted authors and rules, its deterministic
+homoglyph fixers can publish ADO suggestion blocks that the PR author applies. Review runs
+never edit a checkout, create commits, push, or write new `PushedFixes` records. Configure
+this feature with `AutoFix` (environment overrides use `AutoFix__…`):
 
 ```json
 "AutoFix": {
-  "Enabled": false,                 // master switch; false = byte-identical pipeline
-  "AllowedAuthors": [],             // immutable creator ids only (display names never match); empty = disabled
-  "AllowedRuleIds": [],
-  // rule ids intersected with the fixer registry
-  "AllowAllRules": false,
-  // true = allow every registered fixer; overrides AllowedRuleIds
-  "PublishMode": "Suggestion",      // "Suggestion" (default) | "CommitOnHead"; StackedBranch remains reserved
-  "CommitGranularity": "PerFix",    // CommitOnHead: "PerFix" = one commit per file (same-file fixes coalesce) | "Single" = one commit per run
-  "CommitAuthorName": null,         // required when enabled in CommitOnHead mode
-  "CommitAuthorEmail": null,        // required when enabled; also the loop-guard author reference
-  "MaxFixesPerRun": 3,              // shared budget, deterministic fixes first
-  "EnableThreadFixCommands": false, // the '/fixit' thread command
-  "FixPassMaxIterations": 8         // iteration cap for one commanded fix pass
+  "Enabled": false,
+  "AllowedAuthors": [],             // immutable creator ids only; empty means disabled
+  "AllowedRuleIds": [],             // intersected with the registered fixer set
+  "AllowAllRules": false,           // allow every registered fixer when true
+  "MaxFixesPerRun": 3
 }
 ```
-In Suggestion mode fixes are published as suggestions; human acceptance is the verification
-step. In CommitOnHead mode the push is the run's point of no return: pushed-fix rows are
-persisted before any reply, and a later run's publish stage reconciles missing
-"Fixed in {sha}" replies after a crash. The bot's own commits never re-trigger automation:
-discovery suppresses heads whose exact `ReviewForge-Run:` trailer and author email both match
-(manual `POST /reviews` still reviews them).
 
-Safety properties pinned by tests: fixed findings stay in the accepted set (their keys
-stay current, so triage never auto-resolves their threads); commanded suggestion threads
-carry no dedupe property (invisible to triage); only the PR author's last-comment
-commands trigger; command replies are deduplicated against retry; every fix is labeled,
-and AI-drafted fixes are marked as such.
+`/fixit` is retired and ignored; it is not an alias for `/resolve`. Existing pushed-fix
+records are recovery-only: discovery scans pending records independently of current PR
+eligibility, confirms outcomes from remote evidence, and reconciles missing replies without
+retrying a push. Keep this recovery until the legacy-data drain gate in the cleanup plan is
+complete. `/resolve` is the only feature that edits and commits code, and remains opt-in;
+see [Autonomous comment resolution](#autonomous-comment-resolution).
+
+Safety properties pinned by tests: deterministic suggestions require an allowlisted author
+and registered rule fixer; suggestions do not modify the checkout. Retired `/fixit` comments
+cannot trigger review or resolution work. Resolve changes remain bounded by the authorized
+writable set and guarded push path.
 
 ## Findings verification (challenge stage, off by default)
 

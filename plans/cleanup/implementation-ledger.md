@@ -3,10 +3,10 @@
 ## Scope and authorization
 
 - Source: [00-index.md](00-index.md) and cleanup plans 01–11, including the confirmed decisions and gates.
-- Implementation baseline: `5d0274c9` (`main`). Plan 05 is a local child commit; Plan 06 is being implemented above it.
-- Restore, build, and tests are authorized. Do not start Aspire/service, call live providers, inspect operational data or dashboards, deploy, push, create PRs, or merge without separate authorization.
+- Implementation baseline: `5d0274c9` (`main`). Plans 05, 06, and 07 have separate branches and open PRs; Plan 08a is a local integration branch with Plans 06/07 merged locally.
+- Restore, build, and tests are authorized. Do not start Aspire/service, call live providers, inspect operational data or dashboards, deploy, push, create a Plan 08a PR, or merge without separate authorization.
 - Preserve the existing harness worktree. Node 24.21.0 and Yarn 1.22.22 are available through fnm; no `package.json` or Yarn lockfile exists, so no Yarn install is needed.
-- Plan 06 commit and branch push are user-authorized. No PR creation or merge has been performed or authorized.
+- Implemented Plans 01, 02, 05, 06 and 07 have open PRs (#109–#113); no plan branch has been merged. PR #89 is closed, not merged. Plan 08a is committed locally; no push or PR exists.
 
 ## Preflight rulings
 
@@ -21,13 +21,15 @@
 
 | Unit | Status and remaining gate |
 |---|---|
-| 01 | Documentation slice is committed locally on `cleanup/docs` (`51b4245d`). Aspire configuration/startup validation remains gated. |
-| 02 | Warning/audit cleanup and ledger follow-ups are committed locally on `cleanup/config-warnings` through `f5296a69`; this branch is separate from the queue stack. No push/PR/merge. |
+| 01 | Documentation slice is on `cleanup/docs` (`51b4245d`); PR #109 is open, not merged. Aspire configuration/startup validation remains gated. |
+| 02 | Warning/audit cleanup and ledger follow-ups are on `cleanup/config-warnings` through `f5296a69`; PR #110 is open, not merged. This branch is separate from the queue stack. |
 | 03 | Migration deployment inventory is operator-gated; do not edit an applied baseline without the required forward-migration path. |
 | 04 | Provider/package/wire parity and live provider evidence remain gated. |
-| 05 | SQLite-only production queue committed locally as `cbf0d74c`; tests/build with coverage passed. Live worker-crash recovery and the 10-minute lease window were not operationally tested. |
-| 06 | Implemented and verified on `cleanup/ttl-free-claims`; its commit and branch push are authorized, with no PR/merge. Live queue timing and external dashboard/alert inventory remain unverified. |
-| 07–09 | Not started in this stack. Preserve the dependency order and all allowlist, watermark, publication, and recovery gates. |
+| 05 | SQLite-only production queue committed as `cbf0d74c`; PR #111 is open, not merged. Tests/build with coverage passed. Live worker-crash recovery and the 10-minute lease window were not operationally tested. |
+| 06 | Implemented on `cleanup/ttl-free-claims` (`584f439c`); PR #112 is open, not merged. Live queue timing and external dashboard/alert inventory remain unverified. |
+| 07 | Implemented on `cleanup/07-fixers` (`abb7ea0b`); PR #113 is open, not merged. Production allowlist overrides remain unverified before rollout. |
+| 08a | Implemented and verified locally on `cleanup/08a-retire-fixit`; Plans 06/07 are merged locally. Committed locally; no 08a push, PR, or merge. |
+| 08r / 09 | Not started. Preserve dependency order; 08r is required before 08b can remove the legacy recovery system. |
 | 08b | Blocked on stopped writers and a complete operator-backed legacy drain/disposition. |
 | 10b | Blocked on representative successful checkout measurements; do not remove the pool based on elapsed time. |
 | 11b | Operational inventory and rollout gates remain; remove only explicitly approved switches. |
@@ -49,9 +51,18 @@
 - Claim/release audit: `RunSubmissionService` and `DiscoveryService` release rejected enqueues and otherwise hand off their reservation; `ReviewWorker` transfers to the current queue token, releases only that token, and releases a still-current enqueue reservation on preflight cleanup. Draft, decision, batch-decision, and pushed-fix recovery claims release their own claim IDs in `finally`.
 - External telemetry/dashboard inventories were not checked; only repository references can be reported.
 
+## Plan 08a progress
+
+- Started from `origin/main` with Plans 06 and 07 merged locally. Plan 08a is committed locally on `cleanup/08a-retire-fixit`; no 08a push or PR exists.
+- `/fixit` is inert across review gates, pending-thread classification, discovery, resolve gates, and comment collection; deferred resolve retries and new-head reviews remain eligible. Regression tests cover bot acknowledgements and the `/fixitnow` boundary.
+- Removed the active commanded-fix and review CommitOnHead paths, including commit/push stages and configuration. Deterministic review fixes are suggestion-only; Resolve is the sole edit/commit path, with commit identity under `Resolve`.
+- Preserved legacy pushed-fix recovery without depending on active PR inventory or review eligibility. A paginated store worklist feeds independent bounded recovery; it reconciles remote evidence and missing replies but never retries a push. Plan 08r must add Resolve-owned push intents before Plan 08b can remove the legacy records.
+- Updated README, AGENTS.md, the bot-account setup script, prompt/profile docs, cleanup index and this ledger. Full local verification is complete; no Plan 08a commit, push or PR has been authorized.
+
 ## Verification record
 
 - Plan 05 verification is recorded above and was completed before its local commit.
 - Plan 06 final verification: Release build succeeded with warnings as errors; Core, Infrastructure and Service test projects passed their 95% coverage gates (line coverage: 96.04%, 95.88% and 97.56% respectively); Architecture tests passed. The Architecture boundary allowlist was updated for the two new queue-port value types.
+- Plan 08a final verification: Release solution build passed with warnings as errors; the full Release suite passed with all Core, Infrastructure and Service line-coverage gates above 95% and Architecture tests passing. `git diff --check`, stale-reference searches and the PowerShell parser check passed.
 - `git diff --check` and source audits for retired claim-heartbeat APIs, production queue registrations, and ownership-sensitive claim checks were run after the final edits.
 - Never report Aspire startup, provider parity, live queue timing, deployment, external dashboard/alert inventory, or production-drain evidence as verified unless separately authorized and performed. External dashboards/alerts and the 10-minute lease window were not inspected operationally.

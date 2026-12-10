@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using ReviewForge.Core.Pipeline;
 
 namespace ReviewForge.Core.Ports;
@@ -78,10 +77,6 @@ public interface IGitOps
         string repoPath, string cloneUrl, string remoteBranch, IReadOnlyCollection<string> commitShas,
         string? pat, CancellationToken ct);
 
-    /// <summary>Author email + full message of the given commit, for the loop guard.
-    /// Null when the commit isn't present locally.</summary>
-    Task<TipCommitInfo?> GetCommitInfoAsync(string repoPath, string commitSha, CancellationToken ct);
-
     /// <summary>Speculative prefetch of base/head commits into the shared bare mirror so a
     /// later acquire skips the origin fetch. The mirror may not exist yet — implementations
     /// create it under the SAME per-mirror lock that guards checkout acquisition, so warmup
@@ -89,7 +84,3 @@ public interface IGitOps
     /// must not affect the run, whose own clone/fetch remains the correctness path.</summary>
     Task WarmupMirrorAsync(string mirrorPath, string cloneUrl, string baseSha, string headSha, string? pat, CancellationToken ct);
 }
-
-/// <summary>Loop-guard input: the head commit's self-asserted author email and full message.</summary>
-[ExcludeFromCodeCoverage]
-public sealed record TipCommitInfo(string AuthorEmail, string Message);

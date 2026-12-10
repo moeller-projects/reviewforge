@@ -2,15 +2,9 @@ using ReviewForge.Core.Domain;
 
 namespace ReviewForge.Core.Ports;
 
-/// <summary>Durable record of one fix whose commit is intended for — or was pushed to — the
-/// PR source branch (CommitOnHead mode). The commit stage persists the rows as a push INTENT
-/// (<see cref="Pushed"/> false) BEFORE the external push, confirms them atomically after a
-/// successful push, and abandons them on a known head-pin rejection. Ambiguous failures
-/// preserve the intent for remote-ancestry recovery before any fix reply is
-/// attempted. Only confirmed rows (<see cref="Pushed"/> true) are eligible for reply
-/// reconciliation. <see cref="Id"/> is store-assigned (0 on save); <see cref="RunId"/>,
-/// <see cref="Pushed"/>, <see cref="ReplyPosted"/> and <see cref="CreatedAt"/> are likewise
-/// store-owned on save.</summary>
+/// <summary>Legacy record of one review-side fix commit. New review runs do not create these;
+/// discovery only confirms remote evidence for old intents and reconciles missing replies.
+/// Never retry a push from this record. Its identifier and flags reflect durable-store state.</summary>
 public sealed record PushedFix(
     int Id,
     Guid RunId,
@@ -36,9 +30,6 @@ public interface IFindingStore
     Task<PriorRun?> GetLastCompletedRunAsync(PrKey pr, CancellationToken ct);
 
     Task<IReadOnlyList<string>> GetKnownDedupeKeysAsync(PrKey pr, CancellationToken ct);
-
-    /// <summary>Returns commanded-fix thread ids already recorded as audit rows for this PR.</summary>
-    Task<IReadOnlySet<long>> GetCommandedFixThreadIdsAsync(PrKey pr, CancellationToken ct);
 
     /// <summary>
     /// Saves a run. Upsert semantics: unknown run id → insert (in-flight shell when
@@ -97,22 +88,17 @@ public interface IFindingStore
     /// </summary>
     Task<int> PruneAsync(DateTimeOffset olderThan, int minRunsPerPr, CancellationToken ct);
 
-    /// <summary>Persists the pushed-fix records of a run as push INTENT (Pushed = false).
-    /// Called by the commit stage BEFORE the external push so a crash leaves a durable record;
-    /// intent rows are invisible to reply reconciliation until confirmed.</summary>
-    Task SavePushedFixesAsync(PrKey pr, Guid runId, IReadOnlyList<PushedFix> fixes, CancellationToken ct);
+    /// <summary>Distinct PRs with unconfirmed push intents or confirmed fixes lacking replies,
+    /// ordered by PR key after <paramref name="after"/>. Each page is bounded by <paramref name="limit"/>.</summary>
+    Task<IReadOnlyList<PrKey>> GetPendingPushedFixPrsAsync(PrKey? after, int limit, CancellationToken ct);
 
     /// <summary>Unconfirmed intents for remote-evidence recovery. Absence from the current
     /// remote branch is not proof of rejection; never retry the push from these records.</summary>
     Task<IReadOnlyList<PushedFix>> GetUnconfirmedPushedFixesAsync(PrKey pr, CancellationToken ct);
 
-    /// <summary>Atomically confirms the run's push-intent rows after a successful push
-    /// (Pushed = true), making them eligible for reply reconciliation.</summary>
+    /// <summary>Atomically confirms legacy intent rows after remote evidence proves the commit
+    /// is reachable, making them eligible for reply reconciliation.</summary>
     Task ConfirmPushedFixesAsync(PrKey pr, Guid runId, CancellationToken ct);
-
-    /// <summary>Deletes the run's unconfirmed push-intent rows after a rejected push so a
-    /// commit that never reached the remote is never reconciled as pushed.</summary>
-    Task AbandonPushedFixesAsync(PrKey pr, Guid runId, CancellationToken ct);
 
     /// <summary>Confirmed (Pushed) fixes of this PR whose "Fixed in {sha}" reply has not been
     /// posted yet (crash orphans of prior runs plus the current run's fresh rows).</summary>

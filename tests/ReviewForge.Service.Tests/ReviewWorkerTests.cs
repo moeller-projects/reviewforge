@@ -561,7 +561,7 @@ public class ReviewWorkerTests
             Assert.Equal(RunState.Skipped, status.State);
             Assert.Equal(nameof(StageId.ReviewGate), status.CurrentStage);
             Assert.Equal(source.Pr.SourceCommitSha, status.HeadSha);
-            Assert.Equal(Pipelines.Review(new ReviewOptions(), new AutoFixOptions(), new VerifyFindingsOptions(), true)
+            Assert.Equal(Pipelines.Review(new ReviewOptions(), new VerifyFindingsOptions())
                 .Stages.Select(id => id.ToString()), status.LoadedStages);
             Assert.Equal(2 * 100 / status.LoadedStages.Count, status.ProgressPercent);
             Assert.Equal(request.EnqueuedAt, status.EnqueuedAt);
@@ -686,9 +686,7 @@ public class ReviewWorkerTests
     {
         var definition = Pipelines.Review(
             new ReviewOptions {CleanRunVote = "None"},
-            new AutoFixOptions(),
-            new VerifyFindingsOptions(),
-            hasGitOps: true);
+            new VerifyFindingsOptions());
 
         Assert.Null(definition.Features.CleanRunVote);
     }

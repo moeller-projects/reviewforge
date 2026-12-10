@@ -45,12 +45,15 @@ public sealed class PushedFixRecoveryServiceTests
             var source = new FakePullRequestSource();
             source.OpenPullRequests = [new(pr, source.Pr with { IsDraft = true }, "main", "alice", "Alice")];
             var store = bookkeepingFails ? new ReplyBookkeepingFailureStore() : new FakeFindingStore();
+            var runId = Guid.NewGuid();
+            store.SeedPushedFixes(pr, runId,
+            [
+                new(0, runId, "k1", "abcdef123456", "fix(src): repair", 1, false, false, false, default),
+                new(0, runId, "k2", "abcdef123456", "fix(src): repair", 2, false, false, false, default),
+            ]);
+            await store.ConfirmPushedFixesAsync(pr, runId, TestContext.Current.CancellationToken);
             for (var id = 1; id <= 2; id++)
-            {
-                store.PushedFixes.Add(new(id, Guid.NewGuid(), $"k{id}", "abcdef123456", "fix(src): repair", id,
-                    true, false, false, default));
                 source.Threads.Add(new(id, $"k{id}", ReviewThreadStatus.Active, []));
-            }
             if (!bookkeepingFails)
                 source.AfterReply = (_, _) => source.Pr = source.Pr with { SourceCommitSha = "moved" };
             var git = new FakeGitOps();
@@ -59,10 +62,7 @@ public sealed class PushedFixRecoveryServiceTests
             var recovery = new PushedFixRecoveryService(store, source, git, pool, claims,
                 new PushCredentials(null, null, null), NullLogger<PushedFixRecoveryService>.Instance);
             var discovery = new DiscoveryService(source, store, new InMemoryReviewQueue(), new RunTracker(), claims,
-                new DiscoveryOptions(), new RetentionOptions(), autoFix: new AutoFixOptions
-                {
-                    Enabled = true, PublishMode = AutoFixOptions.ModeCommitOnHead,
-                }, pushRecovery: recovery);
+                new DiscoveryOptions(), new RetentionOptions(), pushRecovery: recovery);
 
             var report = await discovery.RunSweepAsync(TestContext.Current.CancellationToken);
 
@@ -76,7 +76,7 @@ public sealed class PushedFixRecoveryServiceTests
             Assert.Equal(!bookkeepingFails, store.PushedFixes[0].ReplyPosted);
             Assert.False(store.PushedFixes[1].ReplyPosted);
             Assert.Single(source.Replies);
-            Assert.Equal($"error: {result.Error}", Assert.Single(report.Skipped).Reason);
+            Assert.Equal("draft", Assert.Single(report.Skipped).Reason);
             Assert.Empty(report.Enqueued);
             Assert.Empty(git.Commits);
             Assert.Empty(git.Pushes);
@@ -106,9 +106,8 @@ public sealed class PushedFixRecoveryServiceTests
             var pr = new PrKey("o", "p", "r", 1);
             var store = new FakeFindingStore();
             var prior = Guid.NewGuid();
-            await store.SavePushedFixesAsync(pr, prior,
-                [new(0, prior, "k1", "sha", "fix(src): repair", 7, false, false, false, default)],
-                TestContext.Current.CancellationToken);
+            store.SeedPushedFixes(pr, prior,
+                [new(0, prior, "k1", "sha", "fix(src): repair", 7, false, false, false, default)]);
             var source = new FakePullRequestSource { ThrowOnGetPullRequest = new IOException("source unavailable") };
             var git = new FakeGitOps();
             var pool = new RepoCheckoutPool(git, new FakeWorkspaceFs(), root);

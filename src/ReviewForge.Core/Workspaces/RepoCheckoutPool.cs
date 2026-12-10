@@ -121,10 +121,9 @@ public sealed class RepoCheckoutPool
     internal Task<string> GetMergeBaseShaAsync(string repoPath, string firstSha, string secondSha, CancellationToken ct)
         => _Git.GetMergeBaseShaAsync(repoPath, firstSha, secondSha, ct);
 
-    /// <summary>Run-scoped writable checkout for CommitOnHead runs: a mirror-local clone into
+    /// <summary>Run-scoped private checkout for Resolve runs: a mirror-local clone into
     /// {root}/private/{runId}, protected by process-local and OS-backed locks for its whole
-    /// lifetime and deleted on lease disposal. The pooled per-head checkouts never see writes —
-    /// CommitOnHead edits live here until the push, then the tree is garbage.</summary>
+    /// lifetime and deleted on lease disposal. Pooled per-head review checkouts remain read-only.</summary>
     public async Task<RepoCheckout> AcquirePrivateAsync(
         Guid runId, string repositoryId, string cloneUrl, string baseSha, string headSha, CancellationToken ct)
     {
@@ -166,16 +165,6 @@ public sealed class RepoCheckoutPool
 
     internal string PrivatePath(Guid runId)
         => _Leases.PrivatePath(runId);
-
-
-    /// <summary>Loop-guard input for stage 3: author/message of the checked-out head commit.</summary>
-    internal Task<TipCommitInfo?> GetCommitInfoAsync(string repoPath, string commitSha, CancellationToken ct)
-        => _Git.GetCommitInfoAsync(repoPath, commitSha, ct);
-
-    /// <summary>Best-effort loop-guard input for the discovery filter: the head commit's
-    /// author/message from the warmed mirror; null when this repo has no mirror yet.</summary>
-    public Task<TipCommitInfo?> GetMirrorCommitInfoAsync(string repositoryId, string headSha, CancellationToken ct)
-        => _Mirrors.GetCommitInfoAsync(repositoryId, headSha, ct);
 
     /// <summary>Startup recovery: private checkouts owned by this process cannot be live.
     /// An OS-backed run lock protects against deleting another process's active checkout.</summary>

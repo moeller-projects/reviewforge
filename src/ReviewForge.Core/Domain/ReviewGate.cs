@@ -36,7 +36,7 @@ public static class ReviewGate
         var watermark = priorRun.LastObservedCommentAt ?? priorRun.CompletedAt;
         var newHumanComments = threads
             .SelectMany(t => t.Comments)
-            .Any(c => c.IsHuman && c.PublishedAt > watermark);
+            .Any(c => c.IsHuman && !RetiredCommandDetector.IsFixit(c.Text) && c.PublishedAt > watermark);
 
         return newHumanComments
             ? GateDecision.Review()
@@ -57,7 +57,7 @@ public static class RunClassifier
                 .Where(t => t.DedupeKey is not null && t.HasPendingHumanReply)
                 .Select(t =>
                 {
-                    var lastHuman = t.LastNonSystemComment!;
+                    var lastHuman = t.LastNonRetiredComment!;
                     return new PendingReply(t.Id, t.DedupeKey, lastHuman.AuthorName, lastHuman.Text);
                 })
         ];

@@ -106,26 +106,16 @@ public static partial class ServiceCollectionExtensions
             .Validate(o => o.VerifyCommand is null || (o.VerifyCommand.Length > 0 && !string.IsNullOrWhiteSpace(o.VerifyCommand[0])
                                                                                   && o.VerifyCommand.All(arg => arg is not null && !arg.Any(c => c is ';' or '|' or '&' or '>' or '<' or '$' or '`'))),
                 "Resolve:VerifyCommand must be an argv array without shell metacharacters")
-            .Validate(o => !o.Enabled || (!string.IsNullOrWhiteSpace(configuration[$"{AutoFixOptions.SectionName}:CommitAuthorName"])
-                                          && !string.IsNullOrWhiteSpace(configuration[$"{AutoFixOptions.SectionName}:CommitAuthorEmail"])),
-                "Resolve requires AutoFix:CommitAuthorName and AutoFix:CommitAuthorEmail")
+            .Validate(o => !o.Enabled || (!string.IsNullOrWhiteSpace(o.CommitAuthorName)
+                                          && !string.IsNullOrWhiteSpace(o.CommitAuthorEmail)),
+                "Resolve:CommitAuthorName and Resolve:CommitAuthorEmail are required when Resolve:Enabled is true")
             .ValidateOnStart();
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<ResolveOptions>>().Value);
-        var autoFixConfiguration = NormalizeEnumConfiguration<AutoFixPublishMode>(
-            configuration, AutoFixOptions.SectionName, nameof(AutoFixOptions.PublishMode));
-        autoFixConfiguration = NormalizeEnumConfiguration<AutoFixCommitGranularity>(
-            autoFixConfiguration, AutoFixOptions.SectionName, nameof(AutoFixOptions.CommitGranularity));
         services.AddOptions<AutoFixOptions>()
-            .Bind(autoFixConfiguration.GetSection(AutoFixOptions.SectionName))
+            .Bind(configuration.GetSection(AutoFixOptions.SectionName))
             .ValidateDataAnnotations()
             .Validate(o => !o.Enabled || o.AllowedAuthors.Length > 0,
                 "AutoFix:AllowedAuthors must be non-empty when AutoFix:Enabled is true")
-            .Validate(o => Enum.IsDefined(o.PublishMode),
-                "AutoFix:PublishMode must be 'Suggestion' or 'CommitOnHead' (StackedBranch remains reserved)")
-            .Validate(o => !o.IsCommitOnHead || (!string.IsNullOrWhiteSpace(o.CommitAuthorName) && !string.IsNullOrWhiteSpace(o.CommitAuthorEmail)),
-                "AutoFix:CommitAuthorName and AutoFix:CommitAuthorEmail are required when AutoFix:PublishMode is CommitOnHead")
-            .Validate(o => Enum.IsDefined(o.CommitGranularity),
-                "AutoFix:CommitGranularity must be 'PerFix' or 'Single'")
             .ValidateOnStart();
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<AutoFixOptions>>().Value);
         AddValidatedOptions<VerifyFindingsOptions>(services, configuration, VerifyFindingsOptions.SectionName);

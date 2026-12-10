@@ -27,14 +27,6 @@ internal sealed class MirrorManager
     public bool TryTakeWarmedHead(string repositoryId, string headSha)
         => _WarmedHeads.TryRemove(RepoCheckoutPool.CheckoutKey(repositoryId, headSha), out _);
 
-    public Task<TipCommitInfo?> GetCommitInfoAsync(string repositoryId, string headSha, CancellationToken ct)
-    {
-        var mirror = MirrorPath(repositoryId);
-        return _Fs.DirectoryExists(mirror)
-            ? _Git.GetCommitInfoAsync(mirror, headSha, ct)
-            : Task.FromResult<TipCommitInfo?>(null);
-    }
-
     public Task WarmupAsync(string repositoryId, string cloneUrl, string baseSha, string headSha, CancellationToken ct)
         => _Git.WarmupMirrorAsync(MirrorPath(repositoryId), cloneUrl, baseSha, headSha, _Pat, ct);
 

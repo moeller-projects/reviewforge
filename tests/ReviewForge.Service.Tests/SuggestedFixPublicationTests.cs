@@ -38,7 +38,7 @@ public sealed class SuggestedFixPublicationTests
             new PushCredentials("fixture-pat", "ReviewForge", "bot@example.test"),
             chat);
         var request = new ReviewRequest(Guid.NewGuid(), Key, DateTimeOffset.UtcNow);
-        var definition = Pipelines.Review(review, autoFix, new VerifyFindingsOptions(), hasGitOps: false);
+        var definition = Pipelines.Review(review, new VerifyFindingsOptions());
         var stage = catalog.Create(StageId.PublishFindings,
             new PipelineBuildContext(definition, request, new AgentFactory(chat, Options.Create(review), NullLoggerFactory.Instance).Create()));
         var findings = Findings();

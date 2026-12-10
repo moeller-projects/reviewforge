@@ -55,8 +55,66 @@ public sealed class CollectCommentsStageTests
 
         await new CollectCommentsStage(source, new FakeFindingStore(), new HashSet<string>(), TimeProvider.System).ExecuteAsync(ctx, CancellationToken.None);
 
-        // "/resolve" is itself a resolution request and stays; "/fixit" belongs to auto-fix.
+        // Keep /resolve requests; ignore retired /fixit commands while collecting comments.
         Assert.Equal([6, 7], ctx.Resolve!.ResolvableComments.Select(c => c.ThreadId));
+    }
+
+    [Fact]
+    public async Task Execute_ignores_retired_commands_but_keeps_later_plain_comments()
+    {
+        var source = new FakePullRequestSource
+        {
+            Threads =
+            [
+                Thread(8,
+                [
+                    Human("creator", "/fixit use this", Now.AddMinutes(1)),
+                    Human("creator", "please use braces", Now.AddMinutes(2)),
+                ]),
+            ],
+        };
+        var ctx = Context(source);
+        ctx.Resolve!.ResolveWatermark = Now;
+
+        await new CollectCommentsStage(source, new FakeFindingStore(), new HashSet<string>())
+            .ExecuteAsync(ctx, CancellationToken.None);
+
+        var comment = Assert.Single(ctx.Resolve.ResolvableComments);
+        Assert.Equal("please use braces", comment.RequestText);
+        Assert.Equal(["please use braces"], comment.History.Select(item => item.Text));
+    }
+
+    [Fact]
+    public async Task Execute_deferred_retry_uses_prior_comment_when_latest_is_retired_fixit()
+    {
+        var source = new FakePullRequestSource
+        {
+            Threads =
+            [
+                Thread(9,
+                [
+                    Human("creator", "please address this", Now.AddMinutes(-2)),
+                    Human("creator", "/fixit", Now.AddMinutes(-1)),
+                ], "finding-key"),
+            ],
+        };
+        var pr = new PrKey("o", "p", "r", 1);
+        var store = new FakeFindingStore();
+        var run = Guid.NewGuid();
+        await store.SaveResolveActionsAsync(pr, run,
+        [
+            new ResolveAction(0, run, 9, TriageVerdict.Actionable, ResolutionOutcome.Deferred,
+                null, true, Now.AddMinutes(1))
+        ], CancellationToken.None);
+        var ctx = Context(source);
+        ctx.Resolve!.ResolveWatermark = Now;
+
+        await new CollectCommentsStage(source, store, new HashSet<string>(), requireCommand: true)
+            .ExecuteAsync(ctx, CancellationToken.None);
+
+        var comment = Assert.Single(ctx.Resolve.ResolvableComments);
+        Assert.Equal("please address this", comment.RequestText);
+        Assert.DoesNotContain(comment.History, item => item.Text == "/fixit");
     }
 
     [Fact]

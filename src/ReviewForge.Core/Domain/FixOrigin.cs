@@ -1,8 +1,7 @@
 namespace ReviewForge.Core.Domain;
 
-/// <summary>Deterministic = rule-registered fixer. LlmCommanded = agent-drafted after an
-/// explicit /fixit command by the PR author. (LlmAutonomous is reserved — see the
-/// AutoFix implementation plan appendix.)</summary>
+/// <summary>Origin persisted with a fix proposal. LlmCommanded is retained only to read
+/// historical review-side /fixit audit rows; new review fixes are deterministic suggestions.</summary>
 public enum FixOrigin
 {
     Deterministic,

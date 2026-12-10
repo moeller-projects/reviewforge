@@ -114,15 +114,11 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
     }
 
     /// <summary>Enables the suggestion-only auto-fix feature for end-to-end tests.</summary>
-    public ReviewForgeFactory WithAutoFix(bool threadCommands = false)
+    public ReviewForgeFactory WithAutoFix()
     {
         _Environment.Set("AutoFix__Enabled", "true");
         _Environment.Set("AutoFix__AllowedAuthors__0", "creator-1");
         _Environment.Set("AutoFix__AllowedRuleIds__0", "homoglyph/mixed-script-identifier");
-        _Environment.Set(
-            "AutoFix__EnableThreadFixCommands",
-            threadCommands.ToString().ToLowerInvariant());
-
         return this;
     }
 
@@ -716,7 +712,6 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
 
             Assert.Single(_Factory.Source.PostedFindings); // plain finding, no fix label
             Assert.DoesNotContain("Fix available", _Factory.Source.PostedFindingBodies[0]);
-            Assert.Empty(_Factory.Source.PostedSuggestions);
             Assert.DoesNotContain(_Factory.Source.GeneralComments, c => c.Contains("Auto-fixes"));
             // The checkout was untouched by the auto-fix stage.
             Assert.Equal(originalScript, File.ReadAllBytes(scriptPath));
@@ -767,7 +762,6 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
             Assert.Equal(1, posted.Finding.Anchor!.StartLine); // anchored at the fix range
             Assert.Contains("**Fix available**", factory.Source.PostedFindingBodies[0]);
             Assert.Contains("```suggestion", factory.Source.PostedFindingBodies[0]);
-            Assert.Empty(factory.Source.PostedSuggestions);
             Assert.Contains(factory.Source.GeneralComments, c => c.Contains("> **Auto-fixes:** 1 suggestion(s) posted"));
             // Zero-write deterministic path — the file on disk is untouched.
             Assert.Equal("var stаte = 1;", File.ReadAllLines(scriptPath)[0]);
@@ -991,7 +985,7 @@ public class DiWiringTests
     {
         var reviewOptions = new ReviewOptions {CleanRunVote = "Bogus"};
         Assert.Throws<InvalidOperationException>(() =>
-            Pipelines.Review(reviewOptions, new AutoFixOptions(), new VerifyFindingsOptions(), hasGitOps: true));
+            Pipelines.Review(reviewOptions, new VerifyFindingsOptions()));
     }
 
     [Fact]

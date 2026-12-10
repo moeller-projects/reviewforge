@@ -8,9 +8,9 @@ those choices and incorporates source inspection at `e2948e0d`. Diff hunks and o
 illustrative, not patches or proof of current compatibility; refresh callers against the implementation base.
 
 **Status:** planning decisions confirmed; implementation is tracked in
-[implementation-ledger.md](implementation-ledger.md). Plan 01, Plan 02 and Plan 05 have local commits
-on separate branches; none has been pushed or merged. Plan 06 is implemented on the queue stack;
-its branch commit/push are authorized, with no PR or merge. Plan 05's tests passed with coverage,
+[implementation-ledger.md](implementation-ledger.md). Implemented Plans 01, 02, 05, 06 and 07 have
+open PRs (#109–#113); none has been merged. Plan 08a is implemented and verified locally on an
+integration branch with Plans 06 and 07 merged locally; it has no commit or PR. Plan 05's tests passed with coverage,
 but live worker-crash recovery and lease timing remain unverified; Plan 06's external dashboard/alert
 inventory is also gated.
 Each unchecked task is future work requiring the relevant execution authorization.
@@ -171,7 +171,7 @@ Keep independently gated work in separate stacks from the outset. `gh stack modi
 not an unattended agent command. If restructuring is needed, obtain approval and follow extension
 recovery guidance; do not delete/reorder branches to bypass a hard dependency.
 
-### Start the behaviour stack after 06 and 07 have merged
+### Behaviour stack setup (current Plan 08a uses a local integration branch)
 
 ```bash
 git switch main && git pull

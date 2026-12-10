@@ -5,7 +5,7 @@ Guidance for coding agents working in this repository. Read this before editing.
 ## What this is
 
 Automated PR review and autonomous comment resolution as a service (.NET 11, ASP.NET
-minimal API). Review requests run the 14-stage review pipeline; opt-in resolution requests
+minimal API). Review requests run the 13-stage pipeline plus optional finding verification; opt-in resolution requests
 run a separate pipeline that fetches context → gates → prepares a private checkout →
 collects comments → read-only triage → bounded edits → verification → commit/push →
 replies → persist. See `README.md` for the stage table.
@@ -20,8 +20,8 @@ src/
                                homoglyph analyzer, LineEditEngine, PathSafety
     Reasoning/                 NativeReviewAgent, RepoReadTools, RepoPathGuard, prompt building,
                                RuleBook + embedded rule-pack JSONs, embedded system prompts
-    AutoFix/                   FindingFixerRegistry + deterministic fixers, FixPromptBuilder,
-                               AppliedFixPersistence
+    AutoFix/                   FindingFixerRegistry + deterministic fixers, AppliedFixPersistence,
+                               legacy pushed-fix recovery
     Workspaces/                RepoCheckoutPool (per-head checkout leases, idle eviction)
     Pipeline/                  ReviewPipeline, Stages/ (one class per stage), CommentFormatter
                                CompareFindingsStage (tool-free; fresh discussions never replace processed threads)
@@ -46,8 +46,8 @@ tests/
 Prompts and PR comment layouts are embedded Scriban resources under src/ReviewForge.Core/Templates/
 (Prompts/ and Comments/), rendered through ITextTemplateRenderer. Keep sanitization, budgets and
 publication guards in C#, not templates. Only the PR review agent prompt is overridable via
-Review:PromptOverridePath (literal Markdown, never evaluated as Scriban); author-commanded fix and
-resolve-comment triage prompts are intentionally not overridable. Tool schemas and rule packs stay
+Review:PromptOverridePath (literal Markdown, never evaluated as Scriban); Resolve edit and
+triage prompts are intentionally not overridable. Tool schemas and rule packs stay
 with their existing implementations.
 ```
 
@@ -60,7 +60,7 @@ with their existing implementations.
    `Analysis/PathSafety.cs` performs symlink resolution (Directory/File.Exists, LinkTarget)
    as the agent sandbox's containment primitive. It is isolated behind PathSafety so it
    can be swapped for a port if Core is ever hosted out-of-process.
-   `Reasoning/HashLineEditor.cs` (author-commanded fix passes)
+   `Reasoning/HashLineEditor.cs` (Resolve edit passes)
    is under the same direct-IO exception; see rule 6 for the writable-set discipline. All
    other Core IO goes through `IWorkspaceFs` or is stage-local run-artifact IO documented
    in `<remarks>` (see the `IWorkspaceFs` scope note).
@@ -83,41 +83,31 @@ with their existing implementations.
    `AdoPullRequestSource`, `LibGit2SharpGitOps`, `Program.cs`).
 6. **Agent sandbox.** `RepoReadTools` (agent reads) is read-only, rooted at the checkout,
    escape-proof, deny-regex for `.git`, `.env*`, `*.pem`, `*.key`, `secrets`. The agent has
-   no shell. `HashLineEditor` (used by author-commanded fix passes) shares the same
-   containment and deny rules via `RepoPathGuard` and is
-   additionally limited to a per-run writable set (a single anchored file for fix passes).
-   `HashLineEditor` writes are reverted in Suggestion mode. In CommitOnHead mode
-   (`AutoFix:PublishMode`), accepted fixes are NOT reverted — they are committed by stage
-   11. CommitOnHead runs use a private run-scoped checkout
-   (`RepoCheckoutPool.AcquirePrivateAsync`); the pooled per-head checkout never sees writes.
-   The writable-set, containment, deny-regex and hash-anchor disciplines are unchanged.
-   Resolve runs use the same `HashLineEditor` discipline in a private run-scoped checkout,
-   with each writable set computed from triaged, commenter-authorized, anchored comments.
-   Their triage pass is structurally read-only: no edit or finding-recording tools are registered.
-   The agent never invokes external processes.
+   no shell. Review runs use pooled read-only checkouts; deterministic fixes only publish
+   suggestions and never edit or push. Resolve runs use `HashLineEditor` in a private
+   run-scoped checkout, sharing `RepoPathGuard` containment and deny rules and a writable
+   set computed from triaged, commenter-authorized, anchored comments. Resolve triage is
+   structurally read-only: no edit or finding-recording tools are registered. The agent
+   never invokes external processes.
 7. **Codex auth file** is rewritten atomically (temp + move) on token rotation. Any mount
    or path you introduce must preserve that (directory mount, read-write).
-8. **Auto-fix discipline.** A fix is only published when (a) the author is allowlisted and
-   (b) the rule has a registered fixer or the fix was explicitly commanded by the PR
-   author via `/fixit`. Any gate failing means the finding
-   is published as a plain comment instead. In Suggestion mode every fix is published as an
-   ADO suggestion block. In CommitOnHead mode (`AutoFix:PublishMode`) fixes are committed in
-   the run's private checkout and pushed fast-forward-only to the PR source branch, and then
-   only when (c) the run holds its PR claim immediately before push, the remote branch tip
-   equals the pinned head at the pre-read, and the push itself is a fast-forward-only
-   compare-and-swap (stage 11). Pushed outcomes are persisted before any reply is attempted
-   (pushed_fixes), and a later run reconciles missing replies. ReviewForge never force-pushes,
-   never rebases, never opens pull requests. AI-drafted fixes are always labeled as such.
-   Resolve fixes are committed only after triage and bounded writable-set planning, then only
-   under the same claim/head-pin/fast-forward guards. Discovery and `/resolve` command
-   runs require the immutable creator allowlist and comment watermark. When
-   `Resolve:RequireCommand=true`, only active threads whose latest human comment is a
-   creator-authored `/resolve` command are collected; discovery also requires
-   `Resolve:DiscoveryEnabled=true` for deferred retries. An authenticated manual
-   `POST /resolutions` bypasses the allowlist and watermark but still respects command
-   filtering, rejects drafts, and shares the PR claim. Resolve outcomes are persisted before replies so a retry can reconcile them.
-   Bot replies never close human threads by default. Never resolve another person's thread.
-   Never leave a pooled checkout dirty.
+8. **Fix and resolve discipline.** Review auto-fixes are deterministic suggestion blocks
+   only and require both an allowlisted author and a registered, enabled fixer; a failed gate
+   means a plain finding comment. `/fixit` is retired and inert, not an alias. Reviews never
+   edit checkouts, create commits, push, or write new pushed-fix intents. Legacy pushed-fix
+   recovery only confirms remote evidence and reconciles replies; it never retries a push and
+   remains until the approved drain gate. `/resolve` is the only code-edit path: commit identity
+   is configured under `Resolve`, fixes follow triage and bounded writable-set planning, and
+   pushes require the PR claim, pinned head, and fast-forward compare-and-swap. AI-drafted
+   resolve changes are labeled. Discovery and `/resolve` command runs require the immutable
+   creator allowlist and comment watermark. When `Resolve:RequireCommand=true`, only active
+   threads whose latest human comment is a creator-authored `/resolve` command are collected;
+   discovery also requires `Resolve:DiscoveryEnabled=true` for deferred retries. An
+   authenticated manual `POST /resolutions` bypasses the allowlist and watermark but still
+   respects command filtering, rejects drafts, and shares the PR claim. Resolve outcomes are
+   persisted before replies so a retry can reconcile them. Bot replies never close human
+   threads by default. Never resolve another person's thread. Never leave a pooled checkout
+   dirty.
 9. **No conversation transcripts.** New executions record no agent conversation transcript and
    have no transcript store, endpoints or retention settings. Preserve the independent durable
    completion rule: `IRunExecutionStore` completion markers must remain independent of any

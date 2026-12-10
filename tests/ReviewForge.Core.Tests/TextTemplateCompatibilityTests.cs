@@ -27,18 +27,19 @@ public sealed class TextTemplateCompatibilityTests
     }
 
     [Fact]
-    public void Fixed_finding_uses_compact_inline_metadata()
+    public void Fixed_finding_uses_suggestion_metadata_without_commit_metadata()
     {
-        var text = ScribanTextTemplateRenderer.Default.Render("Comments/fixed-finding", new
+        var finding = new RichFinding
         {
-            Preamble = CommentFormatter.BotPreamble,
-            Title = "title", Severity = "high", RuleId = "r", Category = "bug",
-            Description = "description", CommittedLine = "Fixed in abcdef1", Rationale = "rationale",
-        });
+            RuleId = "r", Title = "title", Severity = "high", Category = "bug", Description = "description",
+        };
+        var fix = new AppliedFix("key", new FixProposal("src/A.cs", 1, 1, "replacement", "rationale"));
+
+        var text = FixCommentFormatter.FormatFixedFinding(finding, fix);
 
         Assert.Equal(CommentFormatter.BotPreamble
             + "\n\n### 🔧 title (<small>`high` / `r` / `bug`</small>)\n\ndescription\n\n"
-            + "**Fixed in abcdef1** — rationale\n", text);
+            + "**Fix available** — rationale\n\n```suggestion\nreplacement\n```\n", text);
     }
 
     [Fact]

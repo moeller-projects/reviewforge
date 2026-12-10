@@ -227,7 +227,9 @@ public sealed class ResolveStageBoundaryTests : IDisposable
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => new ResolveCommitPushStage(git, store, ResolveCommitGranularity.PerThread, "bot", "bot@example").ExecuteAsync(ctx, CancellationToken.None));
 
-        Assert.Single(git.Commits);
+        var commit = Assert.Single(git.Commits);
+        Assert.Equal("bot", commit.AuthorName);
+        Assert.Equal("bot@example", commit.AuthorEmail);
         Assert.Empty(git.Pushes);
         var audit = Assert.Single(store.ResolveActions);
         Assert.Equal(ResolutionOutcome.PushFailed, audit.Outcome);

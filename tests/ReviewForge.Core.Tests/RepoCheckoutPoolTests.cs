@@ -61,13 +61,12 @@ public sealed class RepoCheckoutPoolTests : IDisposable
     }
 
     [Fact]
-    public async Task Mirror_helpers_warm_and_consult_the_repository_mirror()
+    public async Task Mirror_warmup_is_attributed_to_the_next_checkout()
     {
         var git = new TestGitOps();
         var pool = Pool(git, "pat");
 
         Assert.False(pool.HasCheckout("repo", "head"));
-        Assert.Null(await pool.GetMirrorCommitInfoAsync("repo", "head", CancellationToken.None));
         await pool.WarmupAsync("repo", "url", "base", "head", CancellationToken.None);
         pool.MarkWarmed("repo", "head");
 
@@ -76,9 +75,6 @@ public sealed class RepoCheckoutPoolTests : IDisposable
         Assert.True(pool.HasCheckout("repo", "head"));
         Assert.Contains("warmup", git.Calls);
         Assert.Equal("pat", git.WarmupPat);
-        Directory.CreateDirectory(Path.Combine(_Root, "mirror", RepoCheckoutPool.KeyComponent("repo")));
-        Assert.Null(await pool.GetMirrorCommitInfoAsync("repo", "head", CancellationToken.None));
-        Assert.Equal(1, git.CommitInfoCalls);
     }
 
     [Fact]
@@ -729,7 +725,6 @@ public sealed class RepoCheckoutPoolTests : IDisposable
         public bool ThrowOnEnsure { get; set; }
         public int CheckoutCount { get; private set; }
         public int CloneCount { get; private set; }
-        public int CommitInfoCalls { get; private set; }
         public string? WarmupPat { get; private set; }
         public int MaxConcurrentClones => Volatile.Read(ref _MaxConcurrentClones);
         public string? HeadSha { get; init; }
@@ -855,10 +850,5 @@ public sealed class RepoCheckoutPoolTests : IDisposable
             string? pat, CancellationToken ct)
             => throw new NotSupportedException("Checkout-pool tests do not reconcile pushes.");
 
-        public Task<TipCommitInfo?> GetCommitInfoAsync(string repoPath, string commitSha, CancellationToken ct)
-        {
-            CommitInfoCalls++;
-            return Task.FromResult<TipCommitInfo?>(null);
-        }
     }
 }

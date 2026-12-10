@@ -20,7 +20,6 @@ public sealed class PublishFindingsStage(
     IFindingStore store,
     ILogger<PublishFindingsStage> logger,
     ReviewerVote? cleanVote = ReviewerVote.NoResponse,
-    AutoFixOptions? autoFix = null,
     bool includeSuggestedFix = true) : IReviewStage
 {
     /// <summary>Bounded concurrency for ADO writes; each finding is one HTTP round-trip.</summary>
@@ -40,29 +39,6 @@ public sealed class PublishFindingsStage(
         // every write; the remaining work is bounded (one HTTP round-trip per write).
         ct.ThrowIfCancellationRequested();
         ct = CancellationToken.None;
-
-        var pushedFixRowIds = new Dictionary<string, int>(StringComparer.Ordinal);
-
-        // CommitOnHead reconciliation FIRST: pushed-fix rows from PRIOR runs (crash orphans —
-        // the push landed but its replies never did) get their "Fixed in {sha}" replies now,
-        // constructed entirely from the durable record. Rows of THIS run flow through the
-        // normal paths below and are marked replied as each reply lands.
-        if (autoFix is {IsCommitOnHead: true})
-        {
-            // Reconciliation is a publish write path too: validate the run's reviewed head
-            // (or its own pushed head) before any orphan reply is attempted.
-            await EnsureHeadUnchangedAsync(ctx, ct).ConfigureAwait(false);
-            foreach (var fix in await store.GetUnrepliedPushedFixesAsync(ctx.Pr, ct).ConfigureAwait(false))
-            {
-                if (fix.RunId == ctx.RunId)
-                {
-                    pushedFixRowIds[fix.DedupeKey] = fix.Id;
-                    continue;
-                }
-
-                await new PushedFixPublisher(source, store, logger).ReconcileAsync(ctx, fix, ct).ConfigureAwait(false);
-            }
-        }
 
         // Compared findings follow the semantic verdict; a key alone cannot prove coverage.
         // Refresh publication evidence without advancing the processed-comment snapshot.
@@ -200,12 +176,6 @@ public sealed class PublishFindingsStage(
                             1, FixTags(applied.Proposal.Origin, finding.RuleId));
                     }
 
-                    if (finding.AppliedFix?.CommitSha is not null
-                        && pushedFixRowIds.TryGetValue(finding.DedupeKey!, out var inlineRowId))
-                    {
-                        // The commit announcement WAS the finding body — the row is replied.
-                        await store.MarkPushedFixRepliedAsync(inlineRowId, ct).ConfigureAwait(false);
-                    }
                 }
                 finally
                 {
@@ -222,20 +192,6 @@ public sealed class PublishFindingsStage(
                 {
                     PublishGuardChecks.ThrowIfClaimLost(ctx, "during publish");
                     var body = CommentFormatter.FormatFinding(finding, includeSuggestedFix);
-                    var committedRowId = finding.AppliedFix?.CommitSha is not null
-                                         && finding.DedupeKey is { } key
-                                         && pushedFixRowIds.TryGetValue(key, out var rowId)
-                        ? rowId
-                        : (int?) null;
-                    if (committedRowId is { } existingRowId
-                        && await FindPostedGeneralAsync(ctx, finding.DedupeKey!, body, ct).ConfigureAwait(false) is { } existingThreadId)
-                    {
-                        posted[finding.DedupeKey!] = existingThreadId;
-                        await store.MarkFindingPublishedAsync(ctx.RunId, finding.DedupeKey!, existingThreadId, ct).ConfigureAwait(false);
-                        await store.MarkPushedFixRepliedAsync(existingRowId, ct).ConfigureAwait(false);
-                        return;
-                    }
-
                     PublishGuardChecks.ThrowIfClaimLost(ctx, "before general finding");
                     var threadId = await source.PostGeneralCommentAsync(ctx.Pr, body, finding.DedupeKey, ct)
                         .ConfigureAwait(false);
@@ -243,10 +199,6 @@ public sealed class PublishFindingsStage(
                     posted[finding.DedupeKey!] = threadId;
                     await store.MarkFindingPublishedAsync(ctx.RunId, finding.DedupeKey!, threadId, ct).ConfigureAwait(false);
                     FindingsTelemetry.FindingsPosted.Add(1, new TagList {{"kind", "general"}});
-                    if (committedRowId is { } postedRowId)
-                    {
-                        await store.MarkPushedFixRepliedAsync(postedRowId, ct).ConfigureAwait(false);
-                    }
                 }
                 finally
                 {
@@ -259,9 +211,7 @@ public sealed class PublishFindingsStage(
             "publish-findings: finding posts completed with {PostedCount} posted thread ids and {PublishedFixCount} fixes",
             posted.Count, publishedFixCount);
 
-        // Re-check immediately before the sequential auto-fix writes. The initial check
-        // protects the ordinary finding posts; this one closes the TOCTOU window before
-        // live replies, commanded suggestions, and queued command replies.
+        // Re-check before sequential replies to close the TOCTOU window after finding posts.
         await EnsureHeadUnchangedAsync(ctx, ct).ConfigureAwait(false);
 
         foreach (var finding in updates)
@@ -285,24 +235,16 @@ public sealed class PublishFindingsStage(
             }
             posted[key] = thread.Id;
             await store.MarkFindingPublishedAsync(ctx.RunId, key, thread.Id, ct).ConfigureAwait(false);
-            if (pushedFixRowIds.TryGetValue(key, out var updatedRowId))
-                await store.MarkPushedFixRepliedAsync(updatedRowId, ct).ConfigureAwait(false);
         }
 
-        // Live-thread fixed findings: reply with the fix body (never suppressed, never
-        // re-posted as a new thread). Committed fixes (CommitOnHead) mark their pushed-fix
-        // row replied — including the already-posted skip path (exactly-once convergence).
+        // Live-thread fixed findings reply with the suggestion body instead of opening a
+        // duplicate finding thread.
         foreach (var (key, threadId, body) in liveFixedReplies)
         {
             PublishGuardChecks.ThrowIfClaimLost(ctx, $"before fix reply on thread {threadId}");
             if (await AlreadyRepliedAsync(ctx, threadId, body, ct).ConfigureAwait(false))
             {
                 logger.LogInformation("thread {ThreadId}: fix reply already posted by a previous attempt — skipping", threadId);
-                if (pushedFixRowIds.TryGetValue(key, out var skippedRowId))
-                {
-                    await store.MarkPushedFixRepliedAsync(skippedRowId, ct).ConfigureAwait(false);
-                }
-
                 continue;
             }
 
@@ -310,80 +252,6 @@ public sealed class PublishFindingsStage(
             ReviewTelemetry.ThreadsReplied.Add(1);
             AutoFixTelemetry.FixesApplied.Add(1, FixTags(FixOrigin.Deterministic, "existing-thread"));
             Interlocked.Increment(ref publishedFixCount);
-            if (pushedFixRowIds.TryGetValue(key, out var rowId))
-            {
-                await store.MarkPushedFixRepliedAsync(rowId, ct).ConfigureAwait(false);
-            }
-        }
-
-        // Commanded fixes: a new suggestion thread WITHOUT a dedupe property (invisible
-        // to triage and publish suppression), plus a link reply on the command thread.
-        // CommitOnHead: committed commanded fixes skip this entirely — stage 10 queued a
-        // "Fixed in {sha}" reply instead of a suggestion.
-        foreach (var fix in ctx.AutoFix.AppliedFixes.Where(f => f.Proposal.SourceThreadId is not null && f.CommitSha is null))
-        {
-            PublishGuardChecks.ThrowIfClaimLost(ctx, "before fix suggestion");
-            var commandThreadId = fix.Proposal.SourceThreadId!.Value;
-            var anchor = new ThreadAnchor(
-                fix.Proposal.FilePath, fix.Proposal.StartLine, fix.Proposal.EndLine);
-            var excerpt = ctx.AutoFix.FixCommands.FirstOrDefault(c => c.ThreadId == commandThreadId)?.QuotedComment
-                          ?? string.Empty;
-            var body = FixCommentFormatter.FormatFixedFinding(fix.Proposal, excerpt);
-            if (await SuggestionAlreadyPostedAsync(ctx, anchor, body, ct).ConfigureAwait(false))
-            {
-                logger.LogInformation(
-                    "command thread {ThreadId}: matching suggestion already posted — skipping",
-                    commandThreadId);
-                continue;
-            }
-
-            await source.PostSuggestionThreadAsync(ctx.Pr, anchor, body, ct)
-                .ConfigureAwait(false);
-            await PersistCommandAuditAsync(ctx, ct).ConfigureAwait(false);
-            Interlocked.Increment(ref publishedFixCount);
-            AutoFixTelemetry.FixesApplied.Add(1, FixTags(FixOrigin.LlmCommanded, "thread-command"));
-            // This guard deliberately sits after the awaited suggestion write and directly
-            // before the link reply, so a lost claim cannot add a second command-thread write.
-            PublishGuardChecks.ThrowIfClaimLost(ctx, $"before fix command link on thread {commandThreadId}");
-            var link = ScribanTextTemplateRenderer.Default.Render("Comments/fix-suggestion-link", new
-            {
-                Path = fix.Proposal.FilePath,
-                fix.Proposal.StartLine,
-                fix.Proposal.EndLine,
-            });
-            await source.ReplyToThreadAsync(ctx.Pr, commandThreadId, CommentFormatter.WithBotPreamble(link), ct)
-                .ConfigureAwait(false);
-            ReviewTelemetry.ThreadsReplied.Add(1);
-        }
-
-        // Replies the auto-fix stage queued (declines, verifier failures, exhausted budget)
-        // and, in CommitOnHead mode, stage 10's "Fixed in {sha}" replies. A reply that has a
-        // pushed-fix row ("thread-{id}" key) marks it replied — including the already-posted
-        // skip path (exactly-once convergence).
-        foreach (var (threadId, text) in ctx.AutoFix.FixCommandReplies)
-        {
-            PublishGuardChecks.ThrowIfClaimLost(ctx, $"before fix command reply on thread {threadId}");
-            var body = CommentFormatter.WithBotPreamble(text);
-            var markedRowId = pushedFixRowIds.TryGetValue($"{AppliedFix.CommandKeyPrefix}{threadId}", out var commandRowId)
-                ? commandRowId
-                : (int?) null;
-            if (await AlreadyRepliedAsync(ctx, threadId, body, ct).ConfigureAwait(false))
-            {
-                logger.LogInformation("thread {ThreadId}: fix reply already posted by a previous attempt — skipping", threadId);
-                if (markedRowId is { } skippedRowId)
-                {
-                    await store.MarkPushedFixRepliedAsync(skippedRowId, ct).ConfigureAwait(false);
-                }
-
-                continue;
-            }
-
-            await source.ReplyToThreadAsync(ctx.Pr, threadId, body, ct).ConfigureAwait(false);
-            ReviewTelemetry.ThreadsReplied.Add(1);
-            if (markedRowId is { } rowId)
-            {
-                await store.MarkPushedFixRepliedAsync(rowId, ct).ConfigureAwait(false);
-            }
         }
 
         ctx.Published = ctx.Published with {PostedThreadIds = posted};
@@ -437,51 +305,16 @@ public sealed class PublishFindingsStage(
     private static TagList FixTags(FixOrigin origin, string rule)
         => new() {{"origin", origin.ToString().ToLowerInvariant()}, {"rule", rule}};
 
-    private Task PersistCommandAuditAsync(ReviewContext ctx, CancellationToken ct)
-    {
-        var findings = AppliedFixPersistence.BuildFinalRows(
-            ctx, key => ctx.Published.PostedThreadIds.TryGetValue(key, out var id) ? id : null);
-        var pr = ctx.RequirePullRequest();
-        return store.SaveRunAsync(
-            new ReviewRun(
-                ctx.RunId, ctx.Pr, pr.SourceCommitSha, ctx.Classification.Kind,
-                ctx.StartedAt, CompletedAt: null, Success: false, findings),
-            ct);
-    }
-
     private async Task EnsureHeadUnchangedAsync(ReviewContext ctx, CancellationToken ct)
     {
         var current = await source.GetPullRequestAsync(ctx.Pr, ct).ConfigureAwait(false);
-        // CommitOnHead: the run's own push (stage 10) is the one legal head movement —
-        // publish happens against the pushed head. Any movement BEYOND it still fails the run.
-        var reviewed = ctx.AutoFix.PushedHeadSha ?? ctx.RequirePullRequest().SourceCommitSha;
+        var reviewed = ctx.RequirePullRequest().SourceCommitSha;
         if (!string.Equals(current.SourceCommitSha, reviewed, StringComparison.OrdinalIgnoreCase))
         {
             logger.LogWarning("PR head changed during run ({Reviewed} → {Current}); aborting before publication",
                 reviewed, current.SourceCommitSha);
             throw new PrHeadChangedException(reviewed, current.SourceCommitSha);
         }
-    }
-
-    private async Task<bool> SuggestionAlreadyPostedAsync(
-        ReviewContext ctx, ThreadAnchor anchor, string body, CancellationToken ct)
-    {
-        var threads = await source.GetThreadsAsync(ctx.Pr, ct).ConfigureAwait(false);
-        return threads.Any(thread =>
-            thread.Anchor is { } existingAnchor
-            && existingAnchor == anchor
-            && thread.Comments.FirstOrDefault(comment => comment.Origin != ThreadCommentOrigin.System) is {IsBot: true} first
-            && string.Equals(first.Text.Trim(), body.Trim(), StringComparison.Ordinal));
-    }
-
-    private async Task<int?> FindPostedGeneralAsync(
-        ReviewContext ctx, string dedupeKey, string text, CancellationToken ct)
-    {
-        var threads = await source.GetThreadsAsync(ctx.Pr, ct).ConfigureAwait(false);
-        return threads.FirstOrDefault(t =>
-            t.DedupeKey == dedupeKey
-            && t.LastNonSystemComment is {IsBot: true} last
-            && string.Equals(last.Text.Trim(), text.Trim(), StringComparison.Ordinal))?.Id;
     }
 
 
