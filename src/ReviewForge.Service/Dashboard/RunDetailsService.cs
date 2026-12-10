@@ -64,7 +64,7 @@ public sealed class RunDetailsService(RunSubmissionService runs, IFindingStore s
             { PublicationUnknown = publicationUnknown, Comparison = comparison });
         }
         if (run.FindingObservations is null)
-            foreach (var row in run.Findings.Where(f => f.FindingJson is null && !f.DedupeKey.StartsWith("thread-", StringComparison.Ordinal)))
+            foreach (var row in run.Findings.Where(f => f.FindingJson is null))
                 findings.Add(new(row.DedupeKey, null, null, null, false, null, 0,
                     row.Published || row.ThreadId is not null ? true : null, row.ThreadId, false, false));
         return new(SafeStatus(status), string.IsNullOrEmpty(run.HeadSha) ? null : run.HeadSha,

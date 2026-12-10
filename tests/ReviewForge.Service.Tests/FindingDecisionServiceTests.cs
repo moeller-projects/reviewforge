@@ -119,7 +119,7 @@ public sealed class FindingDecisionServiceTests
         var ct = TestContext.Current.CancellationToken;
         var store = new FakeFindingStore();
         var row = new StoredFinding("key", "rule", "high", "title", null, null, null, FindingJson: "{}");
-        var run = Run() with { Findings = [row, row with { DedupeKey = "no-payload", FindingJson = null }, row with { DedupeKey = "thread-1" }] };
+        var run = Run() with { Findings = [row, row with { DedupeKey = "no-payload", FindingJson = null }] };
         await store.SaveRunAsync(run, ct);
         var service = new FindingDecisionService(store, store, TimeProvider.System, new InFlightClaims());
         Assert.Equal("key", Assert.Single(FindingDecisionService.ResolveFindings(run)).Id);

@@ -388,8 +388,8 @@ Runtime and EF tooling share configuration and database-path resolution. See
 
 The review pipeline is read-only. For allowlisted authors and rules, its deterministic
 homoglyph fixers can publish ADO suggestion blocks that the PR author applies. Review runs
-never edit a checkout, create commits, push, or write new `PushedFixes` records. Configure
-this feature with `AutoFix` (environment overrides use `AutoFix__…`):
+never edit a checkout, create commits, or push. Configure this feature with `AutoFix`
+(environment overrides use `AutoFix__…`):
 
 ```json
 "AutoFix": {
@@ -401,14 +401,13 @@ this feature with `AutoFix` (environment overrides use `AutoFix__…`):
 }
 ```
 
-`/fixit` is retired and ignored; it is not an alias for `/resolve`. Existing pushed-fix
-records are recovery-only: discovery scans pending records independently of current PR
-eligibility, confirms outcomes from remote evidence, and reconciles missing replies without
-retrying a push. Keep this recovery until the legacy-data drain gate in the cleanup plan is
-complete. Resolve pushes persist a run-scoped reply intent before pushing; discovery confirms
-remote ancestry and reconciles captured replies without rerunning edits or pushes. Unreachable
-commits remain unresolved for operator disposition. `/resolve` is the only feature that edits and
-commits code, and remains opt-in; see [Autonomous comment resolution](#autonomous-comment-resolution).
+`/fixit` is retired and ignored; it is not an alias for `/resolve`. The legacy pushed-fix recovery
+and table are removed. The `DropPushedFixes` migration discards any rows from that retired system;
+all deployment targets must start with a fresh database. If any target may reuse an old database,
+stop and re-evaluate the migration before deployment. Resolve pushes persist a run-scoped reply intent
+before pushing; discovery confirms remote ancestry and reconciles captured replies without rerunning
+edits or pushes. Unreachable commits remain unresolved for operator disposition. `/resolve` is the
+only feature that edits and commits code, and remains opt-in; see [Autonomous comment resolution](#autonomous-comment-resolution).
 
 Safety properties pinned by tests: deterministic suggestions require an allowlisted author
 and registered rule fixer; suggestions do not modify the checkout. Retired `/fixit` comments

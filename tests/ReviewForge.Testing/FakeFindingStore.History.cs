@@ -26,7 +26,7 @@ public partial class FakeFindingStore
 
     private RunHistoryItem ProjectHistory(ReviewRun run)
     {
-        var rows = run.Findings.Where(f => f.FindingJson is not null && !f.DedupeKey.StartsWith("thread-", StringComparison.Ordinal)).ToArray();
+        var rows = run.Findings.Where(f => f.FindingJson is not null).ToArray();
         var candidates = run.FindingObservations is null
             ? rows.Select(f => (Id: f.DedupeKey, Row: (StoredFinding?)f, Eligible: true))
             : run.FindingObservations.Select(o => (Id: o.Id.ToString("N"),

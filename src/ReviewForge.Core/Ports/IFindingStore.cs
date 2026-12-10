@@ -2,21 +2,6 @@ using ReviewForge.Core.Domain;
 
 namespace ReviewForge.Core.Ports;
 
-/// <summary>Legacy record of one review-side fix commit. New review runs do not create these;
-/// discovery only confirms remote evidence for old intents and reconciles missing replies.
-/// Never retry a push from this record. Its identifier and flags reflect durable-store state.</summary>
-public sealed record PushedFix(
-    int Id,
-    Guid RunId,
-    string DedupeKey, // finding key, or "thread-{ThreadId}" for commanded fixes
-    string CommitSha,
-    string CommitSubject,
-    int? ThreadId, // resolved live thread when known (commanded fixes)
-    bool Pushed, // false = push intent only; true = push confirmed on the remote
-    bool AiDrafted, // AI-authored change — replies must carry the AI-generated label
-    bool ReplyPosted,
-    DateTimeOffset CreatedAt);
-
 /// <summary>FP-keyed finding store: run history and posted findings per PR.</summary>
 public interface IFindingStore
 {
@@ -87,26 +72,6 @@ public interface IFindingStore
     /// with them. Returns the number of runs pruned.
     /// </summary>
     Task<int> PruneAsync(DateTimeOffset olderThan, int minRunsPerPr, CancellationToken ct);
-
-    /// <summary>Distinct PRs with unconfirmed push intents or confirmed fixes lacking replies,
-    /// ordered by PR key after <paramref name="after"/>. Each page is bounded by <paramref name="limit"/>.</summary>
-    Task<IReadOnlyList<PrKey>> GetPendingPushedFixPrsAsync(PrKey? after, int limit, CancellationToken ct);
-
-    /// <summary>Unconfirmed intents for remote-evidence recovery. Absence from the current
-    /// remote branch is not proof of rejection; never retry the push from these records.</summary>
-    Task<IReadOnlyList<PushedFix>> GetUnconfirmedPushedFixesAsync(PrKey pr, CancellationToken ct);
-
-    /// <summary>Atomically confirms legacy intent rows after remote evidence proves the commit
-    /// is reachable, making them eligible for reply reconciliation.</summary>
-    Task ConfirmPushedFixesAsync(PrKey pr, Guid runId, CancellationToken ct);
-
-    /// <summary>Confirmed (Pushed) fixes of this PR whose "Fixed in {sha}" reply has not been
-    /// posted yet (crash orphans of prior runs plus the current run's fresh rows).</summary>
-    Task<IReadOnlyList<PushedFix>> GetUnrepliedPushedFixesAsync(PrKey pr, CancellationToken ct);
-
-    /// <summary>Marks one pushed-fix row as replied (exactly-once convergence with the
-    /// reply-text dedupe check).</summary>
-    Task MarkPushedFixRepliedAsync(int pushedFixId, CancellationToken ct);
 
     /// <summary>Connectivity probe for health checks; must not depend on any PR-scoped data.</summary>
     Task<ReviewRun?> GetLastCompletedResolveRunAsync(PrKey pr, CancellationToken ct);

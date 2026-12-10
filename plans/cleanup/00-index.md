@@ -26,7 +26,7 @@ review executions; resolve remains a separate opt-in bounded editing pipeline.
 
 | Plan / interview | Decision | Required consequence |
 |---|---|---|
-| 03 | Initial migration reported unapplied; **recheck before merge** | 6b changes creation AND teardown. If applied anywhere, use forward migration 6a. |
+| 03 | Fresh-empty-database baseline accepted for every deployment target | Initial schema editing is allowed for this rollout; if any target may reuse an old database, stop and re-evaluate. |
 | 08 / Q1 | **Remove `/fixit` outright** | No alias, retirement reply or suggestion-only resolve mode. Keep explicit exclusion from ordinary-comment collection. |
 | 08 | **Drop review CommitOnHead; retain opt-in `/resolve`** | 08a stops new review writes/push intents and moves commit identity to Resolve. 08r adds resolve-owned push intent/recovery before 08b drops legacy recovery/table. |
 | 09 / Q2 | **Draft-first is in scope** | One review investigation/capture pipeline and one finding writer; 09c is required, not deferred to a spike. |
@@ -57,28 +57,28 @@ schema/package version just because a branch happens to sit above another branch
 
 | Unit | Layers (bottom → top) | Hard dependency / merge gate | Estimate reliability |
 |---|---|---|---|
-| **Stack A: docs/deletion** | 01 docs → 02 config shims → 03 profiling | Soft order for shared docs only; 01 Aspire startup check and 03 schema preflight remain required | S/M; medium |
+| **Stack A: docs/deletion** | 01 docs → 02 config shims → 03 profiling | Soft order for shared docs only; 01 Aspire startup check remains required; 03 uses the accepted fresh-database baseline | S/M; medium |
 | **Standalone: 04** | Upstream Responses replacement | Exact package/wire parity + authorized smoke evidence; fallback is the bounded unused-member cleanup | M; low until compatibility is demonstrated |
 | **Queue stack** | `cleanup/sqlite-queue` (05) → `cleanup/ttl-free-claims` (06) | 06 requires 05; lease ownership/expiry/stale-ack tests gate 06 | M/L; high fencing risk, no schema migration |
 | **Standalone: 07** | Homoglyph-only fixers | No queue/provider dependency; migrate the service fixture too | M; medium |
-| **Behaviour stack** | 08a retire `/fixit`/review pushes → 08r resolve push recovery → 08b drop drained legacy recovery → 09b shared writer → 09c draft-first | Starts after 06 + 07; 08b also waits on full legacy drain/quiescence; 09c is required | L; low until recovery/policy migrations are designed |
+| **Behaviour stack** | 08a retire `/fixit`/review pushes → 08r resolve push recovery → 08b drop legacy recovery → 09b shared writer → 09c draft-first | Starts after 06 + 07; 08b is safe only when every deployment target uses a fresh database; 09c is required | L; low until recovery/policy migrations are designed |
 | **Standalone: 10a** | Successful/failure-classified checkout reuse telemetry | Merge early; identify retained queries/metrics before beginning the observation window | S; high |
 | **Conditional: 10b** | Per-run checkouts | After 08b + 09c and representative 10a success-only measurements; no deletion by elapsed time alone | M; low until data/reaper design |
 | **Standalone: 11** | 11a coverage rule · 11b two rollout-switch removals | No other hard dependency; coordinate shared option/pipeline edits | S; high/medium |
 
-Critical path: **05 → 06**, plus **07**, then **08a → 08r → drain → 08b → 09b → 09c**.
+Critical path: **05 → 06**, plus **07**, then **08a → 08r → fresh-database-gated 08b → 09b → 09c**.
 Only checkout removal continues through the post-change measurement gate to 10b. Plan 04, docs and
 rollout cleanup cannot block that path merely because they used to share Stack A.
 
 ### Execution gates, not settled facts
 
-- **03:** owner/operator rechecks whether the initial migration was applied anywhere. Applied baselines
-  are immutable; use a forward migration and backup-based rollback when the premise changes.
+- **03:** use the accepted fresh-empty-database baseline for every target. Do not claim compatibility
+  with a reused database; if any target changes, re-evaluate the migration path before merge.
 - **04:** implementer records exact package constraints and real factory/provider parity. Current
   source uses M.E.AI 11.1.0; general documentation is not version-specific wire evidence.
 - **06:** implementer proves attempt-fenced renewal/acknowledgement and fail-closed false/exception/expiry.
-- **08:** operator stops old writers, exports required history and resolves/disposes every pending old
-  record across all stored PRs. A missing remote commit is not proof of rejection; never fake a drain.
+- **08:** the accepted fresh-database baseline replaces the legacy-record drain/export gate for 08b.
+  Every target must use a new database; Resolve intent/action records and `RunExecutions` stay intact.
 - **10b:** deployment owner supplies retained, representative successful acquisition distributions,
   sample counts and observation conditions. Without them keep the pool and its operational controls.
 
@@ -160,8 +160,8 @@ gh stack merge <pr-number> --yes --squash   # explicit target; merges it and eli
 ```
 
 - Merge independent approved units without waiting on unrelated compatibility or observation gates.
-- The behaviour stack can land 08a and 08r before the drain. Never include 08b in a merge until its
-  operator gate passes, regardless of CI state; 09b/09c follow that required base.
+- The behaviour stack can land 08a and 08r before 08b. Never merge 08b unless every deployment
+  target is confirmed to use a fresh database, regardless of CI state; 09b/09c follow that base.
 - Direct stack merges are all-or-nothing for the eligible target set. A configured merge queue can
   enqueue layers separately and selects its own method; do not promise atomic production deployment.
 
@@ -240,7 +240,7 @@ When a plan adds or removes a package, refresh the lock files with
 | F2: lease exceptions, stale renewal/ack and same-run attempts | 06 requires fail-closed deadline checks and attempt-fenced ownership across port/store/worker. |
 | F3: Resolve still depends on AutoFix identity | 08a moves identity, DI, validation, fixtures and deployment keys together. |
 | F4: durable fix outcomes | `/fixit` suggestion state is unnecessary; 08r must add resolve-owned pre-push intent/recovery. |
-| F5: legacy drain can stall or race new writers | 08a stops new writes; 08b requires global recovery/disposition, quiescence and verified zero pending rows. |
+| F5: legacy drain can stall or race new writers | 08a stops new writes; 08b is allowed only under the accepted fresh-database premise for every target and intentionally drops legacy rows. |
 | F6: suggestion coordinate/mixed-edit hazards | No new path: `/fixit` is removed, not implemented in resolve. |
 | F7: shared writer loses Unknown/original-attempt semantics | 09b preserves owned updates, frozen provenance, independent audit IO and conservative reconciliation. |
 | F8: draft-first is a behaviour redesign | Required 09c includes the confirmed policy, migration, verifier, vote, summary and caller matrix. |

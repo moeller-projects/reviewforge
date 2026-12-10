@@ -4,11 +4,7 @@ using ReviewForge.Core.Pipeline;
 
 namespace ReviewForge.Core.AutoFix;
 
-/// <summary>
-/// Builds the finding rows persisted by begin-run/persist-run: accepted findings (with
-/// their full payload and applied-fix JSON), and carried-forward prior findings. Historical
-/// command audit keys use "thread-{id}" and are excluded from carry-forward.
-/// </summary>
+/// <summary>Builds accepted finding rows with their full payload and applied-fix JSON, plus carried-forward prior findings.</summary>
 internal static class AppliedFixPersistence
 {
     private static readonly JsonSerializerOptions JsonOptions = new() {WriteIndented = false};
@@ -31,12 +27,9 @@ internal static class AppliedFixPersistence
                 threadIdResolver?.Invoke(f.DedupeKey!),
                 f.DedupeKey is not null && fixJsonByKey.TryGetValue(f.DedupeKey, out var json) ? json : null,
                 FindingJson: JsonSerializer.Serialize(f, FindingJsonOptions)))
-            // Carry-forward from P0-1: prior keys remain known identities. Commanded-fix
-            // audit rows ("thread-") are NOT identities — they must never re-enter the
-            // known-key set or the carry-forward chain.
+            // Carry-forward keeps prior keys as known identities unless the current run accepted them.
             .Concat((ctx.Fetch.PriorRun?.Findings ?? [])
-                .Where(p => !acceptedKeys.Contains(p.DedupeKey)
-                            && !p.DedupeKey.StartsWith(AppliedFix.CommandKeyPrefix, StringComparison.Ordinal))
+                .Where(p => !acceptedKeys.Contains(p.DedupeKey))
                 .Select(p => p with {AppliedFixJson = null}))
             .ToList();
     }

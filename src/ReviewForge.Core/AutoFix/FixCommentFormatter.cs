@@ -4,7 +4,7 @@ using ReviewForge.Core.Templates;
 
 namespace ReviewForge.Core.AutoFix;
 
-/// <summary>Markdown rendering for published auto-fixes and fix replies.</summary>
+/// <summary>Markdown rendering for published deterministic suggestions.</summary>
 public static class FixCommentFormatter
 {
     public static string FormatFixedFinding(RichFinding finding, AppliedFix fix, ITextTemplateRenderer? renderer = null)
@@ -23,27 +23,6 @@ public static class FixCommentFormatter
             Fence = SuggestionFence(fix.Proposal.Replacement),
             fix.Proposal.Replacement,
         });
-
-    /// <summary>Stable sentence also used by commit and publication reconciliation.</summary>
-    public static string CommittedFixLine(string commitSha, string commitSubject, bool aiDrafted = false,
-        ITextTemplateRenderer? renderer = null)
-        => (renderer ?? ScribanTextTemplateRenderer.Default).Render("Comments/committed-fix-line", new
-        {
-            ShortSha = commitSha[..Math.Min(7, commitSha.Length)],
-            Subject = commitSubject,
-            AiDrafted = aiDrafted,
-        });
-
-    public static string FormatCommittedFixReply(string commitSha, string commitSubject, bool aiDrafted = false,
-        ITextTemplateRenderer? renderer = null)
-    {
-        renderer ??= ScribanTextTemplateRenderer.Default;
-        return renderer.Render("Comments/committed-fix-reply", new
-        {
-            Preamble = CommentFormatter.BotPreamble,
-            CommittedLine = CommittedFixLine(commitSha, commitSubject, aiDrafted, renderer),
-        }).TrimEnd();
-    }
 
     private static string SuggestionFence(string replacement)
     {

@@ -23,15 +23,15 @@
 |---|---|
 | 01 | Documentation slice is on `cleanup/docs` (`51b4245d`); PR #109 is open, not merged. Aspire configuration/startup validation remains gated. |
 | 02 | Warning/audit cleanup and ledger follow-ups are on `cleanup/config-warnings` through `f5296a69`; PR #110 is open, not merged. This branch is separate from the queue stack. |
-| 03 | Migration deployment inventory is operator-gated; do not edit an applied baseline without the required forward-migration path. |
+| 03 | Implementation is unblocked by the accepted fresh-empty-database baseline for every target. `cleanup/03-profiling` exists; implementation remains pending. No reused-database compatibility is claimed. |
 | 04 | Provider/package/wire parity and live provider evidence remain gated. |
 | 05 | SQLite-only production queue committed as `cbf0d74c`; PR #111 is open, not merged. Tests/build with coverage passed. Live worker-crash recovery and the 10-minute lease window were not operationally tested. |
 | 06 | Implemented on `cleanup/ttl-free-claims` (`584f439c`); PR #112 is open, not merged. Live queue timing and external dashboard/alert inventory remain unverified. |
 | 07 | Implemented on `cleanup/07-fixers` (`abb7ea0b`); PR #113 is open, not merged. Production allowlist overrides remain unverified before rollout. |
-| 08a | Implemented and verified locally on `cleanup/08a-retire-fixit`; Plans 06/07 are merged locally. Committed locally; no 08a push, PR, or merge. |
-| 08r | Implemented and committed on `cleanup/08r-durable-resolve-push-intent`, based on local 08a commit `3488c78d`; not pushed or deployed. 08b remains gated on rollout and legacy disposition. |
-| 09 | Not started; preserve dependency order after 08r and the 08b drain gate. |
-| 08b | Blocked on stopped writers and a complete operator-backed legacy drain/disposition. |
+| 08a | Implemented on `cleanup/08a-retire-fixit`; PR #117 is open, not merged. Its diff overlaps Plan 07/PR #113; coordinate before merging. |
+| 08r | Implemented on `cleanup/08r-durable-resolve-push-intent`; PR #118 is open, stacked on #117, not merged. |
+| 08b | Implemented and verified on `cleanup/08b-remove-commit-on-head`; fresh-database premise accepted for every target. PR creation remains pending. |
+| 09 | Not started; follows 08b under the confirmed fresh-database baseline. |
 | 10b | Blocked on representative successful checkout measurements; do not remove the pool based on elapsed time. |
 | 11b | Operational inventory and rollout gates remain; remove only explicitly approved switches. |
 
@@ -54,19 +54,26 @@
 
 ## Plan 08a progress
 
-- Started from `origin/main` with Plans 06 and 07 merged locally. Plan 08a is committed locally on `cleanup/08a-retire-fixit`; no 08a push or PR exists.
+- Started from `origin/main` with Plans 06 and 07 merged locally. Plan 08a is committed on `cleanup/08a-retire-fixit`; PR #117 is open and unmerged.
 - `/fixit` is inert across review gates, pending-thread classification, discovery, resolve gates, and comment collection; deferred resolve retries and new-head reviews remain eligible. Regression tests cover bot acknowledgements and the `/fixitnow` boundary.
 - Removed the active commanded-fix and review CommitOnHead paths, including commit/push stages and configuration. Deterministic review fixes are suggestion-only; Resolve is the sole edit/commit path, with commit identity under `Resolve`.
-- Preserved legacy pushed-fix recovery without depending on active PR inventory or review eligibility. A paginated store worklist feeds independent bounded recovery; it reconciles remote evidence and missing replies but never retries a push. Plan 08r now adds Resolve-owned intent/recovery; Plan 08b cannot remove the legacy records until the rollout and drain gates pass.
-- Updated README, AGENTS.md, the bot-account setup script, prompt/profile docs, cleanup index and this ledger. Full local verification passed; Plan 08a is committed locally as `3488c78d`, with no push or PR.
+- 08a preserved legacy pushed-fix recovery without depending on active PR inventory or review eligibility. 08r added Resolve-owned intent/recovery. 08b removes the legacy system under the accepted fresh-database premise; no legacy-row preservation is required.
+- Updated README, AGENTS.md, the bot-account setup script, prompt/profile docs, cleanup index and this ledger. Plan 08a is committed as `3488c78d`; PR #117 is open, not merged.
 
 ## Plan 08r progress
 
-- Implemented and committed on `cleanup/08r-durable-resolve-push-intent`, based on `cleanup/08a-retire-fixit` at `3488c78d`. No push, PR, or deployment was authorized.
+- Implemented and committed on `cleanup/08r-durable-resolve-push-intent`, based on `cleanup/08a-retire-fixit` at `3488c78d`. PR #118 is open and stacked on #117; neither PR is merged or deployed.
 - Resolve now writes an immutable, bounded, run-scoped push intent before the CAS push. Confirmation is durable; discovery reconciles remote ancestry and captured replies without rerunning the agent, edits, commits, or pushes.
 - Unknown or force-pushed-away commits remain pending and visible for operator disposition. Retention protects runs with incomplete intents and prunes completed intents with their runs.
-- Recovery runs before new-review inventory and eligibility checks. The dashboard aggregates Resolve and legacy recovery separately. Added migration, shared fakes, persistence/recovery regressions, and migration/retention tests.
-- Production deployment, live host behavior, and operator disposition remain unverified; 08b remains blocked until its rollout and legacy-drain gates are met.
+- Recovery runs before new-review inventory and eligibility checks. The dashboard reports Resolve recovery. Added migration, shared fakes, persistence/recovery regressions, and migration/retention tests.
+- Production deployment and live host behavior remain unverified. The accepted fresh-database premise unblocks 08b implementation but is a deployment prerequisite.
+
+## Plan 08b progress
+
+- Removed the review-side `PushedFix` recovery, persistence, formatter and command-key exclusions while retaining Resolve push-intent recovery and its records.
+- Added `DropPushedFixes`; migration tests verify the retired table is dropped while populated Resolve actions/intents and `RunExecutions` survive. Repeated startup and model-snapshot coherence are covered.
+- Updated README, AGENTS.md, dashboard, migration and cleanup-plan docs with the fresh-database-only deployment constraint.
+- Release suite with coverage passed: Core 95.45%, Infrastructure 96.39%, Service 97.41%; Architecture tests passed. No provider, operational telemetry, database inventory or deployment checks were run.
 
 ## Verification record
 

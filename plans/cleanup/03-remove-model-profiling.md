@@ -21,11 +21,12 @@ Keep the execution-finalized marker (`RunExecutions`) and its crash-recovery gua
   recheck it before choosing the migration path. `RunExecutions` remains the sole completion authority
   after retirement, independently of diagnostics.
 
-## Decision (settled 2026-12-10)
+## Decision (settled 2026-12-10; clarified for implementation)
 
-`20261205202635_InitialSqliteSchema` has **not** been applied to any database, so use **step 6b**: remove the three
-tables from `InitialSqliteSchema.sql`, with no new migration. Re-check right before merging. If any database (prod,
-staging, a teammate's machine) has applied the migration by then, use step 6a instead.
+Every deployment target will use a fresh, empty database; no legacy profile records need preservation. Use **step 6b**:
+remove the three tables from `InitialSqliteSchema.sql` and its `Down()` list, with no new migration. This does not claim
+that no developer database has ever applied the initial migration; those databases are not rollout targets. If any
+target environment may reuse an old database, stop and switch to the forward-migration path in step 6a.
 
 ## Steps
 
@@ -286,13 +287,13 @@ plan if they differ.
 - [ ] Add a case to `tests/ReviewForge.Infrastructure.Tests/SqliteMigrationsTests.cs`: after migrating a temp
       database, none of the three tables exists.
 
-### 6b. Schema: edit the initial schema (no database exists anywhere)
+### 6b. Schema: edit the initial schema (all deployment targets are fresh)
 
 - [ ] Remove the `ModelProfiles`, `ModelCalls`, `ExecutionActivities` tables and `IX_ModelProfiles_Expiry` from
       `Migrations/InitialSqliteSchema.sql`.
 - [ ] Remove the same three table names from `InitialSqliteSchema.Down()` in
       `20261205202635_InitialSqliteSchema.cs`. Leaving teardown unchanged would drop tables that were
-      never created. Do not edit an applied baseline; switch to 6a if the deployment premise changes.
+      never created in the fresh target schema. Do not target an existing database; switch to 6a if that premise changes.
 - [ ] In `SqliteMigrationsTests`, assert absence of all three tables after fresh initialization and
       repeated initialization. Keep the existing disposable-database down/reinitialize regression.
       Run the corresponding upgrade/absence checks for 6a too; neither path skips schema coverage.
