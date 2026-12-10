@@ -293,7 +293,7 @@ public sealed class CompareFindingsStageTests
     }
 
     [Fact]
-    public async Task Ordinary_duplicates_keep_evidence_but_do_not_become_permanent_known_keys_or_consume_late_comments()
+    public async Task Retired_fixit_comment_does_not_retrigger_or_become_a_known_key()
     {
         using var ctx = Context(Finding());
         var old = Thread(99) with { Comments = [new("author", "Author", false, "old comment", DateTimeOffset.UtcNow.AddMinutes(-5))] };
@@ -310,7 +310,6 @@ public sealed class CompareFindingsStageTests
         Assert.Equal(old.Comments[0].PublishedAt, run.LastObservedCommentAt);
         Assert.Empty(await store.GetKnownDedupeKeysAsync(ctx.Pr, TestContext.Current.CancellationToken));
         var prior = new PriorRun(ctx.Pr, run.HeadSha, run.CompletedAt!.Value, [], [], run.LastObservedCommentAt);
-        Assert.True(ReviewGate.Evaluate(source.Pr, prior, source.Threads, DateTimeOffset.UtcNow).ShouldReview);
-        Assert.Single(FixCommandDetector.Scan(source.Threads, source.Pr.CreatorId, run.LastObservedCommentAt));
+        Assert.False(ReviewGate.Evaluate(source.Pr, prior, source.Threads, DateTimeOffset.UtcNow).ShouldReview);
     }
 }

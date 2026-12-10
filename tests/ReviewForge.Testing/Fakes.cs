@@ -35,8 +35,6 @@ public class FakePullRequestSource : IPullRequestSource
 
     public List<(RichFinding Finding, int ThreadId)> PostedFindings { get; } = [];
     public List<string> PostedFindingBodies { get; } = [];
-    public List<(ThreadAnchor Anchor, string Body, int ThreadId)> PostedSuggestions { get; } = [];
-    public List<string?> PostedSuggestionDedupeKeys { get; } = [];
     public List<string> GeneralComments { get; } = [];
     public List<string?> GeneralCommentDedupeKeys { get; } = [];
     public List<(int ThreadId, string Text)> Replies { get; } = [];
@@ -148,17 +146,6 @@ public class FakePullRequestSource : IPullRequestSource
             PostedFindings.Add((finding, id));
             PostedFindingBodies.Add(CommentFormatter.FormatFinding(finding));
             AfterPost?.Invoke();
-            return Task.FromResult(id);
-        }
-    }
-
-    public virtual Task<int> PostSuggestionThreadAsync(PrKey pr, ThreadAnchor anchor, string body, CancellationToken ct)
-    {
-        lock (_Gate)
-        {
-            var id = _NextThreadId++;
-            PostedSuggestions.Add((anchor, body, id));
-            PostedSuggestionDedupeKeys.Add(null); // structural invariant: never a dedupe key
             return Task.FromResult(id);
         }
     }
@@ -392,16 +379,6 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
         }
     }
 
-    public virtual Task<IReadOnlySet<long>> GetCommandedFixThreadIdsAsync(PrKey pr, CancellationToken ct)
-        => Task.FromResult<IReadOnlySet<long>>(
-            Runs.Where(r => r.Pr == pr)
-                .SelectMany(r => r.Findings)
-                .Where(f => f.DedupeKey.StartsWith(AppliedFix.CommandKeyPrefix, StringComparison.Ordinal))
-                .Select(f => f.DedupeKey[AppliedFix.CommandKeyPrefix.Length..])
-                .Where(s => long.TryParse(s, out _))
-                .Select(long.Parse)
-                .ToHashSet());
-
     public Exception? ThrowOnDiagnosticsUpdate { get; set; }
 
     public virtual Task UpdateRunDiagnosticsAsync(Guid runId, RunDiagnostics diagnostics, CancellationToken ct)
@@ -599,28 +576,57 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
 
     // Resolve action persistence is kept in-memory for pipeline tests.
 
-    /// <summary>Pushed-fix rows saved via <see cref="SavePushedFixesAsync"/> (Id assigned
-    /// sequentially from 1, Pushed=false intent); <see cref="ConfirmPushedFixesAsync"/> flips
-    /// Pushed, <see cref="AbandonPushedFixesAsync"/> drops unconfirmed rows of the run, and
-    /// <see cref="MarkPushedFixRepliedAsync"/> flips ReplyPosted.</summary>
+    /// <summary>Test-only legacy pushed-fix rows; recovery methods mutate their persisted state.</summary>
     public List<PushedFix> PushedFixes { get; } = [];
 
     private int _NextPushedFixId = 1;
+    private readonly Dictionary<int, PrKey> _PushedFixPrs = [];
 
-    public virtual Task SavePushedFixesAsync(PrKey pr, Guid runId, IReadOnlyList<PushedFix> fixes, CancellationToken ct)
+    public void SeedPushedFixes(PrKey pr, Guid runId, IReadOnlyList<PushedFix> fixes)
     {
+        _NextPushedFixId = Math.Max(_NextPushedFixId, PushedFixes.Select(f => f.Id).DefaultIfEmpty(0).Max() + 1);
         foreach (var fix in fixes)
         {
-            PushedFixes.Add(fix with {Id = _NextPushedFixId++, RunId = runId, Pushed = false, ReplyPosted = false});
+            var saved = fix with {Id = _NextPushedFixId++, RunId = runId, Pushed = false, ReplyPosted = false};
+            PushedFixes.Add(saved);
+            _PushedFixPrs[saved.Id] = pr;
         }
+    }
 
-        return Task.CompletedTask;
+    public virtual Task<IReadOnlyList<PrKey>> GetPendingPushedFixPrsAsync(
+        PrKey? after, int limit, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+        var keys = PushedFixes.Where(f => !f.Pushed || !f.ReplyPosted)
+            .Where(f => _PushedFixPrs.ContainsKey(f.Id))
+            .Select(f => _PushedFixPrs[f.Id])
+            .Distinct()
+            .Where(key => after is null || ComparePrKeys(key, after) > 0)
+            .OrderBy(key => key.Org, StringComparer.Ordinal)
+            .ThenBy(key => key.Project, StringComparer.Ordinal)
+            .ThenBy(key => key.RepositoryId, StringComparer.Ordinal)
+            .ThenBy(key => key.PrId)
+            .Take(Math.Min(limit, 100))
+            .ToArray();
+        return Task.FromResult<IReadOnlyList<PrKey>>(keys);
+    }
+
+    private static int ComparePrKeys(PrKey left, PrKey right)
+    {
+        var comparison = StringComparer.Ordinal.Compare(left.Org, right.Org);
+        if (comparison != 0) return comparison;
+        comparison = StringComparer.Ordinal.Compare(left.Project, right.Project);
+        if (comparison != 0) return comparison;
+        comparison = StringComparer.Ordinal.Compare(left.RepositoryId, right.RepositoryId);
+        return comparison != 0 ? comparison : left.PrId.CompareTo(right.PrId);
     }
 
     public Exception? ThrowOnConfirmPushedFixes { get; set; }
 
     public virtual Task<IReadOnlyList<PushedFix>> GetUnconfirmedPushedFixesAsync(PrKey pr, CancellationToken ct)
-        => Task.FromResult<IReadOnlyList<PushedFix>>([.. PushedFixes.Where(f => !f.Pushed)]);
+        => Task.FromResult<IReadOnlyList<PushedFix>>([.. PushedFixes.Where(f => !f.Pushed
+            && _PushedFixPrs.TryGetValue(f.Id, out var owner) && owner == pr)]);
 
     public virtual Task ConfirmPushedFixesAsync(PrKey pr, Guid runId, CancellationToken ct)
     {
@@ -628,7 +634,8 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
         if (ThrowOnConfirmPushedFixes is { } error) return Task.FromException(error);
         for (var i = 0; i < PushedFixes.Count; i++)
         {
-            if (PushedFixes[i].RunId == runId && !PushedFixes[i].Pushed)
+            if (PushedFixes[i].RunId == runId && !PushedFixes[i].Pushed
+                && _PushedFixPrs.TryGetValue(PushedFixes[i].Id, out var owner) && owner == pr)
             {
                 PushedFixes[i] = PushedFixes[i] with {Pushed = true};
             }
@@ -637,14 +644,9 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
         return Task.CompletedTask;
     }
 
-    public virtual Task AbandonPushedFixesAsync(PrKey pr, Guid runId, CancellationToken ct)
-    {
-        PushedFixes.RemoveAll(f => f.RunId == runId && !f.Pushed);
-        return Task.CompletedTask;
-    }
-
     public virtual Task<IReadOnlyList<PushedFix>> GetUnrepliedPushedFixesAsync(PrKey pr, CancellationToken ct)
-        => Task.FromResult<IReadOnlyList<PushedFix>>([.. PushedFixes.Where(f => f.Pushed && !f.ReplyPosted)]);
+        => Task.FromResult<IReadOnlyList<PushedFix>>([.. PushedFixes.Where(f => f.Pushed && !f.ReplyPosted
+            && _PushedFixPrs.TryGetValue(f.Id, out var owner) && owner == pr)]);
 
     public virtual Task MarkPushedFixRepliedAsync(int pushedFixId, CancellationToken ct)
     {
@@ -680,20 +682,17 @@ public class FakeGitOps : IGitOps
     public Func<CancellationToken, Task>? BeforeClone { get; set; }
     public int MaxConcurrentClones => Volatile.Read(ref _MaxConcurrentClones);
 
-    // ---- Write surface (CommitOnHead) ----
+    // ---- Git write surface (used by Resolve pipeline tests) ----
 
-    /// <summary>Recorded commits: message + staged paths (null = whole worktree).</summary>
-    public List<(string Message, IReadOnlyList<string>? Paths)> Commits { get; } = [];
+    /// <summary>Recorded commits and the exact author identity passed to Git.</summary>
+    public List<(string Message, IReadOnlyList<string>? Paths, string AuthorName, string AuthorEmail)> Commits { get; } = [];
 
     /// <summary>Recorded pushes: branch + expected tip the caller pinned.</summary>
     public List<(string Branch, string ExpectedTip)> Pushes { get; } = [];
 
     /// <summary>Mutable remote tip read by <see cref="GetRemoteTipAsync"/> and validated by
-    /// <see cref="PushAsync"/>; tests flip it to trigger the pin failure.</summary>
+    /// <see cref="PushAsync"/>; tests flip it to trigger the resolve push pin failure.</summary>
     public string? RemoteTip { get; set; } = "head-sha";
-
-    /// <summary>Commit info served by <see cref="GetCommitInfoAsync"/> (loop-guard tests).</summary>
-    public TipCommitInfo? HeadInfo { get; set; }
 
     /// <summary>Optional exception for commit failure tests.</summary>
     public Exception? ThrowOnCommit { get; set; }
@@ -714,7 +713,7 @@ public class FakeGitOps : IGitOps
 
         lock (_Gate)
         {
-            Commits.Add((message, paths));
+            Commits.Add((message, paths, authorName, authorEmail));
             return Task.FromResult($"fake-{++_CommitCount:D40}");
         }
     }
@@ -761,9 +760,6 @@ public class FakeGitOps : IGitOps
                 RemoteBranchCommits.Contains(sha) || string.Equals(sha, RemoteTip, StringComparison.OrdinalIgnoreCase))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase));
     }
-
-    public virtual Task<TipCommitInfo?> GetCommitInfoAsync(string repoPath, string commitSha, CancellationToken ct)
-        => Task.FromResult(HeadInfo);
 
     public virtual async Task<string> CloneOrOpenAsync(
         string cloneUrl, string workDir, string? pat, CancellationToken ct, string? mirrorPath = null)

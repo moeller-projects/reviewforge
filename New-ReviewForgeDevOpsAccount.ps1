@@ -8,7 +8,7 @@
     2. Creates the bot user in Entra ID (skipped if it already exists)
     3. Adds the user to your Azure DevOps organization (Basic license)
     4. For EVERY project: adds the bot to the "Readers" group and grants it on all repos
-       Read + Contribute + Contribute to pull requests
+       Read + Contribute to pull requests; direct Contribute is added only when Resolve is enabled
        (NOT granted: force push, bypass policies, manage permissions)
     5. Optionally creates an organization-scoped PAT (you sign in as the bot once)
 
@@ -31,12 +31,13 @@ $BotUpn          = '<BOT_EMAIL>'            # e.g. 'dev-bot@yourdomain.com'
 $LicenseType     = 'express'                # express = Basic
 $InitialPassword = ''                       # empty = generate a random one
 $DryRun          = $true                    # set to $false to apply changes
+$EnableResolve   = $false                   # grant push permission/scope only when Resolve is intentionally enabled
 
 $CreatePat       = $false                   # $true = also create the PAT (see step 5)
 $PatName         = 'reviewforge'
-$PatLifetimeDays = 180                      # max 365
-$PatScopes       = 'vso.code_write vso.threads_full vso.work'
-                                            # Code (Read & write), PR Threads (Read & write), Work Items (Read)
+$PatLifetimeDays = 180                      # max 365; existing PAT scopes cannot be changed in place
+$PatScopes       = 'vso.threads_full vso.work' # PR Threads (Read & write), Work Items (Read)
+if ($EnableResolve) { $PatScopes = "vso.code_write $PatScopes" } # Resolve push permission
 # =====================================================================
 
 # Constants (Git Repositories security namespace)
@@ -44,7 +45,8 @@ $RepoNamespaceId          = '2e9eb7ed-3c0a-47d4-87c1-0ffdd275fd87'
 $BitRead                  = 2
 $BitContribute            = 4
 $BitPullRequestContribute = 16384
-$AllowBits                = $BitRead + $BitContribute + $BitPullRequestContribute   # 16390
+$AllowBits                = $BitRead + $BitPullRequestContribute
+if ($EnableResolve) { $AllowBits += $BitContribute }
 $AzureDevOpsResourceId    = '499b84ac-1321-427f-aa17-267ca6975798'
 
 $OrgUrl       = "https://dev.azure.com/$OrgName"
@@ -223,6 +225,15 @@ $results = foreach ($p in $projects) {
             }
         }
 
+        if (-not $EnableResolve) {
+            # Older runs of this script granted Contribute for review-side pushes; remove
+            # only that direct bit while preserving other explicit permissions.
+            Invoke-Az -Mutating -AzArgs @('devops', 'security', 'permission', 'reset',
+                '--id', $RepoNamespaceId, '--subject', $BotUpn,
+                '--token', "repoV2/$($p.id)", '--permission-bit', "$BitContribute",
+                '--org', $OrgUrl) | Out-Null
+        }
+
         Invoke-Az -Mutating -AzArgs @('devops', 'security', 'permission', 'update',
             '--id', $RepoNamespaceId, '--subject', $BotUpn,
             '--token', "repoV2/$($p.id)", '--allow-bit', "$AllowBits", '--merge', 'true',
@@ -291,7 +302,8 @@ Create the PAT manually:
   1. Sign in at $OrgUrl as $BotUpn (private window).
   2. User settings > Personal access tokens > New Token
   3. Organization: $OrgName (NOT 'All accessible organizations'; global PATs stop working on 2026-12-01)
-  4. Scopes: Code (Read & write), Pull Request Threads (Read & write), Work Items (Read)
+  4. Scopes: Pull Request Threads (Read & write), Work Items (Read); add Code (Read & write)
+     only when Resolve is enabled (the script's `$EnableResolve` setting).
 "@
 }
 
@@ -301,10 +313,13 @@ ReviewForge environment:
   REVIEWFORGE_ADO_PAT=<the PAT>
   Ado__OrgUrl=$OrgUrl
   Ado__Project=<project>
-  AutoFix__PublishMode=CommitOnHead      # enables pushing; default is suggestions only
+  Resolve__CommitAuthorName=Review[bot]
+  Resolve__CommitAuthorEmail=review-bot@email.de
+  # Reviews never push; Resolve remains disabled unless explicitly enabled with allowlists.
 
 Reminders:
-  - Keep branch policies on main/release branches so the bot can only push to feature branches.
+  - Reviews never push. Enable `$EnableResolve` only when Resolve is intentionally enabled; it grants direct repo Contribute and the `vso.code_write` PAT scope. Existing PAT scopes must be narrowed by replacing the PAT and updating the secret store.
+  - Keep branch policies on main/release branches so Resolve can only push to permitted feature branches.
   - Re-run this script (it is idempotent) after creating new projects.
 "@
 

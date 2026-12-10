@@ -65,21 +65,4 @@ public sealed class CommentTemplateBranchTests
             Output = "log\n",
         }));
 
-    [Theory]
-    [InlineData("already-handled", "This fix command was already handled; not re-running.")]
-    [InlineData("budget-exhausted", "The fix budget for this run is exhausted (3 fixes). Reply /fixit again to re-queue for the next run.")]
-    [InlineData("overlapping", "A fix covering src/A.cs:2–4 is already being fixed in this run.")]
-    [InlineData("outside-diff", "this thread's file isn't part of the current diff — nothing to fix")]
-    [InlineData("declined", "I couldn't derive a safe fix for this — please clarify or adjust manually.")]
-    [InlineData("incomplete", "The fix pass did not complete, so no change was published. Reply /fixit to retry.")]
-    [InlineData("unknown", "")]
-    public void Fix_command_statuses_preserve_exact_text(string status, string expected)
-        => Assert.Equal(expected, ScribanTextTemplateRenderer.Default.Render("Comments/fix-command-status", new
-        {
-            Status = status,
-            MaxFixes = 3,
-            Path = "src/A.cs",
-            StartLine = 2,
-            EndLine = 4,
-        }));
 }

@@ -70,10 +70,9 @@ public sealed class ResolveActionEntity
     public string? ReplyText { get; set; }
 }
 
-/// <summary>Durable pushed-fix record (CommitOnHead): written by the commit stage as a push
-/// INTENT before the external push and confirmed atomically after it succeeds — the
-/// crash-before/after-push recovery source. Only confirmed rows are reconciled for replies.
-/// Rows are pruned with their run row.</summary>
+/// <summary>Legacy review-side pushed-fix record retained until its data drain is approved.
+/// Discovery recovers remote outcomes and missing replies without retrying pushes. Rows are
+/// pruned with their run row.</summary>
 public sealed class PushedFixEntity
 {
     public int Id { get; set; }

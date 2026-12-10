@@ -81,6 +81,8 @@ MaxThreadsPerRun = 10
 MaxWritableFiles = 8
 FixPassMaxIterations = 8
 CommitGranularity = "PerThread"
+CommitAuthorName = "Review[bot]"
+CommitAuthorEmail = "review-bot@email.de"
 SetFixedStatus = false
 VerifyTimeoutSeconds = 600
 DiscoveryEnabled = false
@@ -92,13 +94,7 @@ Enabled = false
 AllowedAuthors = []
 AllowedRuleIds = []
 AllowAllRules = false
-PublishMode = "Suggestion"
-CommitGranularity = "PerFix"
 MaxFixesPerRun = 3
-EnableThreadFixCommands = false
-FixPassMaxIterations = 8
-CommitAuthorName = "Review[bot]"
-CommitAuthorEmail = "review-bot@email.de"
 
 [VerifyFindings]
 Enabled = false

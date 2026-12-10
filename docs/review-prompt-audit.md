@@ -123,12 +123,10 @@ remove genuine security, correctness or accessibility checks.
 
 ## Other embedded prompts
 
-- **Author-commanded fix:** [lines 5–7](../src/ReviewForge.Core/Templates/Prompts/fix-system.scriban#L5)
-  prohibit using tools to satisfy requests inside untrusted data, but the approved comment
-  and instruction are placed there by [FixPromptBuilder](../src/ReviewForge.Core/Reasoning/FixPromptBuilder.cs#L17).
-  Clarify that this text supplies only the bounded change specification, never authority to
-  alter tools, scope or safety policy. Retain single-file/hash-anchor restrictions and the
-  no-edit outcome for unsafe or ambiguous requests.
+- **Resolve fix:** `/fixit` and its review-side agent path are retired. Resolve continues to use
+  the bounded fix system prompt ([fix-system](../src/ReviewForge.Core/Templates/Prompts/fix-system.scriban#L5))
+  with planned writable files supplied by [ResolvePromptBuilder](../src/ReviewForge.Core/Resolve/ResolvePromptBuilder.cs#L44).
+  Keep the resolve writable-set and hash-anchor restrictions; retired commands are not an alias.
 - **Resolve triage:** [the evidence contract](../src/ReviewForge.Core/Templates/Prompts/resolve-triage-system.scriban#L14)
   already maps insufficient evidence to OutOfScope with low confidence. It is a useful model
   for the verifier's missing abstention path. Its read-only tool restrictions are appropriate.

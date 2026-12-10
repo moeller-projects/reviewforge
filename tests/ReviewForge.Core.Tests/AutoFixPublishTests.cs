@@ -129,117 +129,6 @@ public class AutoFixPublishTests
     }
 
     [Fact]
-    public async Task Commanded_fix_posts_suggestion_thread_without_dedupe_property_and_links_back()
-    {
-        var source = new FakePullRequestSource();
-        var proposal = new FixProposal(
-            "script.sh", 3, 3, "echo \"$name\"", "Quoted as requested.",
-            FixOrigin.LlmCommanded, SourceThreadId: 42);
-        var ctx = Ctx(source);
-        ctx.AutoFix = ctx.AutoFix with
-        {
-            AppliedFixes =
-            [
-                new AppliedFix("thread-42", proposal),
-            ],
-            FixCommands = [new FixCommand(42, new ThreadAnchor("script.sh", 3, 3), null, "please quote this")],
-        };
-
-        await new PublishFindingsStage(source, new FakeFindingStore(), NullLogger<PublishFindingsStage>.Instance)
-            .ExecuteAsync(ctx, CancellationToken.None);
-
-        var (anchor, body, _) = Assert.Single(source.PostedSuggestions);
-        Assert.Equal("script.sh", anchor.FilePath);
-        Assert.Equal(3, anchor.StartLine);
-        Assert.Null(Assert.Single(source.PostedSuggestionDedupeKeys)); // invisible to triage/publish
-        Assert.Contains("### 🔧 Requested fix", body);
-        Assert.Contains("**Requested via `/fixit` on thread #42** — Quoted as requested.", body);
-        Assert.Contains("> please quote this", body);
-        Assert.Contains("AI-generated from the thread command — verify before accepting", body);
-        Assert.Contains("```suggestion\necho \"$name\"\n```", body);
-        var link = Assert.Single(source.Replies, r => r.ThreadId == 42);
-        Assert.Contains("Fix posted above ⤴ (suggestion for script.sh:3–3).", link.Text);
-    }
-
-    [Fact]
-    public async Task Commanded_fix_skips_preseeded_matching_suggestion_and_link()
-    {
-        var source = new FakePullRequestSource();
-        var proposal = new FixProposal(
-            "script.sh", 3, 3, "echo \"$name\"", "Quoted as requested.",
-            FixOrigin.LlmCommanded, SourceThreadId: 42);
-        var anchor = new ThreadAnchor("script.sh", 3, 3);
-        var body = FixCommentFormatter.FormatFixedFinding(proposal, "please quote this");
-        source.Threads.Add(new ReviewThread(
-            900, null, ReviewThreadStatus.Active,
-            [new ThreadComment("bot", "bot", true, body, DateTimeOffset.UtcNow)], anchor));
-        var ctx = Ctx(source);
-        ctx.AutoFix = ctx.AutoFix with
-        {
-            AppliedFixes = [new AppliedFix("thread-42", proposal)],
-            FixCommands = [new FixCommand(42, anchor, null, "please quote this")],
-        };
-
-        await new PublishFindingsStage(source, new FakeFindingStore(), NullLogger<PublishFindingsStage>.Instance)
-            .ExecuteAsync(ctx, CancellationToken.None);
-
-        Assert.Empty(source.PostedSuggestions);
-        Assert.DoesNotContain(source.Replies, reply => reply.ThreadId == 42);
-    }
-
-    [Fact]
-    public async Task Commanded_fix_does_not_reply_when_claim_is_lost_after_suggestion()
-    {
-        var source = new FakePullRequestSource();
-        var proposal = new FixProposal(
-            "script.sh", 3, 3, "echo \"$name\"", "Quoted as requested.",
-            FixOrigin.LlmCommanded, SourceThreadId: 42);
-        var anchor = new ThreadAnchor("script.sh", 3, 3);
-        var ctx = Ctx(source);
-        ctx.AutoFix = ctx.AutoFix with
-        {
-            AppliedFixes = [new AppliedFix("thread-42", proposal)],
-            FixCommands = [new FixCommand(42, anchor, null, "please quote this")],
-        };
-        var guardCalls = 0;
-        ctx.PublishGuard = () => Interlocked.Increment(ref guardCalls) <= 2;
-
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            new PublishFindingsStage(source, new FakeFindingStore(), NullLogger<PublishFindingsStage>.Instance)
-                .ExecuteAsync(ctx, CancellationToken.None));
-
-        Assert.Single(source.PostedSuggestions);
-        Assert.Empty(source.Replies);
-    }
-
-    [Fact]
-    public async Task Queued_command_replies_post_with_bot_preamble_and_dedupe_against_retry()
-    {
-        var source = new FakePullRequestSource();
-        var ctx = Ctx(source);
-        ctx.AutoFix = ctx.AutoFix with {FixCommandReplies = [(42, "I couldn't derive a safe fix for this one.")]};
-
-        var stage = new PublishFindingsStage(
-            source, new FakeFindingStore(), NullLogger<PublishFindingsStage>.Instance);
-
-        await stage.ExecuteAsync(ctx, CancellationToken.None);
-
-        var (_, text) = Assert.Single(source.Replies, r => r.ThreadId == 42);
-        Assert.StartsWith(CommentFormatter.BotPreamble, text);
-        Assert.Contains("couldn't derive a safe fix", text);
-
-        // Retry with the same text: the re-fetched thread's last bot comment matches → skip.
-        var replyText = text;
-        source.Threads.Add(new ReviewThread(42, null, ReviewThreadStatus.Active,
-            [new ThreadComment("bot", "bot", true, replyText, DateTimeOffset.UtcNow)]));
-        source.Replies.Clear();
-
-        await stage.ExecuteAsync(ctx, CancellationToken.None);
-
-        Assert.DoesNotContain(source.Replies, r => r.ThreadId == 42);
-    }
-
-    [Fact]
     public async Task Publish_rechecks_head_before_sequential_auto_fix_writes()
     {
         var source = new HeadChangingPullRequestSource();
@@ -256,142 +145,19 @@ public class AutoFixPublishTests
     }
 
     [Fact]
-    public async Task CommitOnHead_reconciliation_posts_prior_run_reply_and_marks_row()
-    {
-        var source = new FakePullRequestSource();
-        source.Threads.Add(new ReviewThread(7, "k1", ReviewThreadStatus.Active,
-            [new ThreadComment("b", "bot", true, "finding", DateTimeOffset.UtcNow)]));
-        var ctx = Ctx(source);
-        var store = new FakeFindingStore();
-        store.PushedFixes.Add(new PushedFix(
-            1, Guid.NewGuid(), "k1", "abcdef123456", "fix(src): quote variable", 7,
-            Pushed: true, AiDrafted: true, ReplyPosted: false, DateTimeOffset.UtcNow));
-
-        await new PublishFindingsStage(
-                source, store, NullLogger<PublishFindingsStage>.Instance,
-                autoFix: new AutoFixOptions {Enabled = true, PublishMode = AutoFixOptions.ModeCommitOnHead})
-            .ExecuteAsync(ctx, CancellationToken.None);
-
-        var reply = Assert.Single(source.Replies);
-        Assert.Equal(7, reply.ThreadId);
-        Assert.Contains("Fixed in abcdef1 — fix(src): quote variable (AI-generated — verify before accepting)", reply.Text);
-        Assert.True(Assert.Single(store.PushedFixes).ReplyPosted);
-    }
-
-    [Fact]
-    public async Task CommitOnHead_reconciliation_recognizes_reply_posted_before_crash()
-    {
-        var source = new FakePullRequestSource();
-        var body = FixCommentFormatter.FormatCommittedFixReply("abcdef123456", "fix(src): quote variable", aiDrafted: true);
-        source.Threads.Add(new ReviewThread(7, "k1", ReviewThreadStatus.Active,
-        [
-            new ThreadComment("b", "bot", true, "old finding", DateTimeOffset.UtcNow),
-            new ThreadComment("b", "bot", true, body, DateTimeOffset.UtcNow),
-        ]));
-        var ctx = Ctx(source);
-        var store = new FakeFindingStore();
-        store.PushedFixes.Add(new PushedFix(
-            1, Guid.NewGuid(), "k1", "abcdef123456", "fix(src): quote variable", 7,
-            Pushed: true, AiDrafted: true, ReplyPosted: false, DateTimeOffset.UtcNow));
-
-        await new PublishFindingsStage(
-                source, store, NullLogger<PublishFindingsStage>.Instance,
-                autoFix: new AutoFixOptions {Enabled = true, PublishMode = AutoFixOptions.ModeCommitOnHead})
-            .ExecuteAsync(ctx, CancellationToken.None);
-
-        Assert.Empty(source.Replies);
-        Assert.True(Assert.Single(store.PushedFixes).ReplyPosted);
-    }
-
-    [Fact]
-    public async Task CommitOnHead_reconciliation_recognizes_finding_body_announcement()
-    {
-        // Crash window: the run posted the FULL committed-finding body (which embeds the
-        // "Fixed in {sha7}" line) but died before marking the row. Reconciliation must
-        // recognize that announcement instead of posting a second "Fixed in …" comment.
-        var source = new FakePullRequestSource();
-        var announcement =
-            $"### 🔧 title\n**{FixCommentFormatter.CommittedFixLine("abcdef123456", "fix(src): quote variable")}** — rationale";
-        source.Threads.Add(new ReviewThread(7, "k1", ReviewThreadStatus.Active,
-        [
-            new ThreadComment("b", "bot", true, announcement, DateTimeOffset.UtcNow),
-            new ThreadComment("h", "human", false, "thanks", DateTimeOffset.UtcNow.AddMinutes(1)),
-        ]));
-        var ctx = Ctx(source);
-        var store = new FakeFindingStore();
-        store.PushedFixes.Add(new PushedFix(
-            1, Guid.NewGuid(), "k1", "abcdef123456", "fix(src): quote variable", null,
-            Pushed: true, AiDrafted: false, ReplyPosted: false, DateTimeOffset.UtcNow));
-
-        await new PublishFindingsStage(
-                source, store, NullLogger<PublishFindingsStage>.Instance,
-                autoFix: new AutoFixOptions {Enabled = true, PublishMode = AutoFixOptions.ModeCommitOnHead})
-            .ExecuteAsync(ctx, CancellationToken.None);
-
-        Assert.Empty(source.Replies);
-        Assert.DoesNotContain(source.GeneralComments, text => text.Contains("Fixed in abcdef1", StringComparison.Ordinal));
-        Assert.True(Assert.Single(store.PushedFixes).ReplyPosted);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Committed_general_finding_records_publication_and_marks_fix_replied(bool alreadyPosted)
-    {
-        var source = new FakePullRequestSource();
-        var ctx = Ctx(source);
-        var finding = Fixable();
-        finding.Anchor = null;
-        finding.AnchorDowngraded = true;
-        finding.AppliedFix!.CommitSha = "abcdef123456";
-        finding.AppliedFix.CommitSubject = "fix(src): quote variable";
-        ctx.Validation = ctx.Validation with {AcceptedFindings = [finding]};
-        var store = new FakeFindingStore();
-        store.PushedFixes.Add(new PushedFix(
-            1, ctx.RunId, "k1", "abcdef123456", "fix(src): quote variable", null,
-            Pushed: true, AiDrafted: false, ReplyPosted: false, DateTimeOffset.UtcNow));
-        if (alreadyPosted)
-        {
-            source.Threads.Add(new ReviewThread(17, "k1", ReviewThreadStatus.Closed,
-                [new ThreadComment("b", "bot", true, CommentFormatter.FormatFinding(finding), DateTimeOffset.UtcNow)]));
-        }
-        await new BeginRunStage(store).ExecuteAsync(ctx, CancellationToken.None);
-
-        await new PublishFindingsStage(
-                source, store, NullLogger<PublishFindingsStage>.Instance,
-                autoFix: new AutoFixOptions {Enabled = true, PublishMode = AutoFixOptions.ModeCommitOnHead})
-            .ExecuteAsync(ctx, CancellationToken.None);
-
-        Assert.Equal(!alreadyPosted, source.GeneralCommentDedupeKeys.Contains("k1"));
-        Assert.True(Assert.Single(store.PushedFixes).ReplyPosted);
-        var row = Assert.Single((await store.GetRunAsync(ctx.RunId, CancellationToken.None))!.Findings);
-        Assert.True(row.Published);
-        Assert.Equal(alreadyPosted ? 17 : 1000, row.ThreadId);
-        Assert.Equal(row.ThreadId, ctx.Published.PostedThreadIds["k1"]);
-    }
-
-    [Fact]
     public async Task Summary_counts_auto_fixes()
     {
         var source = new FakePullRequestSource();
         var ctx = Ctx(source);
         var finding = Fixable();
         ctx.Validation = ctx.Validation with {AcceptedFindings = [finding]};
-        ctx.AutoFix = ctx.AutoFix with
-        {
-            AppliedFixes =
-            [
-                finding.AppliedFix!, new AppliedFix(
-                    "thread-42",
-                    new FixProposal("a.sh", 1, 1, "x", "r", FixOrigin.LlmCommanded, 42))
-            ],
-        };
+        ctx.AutoFix = ctx.AutoFix with {AppliedFixes = [finding.AppliedFix!]};
 
         await new PublishFindingsStage(source, new FakeFindingStore(), NullLogger<PublishFindingsStage>.Instance)
             .ExecuteAsync(ctx, CancellationToken.None);
 
         var summary = Assert.Single(source.GeneralComments);
-        Assert.Contains("> **Auto-fixes:** 2 suggestion(s) posted — review and apply individually.", summary);
+        Assert.Contains("> **Auto-fixes:** 1 suggestion(s) posted — review and apply individually.", summary);
     }
 
     [Fact]
@@ -443,22 +209,6 @@ public class AutoFixPublishTests
     }
 
     [Fact]
-    public void FormatFixedFinding_commanded_binds_excerpt_to_one_bounded_line()
-    {
-        var proposal = new FixProposal(
-            "a.sh", 1, 1, "x", "rationale here", FixOrigin.LlmCommanded, 7);
-        var excerpt = "line one\nline two " + new string('y', 300);
-        var text = FixCommentFormatter.FormatFixedFinding(proposal, excerpt);
-
-        Assert.Contains("### 🔧 Requested fix", text);
-        Assert.Contains("#7", text);
-        Assert.Contains("rationale here", text);
-        Assert.Contains("> line one line two ", text);
-        Assert.DoesNotContain("\nline two", text);
-        Assert.Contains("AI-generated", text);
-    }
-
-    [Fact]
     public void FormatFixedFinding_uses_longer_fence_for_backticks_in_replacement()
     {
         const string replacement = "line ``` inside";
@@ -470,10 +220,6 @@ public class AutoFixPublishTests
         var deterministic = CommentFormatter.FormatFinding(finding);
         Assert.Contains("````suggestion\nline ``` inside\n````", deterministic);
 
-        var commanded = FixCommentFormatter.FormatFixedFinding(
-            new FixProposal("script.sh", 3, 3, replacement, "r", FixOrigin.LlmCommanded, 42),
-            "please quote this");
-        Assert.Contains("````suggestion\nline ``` inside\n````", commanded);
     }
 
     private sealed class HeadChangingPullRequestSource : FakePullRequestSource

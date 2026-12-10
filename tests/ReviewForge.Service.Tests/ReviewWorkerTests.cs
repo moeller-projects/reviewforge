@@ -263,8 +263,12 @@ public class ReviewWorkerTests
         var id = Guid.NewGuid();
         h.Queue.TryEnqueue(new ReviewRequest(id, Key, h.Clock.GetUtcNow()));
         await h.Worker.StartAsync(TestContext.Current.CancellationToken);
-        for (var i = 0; i < 200 && h.Store.Runs.Count == 0; i++)
+        // The shell row is saved before the injected journal failure; wait for failure persistence to finish.
+        for (var i = 0; i < 500; i++)
+        {
+            if (await h.Store.IsExecutionFinalizedAsync(id, TestContext.Current.CancellationToken)) break;
             await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
         await h.Worker.StopAsync(TestContext.Current.CancellationToken);
         Assert.Equal(RunState.Failed, h.Tracker.Get(id)!.State);
         var run = Assert.Single(h.Store.Runs);
@@ -557,7 +561,7 @@ public class ReviewWorkerTests
             Assert.Equal(RunState.Skipped, status.State);
             Assert.Equal(nameof(StageId.ReviewGate), status.CurrentStage);
             Assert.Equal(source.Pr.SourceCommitSha, status.HeadSha);
-            Assert.Equal(Pipelines.Review(new ReviewOptions(), new AutoFixOptions(), new VerifyFindingsOptions(), true)
+            Assert.Equal(Pipelines.Review(new ReviewOptions(), new VerifyFindingsOptions())
                 .Stages.Select(id => id.ToString()), status.LoadedStages);
             Assert.Equal(2 * 100 / status.LoadedStages.Count, status.ProgressPercent);
             Assert.Equal(request.EnqueuedAt, status.EnqueuedAt);
@@ -682,9 +686,7 @@ public class ReviewWorkerTests
     {
         var definition = Pipelines.Review(
             new ReviewOptions {CleanRunVote = "None"},
-            new AutoFixOptions(),
-            new VerifyFindingsOptions(),
-            hasGitOps: true);
+            new VerifyFindingsOptions());
 
         Assert.Null(definition.Features.CleanRunVote);
     }

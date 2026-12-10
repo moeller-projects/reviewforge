@@ -24,14 +24,11 @@ public sealed class RunProgressTests
     }
 
     [Theory]
-    [InlineData(false, false, 13)]
-    [InlineData(true, false, 14)]
-    [InlineData(false, true, 14)]
-    [InlineData(true, true, 15)]
-    public void Progress_uses_actual_definition_and_every_stage(bool verify, bool git, int count)
+    [InlineData(false, 13)]
+    [InlineData(true, 14)]
+    public void Progress_uses_actual_definition_and_every_stage(bool verify, int count)
     {
-        var definition = Pipelines.Review(new ReviewOptions(), new AutoFixOptions(),
-            new VerifyFindingsOptions {Enabled = verify}, git);
+        var definition = Pipelines.Review(new ReviewOptions(), new VerifyFindingsOptions {Enabled = verify});
         Assert.Equal(count, definition.Stages.Count);
         var tracker = new RunTracker();
         var request = new ReviewRequest(Guid.NewGuid(), Key, DateTimeOffset.UtcNow);

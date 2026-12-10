@@ -56,23 +56,23 @@ as permission to commit. `ResolveCommandDetector` must continue to recognize onl
 
 ### 1. Remove the command path, not its retirement exclusion
 
-- [ ] Delete `FixCommandDetector`, `FixCommand`, `FixPromptBuilder` and their command-only templates,
+- [x] Delete `FixCommandDetector`, `FixCommand`, `FixPromptBuilder` and their command-only templates,
       callers and tests after searching all references. Keep the small `/fixit` exclusion in
       `CollectCommentsStage` (case-insensitive, leading whitespace and command-word boundary rules).
       Apply the same retirement eligibility rule in discovery/gates and pending-thread processing:
       a retired-command-only change on an unchanged head must not schedule empty comment work or
       generate a reply through generic triage. Retain independently eligible new-head reviews and
       other comments; do not duplicate slightly different prefix parsers across these callers.
-- [ ] Remove `AutoFixFindingsStage.RunCommandedPassAsync`, commanded helpers/editor/agent dependencies,
+- [x] Remove `AutoFixFindingsStage.RunCommandedPassAsync`, commanded helpers/editor/agent dependencies,
       `AutoFixOutcome.FixCommands` / `FixCommandReplies`, commanded publication/reply handling and audit writers.
       Remove unused `GetCommandedFixThreadIdsAsync` port/store/fake implementations, but retain the
       historical command-key exclusion filters described below until the stored rows are gone.
-- [ ] Remove command-only `PostSuggestionThreadAsync` port/adapter/instrumentation/fake implementations
+- [x] Remove command-only `PostSuggestionThreadAsync` port/adapter/instrumentation/fake implementations
       and renderers if no surviving caller needs them. Deterministic suggestion blocks use the normal
       finding writer; retain their formatting and authorization.
-- [ ] Delete `AutoFix:EnableThreadFixCommands` / `FixPassMaxIterations`, their validation/config/docs
+- [x] Delete `AutoFix:EnableThreadFixCommands` / `FixPassMaxIterations`, their validation/config/docs
       and obsolete tests. Add no alias, per-command public denial or retirement-reply path.
-- [ ] Keep `ResolveCommandDetector` limited to `/resolve`. Add discovery, gate and collection regressions
+- [x] Keep `ResolveCommandDetector` limited to `/resolve`. Add discovery, gate and collection regressions
       proving `/fixit` causes no edits, suggestion, reply, push or command-triggered resolve enqueue.
       Test both `RequireCommand` values, enabled ordinary-comment discovery, bot acknowledgements,
       mixed case, whitespace and the exact boundary (do not swallow unrelated `/fixitnow` text).
@@ -80,41 +80,41 @@ as permission to commit. `ResolveCommandDetector` must continue to recognize onl
 
 ### 2. Stop legacy writes while preserving independent recovery
 
-- [ ] Remove CommitOnHead materialization, `CommitFixesStage`, its `StageId`/catalog/feature entry and
+- [x] Remove CommitOnHead materialization, `CommitFixesStage`, its `StageId`/catalog/feature entry and
       review private-checkout selection. Reviews always use read-only pooled checkouts until plan 10b.
       Remove `AutoFixPublishMode`, commit granularity, `IsCommitOnHead` and their options/validation.
-- [ ] Remove `LoopGuard` and only its callers, metrics and builder members that become unused.
+- [x] Remove `LoopGuard` and only its callers, metrics and builder members that become unused.
       Keep `ConventionalCommitBuilder` support used by resolve. A resolve push may be reviewed normally;
       review no longer pushes a follow-up commit, and resolve still obeys human-comment watermarks.
-- [ ] Remove new-run pushed-fix bookkeeping and commanded suggestion/reply blocks from
+- [x] Remove new-run pushed-fix bookkeeping and commanded suggestion/reply blocks from
       `PublishFindingsStage`. Keep `PushedFixRecovery`, `PushedFixPublisher`, `PushedFixRecoveryService`,
       the `PushedFixes` table and required store/formatting members until 08b.
-- [ ] Run legacy recovery from pending stored records independently of `AutoFix:Enabled`, removed
+- [x] Run legacy recovery from pending stored records independently of `AutoFix:Enabled`, removed
       publication modes, current creator filters and new-review eligibility. Enumerate pending PR
       identities with a bounded store query; active discovery inventory alone misses closed/out-of-scope PRs.
       A failed/inaccessible recovery remains visible and blocks deletion, not silently discarded.
-- [ ] Assert that no review path can commit, push or create a new `PushedFixes` intent after deployment.
+- [x] Assert that no review path can commit, push or create a new `PushedFixes` intent after deployment.
       Retained recovery may confirm remote evidence and finish replies only; it never retries a push.
 
 ### 3. Migrate the surviving commit identity
 
-- [ ] Add and validate `Resolve:CommitAuthorName` / `Resolve:CommitAuthorEmail` in `ResolveOptions`.
+- [x] Add and validate `Resolve:CommitAuthorName` / `Resolve:CommitAuthorEmail` in `ResolveOptions`.
       Read them in `ServiceCollectionExtensions.Pipeline.cs` when building `PushCredentials`; remove
       the Resolve validation that currently requires AutoFix keys. With resolve disabled no identity
       requirement is introduced. Preserve redacted logging and environment-only credentials.
-- [ ] Move configured name/email values from `[AutoFix]` to `[Resolve]`; update compose/AppHost
+- [x] Move configured name/email values from `[AutoFix]` to `[Resolve]`; update compose/AppHost
       overrides, deployment instructions, `PipelineBuilderTestFactory`, option tests and actual commit
       identity assertions. Do not change the bot identity while changing its owning section.
-- [ ] Update README, AGENTS rules 6/8 and bot permissions: `/fixit` is retired, reviews make suggestions
+- [x] Update README, AGENTS rules 6/8 and bot permissions: `/fixit` is retired, reviews make suggestions
       only, and resolve alone needs push permissions. No startup or PR reply claims `/fixit` moved to resolve.
 
 ### 08a done when
 
-- [ ] Retired commands are inert in all collection modes; `/resolve` authorization and commit behaviour
+- [x] Retired commands are inert in all collection modes; `/resolve` authorization and commit behaviour
       remain intact. Review paths perform zero checkout writes and zero pushes.
-- [ ] Resolve uses its own validated identity, including a real-host option/DI regression.
-- [ ] New legacy intents are impossible, while pending recovery still runs with AutoFix disabled.
-- [ ] Delete command/CommitOnHead engine tests with their code; retain meaningful deterministic
+- [x] Resolve uses its own validated identity, including a real-host option/DI regression.
+- [x] New legacy intents are impossible, while pending recovery still runs with AutoFix disabled.
+- [x] Delete command/CommitOnHead engine tests with their code; retain meaningful deterministic
       suggestion and legacy recovery tests. Coverage remains 95% without dead engines or filler.
 
 ## 08r — Give resolve durable push intent and recovery

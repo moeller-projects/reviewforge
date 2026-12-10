@@ -22,10 +22,6 @@ public static class ReviewTelemetry
     public static readonly Counter<long> EnrichmentFailures =
         ReviewForgeTelemetry.Meter.CreateCounter<long>("reviewforge.enrichment.failures_total"); // tags: reason = exception type
 
-    /// <summary>Bot-authored heads suppressed — tags: source = gate | discovery.</summary>
-    public static readonly Counter<long> LoopGuardSkips =
-        ReviewForgeTelemetry.Meter.CreateCounter<long>("reviewforge.loopguard.skips_total");
-
     public static readonly Counter<long> ThreadsResolved =
         ReviewForgeTelemetry.Meter.CreateCounter<long>("reviewforge.threads.resolved_total");
 

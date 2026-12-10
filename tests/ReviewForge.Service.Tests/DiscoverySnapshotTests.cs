@@ -54,7 +54,10 @@ public sealed class DiscoverySnapshotTests
         var store = new FakeFindingStore();
         for (var id = 1; id <= 2; id++)
         {
-            store.PushedFixes.Add(new(id, Guid.NewGuid(), $"key{id}", "abcdef123456", "fix", id, true, false, false, default));
+            var runId = Guid.NewGuid();
+            store.SeedPushedFixes(pr, runId,
+                [new(0, runId, $"key{id}", "abcdef123456", "fix", id, false, false, false, default)]);
+            await store.ConfirmPushedFixesAsync(pr, runId, ct);
             source.Threads.Add(new(id, $"key{id}", ReviewThreadStatus.Active, []));
         }
         source.AfterReply = (_, _) => source.Pr = source.Pr with { SourceCommitSha = "moved" };
@@ -67,7 +70,7 @@ public sealed class DiscoverySnapshotTests
             new PushCredentials(null, null, null), NullLogger<PushedFixRecoveryService>.Instance);
         var discovery = new DiscoveryService(source, store, queue, tracker, claims,
             new DiscoveryOptions(), new RetentionOptions(),
-            autoFix: new AutoFixOptions { Enabled = true, PublishMode = AutoFixOptions.ModeCommitOnHead }, pushRecovery: recovery);
+            pushRecovery: recovery);
         await discovery.RunSweepAsync(ct);
         using var inventory = new DashboardInventoryCache(source, TimeProvider.System);
         var query = new RunWorklistQueryService(inventory, tracker, queue, claims, store, TimeProvider.System, discovery);
@@ -103,15 +106,20 @@ public sealed class DiscoverySnapshotTests
         source.OpenPullRequests = Enumerable.Range(1, 12).Select(id => new PullRequestCandidate(
             new("o", "p", "r", id), source.Pr with { IsDraft = true }, "main", "alice", "Alice")).ToList();
         foreach (var candidate in source.OpenPullRequests)
+        {
             Assert.True(claims.TryClaim(candidate.Key, Guid.NewGuid(), out _));
-        store.PushedFixes.Add(new(1, Guid.NewGuid(), "key", "commit", "fix", 1, true, false, false, default));
+            var runId = Guid.NewGuid();
+            store.SeedPushedFixes(candidate.Key, runId,
+                [new(0, runId, "key", "commit", "fix", 1, false, false, false, default)]);
+            await store.ConfirmPushedFixesAsync(candidate.Key, runId, ct);
+        }
         var git = new FakeGitOps();
         var pool = new RepoCheckoutPool(git, new FakeWorkspaceFs(), "snapshot-test");
         var recovery = new PushedFixRecoveryService(store, source, git, pool, claims,
             new PushCredentials(null, null, null), NullLogger<PushedFixRecoveryService>.Instance);
         var discovery = new DiscoveryService(source, store, queue, tracker, claims,
             new DiscoveryOptions(), new RetentionOptions(), clock: clock,
-            autoFix: new AutoFixOptions { Enabled = true, PublishMode = AutoFixOptions.ModeCommitOnHead }, pushRecovery: recovery);
+            pushRecovery: recovery);
         using var inventory = new DashboardInventoryCache(source, clock);
         var query = new RunWorklistQueryService(inventory, tracker, queue, claims, store, clock, discovery);
         Assert.Null((await query.GetAsync(0, 10, null, false, ct)).Discovery);

@@ -67,6 +67,92 @@ public class DiscoveryServiceTests
         Assert.Equal(RunKind.Resolve, queue.TryGetQueued(run.RunId)?.Kind);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Sweep_ignores_retired_fixit_only_comment_on_reviewed_head(bool requireCommand, bool botAcknowledged)
+    {
+        var candidate = Candidate(76, creatorId: "alice");
+        var watermark = DateTimeOffset.UtcNow;
+        var source = new FakePullRequestSource
+        {
+            OpenPullRequests = [candidate],
+            WorkItems = [new WorkItem(1, "t", "bug", null, null, "Active")],
+            Threads =
+            [
+                new ReviewThread(44, "existing", ReviewThreadStatus.Active,
+                    botAcknowledged
+                        ? [
+                            new ThreadComment("alice", "Alice", false, "  /FiXiT please quote this", watermark.AddMinutes(1)),
+                            new ThreadComment("bot", "ReviewForge", true, "Retired command ignored", watermark.AddMinutes(2)),
+                        ]
+                        : [new ThreadComment("alice", "Alice", false, "  /FiXiT please quote this", watermark.AddMinutes(1))]),
+            ],
+        };
+        var store = new FakeFindingStore
+        {
+            LastRun = new PriorRun(candidate.Key, candidate.Pr.SourceCommitSha,
+                watermark, [], LastObservedCommentAt: watermark),
+        };
+        var queue = new InMemoryReviewQueue();
+        var tracker = new RunTracker();
+
+        var report = await Service(
+            source, store, queue, tracker,
+            resolveOptions: new ResolveOptions
+            {
+                Enabled = true,
+                AllowedAuthors = ["alice"],
+                DiscoveryEnabled = true,
+                RequireCommand = requireCommand,
+            }).RunSweepAsync(CancellationToken.None);
+
+        Assert.Empty(report.Enqueued);
+        Assert.Empty(tracker.Snapshot());
+        Assert.Contains(report.Skipped, skip => skip.Reason == "head already reviewed");
+    }
+
+    [Theory]
+    [InlineData(false, RunKind.Resolve)]
+    [InlineData(true, RunKind.Review)]
+    public async Task Sweep_treats_fixitnow_as_unrelated_comment_text(bool requireCommand, RunKind expectedKind)
+    {
+        var candidate = Candidate(77, creatorId: "alice");
+        var watermark = DateTimeOffset.UtcNow;
+        var source = new FakePullRequestSource
+        {
+            OpenPullRequests = [candidate],
+            WorkItems = [new WorkItem(1, "t", "bug", null, null, "Active")],
+            Threads =
+            [
+                new ReviewThread(44, null, ReviewThreadStatus.Active,
+                    [new ThreadComment("alice", "Alice", false, "/fixitnow please quote this", watermark)]),
+            ],
+        };
+        var store = new FakeFindingStore
+        {
+            LastRun = new PriorRun(candidate.Key, candidate.Pr.SourceCommitSha,
+                watermark.AddMinutes(-1), [], LastObservedCommentAt: watermark.AddMinutes(-1)),
+        };
+        var queue = new InMemoryReviewQueue();
+        var tracker = new RunTracker();
+        var report = await Service(source, store, queue, tracker,
+            resolveOptions: new ResolveOptions
+            {
+                Enabled = true,
+                AllowedAuthors = ["alice"],
+                DiscoveryEnabled = true,
+                RequireCommand = requireCommand,
+            }).RunSweepAsync(CancellationToken.None);
+
+        Assert.Equal([candidate.Key], report.Enqueued);
+        var run = Assert.Single(tracker.Snapshot());
+        Assert.Equal(expectedKind, run.Kind);
+        Assert.Equal(expectedKind, queue.TryGetQueued(run.RunId)?.Kind);
+    }
+
     [Fact]
     public async Task Sweep_require_command_skips_plain_new_human_comments()
     {
@@ -203,54 +289,6 @@ public class DiscoveryServiceTests
         Assert.Equal(EnqueueTrigger.Discovery, queued.Trigger);
     }
 
-    [Fact]
-    public async Task Sweep_skips_bot_authored_commit_on_warmed_mirror()
-    {
-        var candidate = Candidate(22, headSha: "bot-head");
-        var source = new FakePullRequestSource
-        {
-            OpenPullRequests = [candidate],
-            WorkItems = [new WorkItem(1, "t", "bug", null, null, "New")],
-        };
-        var root = Path.Combine(Path.GetTempPath(), "reviewforge-discovery-loop-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            var git = new FakeGitOps
-            {
-                HeadInfo = new TipCommitInfo(
-                    "reviewforge@example.com",
-                    "fix(src): quote variable\n\nReviewForge-Run: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\n"),
-            };
-            var pool = new RepoCheckoutPool(git, new FakeWorkspaceFs(), root);
-            Directory.CreateDirectory(pool.MirrorPath(candidate.Key.RepositoryId));
-            var service = new DiscoveryService(
-                source, new FakeFindingStore(), new InMemoryReviewQueue(), new RunTracker(), new InFlightClaims(),
-                new DiscoveryOptions {TargetBranches = ["main"]},
-                new RetentionOptions(),
-                pool,
-                NullLogger<DiscoveryService>.Instance,
-                TimeProvider.System,
-                new AutoFixOptions
-                {
-                    Enabled = true,
-                    PublishMode = AutoFixOptions.ModeCommitOnHead,
-                    CommitAuthorEmail = "reviewforge@example.com",
-                });
-
-            var report = await service.RunSweepAsync(CancellationToken.None);
-
-            Assert.Empty(report.Enqueued);
-            Assert.Contains(report.Skipped, item => item.Pr == candidate.Key && item.Reason == "bot-authored head");
-        }
-        finally
-        {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
-            }
-        }
-    }
-
     [Theory]
     [InlineData(false, "main", "alice", false, false)]
     [InlineData(true, "main", "alice", false, false)]
@@ -258,7 +296,7 @@ public class DiscoveryServiceTests
     [InlineData(false, "main", "bob", false, false)]
     [InlineData(true, "main", "alice", true, false)]
     [InlineData(true, "main", "alice", false, true)]
-    public async Task Sweep_recovers_accepted_unconfirmed_push_without_reviewing_bot_head(
+    public async Task Sweep_recovers_legacy_push_before_gates_and_only_enqueues_eligible_reviews(
         bool draft, string target, string creator, bool observed, bool unknown)
     {
         var root = Path.Combine(Path.GetTempPath(), "rf-push-recovery-" + Guid.NewGuid().ToString("N"));
@@ -266,33 +304,21 @@ public class DiscoveryServiceTests
         {
             var candidate = Candidate(22);
             var pr = candidate.Pr with { SourceRefName = "refs/heads/feature/fix" };
-            var options = new AutoFixOptions
-            {
-                Enabled = true, PublishMode = AutoFixOptions.ModeCommitOnHead,
-                CommitAuthorName = "ReviewForge", CommitAuthorEmail = "reviewforge@example.com",
-            };
-            var git = new FakeGitOps { RemoteTip = pr.SourceCommitSha };
-            var store = new FakeFindingStore { ThrowOnConfirmPushedFixes = new IOException("confirm interrupted") };
-            using (var original = new ReviewContext(candidate.Key, DateTimeOffset.UtcNow)
-            {
-                Fetch = new() { PullRequest = pr },
-                Repository = new() { RepoDir = root },
-                AutoFix = new() { AppliedFixes = [new AppliedFix("k1", new FixProposal("src/a.cs", 1, 1, "fixed", "repair", FixOrigin.Deterministic)) { AppliedToTree = true }] },
-            })
-            {
-                await Assert.ThrowsAsync<IOException>(() => new CommitFixesStage(git, store, options,
-                    NullLogger<CommitFixesStage>.Instance).ExecuteAsync(original, TestContext.Current.CancellationToken));
-            }
+            const string commitSha = "legacy-commit";
+            var git = new FakeGitOps {RemoteTip = pr.SourceCommitSha};
+            var store = new FakeFindingStore();
+            var runId = Guid.NewGuid();
+            store.SeedPushedFixes(candidate.Key, runId,
+                [new PushedFix(0, runId, "k1", commitSha, "fix(src): repair", 7,
+                    false, false, false, DateTimeOffset.UtcNow)]);
             var intent = Assert.Single(store.PushedFixes);
             Assert.False(intent.Pushed);
-            store.ThrowOnConfirmPushedFixes = null;
             candidate = candidate with
             {
-                Pr = pr with { SourceCommitSha = intent.CommitSha, IsDraft = draft, CreatorId = creator },
+                Pr = pr with {SourceCommitSha = commitSha, IsDraft = draft, CreatorId = creator},
                 TargetBranch = target, CreatorId = creator, CreatorName = creator,
             };
             git.RemoteTip = unknown ? "unrelated-head" : intent.CommitSha;
-            git.HeadInfo = new(options.CommitAuthorEmail!, Assert.Single(git.Commits).Message);
             var source = new FakePullRequestSource
             {
                 Pr = candidate.Pr,
@@ -314,10 +340,9 @@ public class DiscoveryServiceTests
             var queue = new InMemoryReviewQueue();
             var tracker = new RunTracker();
             var service = new DiscoveryService(source, store, queue, tracker, claims,
-                new DiscoveryOptions { TargetBranches = ["main"], Creators = ["alice"] }, new RetentionOptions(), pool,
-                autoFix: options,
+                new DiscoveryOptions {TargetBranches = ["main"], Creators = ["alice"]}, new RetentionOptions(), pool,
                 pushRecovery: new PushedFixRecoveryService(store, source, git, pool, claims,
-                    new PushCredentials(null, options.CommitAuthorName, options.CommitAuthorEmail),
+                    new PushCredentials(null, "ReviewForge", "reviewforge@example.com"),
                     NullLogger<PushedFixRecoveryService>.Instance));
 
             var report = await service.RunSweepAsync(TestContext.Current.CancellationToken);
@@ -330,23 +355,57 @@ public class DiscoveryServiceTests
             Assert.Equal(!observed && !unknown ? 1 : 0, recovered.Outcome.PostedReplies);
             Assert.Equal(observed ? 1 : 0, recovered.Outcome.ObservedReplies);
             Assert.Equal(unknown ? 1 : 0, recovered.Outcome.Unresolved);
-            Assert.Single(report.Skipped);
+            var shouldEnqueue = !draft && target == "main" && creator == "alice";
+            PrKey[] expectedEnqueues = shouldEnqueue ? [candidate.Key] : [];
+            Assert.Equal(expectedEnqueues, report.Enqueued);
+            Assert.Equal(shouldEnqueue ? 0 : 1, report.Skipped.Count);
+            Assert.Equal(shouldEnqueue ? 1 : 0, tracker.Snapshot().Count);
             Assert.Equal(!unknown, Assert.Single(store.PushedFixes).Pushed);
             Assert.Equal(!unknown, Assert.Single(store.PushedFixes).ReplyPosted);
             if (!observed && !unknown) Assert.Contains("Fixed in", Assert.Single(source.Replies).Text);
             else Assert.Empty(source.Replies);
-            Assert.Single(git.Pushes);
-            Assert.Single(git.Commits);
-            Assert.Empty(report.Enqueued);
-            Assert.Empty(tracker.Snapshot());
+            Assert.Empty(git.Pushes);
+            Assert.Empty(git.Commits);
             Assert.Empty(store.Runs);
-            Assert.False(claims.IsClaimed(candidate.Key));
+            Assert.Equal(shouldEnqueue, claims.IsClaimed(candidate.Key));
             Assert.Empty(Directory.GetDirectories(Path.Combine(root, "private")));
         }
         finally
         {
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task Sweep_recovers_pending_fix_outside_active_inventory_and_filters()
+    {
+        var pr = new PrKey("o", "p", "r", 404);
+        var runId = Guid.NewGuid();
+        var store = new FakeFindingStore();
+        store.SeedPushedFixes(pr, runId,
+            [new(0, runId, "legacy", "unknown-sha", "fix: repair", null, false, false, false, DateTimeOffset.UtcNow)]);
+        var source = new FakePullRequestSource
+        {
+            OpenPullRequests = [],
+            ThrowOnGetPullRequest = new IOException("closed PR is unavailable"),
+        };
+        var git = new FakeGitOps();
+        var claims = new InFlightClaims();
+        var pool = new RepoCheckoutPool(git, new FakeWorkspaceFs(), Path.Combine(Path.GetTempPath(), "rf-pending-fixes"));
+        var recovery = new PushedFixRecoveryService(store, source, git, pool, claims,
+            new PushCredentials(null, null, null), NullLogger<PushedFixRecoveryService>.Instance);
+        var service = new DiscoveryService(source, store, new InMemoryReviewQueue(), new RunTracker(), claims,
+            new DiscoveryOptions {TargetBranches = ["ignored"], Creators = ["nobody"]}, new RetentionOptions(),
+            pushRecovery: recovery);
+
+        var report = await service.RunSweepAsync(TestContext.Current.CancellationToken);
+
+        Assert.Empty(report.Enqueued);
+        Assert.Empty(report.Skipped);
+        var result = Assert.Single(report.Recoveries);
+        Assert.Equal(pr, result.Pr);
+        Assert.Equal("failed", result.Status);
+        Assert.Equal(nameof(IOException), result.Error);
     }
 
     [Fact]

@@ -110,7 +110,9 @@ public sealed record ReviewThread(
 {
     public ThreadComment? LastComment => Comments.Count == 0 ? null : Comments[^1];
     public ThreadComment? LastNonSystemComment => Comments.LastOrDefault(comment => comment.Origin != ThreadCommentOrigin.System);
-    public bool HasPendingHumanReply => LastNonSystemComment is {IsHuman: true};
+    public ThreadComment? LastNonRetiredComment => Comments.LastOrDefault(comment =>
+        comment.Origin != ThreadCommentOrigin.System && !RetiredCommandDetector.IsFixit(comment.Text));
+    public bool HasPendingHumanReply => LastNonRetiredComment is {IsHuman: true};
 }
 
 /// <summary>File location of a PR thread (from the provider's thread context). Null for

@@ -11,6 +11,8 @@ public sealed class ResolveOptions
 
     /// <summary>Immutable commenter ids permitted to request resolve actions; empty limits requests to the PR creator.</summary>
     public string[] AllowedCommenters { get; set; } = [];
+    public string? CommitAuthorName { get; set; }
+    public string? CommitAuthorEmail { get; set; }
 
     [Range(0, 50)] public int MaxWritableFiles { get; set; } = 8;
     [Range(1, 50)] public int MaxThreadsPerRun { get; set; } = 10;

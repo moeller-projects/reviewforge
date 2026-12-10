@@ -30,7 +30,7 @@ public static class FindingPublication
 
     public static ReviewThread? FindUpdateTarget(IEnumerable<ReviewThread> threads, RichFinding finding, string botId)
         // A suggestion must get its own current fix-range anchor, never inherit an older thread's range.
-        => finding.AppliedFix is { CommitSha: null } ? null : threads.FirstOrDefault(t => t.DedupeKey == finding.DedupeKey
+        => finding.AppliedFix is not null ? null : threads.FirstOrDefault(t => t.DedupeKey == finding.DedupeKey
             && t.Status is ReviewThreadStatus.Active or ReviewThreadStatus.Pending
             && t.Comments.FirstOrDefault(c => c.Origin != ThreadCommentOrigin.System) is { IsBot: true } root
             && string.Equals(root.AuthorId, botId, StringComparison.OrdinalIgnoreCase));

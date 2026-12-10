@@ -441,7 +441,7 @@ public class OptionsValidationTests
         var options = provider.GetRequiredService<IOptions<AutoFixOptions>>().Value;
         Assert.False(options.Enabled);
         Assert.Empty(options.AllowedAuthors);
-        Assert.Equal(AutoFixPublishMode.Suggestion, options.PublishMode);
+        Assert.Equal(3, options.MaxFixesPerRun);
     }
 
     [Fact]
@@ -455,74 +455,6 @@ public class OptionsValidationTests
         Assert.Contains("AllowedAuthors must be non-empty", ex.Message);
     }
 
-    [Fact]
-    public void AutoFix_reserved_publish_mode_is_rejected()
-    {
-        using var provider = Build([.. With(ValidConfig(), ("AutoFix:PublishMode", "StackedBranch"))]);
-
-        var ex = Assert.Throws<OptionsValidationException>(
-            () => provider.GetRequiredService<IOptions<AutoFixOptions>>().Value);
-
-        Assert.Contains("Suggestion' or 'CommitOnHead", ex.Message);
-    }
-
-    [Fact]
-    public void AutoFix_commit_on_head_requires_commit_identity_when_enabled()
-    {
-        using var provider = Build([.. With(
-            ValidConfig(),
-            ("AutoFix:Enabled", "true"),
-            ("AutoFix:AllowedAuthors:0", "creator-1"),
-            ("AutoFix:PublishMode", "CommitOnHead"))]);
-
-        var ex = Assert.Throws<OptionsValidationException>(
-            () => provider.GetRequiredService<IOptions<AutoFixOptions>>().Value);
-
-        Assert.Contains("AutoFix:CommitAuthorName and AutoFix:CommitAuthorEmail are required", ex.Message);
-    }
-
-    [Fact]
-    public void AutoFix_commit_on_head_with_identity_is_valid()
-    {
-        using var provider = Build([.. With(
-            ValidConfig(),
-            ("AutoFix:Enabled", "true"),
-            ("AutoFix:AllowedAuthors:0", "creator-1"),
-            ("AutoFix:PublishMode", "CommitOnHead"),
-            ("AutoFix:CommitAuthorName", "reviewforge[bot]"),
-            ("AutoFix:CommitAuthorEmail", "reviewforge@example.com"))]);
-
-        var options = provider.GetRequiredService<IOptions<AutoFixOptions>>().Value;
-
-        Assert.True(options.IsCommitOnHead);
-    }
-
-    [Fact]
-    public void AutoFix_disabled_commit_on_head_is_inert_without_identity()
-    {
-        using var provider = Build([.. With(
-            ValidConfig(),
-            ("AutoFix:PublishMode", "CommitOnHead"))]);
-
-        var options = provider.GetRequiredService<IOptions<AutoFixOptions>>().Value;
-
-        Assert.False(options.Enabled);
-        Assert.False(options.IsCommitOnHead);
-    }
-
-    [Theory]
-    [InlineData("bogus")]
-    [InlineData("Stacked")]
-    public void AutoFix_unknown_commit_granularity_is_rejected(string granularity)
-    {
-        using var provider = Build([.. With(ValidConfig(), ("AutoFix:CommitGranularity", granularity))]);
-
-        var ex = Assert.Throws<OptionsValidationException>(
-            () => provider.GetRequiredService<IOptions<AutoFixOptions>>().Value);
-
-        Assert.Contains("CommitGranularity must be 'PerFix' or 'Single'", ex.Message);
-    }
-
     [Theory]
     [InlineData("0")]
     [InlineData("51")]
@@ -532,6 +464,61 @@ public class OptionsValidationTests
 
         Assert.Throws<OptionsValidationException>(
             () => provider.GetRequiredService<IOptions<AutoFixOptions>>().Value);
+    }
+
+    [Fact]
+    public void Resolve_enabled_requires_identity_in_resolve_section()
+    {
+        using var provider = Build([.. With(ValidConfig(),
+            ("Resolve:Enabled", "true"),
+            ("Resolve:AllowedAuthors:0", "creator-1"))]);
+
+        var ex = Assert.Throws<OptionsValidationException>(
+            () => provider.GetRequiredService<IOptions<ResolveOptions>>().Value);
+
+        Assert.Contains("Resolve:CommitAuthorName and Resolve:CommitAuthorEmail", ex.Message);
+    }
+
+    [Fact]
+    public void Resolve_disabled_does_not_require_commit_identity()
+    {
+        using var provider = Build([.. ValidConfig()]);
+
+        var options = provider.GetRequiredService<IOptions<ResolveOptions>>().Value;
+
+        Assert.False(options.Enabled);
+        Assert.Null(options.CommitAuthorName);
+        Assert.Null(options.CommitAuthorEmail);
+    }
+
+    [Fact]
+    public void Push_credentials_bind_identity_from_resolve_options()
+    {
+        using var provider = Build([.. With(ValidConfig(),
+            ("Resolve:CommitAuthorName", "resolve-bot"),
+            ("Resolve:CommitAuthorEmail", "resolve@example.test"),
+            ("AutoFix:CommitAuthorName", "stale-review-bot"),
+            ("AutoFix:CommitAuthorEmail", "stale-review@example.test"))]);
+
+        var credentials = provider.GetRequiredService<PushCredentials>();
+
+        Assert.Equal("resolve-bot", credentials.AuthorName);
+        Assert.Equal("resolve@example.test", credentials.AuthorEmail);
+    }
+
+    [Fact]
+    public void Resolve_identity_binds_from_resolve_section()
+    {
+        using var provider = Build([.. With(ValidConfig(),
+            ("Resolve:Enabled", "true"),
+            ("Resolve:AllowedAuthors:0", "creator-1"),
+            ("Resolve:CommitAuthorName", "reviewforge[bot]"),
+            ("Resolve:CommitAuthorEmail", "reviewforge@example.com"))]);
+
+        var options = provider.GetRequiredService<IOptions<ResolveOptions>>().Value;
+
+        Assert.Equal("reviewforge[bot]", options.CommitAuthorName);
+        Assert.Equal("reviewforge@example.com", options.CommitAuthorEmail);
     }
 
     [Fact]

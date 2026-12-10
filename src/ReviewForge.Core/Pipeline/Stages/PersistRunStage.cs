@@ -26,7 +26,7 @@ public sealed class PersistRunStage(
         // write must not persist a run the publish stages never ran.
         ct.ThrowIfCancellationRequested();
 
-        var findings = AppliedFixPersistence.BuildFinalRows(
+        var findings = AppliedFixPersistence.BuildRows(
             ctx, key => ctx.Published.PostedThreadIds.TryGetValue(key, out var id) ? id : null);
 
         // Watermark for the follow-up gate (P2-24): the newest comment timestamp observed at

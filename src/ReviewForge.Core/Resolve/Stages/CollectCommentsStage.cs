@@ -33,23 +33,19 @@ public sealed class CollectCommentsStage(
             var deferred = previousAction?.Outcome == ResolutionOutcome.Deferred;
             if (thread.Status is ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed || thread.Comments.Count == 0)
                 continue;
-            var latestHuman = thread.Comments.LastOrDefault(c => c.IsHuman);
+            var latestHuman = thread.Comments.LastOrDefault(c =>
+                c.IsHuman && !RetiredCommandDetector.IsFixit(c.Text));
             if (latestHuman is null
                 || (!deferred && resolve.ResolveWatermark is { } watermark && latestHuman.PublishedAt <= watermark)
                 || (!deferred && previousAction is not null && latestHuman.PublishedAt <= previousAction.CreatedAt))
                 continue;
-            // "/fixit" belongs to the auto-fix pipeline. "/resolve" stays: the command
-            // comment IS a resolution request (its text may carry the actual instructions);
-            // dropping it would leave a command-only PR with nothing to resolve even though
-            // the command was acknowledged.
-            if (Command(latestHuman.Text, "/fixit"))
-                continue;
+            // Retired /fixit comments are inert; /resolve remains a resolution request.
             var resolveCommand = ResolveCommandDetector.Find(
                 thread, ctx.RequirePullRequest().CreatorId, resolve.ResolveWatermark);
             if (requireCommand && resolveCommand is null && !deferred)
                 continue;
             if (!deferred && resolveCommand is null
-                && (thread.LastNonSystemComment is not {IsHuman: true}
+                && (thread.LastNonRetiredComment is not {IsHuman: true}
                     || (thread.DedupeKey is not null && !thread.HasPendingHumanReply)))
                 continue;
             var allowed = authorOnly
@@ -63,7 +59,8 @@ public sealed class CollectCommentsStage(
                 thread.Anchor is null ? null : thread.Anchor with {FilePath = RepoPath.Normalize(thread.Anchor.FilePath)},
                 latestHuman.AuthorId,
                 latestHuman.AuthorName,
-                thread.Comments.Where(comment => comment.Origin != ThreadCommentOrigin.System).ToArray(),
+                thread.Comments.Where(comment => comment.Origin != ThreadCommentOrigin.System
+                    && !RetiredCommandDetector.IsFixit(comment.Text)).ToArray(),
                 requestText.Length <= 1000 ? requestText : requestText[..1000],
                 allowed));
         }
@@ -91,7 +88,4 @@ public sealed class CollectCommentsStage(
         return await source.GetThreadsAsync(ctx.Pr, ct).ConfigureAwait(false);
     }
 
-    private static bool Command(string text, string command)
-        => text.TrimStart().StartsWith(command, StringComparison.OrdinalIgnoreCase)
-           && (text.TrimStart().Length == command.Length || char.IsWhiteSpace(text.TrimStart()[command.Length]));
 }

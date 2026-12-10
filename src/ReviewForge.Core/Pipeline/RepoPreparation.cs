@@ -13,7 +13,6 @@ public sealed record RepoPreparation : IDisposable
     public string DiffText { get; init; } = string.Empty;
     public DiffIndex? Diff { get; init; }
     public IReadOnlyCollection<string>? ReviewableFiles { get; init; }
-    public TipCommitInfo? HeadCommitInfo { get; init; }
     public ThreadsRefreshOverlap? PendingThreadsRefresh { get; init; }
     public DateTimeOffset? RepoPreparedAt { get; init; }
     public Task<string?>? PendingEnrichment { get; init; }
