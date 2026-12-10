@@ -85,12 +85,12 @@ public interface IFindingStore
 
     /// <summary>
     /// In-flight shells (CompletedAt == null) older than <paramref name="olderThan"/>, across
-    /// all PRs — startup reaper input (P1-12). Findings are not loaded.
+    /// all PRs — startup reaper input. Findings are not loaded.
     /// </summary>
     Task<IReadOnlyList<ReviewRun>> GetStaleShellsAsync(DateTimeOffset olderThan, CancellationToken ct);
 
     /// <summary>
-    /// Deletes runs older than <paramref name="olderThan"/> (P2-26), keeping at least
+    /// Deletes runs older than <paramref name="olderThan"/>, keeping at least
     /// <paramref name="minRunsPerPr"/> runs per PR regardless of age and never the latest
     /// completed run per PR (dedupe continuity). Finding rows of pruned runs are deleted
     /// with them. Returns the number of runs pruned.

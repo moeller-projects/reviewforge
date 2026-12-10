@@ -152,7 +152,7 @@ public sealed class ReviewCollector
     }
 
     /// <summary>Keys accepted this run as verbatim regressions of previously resolved
-    /// findings — their Fixed/Closed threads are reopened by triage (P1-11).</summary>
+    /// findings — their Fixed/Closed threads are reopened by triage.</summary>
     public IReadOnlyCollection<string> RegressedKeys
     {
         get

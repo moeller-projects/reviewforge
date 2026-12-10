@@ -84,6 +84,21 @@ Review: independent documentation review approved the slice with two minor findi
 Changed prose references from unstable stage number 11 to `commit-fixes` and omitted the
 machine-specific absolute worktree path from the committed ledger.
 
+### 02 — config warning/audit cleanup (`cleanup/config-warnings`)
+
+Implemented, tests unrun:
+
+- Removed the one-release warnings for ignored `RepoReadTools:Grep*` and `Review:Sharding` keys.
+  The options test still asserts that legacy values do not override the `Review` defaults.
+- Removed stale README guidance for those warnings and the moved enrichment key.
+- Removed audit ticket identifiers from live source comments and README; retained functional prose.
+  `CollectingLoggerProvider` remains because Service tests still use it.
+
+Static evidence: `git diff --check` passed; `git grep -nE 'P[0-9]-[0-9]+|OBS-[0-9]+' -- src README.md AGENTS.md docs`
+returned no matches; `git grep -n 'Sharding|RepoReadTools:Grep' -- src README.md` returned no matches.
+The regression test was edited before the implementation, but red/green execution, build and restore
+were not authorized and were not run. Independent static review approved with no findings.
+
 ## Verification gaps
 
 - Not run — not authorized: dependency restore/install, build, .NET tests/coverage, dashboard JS
