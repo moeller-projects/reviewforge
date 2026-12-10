@@ -43,7 +43,7 @@ public sealed class SqliteReviewQueueTests : IDisposable
         var pending = Request(2);
         queue.TryEnqueue(claimed);
         queue.TryEnqueue(pending);
-        await ClaimOneAsync(queue);
+        var originalClaim = await ClaimDeliveryAsync(queue);
         var restarted = NewQueue(_DbPath);
         var keys = Enumerable.Range(1, 501).Select(i => new PrKey("o", "p", "r", i)).ToArray();
         var rows = await restarted.GetPendingAsync(keys, TestContext.Current.CancellationToken);
@@ -54,8 +54,11 @@ public sealed class SqliteReviewQueueTests : IDisposable
         Assert.Equal("head", row.Request.HeadSha);
         Assert.False(Assert.Single(rows, r => r.Request.RunId == pending.RunId).IsClaimed);
         Assert.Null(restarted.TryGetQueued(claimed.RunId));
-        Assert.True(queue.RenewClaim(claimed.RunId));
-        Assert.False(restarted.RenewClaim(claimed.RunId));
+        Assert.True(restarted.TryGetByRunId(claimed.RunId)!.IsClaimed);
+        Assert.False(restarted.TryGetByRunId(pending.RunId)!.IsClaimed);
+        Assert.Null(restarted.TryGetByRunId(Guid.NewGuid()));
+        Assert.NotNull(restarted.RenewClaim(originalClaim.Lease));
+        Assert.Null(restarted.RenewClaim(originalClaim.Lease with { Token = Guid.NewGuid() }));
         Assert.Empty(await restarted.GetPendingAsync([], TestContext.Current.CancellationToken));
     }
 
@@ -208,10 +211,10 @@ public sealed class SqliteReviewQueueTests : IDisposable
         {
             try
             {
-                await foreach (var request in queue.ReadAllAsync(cts.Token))
+                await foreach (var delivery in queue.ReadAllAsync(cts.Token))
                 {
-                    claimed.Add(request.RunId);
-                    queue.Acknowledge(request.RunId);
+                    claimed.Add(delivery.Request.RunId);
+                    Assert.True(queue.Acknowledge(delivery.Lease));
                 }
             }
             catch (OperationCanceledException) when (cts.IsCancellationRequested)
@@ -233,66 +236,151 @@ public sealed class SqliteReviewQueueTests : IDisposable
     }
 
     [Fact]
-    public async Task RenewClaim_extends_the_lease_past_the_ttl_and_requires_ownership()
+    public async Task RenewClaim_extends_only_a_live_attempt_lease()
     {
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
         var queue = NewQueue(_DbPath, clock: clock);
         var request = Request(1);
         Assert.True(queue.TryEnqueue(request).Accepted);
-        var claimed = await ClaimOneAsync(queue);
-        Assert.Equal(request.RunId, claimed.RunId);
+        var delivery = await ClaimDeliveryAsync(queue);
+        var current = delivery.Lease;
 
-        // A live worker renews every few minutes; an active claim must never become
-        // reclaimable, even well past the raw TTL.
         for (var i = 0; i < 4; i++)
         {
             clock.Advance(TimeSpan.FromMinutes(3));
-            Assert.True(queue.RenewClaim(request.RunId));
+            current = Assert.IsType<QueueLease>(queue.RenewClaim(current));
+            Assert.Equal(delivery.Lease.Token, current.Token);
+            Assert.True(current.ExpiresAt > delivery.Lease.ExpiresAt);
         }
 
-        clock.Advance(TimeSpan.FromMinutes(9)); // within 10 min of the LAST renewal
-        // Nothing claimable: the renewed lease holds.
+        clock.Advance(TimeSpan.FromMinutes(9));
         Assert.Null(await ProbeClaimableAsync(new SqliteReviewQueue(
             $"Data Source={_DbPath};Pooling=False", 100, clock, pollInterval: TimeSpan.FromMilliseconds(10))));
-
-        // Ownership matters: an unknown run id is not renewable.
-        Assert.False(queue.RenewClaim(Guid.NewGuid()));
+        Assert.Null(queue.RenewClaim(new QueueLease(Guid.NewGuid(), Guid.NewGuid(), clock.GetUtcNow().AddMinutes(10))));
     }
 
     [Fact]
-    public async Task Reclaimed_rows_stop_renewing_for_the_original_consumer()
-    {
-        // After the lease lapses and another consumer reclaims the row, the original
-        // consumer's renewal no longer matches ClaimedBy and reports false.
-        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
-        var original = NewQueue(_DbPath, clock: clock);
-        var request = Request(1);
-        Assert.True(original.TryEnqueue(request).Accepted);
-        await ClaimOneAsync(original);
-
-        clock.Advance(TimeSpan.FromMinutes(11)); // original worker died without renewing
-
-        var successor = NewQueue(_DbPath, clock: clock);
-        var reclaimed = await ClaimOneAsync(successor);
-        Assert.Equal(request.RunId, reclaimed.RunId);
-
-        Assert.False(original.RenewClaim(request.RunId));
-        Assert.True(successor.RenewClaim(request.RunId));
-    }
-
-    [Fact]
-    public async Task Expired_claims_are_reclaimed_for_crash_recovery()
+    public async Task Expired_claim_is_reclaimed_with_new_token_and_fences_old_owner()
     {
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
         var queue = NewQueue(_DbPath, clock: clock);
         var request = Request(1);
         Assert.True(queue.TryEnqueue(request).Accepted);
-        Assert.NotNull(await ClaimOneAsync(queue)); // claimed by a "worker" that then dies
+        var first = await ClaimDeliveryAsync(queue);
 
-        clock.Advance(TimeSpan.FromMinutes(11)); // past the 10-minute claim TTL
+        clock.Advance(TimeSpan.FromMinutes(11));
 
-        var reclaimed = await ClaimOneAsync(queue);
-        Assert.Equal(request.RunId, reclaimed.RunId); // same row, re-claimed
+        var next = await ClaimDeliveryAsync(queue);
+        Assert.Equal(request.RunId, next.Request.RunId);
+        Assert.NotEqual(first.Lease.Token, next.Lease.Token);
+        Assert.Null(queue.RenewClaim(first.Lease));
+        Assert.False(queue.Acknowledge(first.Lease));
+        var staleButLive = first.Lease with { ExpiresAt = clock.GetUtcNow().AddMinutes(10) };
+        Assert.Null(queue.RenewClaim(staleButLive));
+        Assert.False(queue.Acknowledge(staleButLive));
+        Assert.True(queue.TryGetByRunId(request.RunId)!.IsClaimed);
+        Assert.True(queue.Acknowledge(next.Lease));
+        Assert.Equal(0, queue.ApproximateDepth);
+    }
+
+    [Fact]
+    public async Task Expired_legacy_worker_id_claim_is_reclaimed_without_a_schema_change()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var queue = NewQueue(_DbPath, clock: clock);
+        var request = Request(1);
+        Assert.True(queue.TryEnqueue(request).Accepted);
+        using (var connection = new SqliteConnection($"Data Source={_DbPath};Pooling=False"))
+        {
+            await connection.OpenAsync(TestContext.Current.CancellationToken);
+            await using var update = connection.CreateCommand();
+            update.CommandText = "UPDATE QueuedRuns SET ClaimedBy = 'legacy-worker', ClaimedAt = $claimedAt WHERE RunId = $runId";
+            update.Parameters.AddWithValue("$claimedAt", (clock.GetUtcNow() - TimeSpan.FromMinutes(11)).UtcDateTime.ToString("O"));
+            update.Parameters.AddWithValue("$runId", request.RunId.ToString());
+            await update.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        }
+
+        var reclaimed = await ClaimDeliveryAsync(queue);
+
+        Assert.Equal(request.RunId, reclaimed.Request.RunId);
+        Assert.NotEqual(Guid.Empty, reclaimed.Lease.Token);
+        Assert.True(queue.Acknowledge(reclaimed.Lease));
+    }
+
+    [Fact]
+    public async Task Claimed_lease_deadline_starts_after_waiting_for_sqlite_write_lock()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var queue = NewQueue(_DbPath, clock: clock);
+        var request = Request(1);
+        Assert.True(queue.TryEnqueue(request).Accepted);
+        using var lockConnection = new SqliteConnection($"Data Source={_DbPath};Pooling=False");
+        await lockConnection.OpenAsync(TestContext.Current.CancellationToken);
+        using var writeLock = lockConnection.BeginTransaction(deferred: false);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var claim = Task.Run(async () =>
+        {
+            started.TrySetResult();
+            return await ClaimDeliveryAsync(queue);
+        });
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await Task.Delay(TimeSpan.FromMilliseconds(100), TestContext.Current.CancellationToken);
+        Assert.False(claim.IsCompleted);
+
+        clock.Advance(TimeSpan.FromMinutes(10));
+        writeLock.Commit();
+
+        var delivery = await claim.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.True(delivery.Lease.ExpiresAt > clock.GetUtcNow());
+        Assert.True(queue.Acknowledge(delivery.Lease));
+    }
+
+    [Theory]
+    [InlineData("renew")]
+    [InlineData("ack")]
+    public async Task Lease_operations_recheck_expiry_after_waiting_for_sqlite_write_lock(string operationName)
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var queue = NewQueue(_DbPath, clock: clock);
+        var request = Request(1);
+        Assert.True(queue.TryEnqueue(request).Accepted);
+        var delivery = await ClaimDeliveryAsync(queue);
+        using var lockConnection = new SqliteConnection($"Data Source={_DbPath};Pooling=False");
+        await lockConnection.OpenAsync(TestContext.Current.CancellationToken);
+        using var writeLock = lockConnection.BeginTransaction(deferred: false);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var operation = Task.Run(() =>
+        {
+            started.TrySetResult();
+            return operationName == "renew"
+                ? queue.RenewClaim(delivery.Lease) is not null
+                : queue.Acknowledge(delivery.Lease);
+        });
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await Task.Delay(TimeSpan.FromMilliseconds(100), TestContext.Current.CancellationToken);
+        Assert.False(operation.IsCompleted);
+
+        clock.Advance(TimeSpan.FromMinutes(10));
+        writeLock.Commit();
+
+        Assert.False(await operation.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        Assert.True(queue.TryGetByRunId(request.RunId)!.IsClaimed);
+    }
+
+    [Fact]
+    public async Task Expired_lease_cannot_be_renewed_or_acknowledged_before_reclaim()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var queue = NewQueue(_DbPath, clock: clock);
+        var request = Request(1);
+        Assert.True(queue.TryEnqueue(request).Accepted);
+        var delivery = await ClaimDeliveryAsync(queue);
+
+        clock.Advance(TimeSpan.FromMinutes(10));
+
+        Assert.Null(queue.RenewClaim(delivery.Lease));
+        Assert.False(queue.Acknowledge(delivery.Lease));
+        Assert.True(queue.TryGetByRunId(request.RunId)!.IsClaimed);
     }
 
     [Fact]
@@ -323,10 +411,10 @@ public sealed class SqliteReviewQueueTests : IDisposable
         Assert.True(queue.TryEnqueue(request).Accepted);
         Assert.Equal(request.RunId, queue.TryGetQueued(request.RunId)?.RunId);
 
-        var claimed = await ClaimOneAsync(queue);
+        var claimed = await ClaimDeliveryAsync(queue);
         Assert.Null(queue.TryGetQueued(request.RunId)); // claimed rows are not "queued"
 
-        queue.Acknowledge(claimed.RunId);
+        Assert.True(queue.Acknowledge(claimed.Lease));
         Assert.Equal(0, queue.ApproximateDepth);
         Assert.Null(queue.TryGetQueued(request.RunId));
     }
@@ -351,18 +439,21 @@ public sealed class SqliteReviewQueueTests : IDisposable
 
     /// <summary>Claims exactly one row, tolerating the poll interval when the queue is empty.</summary>
     private static async Task<ReviewRequest> ClaimOneAsync(SqliteReviewQueue queue)
+        => (await ClaimDeliveryAsync(queue)).Request;
+
+    private static async Task<ClaimedReviewRequest> ClaimDeliveryAsync(SqliteReviewQueue queue)
     {
         var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        await foreach (var request in queue.ReadAllAsync(cts.Token))
+        await foreach (var delivery in queue.ReadAllAsync(cts.Token))
         {
-            return request;
+            return delivery;
         }
 
         throw new InvalidOperationException("enumeration ended without a claim");
     }
 
     /// <summary>Claims at most one row within a short window; null when nothing is claimable.</summary>
-    private static async Task<ReviewRequest?> ProbeClaimableAsync(SqliteReviewQueue queue)
+    private static async Task<ClaimedReviewRequest?> ProbeClaimableAsync(SqliteReviewQueue queue)
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
         try

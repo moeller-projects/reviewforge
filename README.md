@@ -23,7 +23,7 @@ src/
   ReviewForge.Infrastructure/ adapters: Ado/ (ADO SDK + retry policy), Git/ (LibGit2Sharp + operation
                               scheduler), Codex/ (OAuth file, streaming client), Chat/ (OpenAI/Codex
                               clients + LLM governor), Persistence/ (SQLite via EF Core), Filesystem/
-  ReviewForge.Service/        ASP.NET host: Endpoints, Queue/ (ReviewQueue+RunTracker, InFlightClaims),
+  ReviewForge.Service/        ASP.NET host: Endpoints, Queue/ (RunTracker, InFlightClaims),
                               Security/ (API-key filter), Logging/ (per-run JSONL), hosted workers
                               (ReviewWorker, DiscoverySweepWorker, CheckoutEvictionWorker,
                               ShellReaperService), Pipelines/ (AgentFactory, ReviewPipelineBuilder,
@@ -128,9 +128,8 @@ key, 409 when a review for the same PR is already in flight (the conflicting run
 the body), 429 over the submit limit (`Api:SubmitPermitLimit` per `Api:SubmitWindowSeconds`,
 default 10/60s), 503 when the bounded queue is full ·
 `GET /reviews/{runId}` (status: the bounded in-memory tracker first, then queued-row and
-store read-through — with `Persistence:QueueMode=Sqlite` queued and finalized runs stay
-visible across host restarts; with the default `Memory` mode in-flight status is lost on
-restart) · `POST /resolutions` (opt-in autonomous comment resolution) · `POST /reviews/discover` ·
+store read-through; queued and finalized runs stay visible across host restarts) ·
+`POST /resolutions` (opt-in autonomous comment resolution) · `POST /reviews/discover` ·
 `GET /health` (store-backed, unauthenticated) · `GET /alive` (liveness, unauthenticated). Rate limiting runs before API-key auth (auth is
 an endpoint filter, the limiter is middleware), so rejected requests still consume rate
 budget. The limiter always partitions by remote IP — never by the presented `X-Api-Key`,
@@ -320,14 +319,15 @@ Runtime and EF tooling share configuration and database-path resolution. See
   during writes and tolerates a power loss losing only the last transaction — safe for this
   dedupe/audit store. WAL requires POSIX advisory locks: keep `Persistence:StoreConnectionString` on a
   local disk (the shipped container volume is fine); on network filesystems use `Delete`.
-- `Persistence:QueueMode` — `Memory` (default, in-memory channel) or `Sqlite` (durable rows on
-  the store's database file). Sqlite mode survives host restarts: queued runs are re-claimed
-  after the claim TTL, `GET /reviews/{runId}` reads through the queue row (`Queued`) and the
-  store row (`Completed`/`Failed`), and expired claims are counted by
-  `reviewforge.queue.reclaimed_total`. In-flight PR claims remain in-memory for now — a
-  restarted run is re-acquired idempotently at dequeue. Recovery re-executes the request
-  from the beginning; it does not resume a persisted stage. Live stage progress and skipped
-  attempts are transient. Stale persisted run shells can be reaped as failures.
+- The ingest queue is durable SQLite rows on the store's database file. Queued runs survive
+  restarts and are re-claimed after the queue lease expires (10 min). Each dequeue gets a unique
+  attempt token, so a stale attempt cannot renew or acknowledge its successor's row. The
+  process-local PR claim has no TTL and is not distributed coordination: run exactly one Service
+  instance per database. `GET /reviews/{runId}` reads through the queue row (`Queued`) and the
+  store row (`Completed`/`Failed`); reclaimed rows are counted by
+  `reviewforge.queue.reclaimed_total`. Recovery re-executes the request from the beginning; it
+  does not resume a persisted stage. Live stage progress and skipped attempts are transient.
+  Stale persisted run shells can be reaped as failures.
 - `Review:Sharding` was removed (unused); large diffs use the `MaxDiffChars` truncation path.
 - `Reasoning:FollowUpModel` — optional cheaper/faster model for the Fast tier: follow-up
   reviews and `/fixit` passes route to it; full reviews keep `Reasoning:Model`. Must carry

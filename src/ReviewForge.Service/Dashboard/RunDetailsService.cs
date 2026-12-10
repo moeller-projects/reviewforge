@@ -83,6 +83,7 @@ public sealed class RunDetailsService(RunSubmissionService runs, IFindingStore s
     {
         Detail = status.State switch
         {
+            RunState.Queued => status.Detail == "Awaiting queue lease reclamation" ? status.Detail : null,
             RunState.Failed => "internal error — see run log",
             RunState.Skipped => status.Detail switch
             {

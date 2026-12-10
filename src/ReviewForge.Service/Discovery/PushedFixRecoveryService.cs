@@ -24,8 +24,6 @@ public sealed class PushedFixRecoveryService(
         var outcome = new PushedFixRecoveryOutcome(0);
         var claimId = Guid.NewGuid();
         var claimed = false;
-        using var heartbeatStop = new CancellationTokenSource();
-        Task? heartbeat = null;
         try
         {
             var intents = await store.GetUnconfirmedPushedFixesAsync(pr, ct).ConfigureAwait(false);
@@ -35,7 +33,6 @@ public sealed class PushedFixRecoveryService(
             outcome = new PushedFixRecoveryOutcome(pending);
             claimed = claims.TryClaim(pr, claimId, out _);
             if (!claimed) return new(pr, "busy", outcome);
-            heartbeat = new ClaimHeartbeat(claims, pr, claimId, claims.Ttl / 3).RunUntilCancelled(heartbeatStop.Token);
             // The previous owner may have finished between the initial read and our claim.
             intents = await store.GetUnconfirmedPushedFixesAsync(pr, ct).ConfigureAwait(false);
             unreplied = await store.GetUnrepliedPushedFixesAsync(pr, ct).ConfigureAwait(false);
@@ -43,7 +40,7 @@ public sealed class PushedFixRecoveryService(
             if (outcome.Unresolved == 0) return null;
             using var ctx = new ReviewContext(pr, DateTimeOffset.UtcNow, claimId)
             {
-                PublishGuard = () => claims.IsHeldBy(pr, claimId),
+                PublishGuard = () => claims.IsHeldBy(pr, claimId, claimId),
             };
             var current = await source.GetPullRequestAsync(pr, ct).ConfigureAwait(false);
             ctx.Fetch = ctx.Fetch with { PullRequest = current };
@@ -64,8 +61,6 @@ public sealed class PushedFixRecoveryService(
         }
         finally
         {
-            await heartbeatStop.CancelAsync().ConfigureAwait(false);
-            if (heartbeat is not null) await heartbeat.ConfigureAwait(false);
             if (claimed) claims.Release(pr, claimId);
         }
     }

@@ -19,9 +19,9 @@ public sealed class FindingObservationWorkerTests
     public async Task Strict_verifier_failure_is_persisted_with_full_candidate_but_no_dedupe_identity()
     {
         var key = new PrKey("org", "project", "repo", 1);
-        var queue = new ReviewQueue();
+        var queue = new InMemoryReviewQueue();
         var tracker = new RunTracker();
-        var claims = new InFlightClaims(TimeProvider.System, TimeSpan.FromHours(1));
+        var claims = new InFlightClaims();
         var store = new FakeFindingStore();
         var request = new ReviewRequest(Guid.NewGuid(), key, DateTimeOffset.UtcNow, Kind: RunKind.ReviewDraft);
         Assert.True(queue.TryEnqueue(request).Accepted);
@@ -103,7 +103,7 @@ public sealed class FindingObservationWorkerTests
         Assert.Equal("Caller code is unavailable.", observation.VerificationExplanation);
         Assert.Equal(observation.FindingJson, Assert.Single(run.Findings).FindingJson);
         Assert.Equal(1, FindingObservationCounts.From(run.FindingObservations!).Accepted);
-        var runs = new RunSubmissionService(new ReviewQueue(), new RunTracker(), new InFlightClaims(), store,
+        var runs = new RunSubmissionService(new InMemoryReviewQueue(), new RunTracker(), new InFlightClaims(), store,
             TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
         var details = await new RunDetailsService(runs, store, store).GetAsync(run.Id, ct);
         var finding = Assert.Single(details!.Findings);

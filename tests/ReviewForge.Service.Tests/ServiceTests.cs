@@ -157,12 +157,15 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
             services.RemoveAll<IPersistenceInitializer>();
             services.RemoveAll<IGitOps>();
             services.RemoveAll<IChatClientFactory>();
+            services.RemoveAll<IReviewQueue>();
 
             services.AddSingleton<IPullRequestSource>(Source);
             services.AddSingleton<IFindingStore>(Store);
             services.AddSingleton<IPersistenceInitializer>(Persistence);
             services.AddSingleton<IGitOps>(Git);
             services.AddSingleton<IChatClientFactory>(new FakeChatClientFactory(Chat));
+            services.AddSingleton<InMemoryReviewQueue>();
+            services.AddSingleton<IReviewQueue>(sp => sp.GetRequiredService<InMemoryReviewQueue>());
         });
     }
 
@@ -381,7 +384,7 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
         public async Task Failed_run_marks_status_and_worker_keeps_draining()
         {
             // Standalone worker with its own queue — no race with the hosted worker.
-            var queue = new ReviewQueue();
+            var queue = new InMemoryReviewQueue();
             var tracker = new RunTracker();
             var standaloneWorkDir = Path.Combine(Path.GetTempPath(), "reviewforge-failing-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(standaloneWorkDir);
@@ -1157,7 +1160,7 @@ public sealed class QueueFailureTests
     public async Task Queue_failure_releases_claim()
     {
         using var factory = new ReviewForgeFactory();
-        factory.Services.GetRequiredService<ReviewQueue>().Complete();
+        factory.Services.GetRequiredService<InMemoryReviewQueue>().Complete();
         var client = factory.CreateClient();
         var response = await client.PostAsJsonAsync("/reviews",
             new {org = "o", project = "p", repositoryId = "closed", prId = 99});

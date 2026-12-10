@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Time.Testing;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
+using ReviewForge.Testing;
 using Xunit;
 
 namespace ReviewForge.Service.Tests;
@@ -12,7 +13,7 @@ public class QueueTests
     [Fact]
     public void TryEnqueue_rejects_when_full()
     {
-        var queue = new ReviewQueue(capacity: 2);
+        var queue = new InMemoryReviewQueue(capacity: 2);
         var first = queue.TryEnqueue(new ReviewRequest(Guid.NewGuid(), Key, DateTimeOffset.UtcNow));
         var second = queue.TryEnqueue(new ReviewRequest(Guid.NewGuid(), Key with {PrId = 2}, DateTimeOffset.UtcNow));
         var third = queue.TryEnqueue(new ReviewRequest(Guid.NewGuid(), Key with {PrId = 3}, DateTimeOffset.UtcNow));
@@ -26,16 +27,16 @@ public class QueueTests
     [Fact]
     public async Task Enqueued_requests_are_read_in_order()
     {
-        var queue = new ReviewQueue();
+        var queue = new InMemoryReviewQueue();
         var t0 = DateTimeOffset.UtcNow;
         queue.TryEnqueue(new ReviewRequest(Guid.NewGuid(), Key, t0));
         queue.TryEnqueue(new ReviewRequest(Guid.NewGuid(), Key with {PrId = 2}, t0));
         queue.Complete();
 
         var read = new List<ReviewRequest>();
-        await foreach (var request in queue.ReadAllAsync(CancellationToken.None))
+        await foreach (var delivery in queue.ReadAllAsync(CancellationToken.None))
         {
-            read.Add(request);
+            read.Add(delivery.Request);
         }
 
         Assert.Equal(2, read.Count);
@@ -46,7 +47,7 @@ public class QueueTests
     [Fact]
     public async Task TryGetQueued_tracks_live_requests_and_ignores_consumed_ones()
     {
-        var queue = new ReviewQueue();
+        var queue = new InMemoryReviewQueue();
         var live = new ReviewRequest(Guid.NewGuid(), Key, DateTimeOffset.UtcNow);
         queue.TryEnqueue(live);
 
@@ -54,25 +55,15 @@ public class QueueTests
         Assert.Null(queue.TryGetQueued(Guid.NewGuid())); // unknown id
 
         queue.Complete();
-        await foreach (var _ in queue.ReadAllAsync(CancellationToken.None))
+        ClaimedReviewRequest? claimed = null;
+        await foreach (var delivery in queue.ReadAllAsync(CancellationToken.None))
         {
+            claimed = delivery;
             break; // consume one item
         }
 
         Assert.Null(queue.TryGetQueued(live.RunId)); // consumed requests are no longer queued
-        queue.Acknowledge(live.RunId); // channel ack is an idempotent no-op
-    }
-
-    [Fact]
-    public void TryGetQueued_ignores_rejected_enqueues()
-    {
-        var queue = new ReviewQueue(capacity: 1);
-        queue.TryEnqueue(new ReviewRequest(Guid.NewGuid(), Key, DateTimeOffset.UtcNow));
-        var rejectedRequest = new ReviewRequest(Guid.NewGuid(), Key with {PrId = 2}, DateTimeOffset.UtcNow);
-        var rejected = queue.TryEnqueue(rejectedRequest);
-
-        Assert.False(rejected.Accepted);
-        Assert.Null(queue.TryGetQueued(rejectedRequest.RunId));
+        Assert.True(queue.Acknowledge(claimed!.Lease));
     }
 
     [Fact]

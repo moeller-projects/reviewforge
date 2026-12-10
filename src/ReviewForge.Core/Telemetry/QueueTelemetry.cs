@@ -8,7 +8,7 @@ public static class QueueTelemetry
         ReviewForgeTelemetry.Meter.CreateCounter<long>("reviewforge.queue.rejected_total");
 
     public static readonly Counter<long> QueueReclaimed =
-        ReviewForgeTelemetry.Meter.CreateCounter<long>("reviewforge.queue.reclaimed_total"); // expired claim re-claimed by a worker
+        ReviewForgeTelemetry.Meter.CreateCounter<long>("reviewforge.queue.reclaimed_total"); // expired queue lease reclaimed by a worker
 
     public static void RegisterGauges(Func<int> queueDepth, Func<int> queueCapacity)
     {

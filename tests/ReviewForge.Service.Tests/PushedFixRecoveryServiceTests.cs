@@ -58,7 +58,7 @@ public sealed class PushedFixRecoveryServiceTests
             var pool = new RepoCheckoutPool(git, new FakeWorkspaceFs(), root);
             var recovery = new PushedFixRecoveryService(store, source, git, pool, claims,
                 new PushCredentials(null, null, null), NullLogger<PushedFixRecoveryService>.Instance);
-            var discovery = new DiscoveryService(source, store, new ReviewQueue(), new RunTracker(), claims,
+            var discovery = new DiscoveryService(source, store, new InMemoryReviewQueue(), new RunTracker(), claims,
                 new DiscoveryOptions(), new RetentionOptions(), autoFix: new AutoFixOptions
                 {
                     Enabled = true, PublishMode = AutoFixOptions.ModeCommitOnHead,

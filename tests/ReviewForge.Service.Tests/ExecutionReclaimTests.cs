@@ -42,7 +42,7 @@ public sealed class ExecutionReclaimTests
             if (sqlite) store = new SqliteFindingStore(connection);
             var queue = new SqliteReviewQueue(connection, clock: clock);
             var tracker = new RunTracker();
-            var claims = new InFlightClaims(clock);
+            var claims = new InFlightClaims();
             var holder = competingClaim ? Guid.NewGuid() : request.RunId;
             Assert.True(claims.TryClaim(key, holder, out _));
             var builder = new UnexpectedBuilder();
@@ -83,11 +83,11 @@ public sealed class ExecutionReclaimTests
             await store.SaveRunAsync(new ReviewRun(request.RunId, key, "head", ReviewKind.Full,
                 clock.GetUtcNow(), null, false, []), ct);
         await store.FinalizeExecutionAsync(request.RunId, clock.GetUtcNow(), ct);
-        var queue = new ReviewQueue();
+        var queue = new InMemoryReviewQueue();
         Assert.True(queue.TryEnqueue(request).Accepted);
         var builder = new UnexpectedBuilder();
         using var worker = new ReviewWorker(queue, Options.Create(new HostOptions { WorkerCount = 1 }),
-            new RunTracker(), builder, new InFlightClaims(clock), store, NullLogger<ReviewWorker>.Instance, clock);
+            new RunTracker(), builder, new InFlightClaims(), store, NullLogger<ReviewWorker>.Instance, clock);
         await worker.StartAsync(ct);
         try
         {
