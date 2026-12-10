@@ -111,9 +111,10 @@ unproven. Independent static review approved with no findings.
 - `dotnet restore ReviewForge.slnx --locked-mode` — passed.
 - `dotnet build ReviewForge.slnx --no-restore --configuration Release -warnaserror` — passed,
   zero warnings/errors.
-- Release tests with `--no-build --no-restore -p:CollectCoverage=true` — Core 1543 passed,
-  95.95% lines; Infrastructure 345 passed, 95.86%; Service 1060 passed, 97.68%; Architecture 21 passed.
-- With fnm Node 24.21.0: `node --test tests/ReviewForge.Service.Tests/dashboard-*.test.mjs` — 58 passed.
+- Release tests with `--no-build --no-restore -p:CollectCoverage=true` passed for Core,
+  Infrastructure, Service and Architecture; line coverage: Core 95.95%, Infrastructure 95.86%,
+  Service 97.68%.
+- With fnm Node 24.21.0: `node --test tests/ReviewForge.Service.Tests/dashboard-*.test.mjs` passed.
 - Yarn 1.22.22 is available through fnm, but no `package.json`/Yarn lock exists; no JS dependency
   installation was needed or run.
 - Not run: Aspire startup, browser/assistive-technology checks, live Azure DevOps/provider calls,
