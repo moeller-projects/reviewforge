@@ -198,8 +198,12 @@ public class ReviewWorkerTests
         var id = Guid.NewGuid();
         h.Queue.TryEnqueue(new ReviewRequest(id, Key, h.Clock.GetUtcNow()));
         await h.Worker.StartAsync(TestContext.Current.CancellationToken);
-        for (var i = 0; i < 200 && h.Store.Runs.Count == 0; i++)
+        // The shell row is saved before the injected journal failure; wait for failure persistence to finish.
+        for (var i = 0; i < 500; i++)
+        {
+            if (await h.Store.IsExecutionFinalizedAsync(id, TestContext.Current.CancellationToken)) break;
             await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
         await h.Worker.StopAsync(TestContext.Current.CancellationToken);
         Assert.Equal(RunState.Failed, h.Tracker.Get(id)!.State);
         var run = Assert.Single(h.Store.Runs);

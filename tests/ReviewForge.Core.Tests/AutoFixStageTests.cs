@@ -2,7 +2,6 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using ReviewForge.Core.Analysis;
 using ReviewForge.Core.AutoFix;
-using ReviewForge.Core.AutoFix.Fixers;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Editing;
 using ReviewForge.Core.Pipeline;
@@ -66,7 +65,7 @@ public sealed class AutoFixStageTests : IDisposable
         Func<string, string[]>? lineReader = null)
     {
         var registry = new FindingFixerRegistry(
-            [new BashUnquotedVarsFixer(), new BashSetEMissingFixer(), new DockerAddToCopyFixer()]);
+            [LineRewriteFixer.QuoteShellVariables(), LineRewriteFixer.AddToCopy()]);
         var agent = new NativeReviewAgent(new FakeChatClientFactory(chat ?? new ScriptedChatClient()));
         return new AutoFixFindingsStage(
             registry, agent, options,

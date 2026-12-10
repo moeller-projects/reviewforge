@@ -26,18 +26,20 @@ bash/docker fixers as test vehicles switch to a tiny test fixer.
 
 ## Preconditions
 
-- [ ] Check production config: if `AutoFix:AllowedRuleIds` lists `bash.unquoted-vars`, `bash.set-e-missing`,
+- [ ] Check deployed production overrides: if `AutoFix:AllowedRuleIds` lists `bash.unquoted-vars`, `bash.set-e-missing`,
       `py.mutable-default-arg` or `docker.add-vs-copy`, remove them in the same deployment. Otherwise
       `StageCatalog` logs "AutoFix:AllowedRuleIds entry '…' has no registered fixer" at startup, which is harmless.
+      The checked-in `src/ReviewForge.Service/config.toml` has an empty allowlist; external production config
+      was not inspected.
 
 ## Steps
 
 ### 1. Delete the fixers and unregister them
 
-- [ ] `src/ReviewForge.Core/AutoFix/Fixers/BashUnquotedVarsFixer.cs`
-- [ ] `src/ReviewForge.Core/AutoFix/Fixers/BashSetEMissingFixer.cs`
-- [ ] `src/ReviewForge.Core/AutoFix/Fixers/PythonMutableDefaultArgFixer.cs`
-- [ ] `src/ReviewForge.Core/AutoFix/Fixers/DockerAddToCopyFixer.cs`
+- [x] `src/ReviewForge.Core/AutoFix/Fixers/BashUnquotedVarsFixer.cs`
+- [x] `src/ReviewForge.Core/AutoFix/Fixers/BashSetEMissingFixer.cs`
+- [x] `src/ReviewForge.Core/AutoFix/Fixers/PythonMutableDefaultArgFixer.cs`
+- [x] `src/ReviewForge.Core/AutoFix/Fixers/DockerAddToCopyFixer.cs`
 
 ```diff
 --- a/src/ReviewForge.Service/Hosting/ServiceCollectionExtensions.Pipeline.cs
@@ -83,20 +85,27 @@ public sealed class LineRewriteFixer(string ruleId, Func<string, string?> rewrit
             : new FixProposal(context.FilePath, anchor.StartLine, anchor.EndLine, replacement, $"test rewrite ({RuleId})");
     }
 
-    /// <summary>"echo $name" → "echo \"$name\""; leaves already-quoted variables alone.</summary>
+    /// <summary>Rewrites a simple <c>echo $name</c> line to <c>echo \"$name\"</c>.</summary>
     public static LineRewriteFixer QuoteShellVariables() =>
-        new("bash.unquoted-vars", line => Regex.Replace(line, @"(?<![""\\])\$(\w+)(?!"")", "\"$$$1\""));
+        new("bash.unquoted-vars", line =>
+        {
+            var match = Regex.Match(line, @"^(?<prefix>\s*echo )\$(?<name>\w+)$");
+            return match.Success
+                ? $"{match.Groups["prefix"].Value}\"${match.Groups["name"].Value}\""
+                : null;
+        });
 
-    /// <summary>"ADD a /b" → "COPY a /b".</summary>
+    /// <summary>Rewrites the leading <c>ADD</c> directive to <c>COPY</c>.</summary>
     public static LineRewriteFixer AddToCopy() =>
         new("docker.add-vs-copy", line => line.TrimStart().StartsWith("ADD ", StringComparison.Ordinal)
-            ? line.Replace("ADD ", "COPY ", StringComparison.Ordinal)
+            ? Regex.Replace(line, @"^(\s*)ADD ", "$1COPY ")
             : null);
 }
 ```
 
-Check the regex replacement string by running the stage tests. In .NET, `$$` emits a literal `$` and `$1` emits the group.
-Adjust the `FixProposal` usings or namespace to where the type actually lives (`ReviewForge.Core.Domain`).
+The helper intentionally handles only the simple lines used by these tests; it does not parse shell or Dockerfile syntax.
+Run the stage tests to verify the rewrites. Adjust the `FixProposal` usings or namespace to where the type actually lives
+(`ReviewForge.Core.Domain`).
 
 ### 3. Switch the stage tests to the test fixer
 
@@ -112,8 +121,8 @@ Adjust the `FixProposal` usings or namespace to where the type actually lives (`
 +        var registry = new FindingFixerRegistry([LineRewriteFixer.QuoteShellVariables()]);
 ```
 
-- [ ] Remove `using ReviewForge.Core.AutoFix.Fixers;` where it becomes unused, and add `using ReviewForge.Testing;`.
-- [ ] Update `ReviewForgeFactory.WithAutoFix()` and the service integration case in
+- [x] Remove `using ReviewForge.Core.AutoFix.Fixers;` where it becomes unused, and add `using ReviewForge.Testing;`.
+- [x] Update `ReviewForgeFactory.WithAutoFix()` and the service integration case in
       `tests/ReviewForge.Service.Tests/ServiceTests.cs`. They currently enable Bash rule IDs and expect
       a Bash suggestion through production DI. Use a real homoglyph fixture to prove surviving
       production registration/authorization and suggestion output; do not re-register deleted
@@ -123,10 +132,10 @@ helper abstraction merely to make this deletion larger.
 
 ### 4. Trim `AutoFixFixerTests.cs`
 
-- [ ] Delete every `Bash_*`, `SetE_*`, `Py*` and `Docker_*` test, the `Bash()` helper (≈ line 89), and
+- [x] Delete every `Bash_*`, `SetE_*`, `Py*` and `Docker_*` test, the `Bash()` helper (≈ line 89), and
       the "Additional edge coverage for BashUnquotedVarsFixer" section (≈ line 388 onwards, which continues into the
       other fixers' edge cases).
-- [ ] Keep the `Homoglyph_*`, `Registry*`, `AppliedFix*` and `FixProposal*` tests.
+- [x] Keep the `Homoglyph_*`, `Registry*`, `AppliedFix*` and `FixProposal*` tests.
 
 ### 5. Docs
 
@@ -142,7 +151,7 @@ helper abstraction merely to make this deletion larger.
    writes**; CommitOnHead materializes accepted fixes in a run-scoped private checkout.
 ```
 
-- [ ] Rule packs and `RulePolicyRegressionTests` stay unchanged: the rule ids still exist as LLM rules.
+- [x] Rule packs and `RulePolicyRegressionTests` stay unchanged: the rule ids still exist as LLM rules.
 
 ## Verification
 
@@ -153,13 +162,13 @@ ls src/ReviewForge.Core/AutoFix/Fixers/      # only HomoglyphIdentifierFixer.cs
 
 ## Acceptance criteria
 
-- [ ] `AutoFixStageTests`, `AutoFixStageCommitTests` and `AutoFixPublishTests` pass with unchanged assertions (expected
+- [x] `AutoFixStageTests`, `AutoFixStageCommitTests` and `AutoFixPublishTests` pass with unchanged assertions (expected
       contents such as `echo "$name"` and `COPY app.txt /app/` stay the same).
-- [ ] Startup with the shipped `config.toml` logs no "has no registered fixer" warning.
-- [ ] The surviving-fixer service integration case and `WithAutoFix()` fixture pass without missing-fixer
+- [x] In-process host test resolving `StageCatalog` with the shipped `config.toml` logs no "has no registered fixer" warning.
+- [x] The surviving-fixer service integration case and `WithAutoFix()` fixture pass without missing-fixer
       warnings. Finding publication and fix authorization remain separate; plan 09's `Verified` policy
       accepts validated deterministic findings but never bypasses fixer/author allowlists.
-- [ ] The Core coverage gate passes at 95%. If it dips, add meaningful tests in this PR.
+- [x] The Core coverage gate passes at 95%. If it dips, add meaningful tests in this PR.
 
 ## PR description
 
@@ -167,3 +176,15 @@ ls src/ReviewForge.Core/AutoFix/Fixers/      # only HomoglyphIdentifierFixer.cs
 > packs still produce these findings through the model, with a prose suggested fix. The homoglyph fixer stays.
 > Stage tests now use a small `LineRewriteFixer` test helper. **Ops:** remove those four rule ids from
 > `AutoFix:AllowedRuleIds` if you listed them.
+
+## Execution record
+
+- Implemented on `cleanup/07-fixers`, based on `main` at `5d0274c9`. The fixer-registration test failed before
+  removal and passed afterward; the homoglyph service suggestion and shipped-config warning tests pass.
+- Review follow-up narrowed the test helper to simple shell lines and the leading Dockerfile directive, with
+  regression tests. A full-suite run exposed an early-stop race in `ReviewWorkerTests`; it now waits for durable
+  finalization. The follow-up full solution suite passed.
+- Final Release build succeeded with warnings as errors. Core, Infrastructure and Service coverage gates passed
+  (96.11%, 95.86% and 97.68% line coverage); Architecture tests and `git diff --check` passed.
+- The checked-in allowlist is empty. Deployed production overrides remain unverified; no provider, deployment or
+  live-service check was run. Plan 07 remains local and uncommitted.
