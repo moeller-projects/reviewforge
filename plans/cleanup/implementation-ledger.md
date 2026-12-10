@@ -32,6 +32,11 @@
 - Ruling: Plan 01 requires separately authorized Aspire startup evidence — implement its docs
   slice now and preserve both configuration files — Plan 01 remains partial until the config
   decision is validated; do not make independent work depend on that startup gate.
+- Stack constraint: after Plan 02, `gh stack trunk` reported `main` is checked out in another
+  worktree and left this checkout unchanged. `gh stack init` cannot
+  start a second stack while `cleanup/config-warnings` belongs to the existing stack. Do not steal
+  the main checkout or nest the standalone queue stack under docs; a separate authorized checkout
+  or approved stack restructuring is needed before starting Plan 05 here.
 - Cross-plan order retained: 05 → 06, plus independent 07, then
   08a → 08r → operator drain → 08b → 09b → required 09c. 04 does not block this path.
   10a is independent; 10b requires 08b, 09c and representative retained success-only data.
