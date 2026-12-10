@@ -7,9 +7,11 @@ The original recipes came from a 2026-12-07 snapshot. The confirmed clarificatio
 those choices and incorporates source inspection at `e2948e0d`. Diff hunks and old size estimates are
 illustrative, not patches or proof of current compatibility; refresh callers against the implementation base.
 
-**Status:** planning decisions confirmed; no production implementation, runtime tests or deployment
-checks are established by this update. Each unchecked task is future work requiring the relevant
-execution authorization.
+**Status:** planning decisions confirmed; implementation is tracked in
+[implementation-ledger.md](implementation-ledger.md). Plan 11a's coverage guidance is implemented;
+Plan 05's Core, Infrastructure and Service test projects pass with coverage enabled, but implementation
+review and production/restart behavior remain pending. Each unchecked task is future work requiring the
+relevant execution authorization.
 
 ## Confirmed decisions
 

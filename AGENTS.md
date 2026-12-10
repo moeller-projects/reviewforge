@@ -75,8 +75,10 @@ with their existing implementations.
    (coverlet `Threshold=95`) on its own SUT assembly across all operating systems.
    The `ReviewForge.Architecture.Tests` project is the explicit exception: it validates
    assembly boundaries and covers no production code, so it deliberately has no coverlet
-   threshold. Any logic added to a production-code test project must be covered or explicitly
-   excluded with justification
+   threshold. Delete tests together with the code they cover; never keep unused production members
+   or add assertion-free tests to hold coverage. If a deletion drops a project below 95%, add
+   meaningful tests for remaining uncovered behavior in the same change. Any logic added to a
+   production-code test project must be covered or explicitly excluded with justification
    (`[ExcludeFromCodeCoverage]` is reserved for pure vendor-SDK wrappers like
    `AdoPullRequestSource`, `LibGit2SharpGitOps`, `Program.cs`).
 6. **Agent sandbox.** `RepoReadTools` (agent reads) is read-only, rooted at the checkout,

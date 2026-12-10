@@ -667,7 +667,10 @@ Every production-code test project enforces **at least 95% line coverage** via c
 Vendor-only adapters such as `AdoPullRequestSource`, `LibGit2SharpGitOps`, and `Program.cs` are
 excluded by design; all application logic remains covered. `ReviewForge.Architecture.Tests` is
 the deliberate exception: it validates assembly boundaries (NetArchTest) and covers no
-production code, so it carries no coverlet threshold.
+production code, so it carries no coverlet threshold. Delete tests together with the code they
+cover; never keep unused production members or add assertion-free tests to hold coverage. If a
+deletion drops a project below 95%, add meaningful tests for remaining uncovered behavior in the
+same change.
 
 ## Extension points
 

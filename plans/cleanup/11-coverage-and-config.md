@@ -101,7 +101,7 @@ git grep -n "TargetedFetchEnabled\|TrivialDiffSkipEnabled" -- src tests docs REA
 
 ## Acceptance criteria
 
-- [ ] 11a: the deletion rule is in AGENTS.md rule 5 and README; thresholds unchanged at 95%.
+- [x] 11a: the deletion rule is in AGENTS.md rule 5 and README; thresholds unchanged at 95%.
 - [ ] 11b: the PR description lists exactly its two removed rollout keys and always-on behaviour.
 - [ ] Existing targeted-fetch/trivial-diff invariants still pass, deferred operational controls remain
       configurable, and subsystem-owned removals are not prematurely duplicated in this PR.
