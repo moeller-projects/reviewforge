@@ -33,6 +33,7 @@ public sealed class DiscoveryRecoverySummaryTests
         Assert.Contains("not new reviews", component.Markup);
         Assert.Contains("PR #42", component.Markup);
         Assert.DoesNotContain("<repo>", component.Markup);
+        Assert.Contains("legacy push", component.Markup);
         Assert.Contains("failed", component.Markup);
         Assert.Contains("1 posted · 2 observed · 3 confirmed · 4 unresolved", component.Markup);
         Assert.Equal(remaining > 0, component.Markup.Contains("2 more recovery results"));

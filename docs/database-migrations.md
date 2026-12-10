@@ -13,7 +13,8 @@ One `__EFMigrationsHistory` owns the shared database, including the durable queu
 schema files live under
 `src/ReviewForge.Infrastructure/Persistence/Migrations/`.
 
-- The EF model and snapshot describe `Runs`, `Findings`, `PushedFixes` and `ResolveActions`.
+- The EF model and snapshot describe `Runs`, `Findings`, `PushedFixes`, `ResolveActions` and `ResolvePushIntents`.
+- `ResolvePushIntents` has no foreign key to run history. Pruning keeps a run while its push is unknown or its confirmed replies/summary are incomplete; completed intent rows are pruned with that run.
 - Migrations also explicitly own the raw-SQL tables: `FindingDecisions`, `ModelProfiles`,
   `ModelCalls`, `ExecutionActivities`, `RunExecutions` and `QueuedRuns`.
 - Operational SQL remains in use for queue claims, conditional updates, JSON and ranked queries.

@@ -29,7 +29,8 @@
 | 06 | Implemented on `cleanup/ttl-free-claims` (`584f439c`); PR #112 is open, not merged. Live queue timing and external dashboard/alert inventory remain unverified. |
 | 07 | Implemented on `cleanup/07-fixers` (`abb7ea0b`); PR #113 is open, not merged. Production allowlist overrides remain unverified before rollout. |
 | 08a | Implemented and verified locally on `cleanup/08a-retire-fixit`; Plans 06/07 are merged locally. Committed locally; no 08a push, PR, or merge. |
-| 08r / 09 | Not started. Preserve dependency order; 08r is required before 08b can remove the legacy recovery system. |
+| 08r | Implemented and committed on `cleanup/08r-durable-resolve-push-intent`, based on local 08a commit `3488c78d`; not pushed or deployed. 08b remains gated on rollout and legacy disposition. |
+| 09 | Not started; preserve dependency order after 08r and the 08b drain gate. |
 | 08b | Blocked on stopped writers and a complete operator-backed legacy drain/disposition. |
 | 10b | Blocked on representative successful checkout measurements; do not remove the pool based on elapsed time. |
 | 11b | Operational inventory and rollout gates remain; remove only explicitly approved switches. |
@@ -56,13 +57,22 @@
 - Started from `origin/main` with Plans 06 and 07 merged locally. Plan 08a is committed locally on `cleanup/08a-retire-fixit`; no 08a push or PR exists.
 - `/fixit` is inert across review gates, pending-thread classification, discovery, resolve gates, and comment collection; deferred resolve retries and new-head reviews remain eligible. Regression tests cover bot acknowledgements and the `/fixitnow` boundary.
 - Removed the active commanded-fix and review CommitOnHead paths, including commit/push stages and configuration. Deterministic review fixes are suggestion-only; Resolve is the sole edit/commit path, with commit identity under `Resolve`.
-- Preserved legacy pushed-fix recovery without depending on active PR inventory or review eligibility. A paginated store worklist feeds independent bounded recovery; it reconciles remote evidence and missing replies but never retries a push. Plan 08r must add Resolve-owned push intents before Plan 08b can remove the legacy records.
-- Updated README, AGENTS.md, the bot-account setup script, prompt/profile docs, cleanup index and this ledger. Full local verification is complete; no Plan 08a commit, push or PR has been authorized.
+- Preserved legacy pushed-fix recovery without depending on active PR inventory or review eligibility. A paginated store worklist feeds independent bounded recovery; it reconciles remote evidence and missing replies but never retries a push. Plan 08r now adds Resolve-owned intent/recovery; Plan 08b cannot remove the legacy records until the rollout and drain gates pass.
+- Updated README, AGENTS.md, the bot-account setup script, prompt/profile docs, cleanup index and this ledger. Full local verification passed; Plan 08a is committed locally as `3488c78d`, with no push or PR.
+
+## Plan 08r progress
+
+- Implemented and committed on `cleanup/08r-durable-resolve-push-intent`, based on `cleanup/08a-retire-fixit` at `3488c78d`. No push, PR, or deployment was authorized.
+- Resolve now writes an immutable, bounded, run-scoped push intent before the CAS push. Confirmation is durable; discovery reconciles remote ancestry and captured replies without rerunning the agent, edits, commits, or pushes.
+- Unknown or force-pushed-away commits remain pending and visible for operator disposition. Retention protects runs with incomplete intents and prunes completed intents with their runs.
+- Recovery runs before new-review inventory and eligibility checks. The dashboard aggregates Resolve and legacy recovery separately. Added migration, shared fakes, persistence/recovery regressions, and migration/retention tests.
+- Production deployment, live host behavior, and operator disposition remain unverified; 08b remains blocked until its rollout and legacy-drain gates are met.
 
 ## Verification record
 
 - Plan 05 verification is recorded above and was completed before its local commit.
 - Plan 06 final verification: Release build succeeded with warnings as errors; Core, Infrastructure and Service test projects passed their 95% coverage gates (line coverage: 96.04%, 95.88% and 97.56% respectively); Architecture tests passed. The Architecture boundary allowlist was updated for the two new queue-port value types.
 - Plan 08a final verification: Release solution build passed with warnings as errors; the full Release suite passed with all Core, Infrastructure and Service line-coverage gates above 95% and Architecture tests passing. `git diff --check`, stale-reference searches and the PowerShell parser check passed.
+- Plan 08r verification: Release build passed with warnings as errors (0 warnings/errors); the full Release suite passed with Core 95.46%, Infrastructure 96.26%, and Service 97.48% line coverage, plus Architecture tests. No Aspire, live-provider, operational-data, or deployment checks were run.
 - `git diff --check` and source audits for retired claim-heartbeat APIs, production queue registrations, and ownership-sensitive claim checks were run after the final edits.
 - Never report Aspire startup, provider parity, live queue timing, deployment, external dashboard/alert inventory, or production-drain evidence as verified unless separately authorized and performed. External dashboards/alerts and the 10-minute lease window were not inspected operationally.

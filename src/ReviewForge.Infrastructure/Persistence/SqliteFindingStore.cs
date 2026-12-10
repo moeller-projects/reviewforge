@@ -445,7 +445,9 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
         "AND r.Id NOT IN (" +
         "SELECT r3.Id FROM Runs r3 " +
         "WHERE r3.Org = r.Org AND r3.Project = r.Project AND r3.RepositoryId = r.RepositoryId AND r3.PrId = r.PrId " +
-        "ORDER BY r3.rowid DESC LIMIT $minKeep)) ";
+        "ORDER BY r3.rowid DESC LIMIT $minKeep) " +
+        "AND NOT EXISTS (SELECT 1 FROM ResolvePushIntents i WHERE i.RunId = r.Id " +
+        "AND (i.ConfirmedAt IS NULL OR i.SummaryPosted = 0 OR i.ReplyCount < i.ActionCount))) ";
 
     public async Task<int> PruneAsync(DateTimeOffset olderThan, int minRunsPerPr, CancellationToken ct)
     {
@@ -482,6 +484,15 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
                 await deleteResolveActions.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
 
+            await using (var deleteCompletedResolvePushIntents = connection.CreateCommand())
+            {
+                deleteCompletedResolvePushIntents.Transaction = tx;
+                deleteCompletedResolvePushIntents.CommandText = PrunableRunsCte +
+                    "DELETE FROM ResolvePushIntents WHERE RunId IN (SELECT Id FROM Prunable) " +
+                    "AND ConfirmedAt IS NOT NULL AND SummaryPosted = 1 AND ReplyCount >= ActionCount";
+                AddPruneParameters(deleteCompletedResolvePushIntents, olderThan, minRunsPerPr);
+                await deleteCompletedResolvePushIntents.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
 
             await using (var deleteDecisions = connection.CreateCommand())
             {

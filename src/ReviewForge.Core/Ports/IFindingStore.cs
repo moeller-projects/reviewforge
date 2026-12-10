@@ -118,5 +118,17 @@ public interface IFindingStore
         PrKey pr, Guid runId, IReadOnlyList<ResolveAction> actions, CancellationToken ct);
 
     Task MarkResolveActionRepliedAsync(int id, CancellationToken ct);
+
+    Task<ResolvePushIntent?> GetResolvePushIntentAsync(PrKey pr, Guid runId, CancellationToken ct);
+    /// <summary>Insert an immutable pre-push Resolve intent. A run can have only one intent.</summary>
+    Task SaveResolvePushIntentAsync(PrKey pr, ResolvePushIntent intent, CancellationToken ct);
+    /// <summary>Record remote ancestry evidence that a Resolve push completed.</summary>
+    Task ConfirmResolvePushIntentAsync(PrKey pr, Guid runId, DateTimeOffset confirmedAt, CancellationToken ct);
+    /// <summary>Distinct PRs with unknown push outcomes or confirmed intents missing replies/summary, paged by PR key.</summary>
+    Task<IReadOnlyList<PrKey>> GetPendingResolvePushIntentPrsAsync(PrKey? after, int limit, CancellationToken ct);
+    Task<IReadOnlyList<ResolvePushIntent>> GetUnconfirmedResolvePushIntentsAsync(PrKey pr, CancellationToken ct);
+    Task<IReadOnlyList<ResolvePushIntent>> GetUnrepliedResolvePushIntentsAsync(PrKey pr, CancellationToken ct);
+    Task MarkResolvePushIntentReplyPostedAsync(PrKey pr, Guid runId, int threadId, CancellationToken ct);
+    Task MarkResolvePushIntentSummaryPostedAsync(PrKey pr, Guid runId, CancellationToken ct);
     Task PingAsync(CancellationToken ct);
 }

@@ -405,8 +405,10 @@ this feature with `AutoFix` (environment overrides use `AutoFix__…`):
 records are recovery-only: discovery scans pending records independently of current PR
 eligibility, confirms outcomes from remote evidence, and reconciles missing replies without
 retrying a push. Keep this recovery until the legacy-data drain gate in the cleanup plan is
-complete. `/resolve` is the only feature that edits and commits code, and remains opt-in;
-see [Autonomous comment resolution](#autonomous-comment-resolution).
+complete. Resolve pushes persist a run-scoped reply intent before pushing; discovery confirms
+remote ancestry and reconciles captured replies without rerunning edits or pushes. Unreachable
+commits remain unresolved for operator disposition. `/resolve` is the only feature that edits and
+commits code, and remains opt-in; see [Autonomous comment resolution](#autonomous-comment-resolution).
 
 Safety properties pinned by tests: deterministic suggestions require an allowlisted author
 and registered rule fixer; suggestions do not modify the checkout. Retired `/fixit` comments
