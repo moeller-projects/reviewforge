@@ -66,7 +66,18 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
 app.UseAntiforgery();
-app.MapHealthChecks("/health");
+if (builder.Configuration.GetValue<bool>("OrgContext:Enabled"))
+{
+    app.MapHealthChecks("/health", new HealthCheckOptions
+    {
+        ResponseWriter = (http, report) => http.Response.WriteAsJsonAsync(new
+        {
+            status = report.Status.ToString(),
+            checks = report.Entries.ToDictionary(e => e.Key, e => new { status = e.Value.Status.ToString(), data = e.Value.Data }),
+        }, http.RequestAborted),
+    });
+}
+else app.MapHealthChecks("/health");
 app.MapHealthChecks("/alive", new HealthCheckOptions
 {
     Predicate = check => check.Name == LivenessHealthCheck.Name,

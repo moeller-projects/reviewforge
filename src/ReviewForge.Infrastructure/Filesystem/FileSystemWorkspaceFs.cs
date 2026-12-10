@@ -14,6 +14,11 @@ public sealed class FileSystemWorkspaceFs : IWorkspaceFs
 
     public void CreateDirectory(string path) => Directory.CreateDirectory(path);
 
+    public bool FileExists(string path) => File.Exists(path);
+    public Task<string> ReadAllTextAsync(string path, CancellationToken ct) => File.ReadAllTextAsync(path, ct);
+    public Task WriteAllTextAsync(string path, string content, CancellationToken ct) => File.WriteAllTextAsync(path, content, ct);
+    public void MoveFile(string source, string destination, bool overwrite) => File.Move(source, destination, overwrite);
+
     public bool DirectoryExists(string path) => Directory.Exists(path);
 
     public IReadOnlyList<string> EnumerateDirectories(string path) => Directory.EnumerateDirectories(path).ToArray();

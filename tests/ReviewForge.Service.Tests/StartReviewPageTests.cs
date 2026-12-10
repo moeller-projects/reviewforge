@@ -128,13 +128,17 @@ public sealed class StartReviewPageTests
         var request = Assert.IsType<SubmitReviewRequest>(Assert.Single(Posts(context)).Arguments[3]);
         Assert.Equal(42, request.PrId);
         Assert.False(request.ForceReview);
-        // Stale events must not change the frozen choice or send another mode's request.
-        Mode(page, "draft");
-        page.FindAll("button.draft-pr-choice")[1].Click();
-        page.Find("button[data-enqueue]").Click();
-        page.Find("button[aria-label='Rerun review']").Click();
-        Assert.True(page.Find("input[value='normal']").HasAttribute("checked"));
-        Assert.Single(Posts(context));
+        // Keep lookup and dispatch together while the confirmation continuation can re-render.
+        await page.InvokeAsync(() =>
+        {
+            // Stale events must not change the frozen choice or send another mode's request.
+            Mode(page, "draft");
+            page.FindAll("button.draft-pr-choice")[1].Click();
+            page.Find("button[data-enqueue]").Click();
+            page.Find("button[aria-label='Rerun review']").Click();
+            Assert.True(page.Find("input[value='normal']").HasAttribute("checked"));
+            Assert.Single(Posts(context));
+        });
         var accepted = Guid.NewGuid();
         post.SetResult(new(202, JsonSerializer.SerializeToElement(new SubmitReviewResponse(accepted, $"/reviews/{accepted}"))));
         page.WaitForAssertion(() => Assert.EndsWith($"/dashboard/runs/{accepted}", context.Services.GetRequiredService<NavigationManager>().Uri));
@@ -153,11 +157,14 @@ public sealed class StartReviewPageTests
         page.WaitForAssertion(() => Assert.Single(Posts(context)));
         Assert.True(page.Find("input[value='normal']").HasAttribute("disabled"));
         Assert.True(page.Find("button[aria-label='Rerun review']").HasAttribute("disabled"));
-        Mode(page, "normal");
-        page.FindAll("button.draft-pr-choice")[1].Click();
-        page.Find("button[data-enqueue]").Click();
-        page.Find("button[aria-label='Rerun review']").Click();
-        page.Find("header button").Click();
+        await page.InvokeAsync(() =>
+        {
+            Mode(page, "normal");
+            page.FindAll("button.draft-pr-choice")[1].Click();
+            page.Find("button[data-enqueue]").Click();
+            page.Find("button[aria-label='Rerun review']").Click();
+            page.Find("header button").Click();
+        });
         context.Services.GetRequiredService<NavigationManager>().NavigateTo("/dashboard/start?mode=normal");
         Assert.True(page.Find("input[value='draft']").HasAttribute("checked"));
         Assert.Single(Posts(context));

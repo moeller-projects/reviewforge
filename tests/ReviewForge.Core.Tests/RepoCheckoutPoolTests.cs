@@ -452,6 +452,10 @@ public sealed class RepoCheckoutPoolTests : IDisposable
     private sealed class CountingFs : IWorkspaceFs
     {
         private readonly FakeWorkspaceFs _Inner = new();
+        public bool FileExists(string path) => _Inner.FileExists(path);
+        public Task<string> ReadAllTextAsync(string path, CancellationToken ct) => _Inner.ReadAllTextAsync(path, ct);
+        public Task WriteAllTextAsync(string path, string content, CancellationToken ct) => _Inner.WriteAllTextAsync(path, content, ct);
+        public void MoveFile(string source, string destination, bool overwrite) => _Inner.MoveFile(source, destination, overwrite);
 
         public int EnumerateFilesRecursiveCalls { get; private set; }
 
@@ -804,6 +808,16 @@ public sealed class RepoCheckoutPoolTests : IDisposable
         }
 
         public Task<string?> GetHeadShaAsync(string repoPath, CancellationToken ct) => Task.FromResult(HeadSha);
+
+        public Task<GitBlobRead?> ReadBlobAsync(string repoPath, string commitSha, string path, long maxBytes, CancellationToken ct)
+            => throw new NotSupportedException("Checkout-pool tests do not read commit trees.");
+
+        public Task<IReadOnlyList<GitTreeEntry>> ListTreeAsync(string repoPath, string commitSha, string? directory, CancellationToken ct)
+            => throw new NotSupportedException("Checkout-pool tests do not read commit trees.");
+
+        public Task<GitTreeGrepResult> GrepTreeAsync(string repoPath, string commitSha, string pattern,
+            string? directory, string? glob, GitGrepBudget budget, CancellationToken ct)
+            => throw new NotSupportedException("Checkout-pool tests do not read commit trees.");
 
         public Task EnsureCommitsAsync(string repoPath, string cloneUrl, string baseSha, string headSha, string? pat, CancellationToken ct)
         {

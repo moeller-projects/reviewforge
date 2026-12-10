@@ -12,10 +12,12 @@
 
 {{ pr_summary }}
 {{ end -}}
-{{ if review_summary != "" }}
+{{ if review_summary != "" || has_org_context_usage }}
 ### Review summary
 
-{{ review_summary }}
+{{ review_summary }}{{ if has_org_context_usage }}
+
+{{ org_context_summary }}{{ end }}
 {{ end -}}
 {{ if finding_count > 0 }}
 ### Findings

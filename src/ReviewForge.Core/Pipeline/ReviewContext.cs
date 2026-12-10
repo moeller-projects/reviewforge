@@ -2,6 +2,7 @@ using System.Diagnostics;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Resolve;
 using ReviewForge.Core.Ports;
+using ReviewForge.Core.OrgContext;
 
 namespace ReviewForge.Core.Pipeline;
 
@@ -52,7 +53,7 @@ public sealed class ReviewContext(PrKey pr, DateTimeOffset startedAt, Guid? runI
                 Criterion = SafeDiagnosticText(a.Criterion)!, Evidence = SafeDiagnosticText(a.Evidence) }).ToArray(),
             Repository.ReviewableFiles?.Count,
             (result?.Uncertainties ?? Reasoning.Collector.Uncertainties).Count > 20 ||
-            (narrative?.AcceptanceCriteria?.Length ?? 0) > 20));
+            (narrative?.AcceptanceCriteria?.Length ?? 0) > 20, OrgContextDiagnostic));
     }
 
     private static string? SafeDiagnosticText(string? value)
@@ -66,6 +67,10 @@ public sealed class ReviewContext(PrKey pr, DateTimeOffset startedAt, Guid? runI
             "[redacted]", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1));
         return truncated ? value + " [truncated]" : value;
     }
+
+    public OrgManifest? OrgManifest { get; set; }
+    public OrgContextUsage OrgContextUsage { get; } = new();
+    public OrgContextDiagnostic? OrgContextDiagnostic => OrgManifest is { } manifest ? OrgContextUsage.Snapshot(manifest) : null;
 
     public FetchOutcome Fetch { get; set; } = new();
 

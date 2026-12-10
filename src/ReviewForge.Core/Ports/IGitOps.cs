@@ -40,8 +40,23 @@ public interface IGitOps
     /// <summary>Returns the checked-out HEAD SHA, or null when no commit is available.</summary>
     Task<string?> GetHeadShaAsync(string repoPath, CancellationToken ct);
 
-    /// <summary>Ensures both commits are present in the checkout, fetching them by SHA
-    /// directly from the authoritative clone URL when targeted fetch is enabled.</summary>
+    /// <summary>Reads a UTF-8 prefix from a pinned full SHA, never the worktree or filters.
+    /// Missing/non-file/blocked paths return null; unknown commits throw. maxBytes is nonnegative.
+    /// Binary detection examines the first 8192 raw bytes, independently of the returned prefix.</summary>
+    Task<GitBlobRead?> ReadBlobAsync(string repoPath, string commitSha, string path, long maxBytes, CancellationToken ct);
+
+    /// <summary>Lists immediate children at a pinned full SHA. Null/empty directory means root.
+    /// Missing or non-directory paths return empty; unknown commits throw. Links are never followed.</summary>
+    Task<IReadOnlyList<GitTreeEntry>> ListTreeAsync(string repoPath, string commitSha, string? directory, CancellationToken ct);
+
+    /// <summary>Recursively searches regular nonbinary blobs at a pinned SHA, with bounded in-process
+    /// nonbacktracking regex matching. Invalid/unsupported patterns return Error; unknown commits throw.</summary>
+    Task<GitTreeGrepResult> GrepTreeAsync(string repoPath, string commitSha, string pattern,
+        string? directory, string? glob, GitGrepBudget budget, CancellationToken ct);
+
+    /// <summary>Ensures both commits are present in the checkout, fetching missing objects
+    /// by SHA directly from the authoritative clone URL. Also repairs search-only clones
+    /// whose mirror has no advertised branch ref for the pinned commit.</summary>
     Task EnsureCommitsAsync(string repoPath, string cloneUrl, string baseSha, string headSha, string? pat, CancellationToken ct);
 
     /// <summary>Commits changes; returns the new commit SHA. When <paramref name="paths"/> is
@@ -65,9 +80,9 @@ public interface IGitOps
     Task PushAsync(
         string repoPath, string cloneUrl, string remoteBranch, string expectedRemoteTipSha, string? pat, CancellationToken ct);
 
-    /// <summary>Current tip SHA of refs/heads/{remoteBranch} on the authoritative remote
-    /// (<paramref name="cloneUrl"/>; ls-remote equivalent, no local ref mutation), or null when
-    /// the branch doesn't exist.</summary>
+    /// <summary>Current tip SHA on the authoritative remote; accepts a short branch name or
+    /// refs/heads/name. Returns null when absent. A missing repoPath is initialized as a bare
+    /// mirror under the shared mirror lock; objects are fetched separately by WarmupMirrorAsync.</summary>
     Task<string?> GetRemoteTipAsync(
         string repoPath, string cloneUrl, string remoteBranch, string? pat, CancellationToken ct);
 

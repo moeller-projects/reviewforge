@@ -16,7 +16,8 @@ public sealed record PromptInput(
     string? Enrichment,
     IReadOnlyCollection<string> ContextNames,
     int MaxDiffChars,
-    int MaxDiffCharsPerFile);
+    int MaxDiffCharsPerFile,
+    string? OrgContextSummary = null);
 
 /// <summary>Prepares bounded, sanitized review context for the user prompt template.</summary>
 public static class PromptBuilder
@@ -38,6 +39,8 @@ public static class PromptBuilder
         => (renderer ?? ScribanTextTemplateRenderer.Default).Render("Prompts/review-user", new
         {
             Nl = Environment.NewLine,
+            HasOrgContext = input.OrgContextSummary is not null,
+            OrgContextSummary = PromptText.Clean(input.OrgContextSummary),
             IsFull = input.Kind == ReviewKind.Full,
             Title = PromptText.Clean(input.Pr.Title),
             HasDescription = !string.IsNullOrWhiteSpace(input.Pr.Description),

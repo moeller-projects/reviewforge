@@ -26,6 +26,23 @@ MaxCheckoutsPerRepo = 10
 SweepInterval = "01:00:00"
 MaxTotalBytes = 21474836480
 
+# Enable sync first; expose tools only after the initial organization sync finishes.
+[OrgContext]
+Enabled = false
+ToolsEnabled = false
+SyncInterval = "00:30:00"
+SyncConcurrency = 2
+ExcludeProjects = []
+ExcludeRepositories = []
+MaxRepositorySizeMb = 2048
+RipgrepPath = "rg"
+SearchTimeoutSeconds = 10
+MaxHitsPerSearch = 100
+MaxSearchesPerRun = 20
+MaxReadsPerRun = 40
+MaxFileBytes = 1048576
+ExcludeGlobs = ["bin/", "obj/", "node_modules/", "dist/", "*.min.js", "*.lock", "*.designer.cs", "*.g.cs"]
+
 [Persistence]
 StoreConnectionString = "Data Source=./work/reviewforge.db"
 QueueMode = "Memory"

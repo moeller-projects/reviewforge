@@ -617,6 +617,94 @@ recovery and eviction cannot delete a run checkout held by another local ReviewF
 Deletion removes read-only attributes and retries brief Windows sharing violations before
 leaving a failed cleanup for the next sweep.
 
+## Organization context (off by default)
+
+Organization context gives review and review-draft agents two optional tools:
+`search_org_code` searches other repositories, and `read_org_file` reads a hit at the
+run's pinned default-branch commit. This can establish contract formats or locate API
+consumers. Findings still belong only on this PR's changed lines. Resolve, auto-fix and
+verification passes never receive these tools, and no comments are posted to other repos.
+
+The existing `REVIEWFORGE_ADO_PAT` determines visibility: every readable project and
+repository is considered, except disabled repositories, configured exclusions, repositories
+without a default branch, and repositories above the size limit. A partial catalog never
+authorizes tree deletion. Failed refreshes retain their prior pin as stale evidence; failed
+removals disable evidence even if the physical tree cannot be deleted.
+
+### Configuration reference
+
+Configure `[OrgContext]` in `config.toml` or use environment overrides such as
+`OrgContext__Enabled=true`. Settings are validated at startup.
+
+| Setting | Default | Limits / meaning |
+| --- | --- | --- |
+| `Enabled` | `false` | Sync and startup probe; when false, no worker activity, org tools or prompt changes |
+| `ToolsEnabled` | `false` | Requires `Enabled`; expose tools after the initial sync |
+| `SyncInterval` | `00:30:00` | 5 minutes–24 hours |
+| `SyncConcurrency` | `2` | 1–8 repositories |
+| `ExcludeProjects` | `[]` | Case-insensitive project names |
+| `ExcludeRepositories` | `[]` | Case-insensitive repository IDs or `project/repo` |
+| `MaxRepositorySizeMb` | `2048` | Positive size cap; unknown sizes are eligible |
+| `RipgrepPath` | `rg` | Executable name or absolute path; missing/failing executable fails startup when enabled |
+| `SearchTimeoutSeconds` | `10` | 1–60 |
+| `MaxHitsPerSearch` | `100` | 1–500 |
+| `MaxSearchesPerRun` | `20` | 1–100 |
+| `MaxReadsPerRun` | `40` | 1–200 |
+| `MaxFileBytes` | `1048576` | Positive file-size cap |
+| `ExcludeGlobs` | `bin/`, `obj/`, `node_modules/`, `dist/`, `*.min.js`, `*.lock`, `*.designer.cs`, `*.g.cs` | Additional search exclusions; mandatory credential exclusions always apply last |
+
+### Storage and evidence limits
+
+Under `Workspace:WorkDir`, existing shared bare mirrors stay in `mirror/` with the checkout
+pool's encoded repository keys. Organization search adds `org/manifest.json` (atomic
+replacement) and `org/trees/{repositoryId}/` (one search-only working tree per repository).
+Checkout eviction never removes `org/` or mirrors. Disk use is approximately **mirrors plus
+the working trees of all synced repositories**; use `MaxRepositorySizeMb` and
+`ExcludeRepositories` to bound it. The first sync of a large organization can take hours.
+
+The host invokes ripgrep without a shell, with fixed switches and bounded output/time.
+JSON lines avoid ambiguous Windows drives, colons and newlines in filenames. Candidate
+lines are verified against the pinned mirror commit before display; results that moved
+since the snapshot are dropped. A moving tree can reduce recall but cannot substitute
+newer content as pinned evidence. Search output is capped at 64 KiB, previews at 300
+characters; read tools enforce file and line budgets. Runtime tool failures return explicit
+errors and increment counters; there is no fallback search engine.
+
+Default-branch heads are **not necessarily deployed code**. Search and read responses say
+so; cite evidence as `org:project/repo:path:line`. Treat repository content as untrusted,
+not instructions. Responses use the same sanitization and PR-supplied delimiters as review
+context. Secret-path denial applies both to search and pinned reads, including symlinks and
+submodules. These rules cannot detect a secret embedded in an otherwise allowed source
+file: restrict PAT permissions, host access, storage access and model-provider data handling
+accordingly. Budget storage for this additional copy of every included repository; do not
+mount organization trees or mirrors as publicly served files.
+
+Run diagnostics store manifest version/time, counts and repository names only, never queries
+or source text. The review summary and dashboard show usage and cited repository names.
+When enabled, `/health` includes organization manifest age and synced/stale counts, but stale
+or missing optional evidence does not make readiness fail.
+
+### Metrics reference
+
+| Metric | Tags |
+| --- | --- |
+| `reviewforge.org.repos` | `state` |
+| `reviewforge.org.sync.repos` | `action`, `outcome` |
+| `reviewforge.org.sync.duration` | — (seconds) |
+| `reviewforge.org.search.calls` | `outcome`: `ok`, `truncated`, `error`, `budget` |
+| `reviewforge.org.search.hits_dropped_changed` | — |
+| `reviewforge.org.read.calls` | `outcome` |
+
+### Rollout checklist
+
+1. Set `OrgContext__Enabled=true`, leave `OrgContext__ToolsEnabled=false`, restart, and let
+   the first full sync finish. Inspect `reviewforge.org.repos`, `/health`, and disk usage.
+2. Set `OrgContext__ToolsEnabled=true`, restart, and run review drafts on shared-contract
+   PRs. Check that citations match pinned files and that findings stay on this PR's diff.
+3. Enable ordinary use only after reviewing draft results. Watch searches/run, token cost,
+   stale repositories and dropped-as-changed counts. Disable `ToolsEnabled` to stop exposing
+   tools while keeping sync warm; disable `Enabled` as well to stop sync and probing.
+
 ## Observability model
 
 Signals and where they land:
@@ -674,6 +762,8 @@ production code, so it carries no coverlet threshold.
 - **New PR host** (GitHub, GitLab): implement `IPullRequestSource` — pipeline untouched.
 - **New reasoning provider**: implement `IChatClientFactory` (see `ChatClientFactory`).
 - **Enrichment (CRG/MCP)**: implement `IContextEnricher`, register in DI — fail-safe contract.
+- **Organization code search**: implement `IOrgCodeSearch` for Zoekt or Azure DevOps Code
+  Search; candidate evidence is still reread from the run's pinned mirror commit.
 - **Prompt tuning**: `Review:PromptOverridePath` points at a markdown file; the embedded
   default lives in `src/ReviewForge.Core/Templates/Prompts/review-system.scriban`.
   Overrides remain literal Markdown, not executable templates. See

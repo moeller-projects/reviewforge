@@ -33,7 +33,7 @@ LABEL org.opencontainers.image.title="reviewforge" \
 # Persistent state lives in /var/reviewforge (volume): repo checkouts, per-run findings/{runId}.jsonl, SQLite store.
 # Codex OAuth lives in /home/app/.codex (volume) — mounted read-write because token rotation
 # rewrites auth.json atomically (temp + move).
-RUN apk add --no-cache curl \
+RUN apk add --no-cache curl ripgrep \
  && mkdir -p /var/reviewforge/work /home/app/.codex \
  && chown -R app:app /var/reviewforge /home/app/.codex
 

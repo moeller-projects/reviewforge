@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using ReviewForge.Core.Analysis;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Editing;
+using ReviewForge.Core.OrgContext;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Reasoning.Rules;
@@ -66,7 +67,8 @@ public sealed record AgentRunRequest(
     int? MaxIterationsOverride = null,
     ChatTier Tier = ChatTier.Full,
     Action<TokenUsageDiagnostic>? UsageRecorded = null,
-    VerifyFindingsOptions? VerificationOptions = null);
+    VerifyFindingsOptions? VerificationOptions = null,
+    OrgContextTools? OrgTools = null);
 
 /// <summary>Builds and runs the native review agent with profile-specific tools.</summary>
 public sealed class NativeReviewAgent(
@@ -94,7 +96,7 @@ public sealed class NativeReviewAgent(
         // An immutable pass identity joins those dispatches without any shared current-run state.
         var instructions = request.Profile switch
         {
-            ToolProfile.Review => SystemPromptComposer.Compose(_Options.PromptOverridePath, request.RuleBook),
+            ToolProfile.Review => SystemPromptComposer.Compose(_Options.PromptOverridePath, request.RuleBook, request.OrgTools is not null),
             ToolProfile.Triage => SystemPromptComposer.ComposeTriage(),
             ToolProfile.Fix => SystemPromptComposer.ComposeFixPass(),
             ToolProfile.Verification => FindingsVerifierPrompt.System,
@@ -128,6 +130,11 @@ public sealed class NativeReviewAgent(
             tools.Add(AIFunctionFactory.Create(reviewTools.ReadContext));
             if (request.Profile == ToolProfile.Review)
             {
+                if (request.OrgTools is { } orgTools)
+                {
+                    tools.Add(AIFunctionFactory.Create(orgTools.SearchOrgCodeAsync, "search_org_code"));
+                    tools.Add(AIFunctionFactory.Create(orgTools.ReadOrgFileAsync, "read_org_file"));
+                }
                 tools.Add(AIFunctionFactory.Create(reviewTools.GetRulebook));
                 tools.Add(AIFunctionFactory.Create(reviewTools.RecordFinding));
                 tools.Add(AIFunctionFactory.Create(reviewTools.RecordUncertainty));

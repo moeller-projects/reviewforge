@@ -26,8 +26,8 @@ public static class SystemPromptComposer
     // re-compose on demand.
     private const int CacheCap = 64;
 
-    public static string Compose(string? overridePath = null, RuleBook? ruleBook = null)
-        => Memoized("review", overridePath, ruleBook?.VersionHash, () => ComposeCore(overridePath, ruleBook));
+    public static string Compose(string? overridePath = null, RuleBook? ruleBook = null, bool hasOrgContext = false)
+        => Memoized(hasOrgContext ? "review-org" : "review", overridePath, ruleBook?.VersionHash, () => ComposeCore(overridePath, ruleBook, hasOrgContext));
 
     /// <summary>Composes the embedded read-only resolve-comment triage prompt.</summary>
     public static string ComposeTriage()
@@ -79,11 +79,12 @@ public static class SystemPromptComposer
         return string.Concat(kind, "|", source, "|", versionHash ?? "-", "|", stamp);
     }
 
-    private static string ComposeCore(string? overridePath, RuleBook? ruleBook)
+    private static string ComposeCore(string? overridePath, RuleBook? ruleBook, bool hasOrgContext)
     {
+        var guidance = hasOrgContext ? Templates.Render("Prompts/org-context-guidance") : string.Empty;
         var prompt = !string.IsNullOrWhiteSpace(overridePath)
-            ? File.ReadAllText(overridePath)
-            : Templates.Render("Prompts/review-system");
+            ? File.ReadAllText(overridePath) + (hasOrgContext ? "\n\n" + guidance : string.Empty)
+            : Templates.Render("Prompts/review-system", new { HasOrgContext = hasOrgContext, OrgContextGuidance = guidance });
         if (ruleBook is null) return prompt;
         return Templates.Render("Prompts/review-system-with-rules", new
         {

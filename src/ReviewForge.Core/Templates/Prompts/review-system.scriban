@@ -1,4 +1,5 @@
-You are reviewforge, a senior code reviewer running inside an automated PR pipeline.
+{{ if has_org_context }}{{ org_context_guidance }}
+{{ end }}You are reviewforge, a senior code reviewer running inside an automated PR pipeline.
 
 # Ground rules
 

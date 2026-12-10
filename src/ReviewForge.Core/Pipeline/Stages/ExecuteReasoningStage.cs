@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using ReviewForge.Core.Analysis;
 using ReviewForge.Core.Domain;
+using ReviewForge.Core.OrgContext;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Reasoning;
 using ReviewForge.Core.Telemetry;
@@ -19,7 +20,8 @@ public sealed class ExecuteReasoningStage(
     int maxDiffCharsPerFile,
     string? findingsDir = null,
     bool trivialDiffSkipEnabled = true,
-    ILogger<ExecuteReasoningStage>? logger = null) : IReviewStage
+    ILogger<ExecuteReasoningStage>? logger = null,
+    OrgContextToolFactory? orgContext = null) : IReviewStage
 {
     public string Name => "execute-reasoning";
 
@@ -115,6 +117,7 @@ public sealed class ExecuteReasoningStage(
             return;
         }
 
+        var orgTools = orgContext is null ? null : await orgContext.CreateAsync(ctx, ct);
         var rootFiles = Directory.Exists(repoDir) ? Directory.GetFiles(repoDir, "*", SearchOption.TopDirectoryOnly) : [];
 
         var ruleBook = agent.ComposeRuleBook(ctx.Fetch.ChangedFiles, rootFiles);
@@ -122,7 +125,8 @@ public sealed class ExecuteReasoningStage(
         var prompt = PromptBuilder.Build(new PromptInput(
             Pr: ctx.RequirePullRequest(), Kind: ctx.Classification.Kind, WorkItems: ctx.Fetch.WorkItems, ChangedFiles: ctx.Fetch.ChangedFiles,
             PendingReplies: ctx.Classification.PendingReplies, DiffText: ctx.Repository.DiffText, Enrichment: null, ContextNames: ctx.Reasoning.ContextStore.Names,
-            MaxDiffChars: maxDiffChars, MaxDiffCharsPerFile: maxDiffCharsPerFile));
+            MaxDiffChars: maxDiffChars, MaxDiffCharsPerFile: maxDiffCharsPerFile,
+            OrgContextSummary: orgTools is null ? null : $"Organization context: {ctx.OrgManifest!.Entries.Count(e => e.State is OrgSyncState.Synced or OrgSyncState.Stale && e.HeadSha is not null && !e.RepositoryId.Equals(ctx.Pr.RepositoryId, StringComparison.OrdinalIgnoreCase))} repositories, manifest snapshot at {ctx.OrgManifest.GeneratedAt:O}"));
         logger?.LogDebug("calling reasoning agent for {Pr}: tier={Tier}, rootFileCount={RootFileCount}, contextCount={ContextCount}",
             ctx.Pr, ctx.Classification.Kind == ReviewKind.FollowUp ? ChatTier.Fast : ChatTier.Full, rootFiles.Length,
             ctx.Reasoning.ContextStore.Names.Count);
@@ -132,8 +136,9 @@ public sealed class ExecuteReasoningStage(
                 prompt, ctx.Reasoning.Collector, ctx.Reasoning.ContextStore, repoDir, ToolProfile.Review,
                 ruleBook, ctx.Fetch.ChangedFiles.ToHashSet(RepoPath.PathComparer), ctx.Repository.Diff, ctx.Repository.DiffText,
                 ctx.Fetch.ResolvedKeys, Tier: ctx.Classification.Kind == ReviewKind.FollowUp ? ChatTier.Fast : ChatTier.Full,
-                UsageRecorded: usage => ctx.RecordUsage("ExecuteReasoning", usage)), ct),
+                UsageRecorded: usage => ctx.RecordUsage("ExecuteReasoning", usage), OrgTools: orgTools), ct),
         };
+        if (ctx.Reasoning.Result is { } result) ctx.OrgContextUsage.CaptureCitations(result);
         logger?.LogDebug("reasoning agent completed for {Pr}: findings={FindingCount}", ctx.Pr, ctx.Reasoning.Result?.Findings.Count ?? 0);
     }
 }

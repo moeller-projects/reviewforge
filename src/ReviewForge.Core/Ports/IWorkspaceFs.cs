@@ -13,6 +13,11 @@ public interface IWorkspaceFs
 {
     void CreateDirectory(string path);
 
+    bool FileExists(string path);
+    Task<string> ReadAllTextAsync(string path, CancellationToken ct);
+    Task WriteAllTextAsync(string path, string content, CancellationToken ct);
+    void MoveFile(string source, string destination, bool overwrite);
+
     bool DirectoryExists(string path);
 
     IReadOnlyList<string> EnumerateDirectories(string path);

@@ -32,6 +32,7 @@ public sealed class ProcessRunnerTests
         Assert.False(result.TimedOut);
         Assert.Equal("standard-output", result.StandardOutput);
         Assert.Equal("standard-error", result.StandardError);
+        Assert.False(result.OutputTruncated);
     }
 
     [Fact]
@@ -44,6 +45,7 @@ public sealed class ProcessRunnerTests
         Assert.False(result.TimedOut);
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(ProcessRunner.MaxOutputBytes, Encoding.UTF8.GetByteCount(result.StandardOutput) + Encoding.UTF8.GetByteCount(result.StandardError));
+        Assert.True(result.OutputTruncated);
     }
 
     [Fact]

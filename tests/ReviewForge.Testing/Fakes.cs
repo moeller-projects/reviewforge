@@ -1,5 +1,6 @@
 using Microsoft.Extensions.AI;
 using ReviewForge.Core.AutoFix;
+using ReviewForge.Core.Analysis;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
@@ -741,9 +742,79 @@ public class FakeGitOps : IGitOps
         return Task.CompletedTask;
     }
 
+    public List<(string RepoPath, string Branch)> RemoteTipRequests { get; } = [];
+
     public virtual Task<string?> GetRemoteTipAsync(
         string repoPath, string cloneUrl, string remoteBranch, string? pat, CancellationToken ct)
-        => Task.FromResult(RemoteTip);
+    {
+        ct.ThrowIfCancellationRequested();
+        lock (_Gate) RemoteTipRequests.Add((repoPath, remoteBranch));
+        return Task.FromResult(RemoteTip);
+    }
+
+    public Dictionary<(string RepoPath, string CommitSha), Dictionary<string, string>> Trees { get; } = [];
+    public Exception? ThrowOnReadBlob { get; set; }
+    public List<(string RepoPath, string CommitSha, string Path, long MaxBytes)> BlobReads { get; } = [];
+    public List<(string RepoPath, string CommitSha, string Path)> TreeReads { get; } = [];
+
+    private Dictionary<string, string> GetTree(string repoPath, string commitSha)
+    {
+        GitTreePath.ValidateCommitSha(commitSha);
+        return Trees.FirstOrDefault(e => e.Key.RepoPath == repoPath &&
+            string.Equals(e.Key.CommitSha, commitSha, StringComparison.OrdinalIgnoreCase)).Value
+            ?? throw new InvalidOperationException($"commit {commitSha} not found");
+    }
+
+    public virtual Task<GitBlobRead?> ReadBlobAsync(string repoPath, string commitSha, string path, long maxBytes, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        ArgumentOutOfRangeException.ThrowIfNegative(maxBytes);
+        var normalized = GitTreePath.Normalize(path);
+        lock (_Gate)
+        {
+            BlobReads.Add((repoPath, commitSha, normalized, maxBytes));
+            if (ThrowOnReadBlob is { } error) return Task.FromException<GitBlobRead?>(error);
+            var tree = GetTree(repoPath, commitSha);
+            return Task.FromResult<GitBlobRead?>(tree.TryGetValue(normalized, out var text)
+                ? GitBlobRead.FromBytes(System.Text.Encoding.UTF8.GetBytes(text), maxBytes) : null);
+        }
+    }
+
+    public virtual Task<IReadOnlyList<GitTreeEntry>> ListTreeAsync(string repoPath, string commitSha, string? directory, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var normalized = GitTreePath.Normalize(directory ?? "");
+        lock (_Gate)
+        {
+            TreeReads.Add((repoPath, commitSha, normalized));
+            var tree = GetTree(repoPath, commitSha);
+            var prefix = normalized.Length == 0 ? "" : normalized + "/";
+            return Task.FromResult<IReadOnlyList<GitTreeEntry>>(tree.Keys
+                .Where(p => p.StartsWith(prefix, StringComparison.Ordinal) && p.Length > prefix.Length)
+                .Select(p => prefix + p[prefix.Length..].Split('/')[0]).Distinct(StringComparer.Ordinal)
+                .OrderBy(p => p, StringComparer.Ordinal)
+                .Select(p => tree.TryGetValue(p, out var text)
+                    ? new GitTreeEntry(p, GitTreeEntryKind.File, System.Text.Encoding.UTF8.GetByteCount(text))
+                    : new GitTreeEntry(p, GitTreeEntryKind.Directory, null)).ToArray());
+        }
+    }
+
+    public virtual Task<GitTreeGrepResult> GrepTreeAsync(string repoPath, string commitSha, string pattern,
+        string? directory, string? glob, GitGrepBudget budget, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var normalized = GitTreePath.Normalize(directory ?? "");
+        lock (_Gate)
+        {
+            var tree = GetTree(repoPath, commitSha);
+            var prefix = normalized.Length == 0 ? "" : normalized + "/";
+            var files = tree.Where(e => e.Key.StartsWith(prefix, StringComparison.Ordinal))
+                .OrderBy(e => e.Key, StringComparer.Ordinal)
+                .Select(e => (e.Key, (long)System.Text.Encoding.UTF8.GetByteCount(e.Value),
+                    (Func<long, GitBlobRead>)(max => GitBlobRead.FromBytes(System.Text.Encoding.UTF8.GetBytes(e.Value), max))));
+            return Task.FromResult(GitTreeGrep.Search(files, pattern, glob, budget, ct));
+        }
+    }
 
     public HashSet<string> RemoteBranchCommits { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Exception? ThrowOnRemoteBranchCommits { get; set; }
@@ -878,6 +949,16 @@ public class FakeChatClientFactory(IChatClient client, string model = "test-mode
 /// <summary>In-memory <see cref="IWorkspaceFs"/> backed by the real filesystem (temp dirs).</summary>
 public sealed class FakeWorkspaceFs : IWorkspaceFs
 {
+    public int MoveFileCalls { get; private set; }
+    public bool FileExists(string path) => File.Exists(path);
+    public Task<string> ReadAllTextAsync(string path, CancellationToken ct) => File.ReadAllTextAsync(path, ct);
+    public Task WriteAllTextAsync(string path, string content, CancellationToken ct) => File.WriteAllTextAsync(path, content, ct);
+    public void MoveFile(string source, string destination, bool overwrite)
+    {
+        File.Move(source, destination, overwrite);
+        MoveFileCalls++;
+    }
+
     /// <summary>Optional exception for recursive size enumeration tests.</summary>
     public Exception? ThrowOnEnumerateFilesRecursive { get; set; }
 

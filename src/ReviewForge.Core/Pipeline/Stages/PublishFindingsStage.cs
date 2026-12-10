@@ -395,7 +395,8 @@ public sealed class PublishFindingsStage(
                 CommentFormatter.FormatSummary(
                     ctx.RequireResult(), ctx.Fetch.WorkItems, ctx.Triage.UnansweredThreads, ctx.Classification.Kind,
                     appliedFixCount: publishedFixCount,
-                    duplicateCount: ctx.Validation.AcceptedFindings.Count(f => f.IsDuplicate)),
+                    duplicateCount: ctx.Validation.AcceptedFindings.Count(f => f.IsDuplicate),
+                    orgContext: ctx.OrgContextDiagnostic),
                 dedupeKey: null,
                 ct: ct)
             .ConfigureAwait(false);
