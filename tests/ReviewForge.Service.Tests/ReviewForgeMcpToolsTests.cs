@@ -11,7 +11,7 @@ namespace ReviewForge.Service.Tests;
 
 public sealed class ReviewForgeMcpToolsTests
 {
-    private readonly ReviewQueue _Queue = new();
+    private readonly InMemoryReviewQueue _Queue = new();
     private readonly RunTracker _Tracker = new();
     private readonly InFlightClaims _Claims = new();
     private readonly FakeFindingStore _Store = new();
@@ -122,7 +122,7 @@ public sealed class ReviewForgeMcpToolsTests
     [Fact]
     public void Enqueue_queue_full_reports_depth_and_capacity()
     {
-        var tools = CreateTools(queue: new ReviewQueue(capacity: 1));
+        var tools = CreateTools(queue: new InMemoryReviewQueue(capacity: 1));
         Assert.True(tools.EnqueueReview("org", "proj", "repo", 1).Accepted);
 
         var rejected = tools.EnqueueReview("org", "proj", "repo", 2);

@@ -21,7 +21,7 @@ public sealed class FindingComparisonPublicationTests
     public FindingComparisonPublicationTests()
     {
         var claims = _Claims;
-        _Runs = new(new ReviewQueue(), new RunTracker(), claims, _Store, TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
+        _Runs = new(new InMemoryReviewQueue(), new RunTracker(), claims, _Store, TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
         _Drafts = new(_Store, _Source, claims, _Runs, _Store, Options.Create(new ReviewOptions()),
             new FakeChatClientFactory(_Chat));
     }

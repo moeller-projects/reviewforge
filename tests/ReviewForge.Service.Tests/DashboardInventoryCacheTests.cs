@@ -124,7 +124,7 @@ public sealed class DashboardInventoryCacheTests
         var pr = new PrKey("org", "project", "repo", 1);
         source.Completion.SetResult(new([new(new(pr, source.Pr, "main", "creator", "Creator"), "Repo", "https://example.com")], true, []));
         var tracker = new RunTracker();
-        var service = new DashboardQueryService(cache, tracker, new ReviewQueue(), new InFlightClaims(), new FakeFindingStore(), clock);
+        var service = new DashboardQueryService(cache, tracker, new InMemoryReviewQueue(), new InFlightClaims(), new FakeFindingStore(), clock);
         var first = await service.GetAsync(TestContext.Current.CancellationToken);
         clock.Advance(TimeSpan.FromSeconds(30));
         source.Completion = new();

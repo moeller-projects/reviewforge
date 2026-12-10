@@ -30,7 +30,7 @@ src/
   ReviewForge.Infrastructure/  adapters: Ado/ (ADO SDK + retry), Git/ (LibGit2Sharp + scheduler),
                                Codex/ (OAuth file), Chat/ (OpenAI/Codex clients + LLM governor),
                                Persistence/ (SQLite via EF Core), Filesystem/ (IWorkspaceFs)
-  ReviewForge.Service/         host: Endpoints, Queue/ (ReviewQueue + RunTracker, InFlightClaims,
+  ReviewForge.Service/         host: Endpoints, Queue/ (RunTracker, InFlightClaims,
                                ClaimHeartbeat), Security/ (API-key filter),
                                hosted workers (ReviewWorker, DiscoverySweepWorker,
                                CheckoutEvictionWorker, ShellReaperService),
@@ -164,8 +164,8 @@ rate-limit policy. The ingest queue has a fixed capacity of 100;
 `Host:WorkerCount` sets the workers
 (default processorCount/2 clamped 2–8, validated 1–64). `RunTracker` is a bounded
 in-memory status cache (24 h retention, 10k entries, sticky terminal states); status
-read-through falls back to the durable queue row and then the store row, so with
-`QueueMode=Sqlite` runs stay visible across restarts.
+read-through falls back to the durable queue row and then the store row, so runs stay
+visible across restarts.
 
 All production-code test projects enforce at least 95% line coverage across all operating
 systems; `ReviewForge.Architecture.Tests` is exempt. Do not document generated test counts.

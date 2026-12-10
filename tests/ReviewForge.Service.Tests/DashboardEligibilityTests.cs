@@ -23,7 +23,7 @@ public sealed class DashboardEligibilityTests
         var source = new FakePullRequestSource();
         var key = new PrKey("org", "project", "repo", 1);
         source.Inventory = new([new(new(key, source.Pr with { IsDraft = draft }, branch, creator, creator), "Repo", "https://example.com", links)], false, ["Partial inventory."]);
-        var queue = new ReviewQueue();
+        var queue = new InMemoryReviewQueue();
         var service = new DashboardQueryService(new(source, TimeProvider.System), new(), queue, new(), new FakeFindingStore(), TimeProvider.System,
             new DiscoveryOptions { Creators = ["creator"] });
         var response = await service.GetAsync(TestContext.Current.CancellationToken);
@@ -59,7 +59,7 @@ public sealed class DashboardEligibilityTests
         tracker.Register(request);
         tracker.Set(request.RunId, key, state);
         using var inventory = new DashboardInventoryCache(source, TimeProvider.System);
-        var service = new DashboardQueryService(inventory, tracker, new ReviewQueue(), claims, new FakeFindingStore(), TimeProvider.System);
+        var service = new DashboardQueryService(inventory, tracker, new InMemoryReviewQueue(), claims, new FakeFindingStore(), TimeProvider.System);
 
         var response = await service.GetAsync(TestContext.Current.CancellationToken);
         var row = Assert.Single(response.Rows);
@@ -77,7 +77,7 @@ public sealed class DashboardEligibilityTests
         var key = new PrKey("org", "project", "repo", 1);
         source.Inventory = new([new(new(key, source.Pr with { SourceCommitSha = "" }, "main", "creator", "Creator"),
             "Repo", "https://example.com", 1)], true, []);
-        var service = new DashboardQueryService(new(source, TimeProvider.System), new(), new ReviewQueue(), new(),
+        var service = new DashboardQueryService(new(source, TimeProvider.System), new(), new InMemoryReviewQueue(), new(),
             new FakeFindingStore(), TimeProvider.System, new DiscoveryOptions());
         var response = await service.GetAsync(TestContext.Current.CancellationToken);
         Assert.Equal(BasicEligibilityStatus.Unknown, Assert.Single(response.Rows).Eligibility!.Status);
@@ -96,7 +96,7 @@ public sealed class DashboardEligibilityTests
         var now = DateTimeOffset.UtcNow;
         store.Runs.Add(new(Guid.NewGuid(), key, "head-sha", ReviewKind.Full, now.AddMinutes(-10), now.AddMinutes(-9), true, []));
         store.Runs.Add(new(Guid.NewGuid(), key, failedHead, ReviewKind.Full, now.AddMinutes(-5), now.AddMinutes(-4), false, []));
-        var service = new DashboardQueryService(new(source, TimeProvider.System), new(), new ReviewQueue(), new(), store, TimeProvider.System);
+        var service = new DashboardQueryService(new(source, TimeProvider.System), new(), new InMemoryReviewQueue(), new(), store, TimeProvider.System);
         var response = await service.GetAsync(TestContext.Current.CancellationToken);
         Assert.True(Assert.Single(response.Rows).CurrentHeadReviewed);
         Assert.Equal(RunState.Failed, response.Rows[0].LatestPrAttempt!.State);
@@ -119,7 +119,7 @@ public sealed class DashboardEligibilityTests
         var now = DateTimeOffset.UtcNow;
         if (reviewed) store.Runs.Add(new(Guid.NewGuid(), key, "head-sha", ReviewKind.Full, now.AddMinutes(-10), now.AddMinutes(-9), true, [new("finding", "rule", "high", "title", null, null, null)]));
         if (failed) store.Runs.Add(new(Guid.NewGuid(), key, "head-sha", ReviewKind.Full, now.AddMinutes(-5), now.AddMinutes(-4), false, []));
-        var queue = new ReviewQueue();
+        var queue = new InMemoryReviewQueue();
         if (reviewing == 1 || kind == RunKind.Resolve) queue.TryEnqueue(new(Guid.NewGuid(), key, now, HeadSha: activeHead, Kind: kind));
         var service = new DashboardQueryService(new(source, TimeProvider.System), new(), queue, new(), store, TimeProvider.System,
             new DiscoveryOptions { SweepInterval = TimeSpan.FromMinutes(1) });

@@ -22,7 +22,7 @@ public sealed class TelemetryGaugeRegistrationTests : IDisposable
     {
         var pool = new RepoCheckoutPool(new FakeGitOps(), new FakeWorkspaceFs(), _Root);
         var service = new TelemetryGaugeRegistration(
-            new ReviewQueue(), new InFlightClaims(), pool, new LlmGovernor(maxConcurrentRequests: 2));
+            new InMemoryReviewQueue(), new InFlightClaims(), pool, new LlmGovernor(maxConcurrentRequests: 2));
 
         await service.StartAsync(CancellationToken.None);
         await service.StopAsync(CancellationToken.None);

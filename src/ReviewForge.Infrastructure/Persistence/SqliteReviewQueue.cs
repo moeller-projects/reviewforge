@@ -139,15 +139,18 @@ public sealed class SqliteReviewQueue : IReviewQueue
     }
 
     public ReviewRequest? TryGetQueued(Guid runId)
+        => TryGetByRunId(runId) is { IsClaimed: false } pending ? pending.Request : null;
+
+    public QueueRunSnapshot? TryGetByRunId(Guid runId)
     {
         using var connection = Open();
         using var cmd = connection.CreateCommand();
         cmd.CommandText =
-            "SELECT RunId, Org, Project, RepositoryId, PrId, EnqueuedAt, HeadSha, TraceParent, TraceState, Trigger, Kind, ForceReview " +
-            "FROM QueuedRuns WHERE RunId = $runId AND ClaimedBy IS NULL";
+            "SELECT RunId, Org, Project, RepositoryId, PrId, EnqueuedAt, HeadSha, TraceParent, TraceState, Trigger, Kind, ForceReview, " +
+            "ClaimedBy IS NOT NULL FROM QueuedRuns WHERE RunId = $runId";
         cmd.Parameters.AddWithValue("$runId", runId.ToString());
         using var reader = cmd.ExecuteReader();
-        return reader.Read() ? ReadRequest(reader) : null;
+        return reader.Read() ? new QueueRunSnapshot(ReadRequest(reader), reader.GetBoolean(12)) : null;
     }
 
     public async Task<IReadOnlyList<QueueRunSnapshot>> GetPendingAsync(IReadOnlyCollection<PrKey> prs, CancellationToken ct)

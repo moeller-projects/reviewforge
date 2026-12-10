@@ -9,7 +9,7 @@ using Xunit;
 
 namespace ReviewForge.Service.Tests;
 
-/// <summary>Durable-queue (Persistence:QueueMode=Sqlite) behavior across host restarts: a
+/// <summary>Durable SQLite queue behavior across host restarts: a
 /// queued run survives, status reads through the queue row on a fresh tracker, the run
 /// completes on a new host, and finalized status reads through the store afterwards.
 /// Sequential hosts share one store/queue database file.</summary>
@@ -26,7 +26,6 @@ public sealed class DurableQueueRestartTests : IAsyncLifetime
 
     public ValueTask DisposeAsync()
     {
-        Environment.SetEnvironmentVariable("Persistence__QueueMode", null);
         if (Directory.Exists(_SharedDir))
         {
             Directory.Delete(_SharedDir, recursive: true);
@@ -61,6 +60,33 @@ public sealed class DurableQueueRestartTests : IAsyncLifetime
         await using var host = new RestartFactory(_SharedDir, withoutWorkers: true);
 
         Assert.Throws<SqliteException>(() => host.CreateClient());
+    }
+
+    [Fact]
+    public async Task Claimed_run_is_visible_as_awaiting_reclamation_before_shell_creation()
+    {
+        Guid runId;
+        await using (var host1 = new RestartFactory(_SharedDir, withoutWorkers: true))
+        {
+            var submit = await host1.CreateClient().PostAsJsonAsync(
+                "/reviews", new SubmitReviewRequest("o", "p", "repo", 5));
+            Assert.Equal(HttpStatusCode.Accepted, submit.StatusCode);
+            runId = (await submit.Content.ReadFromJsonAsync<SubmitReviewResponse>(cancellationToken: TestContext.Current.CancellationToken))!.RunId;
+
+            await foreach (var request in host1.Services.GetRequiredService<IReviewQueue>()
+                               .ReadAllAsync(TestContext.Current.CancellationToken))
+            {
+                Assert.Equal(runId, request.RunId);
+                break; // leave a durable claim before a run shell exists
+            }
+        }
+
+        await using var host2 = new RestartFactory(_SharedDir, withoutWorkers: true);
+        var response = await host2.CreateClient().GetAsync($"/reviews/{runId}", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var status = (await response.Content.ReadFromJsonAsync<RunStatus>(cancellationToken: TestContext.Current.CancellationToken))!;
+        Assert.Equal(RunState.Queued, status.State);
+        Assert.Contains("reclamation", status.Detail, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -119,7 +145,6 @@ public sealed class DurableQueueRestartTests : IAsyncLifetime
             Environment.SetEnvironmentVariable(
                 "Persistence__StoreConnectionString",
                 $"Data Source={Path.Combine(sharedDir, "restart.db")};Pooling=False");
-            Environment.SetEnvironmentVariable("Persistence__QueueMode", "Sqlite");
             if (withoutWorkers)
             {
                 WithoutWorkers();
@@ -134,18 +159,12 @@ public sealed class DurableQueueRestartTests : IAsyncLifetime
             {
                 services.RemoveAll<IFindingStore>();
                 services.RemoveAll<IPersistenceInitializer>();
+                services.RemoveAll<IReviewQueue>();
                 services.AddSingleton<IPersistenceInitializer>(new SqliteDatabaseInitializer(connectionString));
                 services.AddSingleton<IFindingStore>(_ => new SqliteFindingStore(connectionString));
+                services.AddSingleton<IReviewQueue>(_ => new SqliteReviewQueue(connectionString));
             });
         }
 
-        protected override void Dispose(bool disposing)
-        {
-            base.Dispose(disposing);
-            if (disposing)
-            {
-                Environment.SetEnvironmentVariable("Persistence__QueueMode", null);
-            }
-        }
     }
 }
