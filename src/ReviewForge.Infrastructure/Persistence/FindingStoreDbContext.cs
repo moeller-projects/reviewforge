@@ -70,6 +70,30 @@ public sealed class ResolveActionEntity
     public string? ReplyText { get; set; }
 }
 
+/// <summary>Immutable Resolve push payload plus independent remote-confirmation and reply markers.
+/// No FK to Runs: an unresolved external outcome must outlive run retention.</summary>
+public sealed class ResolvePushIntentEntity
+{
+    public int Id { get; set; }
+    public Guid RunId { get; set; }
+    public required string Org { get; set; }
+    public required string Project { get; set; }
+    public required string RepositoryId { get; set; }
+    public int PrId { get; set; }
+    public required string PinnedHeadSha { get; set; }
+    public required string BranchName { get; set; }
+    public required string CommitShasJson { get; set; }
+    public required string ActionsJson { get; set; }
+    public required string SummaryText { get; set; }
+    public bool CloseSummary { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? ConfirmedAt { get; set; }
+    public required string RepliedThreadIdsJson { get; set; }
+    public int ActionCount { get; set; }
+    public int ReplyCount { get; set; }
+    public bool SummaryPosted { get; set; }
+}
+
 /// <summary>Legacy review-side pushed-fix record retained until its data drain is approved.
 /// Discovery recovers remote outcomes and missing replies without retrying pushes. Rows are
 /// pruned with their run row.</summary>
@@ -102,6 +126,7 @@ public sealed class FindingStoreDbContext(DbContextOptions<FindingStoreDbContext
     public DbSet<FindingEntity> Findings => Set<FindingEntity>();
     public DbSet<PushedFixEntity> PushedFixes => Set<PushedFixEntity>();
     public DbSet<ResolveActionEntity> ResolveActions => Set<ResolveActionEntity>();
+    public DbSet<ResolvePushIntentEntity> ResolvePushIntents => Set<ResolvePushIntentEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -133,6 +158,15 @@ public sealed class FindingStoreDbContext(DbContextOptions<FindingStoreDbContext
         {
             e.HasKey(p => p.Id);
             e.HasIndex(p => new {p.Org, p.Project, p.RepositoryId, p.PrId});
+        });
+
+        modelBuilder.Entity<ResolvePushIntentEntity>(e =>
+        {
+            e.HasKey(p => p.Id);
+            e.HasIndex(p => new {p.Org, p.Project, p.RepositoryId, p.PrId, p.RunId})
+                .IsUnique().HasDatabaseName("IX_ResolvePushIntents_Pr_Run");
+            e.HasIndex(p => new {p.Org, p.Project, p.RepositoryId, p.PrId, p.ConfirmedAt, p.SummaryPosted, p.ReplyCount, p.ActionCount})
+                .HasDatabaseName("IX_ResolvePushIntents_Pending");
         });
     }
 }

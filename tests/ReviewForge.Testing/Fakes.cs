@@ -576,6 +576,82 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
 
     // Resolve action persistence is kept in-memory for pipeline tests.
 
+    public List<ResolvePushIntent> ResolvePushIntents { get; } = [];
+    private readonly Dictionary<Guid, PrKey> _ResolvePushIntentPrs = [];
+    public Action<ResolvePushIntent>? BeforeSaveResolvePushIntent { get; set; }
+    public Exception? ThrowOnConfirmResolvePushIntent { get; set; }
+
+    public virtual Task<ResolvePushIntent?> GetResolvePushIntentAsync(PrKey pr, Guid runId, CancellationToken ct)
+        => Task.FromResult(ResolvePushIntents.FirstOrDefault(intent => intent.RunId == runId
+            && _ResolvePushIntentPrs.TryGetValue(intent.RunId, out var owner) && owner == pr));
+
+    public virtual Task SaveResolvePushIntentAsync(PrKey pr, ResolvePushIntent intent, CancellationToken ct)
+    {
+        BeforeSaveResolvePushIntent?.Invoke(intent);
+        if (ResolvePushIntents.Any(existing => existing.RunId == intent.RunId
+            && _ResolvePushIntentPrs.TryGetValue(existing.RunId, out var owner) && owner == pr))
+            throw new InvalidOperationException("resolve push intent already exists");
+        ResolvePushIntents.Add(intent);
+        _ResolvePushIntentPrs[intent.RunId] = pr;
+        return Task.CompletedTask;
+    }
+
+    public virtual Task ConfirmResolvePushIntentAsync(PrKey pr, Guid runId, DateTimeOffset confirmedAt, CancellationToken ct)
+    {
+        if (ThrowOnConfirmResolvePushIntent is { } error) return Task.FromException(error);
+        var index = ResolvePushIntents.FindIndex(intent => intent.RunId == runId
+            && _ResolvePushIntentPrs.TryGetValue(intent.RunId, out var owner) && owner == pr);
+        if (index < 0) throw new InvalidOperationException("resolve push intent does not exist");
+        if (ResolvePushIntents[index].ConfirmedAt is null)
+            ResolvePushIntents[index] = ResolvePushIntents[index] with { ConfirmedAt = confirmedAt };
+        return Task.CompletedTask;
+    }
+
+    public virtual Task<IReadOnlyList<PrKey>> GetPendingResolvePushIntentPrsAsync(
+        PrKey? after, int limit, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+        var keys = ResolvePushIntents.Where(intent => intent.ConfirmedAt is null
+                || intent.RepliedThreadIds.Count < intent.Actions.Count || !intent.SummaryPosted)
+            .Select(intent => _ResolvePushIntentPrs[intent.RunId]).Distinct()
+            .Where(key => after is null || ComparePrKeys(key, after) > 0)
+            .OrderBy(key => key.Org, StringComparer.Ordinal).ThenBy(key => key.Project, StringComparer.Ordinal)
+            .ThenBy(key => key.RepositoryId, StringComparer.Ordinal).ThenBy(key => key.PrId)
+            .Take(Math.Min(limit, 100)).ToArray();
+        return Task.FromResult<IReadOnlyList<PrKey>>(keys);
+    }
+
+    public virtual Task<IReadOnlyList<ResolvePushIntent>> GetUnconfirmedResolvePushIntentsAsync(PrKey pr, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<ResolvePushIntent>>([.. ResolvePushIntents.Where(intent =>
+            intent.ConfirmedAt is null && _ResolvePushIntentPrs.TryGetValue(intent.RunId, out var owner) && owner == pr)]);
+
+    public virtual Task<IReadOnlyList<ResolvePushIntent>> GetUnrepliedResolvePushIntentsAsync(PrKey pr, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<ResolvePushIntent>>([.. ResolvePushIntents.Where(intent =>
+            intent.ConfirmedAt is not null && (intent.RepliedThreadIds.Count < intent.Actions.Count || !intent.SummaryPosted)
+            && _ResolvePushIntentPrs.TryGetValue(intent.RunId, out var owner) && owner == pr)]);
+
+    public virtual Task MarkResolvePushIntentReplyPostedAsync(PrKey pr, Guid runId, int threadId, CancellationToken ct)
+    {
+        var index = ResolvePushIntents.FindIndex(intent => intent.RunId == runId
+            && _ResolvePushIntentPrs.TryGetValue(intent.RunId, out var owner) && owner == pr);
+        if (index < 0) throw new InvalidOperationException("resolve push intent does not exist");
+        var intent = ResolvePushIntents[index];
+        if (!intent.Actions.Any(action => action.ThreadId == threadId))
+            throw new InvalidOperationException("resolve push intent does not contain the thread");
+        ResolvePushIntents[index] = intent with { RepliedThreadIds = intent.RepliedThreadIds.Append(threadId).ToHashSet() };
+        return Task.CompletedTask;
+    }
+
+    public virtual Task MarkResolvePushIntentSummaryPostedAsync(PrKey pr, Guid runId, CancellationToken ct)
+    {
+        var index = ResolvePushIntents.FindIndex(intent => intent.RunId == runId
+            && _ResolvePushIntentPrs.TryGetValue(intent.RunId, out var owner) && owner == pr);
+        if (index < 0) throw new InvalidOperationException("resolve push intent does not exist");
+        ResolvePushIntents[index] = ResolvePushIntents[index] with { SummaryPosted = true };
+        return Task.CompletedTask;
+    }
+
     /// <summary>Test-only legacy pushed-fix rows; recovery methods mutate their persisted state.</summary>
     public List<PushedFix> PushedFixes { get; } = [];
 
@@ -687,8 +763,9 @@ public class FakeGitOps : IGitOps
     /// <summary>Recorded commits and the exact author identity passed to Git.</summary>
     public List<(string Message, IReadOnlyList<string>? Paths, string AuthorName, string AuthorEmail)> Commits { get; } = [];
 
-    /// <summary>Recorded pushes: branch + expected tip the caller pinned.</summary>
+    /// <summary>Recorded completed pushes: branch + expected tip the caller pinned.</summary>
     public List<(string Branch, string ExpectedTip)> Pushes { get; } = [];
+    public List<(string Branch, string ExpectedTip)> PushAttempts { get; } = [];
 
     /// <summary>Mutable remote tip read by <see cref="GetRemoteTipAsync"/> and validated by
     /// <see cref="PushAsync"/>; tests flip it to trigger the resolve push pin failure.</summary>
@@ -699,6 +776,7 @@ public class FakeGitOps : IGitOps
 
     /// <summary>Optional exception for push failure tests.</summary>
     public Exception? ThrowOnPush { get; set; }
+    public Action<string>? BeforePush { get; set; }
 
     private int _CommitCount;
 
@@ -721,6 +799,8 @@ public class FakeGitOps : IGitOps
     public virtual Task PushAsync(
         string repoPath, string cloneUrl, string remoteBranch, string expectedRemoteTipSha, string? pat, CancellationToken ct)
     {
+        BeforePush?.Invoke(remoteBranch);
+        lock (_Gate) PushAttempts.Add((remoteBranch, expectedRemoteTipSha));
         if (ThrowOnPush is { } error)
         {
             return Task.FromException(error);

@@ -98,8 +98,11 @@ with their existing implementations.
    recovery only confirms remote evidence and reconciles replies; it never retries a push and
    remains until the approved drain gate. `/resolve` is the only code-edit path: commit identity
    is configured under `Resolve`, fixes follow triage and bounded writable-set planning, and
-   pushes require the PR claim, pinned head, and fast-forward compare-and-swap. AI-drafted
-   resolve changes are labeled. Discovery and `/resolve` command runs require the immutable
+   pushes require the PR claim, pinned head, and fast-forward compare-and-swap. Each push has an
+   immutable, bounded, run-scoped intent persisted before the external write. Unknown outcomes are
+   reconciled from remote ancestry and captured replies only; never retry a push or rerun edits.
+   Retention preserves incomplete intents. AI-drafted resolve changes are labeled. Discovery and
+   `/resolve` command runs require the immutable
    creator allowlist and comment watermark. When `Resolve:RequireCommand=true`, only active
    threads whose latest human comment is a creator-authored `/resolve` command are collected;
    discovery also requires `Resolve:DiscoveryEnabled=true` for deferred retries. An
