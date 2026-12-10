@@ -8,10 +8,11 @@ those choices and incorporates source inspection at `e2948e0d`. Diff hunks and o
 illustrative, not patches or proof of current compatibility; refresh callers against the implementation base.
 
 **Status:** planning decisions confirmed; implementation is tracked in
-[implementation-ledger.md](implementation-ledger.md). Plan 11a's coverage guidance is implemented;
-Plan 05's Core, Infrastructure and Service test projects pass with coverage enabled, but implementation
-review and production/restart behavior remain pending. Each unchecked task is future work requiring the
-relevant execution authorization.
+[implementation-ledger.md](implementation-ledger.md). Plan 11a's coverage guidance is implemented.
+Plan 05's earlier coverage report belongs to historical cleanup work, not the current implementation
+base: production still supports `Persistence:QueueMode` at `5d0274c9`. Reassess that work against this
+plan before reuse; no current-checkout test success is implied. Each unchecked task is future work
+requiring the relevant execution authorization.
 
 ## Confirmed decisions
 

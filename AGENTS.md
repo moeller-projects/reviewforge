@@ -17,7 +17,8 @@ src/
   ReviewForge.Core/            pure domain + pipeline + agent loop. NO IO adapters, NO vendor SDKs.
     Domain/                    models, ReviewGate, RunClassifier, ThreadTriage, FailureBackoff
     Analysis/                  DedupeKey (shift-proof), DiffIndex, AnchorResolver, DiffBlockSplit,
-                               homoglyph analyzer, LineEditEngine, PathSafety
+                               homoglyph analyzer, PathSafety
+    Shared/Editing/            LineEditEngine, HashLineEditor
     Reasoning/                 NativeReviewAgent, RepoReadTools, RepoPathGuard, prompt building,
                                RuleBook + embedded rule-pack JSONs, embedded system prompts
     AutoFix/                   FindingFixerRegistry + deterministic fixers, FixPromptBuilder,
@@ -31,7 +32,8 @@ src/
                                Codex/ (OAuth file), Chat/ (OpenAI/Codex clients + LLM governor),
                                Persistence/ (SQLite via EF Core), Filesystem/ (IWorkspaceFs)
   ReviewForge.Service/         host: Endpoints, Queue/ (ReviewQueue + RunTracker, InFlightClaims,
-                               ClaimHeartbeat), Security/ (API-key filter),
+                               ClaimHeartbeat), Security/ (API keys, dashboard sessions),
+                               Dashboard/ + Components/ (Blazor UI),
                                hosted workers (ReviewWorker, DiscoverySweepWorker,
                                CheckoutEvictionWorker, ShellReaperService),
                                Pipelines/ (AgentFactory, ReviewPipelineBuilder, StageCatalog),
@@ -60,7 +62,7 @@ with their existing implementations.
    `Analysis/PathSafety.cs` performs symlink resolution (Directory/File.Exists, LinkTarget)
    as the agent sandbox's containment primitive. It is isolated behind PathSafety so it
    can be swapped for a port if Core is ever hosted out-of-process.
-   `Reasoning/HashLineEditor.cs` (author-commanded fix passes)
+   `Shared/Editing/HashLineEditor.cs` (author-commanded fix passes and resolve edits)
    is under the same direct-IO exception; see rule 6 for the writable-set discipline. All
    other Core IO goes through `IWorkspaceFs` or is stage-local run-artifact IO documented
    in `<remarks>` (see the `IWorkspaceFs` scope note).
@@ -105,7 +107,7 @@ with their existing implementations.
    the run's private checkout and pushed fast-forward-only to the PR source branch, and then
    only when (c) the run holds its PR claim immediately before push, the remote branch tip
    equals the pinned head at the pre-read, and the push itself is a fast-forward-only
-   compare-and-swap (stage 11). Pushed outcomes are persisted before any reply is attempted
+   compare-and-swap (`commit-fixes`). Pushed outcomes are persisted before any reply is attempted
    (pushed_fixes), and a later run reconciles missing replies. ReviewForge never force-pushes,
    never rebases, never opens pull requests. AI-drafted fixes are always labeled as such.
    Resolve fixes are committed only after triage and bounded writable-set planning, then only
@@ -129,8 +131,8 @@ with their existing implementations.
 - `Directory.Build.props`: `net11.0`, nullable enable, implicit usings, `LangVersion=latest`.
   Experimental APIs suppressed centrally (`MAAI001`, `OPENAI001`, `MEAI001`).
 - Options are typed records/classes with DataAnnotations, validated fail-fast at startup.
-  Config sections: `Ado`, `Reasoning`, `Review`, `Workspace`, `Persistence`, `Git`, `Host`, `Api`,
-  `ApiDocs`, `AutoFix`, `Resolve`, `VerifyFindings`, `Enrichment`, `Discovery`, `RepoReadTools`.
+  Config sections: `Ado`, `Api`, `ApiDocs`, `AutoFix`, `Discovery`, `Git`, `Host`, `ModelProfiling`,
+  `Persistence`, `Reasoning`, `Resolve`, `Review` (incl. `Review:Enrichment`), `VerifyFindings`, `Workspace`.
   Environment overrides use double underscore, e.g. `Review__MaxIterations=50`.
 - Tests: xUnit, no mocking framework — hand-written fakes live in `ReviewForge.Testing`.
   Service tests run the real host in-process via `WebApplicationFactory<Program>` with
@@ -155,7 +157,8 @@ Service endpoints: `POST /reviews` and opt-in `POST /resolutions` → 202 `{runI
 (400 validation, 401 bad key, 409 PR already in flight, 429 rate-limited, 503 queue full) ·
 `GET /reviews/{runId}` · `POST /reviews/discover` · `GET /health` (store-backed) · `GET /alive` (liveness) ·
 `POST /mcp` (MCP server, Streamable HTTP via ModelContextProtocol.AspNetCore) exposing
-`enqueue_review` / `get_review_status` / `list_open_prs` for agent-chat clients; submission
+`enqueue_review` / `enqueue_review_draft` / `get_review_findings` / `publish_review_findings` /
+`enqueue_resolution` / `get_review_status` / `list_open_prs` for agent-chat clients; submission
 and status delegate to `Api/RunSubmissionService.cs`, the single path shared with the REST
 endpoints. Auth is `Security/ApiKeyMiddleware.cs` on a `/mcp` route branch (endpoint filters
 cannot run on the raw MCP transport endpoint; `ApiKeyGate` keeps the check identical to the
