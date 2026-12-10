@@ -626,7 +626,8 @@ Signals and where they land:
 - **Metrics** — `Meter` `ReviewForge`: run lifecycle (`reviewforge.reviews.*`), stage
   latency (`reviewforge.stage.duration_ms`), queue gauges/rejections, claims, LLM tokens,
   agent iterations / `task_done` misses, findings accepted/rejected/posted, ADO latency /
-  failures, discovery sweeps, enrichment failures, checkout evictions.
+  failures, discovery sweeps, enrichment failures, checkout acquisition latency/reuse/failures,
+  and checkout evictions.
 - **Logs** — structured, with per-run scope properties `RunId`/`PrId`/`Org`/`Project`/
   `RepositoryId`/`HeadSha`/`Stage` (OBS-2); the OTLP log exporter is env-driven like the
   other signals (`OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` or the common endpoint).
