@@ -52,15 +52,6 @@ public sealed class TextTemplateCompatibilityTests
     }
 
     [Fact]
-    public void Committed_reply_preserves_reconciliation_marker()
-    {
-        const string line = "Fixed in abcdef1 — fix: correct behavior (AI-generated — verify before accepting)";
-        Assert.Equal(line, FixCommentFormatter.CommittedFixLine("abcdef123", "fix: correct behavior", true));
-        Assert.Equal(CommentFormatter.BotPreamble + "\n\n🔧 " + line,
-            FixCommentFormatter.FormatCommittedFixReply("abcdef123", "fix: correct behavior", true));
-    }
-
-    [Fact]
     public void Review_override_remains_literal_even_when_it_contains_template_syntax()
     {
         var path = Path.GetTempFileName();

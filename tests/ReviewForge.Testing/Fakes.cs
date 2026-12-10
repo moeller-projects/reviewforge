@@ -320,7 +320,7 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
         var prs = heads.Select(h => h.Pr).ToHashSet();
         var summaries = Runs.Where(r => prs.Contains(r.Pr) && selected.Contains(r.Id))
             .Select(r => new RunSummary(r.Id, r.Pr, r.HeadSha, r.Pipeline, r.StartedAt, r.CompletedAt,
-                r.Success, r.Findings.Count(f => !f.DedupeKey.StartsWith(AppliedFix.CommandKeyPrefix, StringComparison.Ordinal))))
+                r.Success, r.Findings.Count))
             .ToArray();
         SummaryMaterialized = summaries.Length;
         return Task.FromResult<IReadOnlyList<RunSummary>>(summaries);
@@ -374,8 +374,8 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
         lock (Runs)
         {
             return Task.FromResult<IReadOnlyList<string>>(KnownKeys.Concat(Runs.Where(r => r.Pr == pr)
-                .SelectMany(r => r.Findings).Where(f => !f.DedupeKey.StartsWith(AppliedFix.CommandKeyPrefix, StringComparison.Ordinal))
-                .Select(f => f.DedupeKey)).Distinct(StringComparer.Ordinal).ToArray());
+                .SelectMany(r => r.Findings).Select(f => f.DedupeKey))
+                .Distinct(StringComparer.Ordinal).ToArray());
         }
     }
 
@@ -622,6 +622,16 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
         return Task.FromResult<IReadOnlyList<PrKey>>(keys);
     }
 
+    private static int ComparePrKeys(PrKey left, PrKey right)
+    {
+        var comparison = StringComparer.Ordinal.Compare(left.Org, right.Org);
+        if (comparison != 0) return comparison;
+        comparison = StringComparer.Ordinal.Compare(left.Project, right.Project);
+        if (comparison != 0) return comparison;
+        comparison = StringComparer.Ordinal.Compare(left.RepositoryId, right.RepositoryId);
+        return comparison != 0 ? comparison : left.PrId.CompareTo(right.PrId);
+    }
+
     public virtual Task<IReadOnlyList<ResolvePushIntent>> GetUnconfirmedResolvePushIntentsAsync(PrKey pr, CancellationToken ct)
         => Task.FromResult<IReadOnlyList<ResolvePushIntent>>([.. ResolvePushIntents.Where(intent =>
             intent.ConfirmedAt is null && _ResolvePushIntentPrs.TryGetValue(intent.RunId, out var owner) && owner == pr)]);
@@ -652,88 +662,6 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
         return Task.CompletedTask;
     }
 
-    /// <summary>Test-only legacy pushed-fix rows; recovery methods mutate their persisted state.</summary>
-    public List<PushedFix> PushedFixes { get; } = [];
-
-    private int _NextPushedFixId = 1;
-    private readonly Dictionary<int, PrKey> _PushedFixPrs = [];
-
-    public void SeedPushedFixes(PrKey pr, Guid runId, IReadOnlyList<PushedFix> fixes)
-    {
-        _NextPushedFixId = Math.Max(_NextPushedFixId, PushedFixes.Select(f => f.Id).DefaultIfEmpty(0).Max() + 1);
-        foreach (var fix in fixes)
-        {
-            var saved = fix with {Id = _NextPushedFixId++, RunId = runId, Pushed = false, ReplyPosted = false};
-            PushedFixes.Add(saved);
-            _PushedFixPrs[saved.Id] = pr;
-        }
-    }
-
-    public virtual Task<IReadOnlyList<PrKey>> GetPendingPushedFixPrsAsync(
-        PrKey? after, int limit, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
-        var keys = PushedFixes.Where(f => !f.Pushed || !f.ReplyPosted)
-            .Where(f => _PushedFixPrs.ContainsKey(f.Id))
-            .Select(f => _PushedFixPrs[f.Id])
-            .Distinct()
-            .Where(key => after is null || ComparePrKeys(key, after) > 0)
-            .OrderBy(key => key.Org, StringComparer.Ordinal)
-            .ThenBy(key => key.Project, StringComparer.Ordinal)
-            .ThenBy(key => key.RepositoryId, StringComparer.Ordinal)
-            .ThenBy(key => key.PrId)
-            .Take(Math.Min(limit, 100))
-            .ToArray();
-        return Task.FromResult<IReadOnlyList<PrKey>>(keys);
-    }
-
-    private static int ComparePrKeys(PrKey left, PrKey right)
-    {
-        var comparison = StringComparer.Ordinal.Compare(left.Org, right.Org);
-        if (comparison != 0) return comparison;
-        comparison = StringComparer.Ordinal.Compare(left.Project, right.Project);
-        if (comparison != 0) return comparison;
-        comparison = StringComparer.Ordinal.Compare(left.RepositoryId, right.RepositoryId);
-        return comparison != 0 ? comparison : left.PrId.CompareTo(right.PrId);
-    }
-
-    public Exception? ThrowOnConfirmPushedFixes { get; set; }
-
-    public virtual Task<IReadOnlyList<PushedFix>> GetUnconfirmedPushedFixesAsync(PrKey pr, CancellationToken ct)
-        => Task.FromResult<IReadOnlyList<PushedFix>>([.. PushedFixes.Where(f => !f.Pushed
-            && _PushedFixPrs.TryGetValue(f.Id, out var owner) && owner == pr)]);
-
-    public virtual Task ConfirmPushedFixesAsync(PrKey pr, Guid runId, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        if (ThrowOnConfirmPushedFixes is { } error) return Task.FromException(error);
-        for (var i = 0; i < PushedFixes.Count; i++)
-        {
-            if (PushedFixes[i].RunId == runId && !PushedFixes[i].Pushed
-                && _PushedFixPrs.TryGetValue(PushedFixes[i].Id, out var owner) && owner == pr)
-            {
-                PushedFixes[i] = PushedFixes[i] with {Pushed = true};
-            }
-        }
-
-        return Task.CompletedTask;
-    }
-
-    public virtual Task<IReadOnlyList<PushedFix>> GetUnrepliedPushedFixesAsync(PrKey pr, CancellationToken ct)
-        => Task.FromResult<IReadOnlyList<PushedFix>>([.. PushedFixes.Where(f => f.Pushed && !f.ReplyPosted
-            && _PushedFixPrs.TryGetValue(f.Id, out var owner) && owner == pr)]);
-
-    public virtual Task MarkPushedFixRepliedAsync(int pushedFixId, CancellationToken ct)
-    {
-        var index = PushedFixes.FindIndex(f => f.Id == pushedFixId);
-        if (index >= 0)
-        {
-            PushedFixes[index] = PushedFixes[index] with {ReplyPosted = true};
-        }
-
-        return Task.CompletedTask;
-    }
 }
 
 /// <summary>Fake git: serves a scripted diff, records checkouts.</summary>

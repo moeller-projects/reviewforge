@@ -86,33 +86,6 @@ public class SqliteFindingStoreTests : IDisposable
         => new(Guid.NewGuid(), pr, head, ReviewKind.Full, completed.AddMinutes(-5), completed, success,
             [.. keys.Select(k => new StoredFinding(k, "rule", "high", "title", "f.cs", 1, null))]);
 
-    private async Task SeedLegacyPushedFixesAsync(
-        PrKey pr, Guid runId, IReadOnlyList<PushedFix> fixes, CancellationToken ct)
-    {
-        await using var db = SqliteDatabaseInitializer.CreateContext(_ConnectionString);
-        foreach (var fix in fixes)
-        {
-            db.PushedFixes.Add(new PushedFixEntity
-            {
-                RunId = runId,
-                Org = pr.Org,
-                Project = pr.Project,
-                RepositoryId = pr.RepositoryId,
-                PrId = pr.PrId,
-                DedupeKey = fix.DedupeKey,
-                CommitSha = fix.CommitSha,
-                CommitSubject = fix.CommitSubject,
-                ThreadId = fix.ThreadId,
-                Pushed = fix.Pushed,
-                AiDrafted = fix.AiDrafted,
-                ReplyPosted = fix.ReplyPosted,
-                CreatedAt = fix.CreatedAt,
-            });
-        }
-
-        await db.SaveChangesAsync(ct);
-    }
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -193,11 +166,11 @@ public class SqliteFindingStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Dashboard_summaries_select_success_behind_failures_exclude_live_ids_and_count_without_audit()
+    public async Task Dashboard_summaries_select_success_behind_failures_exclude_live_ids_and_count_all_findings()
     {
         var ct = TestContext.Current.CancellationToken;
         var start = DateTimeOffset.UtcNow;
-        var success = Run("head", start, true, "carry-forward", "new", "thread-123");
+        var success = Run("head", start, true, "carry-forward", "new", "another");
         await _Store.SaveRunAsync(success, ct);
         for (var i = 1; i <= 25; i++)
             await _Store.SaveRunAsync(Run("head", start.AddMinutes(i), false), ct);
@@ -208,7 +181,7 @@ public class SqliteFindingStoreTests : IDisposable
         await _Store.SaveRunAsync(Run("head", start.AddHours(2)) with { Pipeline = "ReviewDraft" }, ct);
         var summaries = await _Store.GetRunSummariesAsync([new(Key, "head")], [live.Id], [live.Id], ct);
         Assert.Equal(4, summaries.Count);
-        Assert.Equal(2, Assert.Single(summaries, s => s.RunId == success.Id).ReviewFindings);
+        Assert.Equal(3, Assert.Single(summaries, s => s.RunId == success.Id).ReviewFindings);
         Assert.Contains(summaries, s => s.RunId == shell.Id && s.CompletedAt == null);
         Assert.Contains(summaries, s => s.RunId == live.Id);
         Assert.Contains(summaries, s => !s.Success && s.HeadSha == "head");
@@ -261,7 +234,7 @@ public class SqliteFindingStoreTests : IDisposable
         cmd.CommandText = """
             EXPLAIN QUERY PLAN
             WITH wanted(Org,Project,RepositoryId,PrId) AS (VALUES ('org','proj','repo',7))
-            SELECT r.Id, (SELECT COUNT(*) FROM Findings f WHERE f.RunId=r.Id AND substr(f.DedupeKey,1,7)!='thread-')
+            SELECT r.Id, (SELECT COUNT(*) FROM Findings f WHERE f.RunId=r.Id)
             FROM Runs r JOIN wanted w ON r.Org=w.Org AND r.Project=w.Project
                 AND r.RepositoryId=w.RepositoryId AND r.PrId=w.PrId
             """;
@@ -271,7 +244,8 @@ public class SqliteFindingStoreTests : IDisposable
         Assert.Contains(plan, p => p.Contains("SEARCH r USING", StringComparison.Ordinal)
             && (p.Contains("IX_Runs_Org_Project_RepositoryId_PrId", StringComparison.Ordinal)
                 || p.Contains("IX_Runs_PrHistoryTicks", StringComparison.Ordinal)));
-        Assert.Contains(plan, p => p.Contains("SEARCH f USING INDEX IX_Findings_RunId", StringComparison.Ordinal));
+        Assert.Contains(plan, p => p.Contains("SEARCH f USING", StringComparison.Ordinal)
+            && p.Contains("IX_Findings_RunId", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -796,94 +770,6 @@ public class SqliteFindingStoreTests : IDisposable
         var last = await _Store.GetLastCompletedRunAsync(Key, CancellationToken.None);
         Assert.Equal(watermark, last!.LastObservedCommentAt);
         Assert.Equal(["k1"], last.FindingKeys);
-    }
-
-    [Fact]
-    public async Task Pushed_fixes_confirm_then_round_trip_and_mark_replied()
-    {
-        var now = DateTimeOffset.UtcNow;
-        var run = Run("head", now);
-        await _Store.SaveRunAsync(run, CancellationToken.None);
-        await SeedLegacyPushedFixesAsync(
-            Key, run.Id,
-            [new PushedFix(0, run.Id, "k1", "abcdef123456", "fix(src): change", 42, Pushed: false, AiDrafted: false, ReplyPosted: false, now)],
-            CancellationToken.None);
-
-        // Push-intent rows are invisible to replies but available to remote-evidence recovery.
-        Assert.Empty(await _Store.GetUnrepliedPushedFixesAsync(Key, CancellationToken.None));
-        var intents = await new SqliteFindingStore(_ConnectionString).GetUnconfirmedPushedFixesAsync(Key, CancellationToken.None);
-        var intent = Assert.Single(intents);
-        Assert.Equal(run.Id, intent.RunId);
-        Assert.Equal("abcdef123456", intent.CommitSha);
-        Assert.False(intent.Pushed);
-        Assert.Empty(await _Store.GetUnconfirmedPushedFixesAsync(Key with { PrId = 99 }, CancellationToken.None));
-
-        await _Store.ConfirmPushedFixesAsync(Key, run.Id, CancellationToken.None);
-        Assert.Empty(await _Store.GetUnconfirmedPushedFixesAsync(Key, CancellationToken.None));
-
-        var saved = Assert.Single(await _Store.GetUnrepliedPushedFixesAsync(Key, CancellationToken.None));
-        Assert.True(saved.Id > 0);
-        Assert.Equal(run.Id, saved.RunId);
-        Assert.Equal("k1", saved.DedupeKey);
-        Assert.Equal("abcdef123456", saved.CommitSha);
-        Assert.Equal(42, saved.ThreadId);
-        Assert.True(saved.Pushed);
-        Assert.False(saved.ReplyPosted);
-
-        await _Store.MarkPushedFixRepliedAsync(saved.Id, CancellationToken.None);
-
-        Assert.Empty(await _Store.GetUnrepliedPushedFixesAsync(Key, CancellationToken.None));
-    }
-
-    [Fact]
-    public async Task Pending_push_worklist_paginates_only_prs_with_unconfirmed_or_unreplied_rows()
-    {
-        var now = DateTimeOffset.UtcNow;
-        var pendingIntent = Key with {PrId = 1};
-        var completed = Key with {PrId = 2};
-        var pendingReply = Key with {PrId = 3};
-        var intentRun = RunFor(pendingIntent, "head-1", now);
-        var completedRun = RunFor(completed, "head-2", now);
-        var replyRun = RunFor(pendingReply, "head-3", now);
-        foreach (var run in new[] {intentRun, completedRun, replyRun})
-            await _Store.SaveRunAsync(run, CancellationToken.None);
-        foreach (var (pr, run) in new[] {(pendingIntent, intentRun), (completed, completedRun), (pendingReply, replyRun)})
-            await SeedLegacyPushedFixesAsync(pr, run.Id,
-                [new(0, run.Id, "k1", "sha", "fix: repair", 7, false, false, false, now)], CancellationToken.None);
-
-        await _Store.ConfirmPushedFixesAsync(completed, completedRun.Id, CancellationToken.None);
-        var completedRow = Assert.Single(await _Store.GetUnrepliedPushedFixesAsync(completed, CancellationToken.None));
-        await _Store.MarkPushedFixRepliedAsync(completedRow.Id, CancellationToken.None);
-        await _Store.ConfirmPushedFixesAsync(pendingReply, replyRun.Id, CancellationToken.None);
-
-        var firstPage = await _Store.GetPendingPushedFixPrsAsync(after: null, limit: 1, CancellationToken.None);
-        var secondPage = await _Store.GetPendingPushedFixPrsAsync(firstPage[0], limit: 1, CancellationToken.None);
-        var exhausted = await _Store.GetPendingPushedFixPrsAsync(secondPage[0], limit: 1, CancellationToken.None);
-
-        Assert.Equal(pendingIntent, Assert.Single(firstPage));
-        Assert.Equal(pendingReply, Assert.Single(secondPage));
-        Assert.Empty(exhausted);
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
-            _Store.GetPendingPushedFixPrsAsync(after: null, limit: 0, ct: CancellationToken.None));
-    }
-
-    [Fact]
-    public async Task Prune_deletes_pushed_fixes_with_their_run()
-    {
-        var now = DateTimeOffset.UtcNow;
-        var oldRun = Run("old", now.AddDays(-10), success: false, "old-key");
-        var latestRun = Run("latest", now, success: true, "latest-key");
-        await _Store.SaveRunAsync(oldRun, CancellationToken.None);
-        await _Store.SaveRunAsync(latestRun, CancellationToken.None);
-        await SeedLegacyPushedFixesAsync(
-            Key, oldRun.Id,
-            [new PushedFix(0, oldRun.Id, "old-key", "deadbeef", "fix: old", null, false, false, false, now.AddDays(-10))],
-            CancellationToken.None);
-
-        var pruned = await _Store.PruneAsync(now.AddDays(-1), minRunsPerPr: 1, CancellationToken.None);
-
-        Assert.Equal(1, pruned);
-        Assert.Empty(await _Store.GetUnrepliedPushedFixesAsync(Key, CancellationToken.None));
     }
 
     [Fact]

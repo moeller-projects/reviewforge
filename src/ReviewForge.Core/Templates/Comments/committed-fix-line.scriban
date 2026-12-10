@@ -1,1 +1,0 @@
-Fixed in {{ short_sha }} — {{ subject }}{{ if ai_drafted }} (AI-generated — verify before accepting){{ end }}

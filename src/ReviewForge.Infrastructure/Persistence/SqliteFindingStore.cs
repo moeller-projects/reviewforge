@@ -60,10 +60,6 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
             details.ParameterName = "$details";
             details.Value = JsonSerializer.Serialize(detailRunIds.Select(id => id.ToString().ToUpperInvariant()));
             cmd.Parameters.Add(details);
-            var prefix = cmd.CreateParameter();
-            prefix.ParameterName = "$prefix";
-            prefix.Value = AppliedFix.CommandKeyPrefix;
-            cmd.Parameters.Add(prefix);
             // Indexed PR join, SQL ranking (no arbitrary history limit), scalar count only on selected runs.
             // Excluding live IDs BEFORE ranking lets a tracker correction reveal the preceding success.
             cmd.CommandText = $"""
@@ -90,8 +86,7 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
                     FROM candidates WHERE CompletedAt IS NULL AND NOT IsLive
                 )
                 SELECT c.Id,c.Org,c.Project,c.RepositoryId,c.PrId,c.HeadSha,c.Pipeline,c.StartedAt,c.CompletedAt,c.Success,
-                    (SELECT COUNT(*) FROM Findings f WHERE f.RunId=c.Id
-                        AND substr(f.DedupeKey,1,length($prefix)) != $prefix)
+                    (SELECT COUNT(*) FROM Findings f WHERE f.RunId=c.Id)
                 FROM candidates c LEFT JOIN ranked k ON c.Id=k.Id
                     LEFT JOIN pr_ranked p ON c.Id=p.Id LEFT JOIN incomplete_ranked i ON c.Id=i.Id
                 WHERE c.Id IN (SELECT value FROM json_each($details)) OR p.PrRank=1 OR i.IncompleteRank=1 OR k.AttemptRank=1
@@ -134,9 +129,7 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
             run.HeadSha,
             run.CompletedAt!.Value,
             [
-                .. run.Findings
-                    .Where(f => !f.DedupeKey.StartsWith(AppliedFix.CommandKeyPrefix, StringComparison.Ordinal))
-                    .Select(f => f.DedupeKey)
+                .. run.Findings.Select(f => f.DedupeKey)
             ],
             [
                 .. run.Findings.Select(f => new StoredFinding(
@@ -233,7 +226,6 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
         return
         [
             .. await db.Findings
-                .Where(f => !f.DedupeKey.StartsWith(AppliedFix.CommandKeyPrefix))
                 .Where(f => db.Runs.Any(r => r.Id == f.RunId
                                              && r.Org == pr.Org && r.Project == pr.Project
                                              && r.RepositoryId == pr.RepositoryId && r.PrId == pr.PrId))
@@ -465,14 +457,6 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
                 deleteFindings.CommandText = PrunableRunsCte + "DELETE FROM Findings WHERE RunId IN (SELECT Id FROM Prunable)";
                 AddPruneParameters(deleteFindings, olderThan, minRunsPerPr);
                 await deleteFindings.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-            }
-
-            await using (var deletePushedFixes = connection.CreateCommand())
-            {
-                deletePushedFixes.Transaction = tx;
-                deletePushedFixes.CommandText = PrunableRunsCte + "DELETE FROM PushedFixes WHERE RunId IN (SELECT Id FROM Prunable)";
-                AddPruneParameters(deletePushedFixes, olderThan, minRunsPerPr);
-                await deletePushedFixes.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
 
             await using (var deleteResolveActions = connection.CreateCommand())

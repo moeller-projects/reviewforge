@@ -13,7 +13,7 @@ One `__EFMigrationsHistory` owns the shared database, including the durable queu
 schema files live under
 `src/ReviewForge.Infrastructure/Persistence/Migrations/`.
 
-- The EF model and snapshot describe `Runs`, `Findings`, `PushedFixes`, `ResolveActions` and `ResolvePushIntents`.
+- The EF model and snapshot describe `Runs`, `Findings`, `ResolveActions` and `ResolvePushIntents`. The historical initial migration creates `PushedFixes`; `DropPushedFixes` removes it. No current service or store code reads or writes that retired table.
 - `ResolvePushIntents` has no foreign key to run history. Pruning keeps a run while its push is unknown or its confirmed replies/summary are incomplete; completed intent rows are pruned with that run.
 - Migrations also explicitly own the raw-SQL tables: `FindingDecisions`, `ModelProfiles`,
   `ModelCalls`, `ExecutionActivities`, `RunExecutions` and `QueuedRuns`.
@@ -22,8 +22,11 @@ schema files live under
 - Migrations do not create or delete retired `SessionTranscripts` or
   `SessionTranscriptMessages` tables. New executions have no transcript storage.
 
-`InitialSqliteSchema.sql` creates a fresh database. **Add a new migration for every later
-schema change. Do not edit an applied migration or its SQL resource.**
+`InitialSqliteSchema.sql` creates the original fresh schema. **Add a new migration for every later
+schema change. Do not edit an applied migration or its SQL resource.** The 08b cleanup adds
+`DropPushedFixes`, which deletes the retired table and its rows; this migration is approved only
+for a deployment baseline where every target environment starts with a fresh database. If any
+target may reuse a database containing legacy rows, stop and re-evaluate before deployment.
 
 ## Fresh-database deployment
 

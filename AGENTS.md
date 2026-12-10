@@ -20,8 +20,7 @@ src/
                                homoglyph analyzer, LineEditEngine, PathSafety
     Reasoning/                 NativeReviewAgent, RepoReadTools, RepoPathGuard, prompt building,
                                RuleBook + embedded rule-pack JSONs, embedded system prompts
-    AutoFix/                   FindingFixerRegistry + deterministic fixers, AppliedFixPersistence,
-                               legacy pushed-fix recovery
+    AutoFix/                   FindingFixerRegistry + deterministic fixers, AppliedFixPersistence
     Workspaces/                RepoCheckoutPool (per-head checkout leases, idle eviction)
     Pipeline/                  ReviewPipeline, Stages/ (one class per stage), CommentFormatter
                                CompareFindingsStage (tool-free; fresh discussions never replace processed threads)
@@ -94,9 +93,9 @@ with their existing implementations.
 8. **Fix and resolve discipline.** Review auto-fixes are deterministic suggestion blocks
    only and require both an allowlisted author and a registered, enabled fixer; a failed gate
    means a plain finding comment. `/fixit` is retired and inert, not an alias. Reviews never
-   edit checkouts, create commits, push, or write new pushed-fix intents. Legacy pushed-fix
-   recovery only confirms remote evidence and reconciles replies; it never retries a push and
-   remains until the approved drain gate. `/resolve` is the only code-edit path: commit identity
+   edit checkouts, create commits, or push. The legacy pushed-fix recovery and table are removed;
+   the `DropPushedFixes` migration is safe only when every deployment target uses a fresh database.
+   `/resolve` is the only code-edit path: commit identity
    is configured under `Resolve`, fixes follow triage and bounded writable-set planning, and
    pushes require the PR claim, pinned head, and fast-forward compare-and-swap. Each push has an
    immutable, bounded, run-scoped intent persisted before the external write. Unknown outcomes are

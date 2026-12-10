@@ -26,18 +26,16 @@ translation live in separate internal modules. The raw-options callback must sti
 the actual adapter, not a mapper or another client.
 
 `SqliteFindingStore` remains the EF Core adapter. Schema initialization is separate from
-run/finding queries; pushed-fix and resolution persistence are grouped in partial files.
+run/finding queries; Resolve persistence is grouped in partial files.
 These partial files share one implementation, not extra repository layers.
 
 `DraftFindingPublisher` owns host-write intents, durable publication outcomes and read-only
 reconciliation. `DraftReviewService` keeps public request validation, approval checks, PR
-claims and comparison orchestration. `PushedFixPublisher` owns announcements recovered from
-confirmed push records; `PushedFixRecovery` confirms uncertain records using remote ancestry.
-Discovery also runs a claim-protected recovery-only pass before new-review eligibility and
-bot-head suppression, so the bot's own head cannot strand an accepted push. That pass uses
-a private checkout and creates no review execution or new commits. Neither recovery module
-retries a push. Discovery reports recovery separately from new-review enqueue/skip results;
-the dashboard shows the latest completed sweep's recovery snapshot.
+claims and comparison orchestration. Before cleanup plan 08b, `PushedFixPublisher` and
+`PushedFixRecovery` reconciled the retired review-push records without retrying pushes. Plan 08b
+removed that recovery surface and table under the fresh-database deployment decision. Discovery
+now reports only Resolve push-intent recovery separately from new-review enqueue/skip results;
+the dashboard shows the latest completed sweep's Resolve recovery snapshot.
 
 Do not add pass-through wrapper classes to make a file shorter. Extract a complete job with
 its validation and failure handling. A sizeable mapping module is preferable to spreading

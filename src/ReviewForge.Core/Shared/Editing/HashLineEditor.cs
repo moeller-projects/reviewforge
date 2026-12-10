@@ -10,8 +10,8 @@ namespace ReviewForge.Core.Editing;
 /// Hash-anchored line editor for checkout files. Direct System.IO by design — same
 /// exception as RepoReadTools/ValidateFindingsStage (see the IWorkspaceFs scope note).
 /// All paths pass <see cref="RepoPathGuard"/> (containment + deny). Writes are
-/// additionally restricted to the writable set (a single anchored file for thread-command
-/// fix passes). Refusal parity with <see cref="RepoReadTools.ReadFile"/> (binary,
+/// additionally restricted to the Resolve run's commenter-authorized, anchored writable set.
+/// Refusal parity with <see cref="RepoReadTools.ReadFile"/> (binary,
 /// unreadable, missing). Files whose terminators are neither >90% LF nor >90% CRLF are
 /// refused for editing. Writes are atomic (temp file in the same directory + move).
 /// </summary>
