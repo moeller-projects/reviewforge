@@ -2,7 +2,6 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using ReviewForge.Core.Analysis;
 using ReviewForge.Core.AutoFix;
-using ReviewForge.Core.AutoFix.Fixers;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Editing;
 using ReviewForge.Core.Pipeline;
@@ -81,7 +80,7 @@ public sealed class AutoFixStageCommitTests : IDisposable
         IChatClient? chat = null,
         Func<RepoPathGuard, IReadOnlySet<string>, HashLineEditor>? editorFactory = null)
     {
-        var registry = new FindingFixerRegistry([new BashUnquotedVarsFixer()]);
+        var registry = new FindingFixerRegistry([LineRewriteFixer.QuoteShellVariables()]);
         var agent = new NativeReviewAgent(new FakeChatClientFactory(chat ?? new ScriptedChatClient()));
         return new AutoFixFindingsStage(
             registry, agent, options, NullLogger<AutoFixFindingsStage>.Instance,
