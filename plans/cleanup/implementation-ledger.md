@@ -30,7 +30,7 @@
 | 07 | Implemented on `cleanup/07-fixers` (`abb7ea0b`); PR #113 is open, not merged. Production allowlist overrides remain unverified before rollout. |
 | 08a | Implemented on `cleanup/08a-retire-fixit`; PR #117 is open, not merged. Its diff overlaps Plan 07/PR #113; coordinate before merging. |
 | 08r | Implemented on `cleanup/08r-durable-resolve-push-intent`; PR #118 is open, stacked on #117, not merged. |
-| 08b | Implemented and verified on `cleanup/08b-remove-commit-on-head`; fresh-database premise accepted for every target. PR creation remains pending. |
+| 08b | Implemented and verified on `cleanup/08b-remove-commit-on-head` (`c511ab06`); PR #119 is open, stacked on #118, not merged. Fresh-database premise applies to every target. |
 | 09 | Not started; follows 08b under the confirmed fresh-database baseline. |
 | 10b | Blocked on representative successful checkout measurements; do not remove the pool based on elapsed time. |
 | 11b | Operational inventory and rollout gates remain; remove only explicitly approved switches. |
