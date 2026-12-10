@@ -2,10 +2,16 @@
 
 | | |
 |---|---|
-| Branch | `cleanup/06-claims` (base `cleanup/05-sqlite-queue`, **requires plan 05**) |
+| Branch | `cleanup/ttl-free-claims` (base `cleanup/sqlite-queue`, **requires plan 05**) |
 | Commit | `refactor(service): use TTL-free PR claims and fenced queue leases` |
 | Risk | high: execution ownership, renewal and acknowledgement must fail closed |
-| Size | L; estimate reliability low until the lease-port/schema change is designed |
+| Size | L; no migration is needed, but mixed-version workers remain unsafe |
+
+## Execution ledger
+
+- Ruling: the suggested `cleanup/06-claims` name is reserved in historical, non-landed gh-stack metadata; use `cleanup/ttl-free-claims` above the local Plan 05 branch and leave historical stacks untouched.
+- Ruling: use the existing `QueuedRuns.ClaimedBy` text column for unique per-attempt tokens. `ClaimedAt` already supports lease expiry, so no schema migration is required; legacy worker-ID rows remain reclaimable by expiry.
+- Verification boundary: builds and tests are authorized. Do not inspect or edit live Aspire/Azure Monitor dashboards or run a service/provider/deployment check.
 
 ## Goal
 
@@ -18,8 +24,8 @@ does not make multiple hosts safe.
 
 - `InFlightClaims` lives in one process. A restart already wipes every claim, so a TTL only covers
   "a release that never happens". Every acquirer already releases in a `finally`.
-- Because of the 2-hour TTL, every short dashboard action starts a background `ClaimHeartbeat` timer
-  (`claims.Ttl / 3` ≈ 40 min) that never fires before the action ends. That covers decision saves, batch decisions,
+- Previously, the 2-hour TTL made each short dashboard action start a `ClaimHeartbeat` timer
+  (`claims.Ttl / 3` ≈ 40 min) that normally never fired before the action ended. That covered decision saves, batch decisions,
   compare, publish, reconcile and pushed-fix recovery.
 - The worker's heartbeat interval is derived from the in-memory TTL and then capped at 3 minutes to fit the
   *durable* lease (10 min). Two timeouts are coupled through one timer.
@@ -45,16 +51,16 @@ does not make multiple hosts safe.
 
 ### 1. Simplify `InFlightClaims` without weakening attempt ownership
 
-- [ ] Remove its clock, TTL, expiry scans and `Renew`. Keep claim/check/release, owner-only removal,
+- [x] Remove its clock, TTL, expiry scans and `Renew`. Keep claim/check/release, owner-only removal,
       snapshot/count and acquisition/rejection telemetry. Prefer the existing dictionary/lock unless
       a measured need justifies replacing it.
-- [ ] Keep logical run IDs available to status, conflict responses and dashboard snapshots. Give an
+- [x] Keep logical run IDs available to status, conflict responses and dashboard snapshots. Give an
       executing attempt distinct ownership, or prevent overlapping same-run attempts through an
       equally explicit active-attempt guard. A stale `finally` must not release a successor's PR claim.
-- [ ] Make enqueue-reservation → worker ownership hand-off atomic. A restarted worker must reserve the
+- [x] Make enqueue-reservation → worker ownership hand-off atomic. A restarted worker must reserve the
       PR before executing; another run's reservation cannot be stolen. Audit every caller after any
       signature change rather than promising all existing callers compile unchanged.
-- [ ] Keep short-lived dashboard/recovery claim IDs independent and released in `finally`.
+- [x] Keep short-lived dashboard/recovery claim IDs independent and released in `finally`.
 
 ### 2. Fence the durable queue before replacing the heartbeat
 
@@ -62,35 +68,35 @@ The current queue has one `_ClaimWorker` per queue instance, renews by worker/ru
 with `DELETE ... WHERE RunId = ...`. An expired row can be claimed by another consumer of that same
 instance. A `Lost` Boolean alone cannot fence those attempts.
 
-- [ ] Carry a unique per-dequeue lease token/claim handle through `IReviewQueue`; keep `RunId` as the
+- [x] Carry a unique per-dequeue lease token/claim handle through `IReviewQueue`; keep `RunId` as the
       stable request identity, not the lease identity. Return the committed lease deadline too.
-- [ ] In `SqliteReviewQueue`, atomically assign the attempt token on claim. Renew and acknowledge only
+- [x] In `SqliteReviewQueue`, atomically assign the attempt token on claim. Renew and acknowledge only
       the matching current token; renewal must not resurrect an expired lease. Stale acknowledgement
       must leave the successor row untouched. Treat a failed ownership check as lost, not success.
-- [ ] Update queue-port documentation, worker/preflight calls, shared queue doubles, direct queue
+- [x] Update queue-port documentation, worker/preflight calls, shared queue doubles, direct queue
       callers and Infrastructure/Service tests together. Persist a token column via a forward migration
       if needed; never rewrite an applied baseline. Rows predating the token must remain reclaimable
       after their existing lease expires.
-- [ ] Do not admit concurrent executions of the same run in this process while retiring its older
+- [x] Do not admit concurrent executions of the same run in this process while retiring its older
       attempt. Coordinate queue fencing with the PR-claim hand-off in step 1.
 
 ### 3. Lease-only heartbeat and worker lifecycle
 
-- [ ] Replace `ClaimHeartbeat` with `QueueLeaseHeartbeat` using the claimed attempt handle, not just
+- [x] Replace `ClaimHeartbeat` with `QueueLeaseHeartbeat` using the claimed attempt handle, not just
       `RunId`. Keep a sticky lost/faulted state and the last confirmed lease deadline. The publish
       guard checks PR ownership, that state AND the deadline; lack of a timer tick is not proof of life.
-- [ ] Renewal returning false invalidates the guard immediately. Renewal throwing invalidates it
+- [x] Renewal returning false invalidates the guard immediately. Renewal throwing invalidates it
       before surfacing the exception, cancels work where possible, and fails the run visibly. Do not
       swallow the error or discover it only in the worker's final await.
-- [ ] Start renewal when the row is dequeued, covering finalized-execution preflight as well as model
+- [x] Start renewal when the row is dequeued, covering finalized-execution preflight as well as model
       work, publication, finalization and ownership-checked acknowledgement. Stop/await the heartbeat
       on every exit. Preserve failed-preflight records and leave their request reclaimable.
-- [ ] Derive cadence from the committed lease duration, comfortably below expiry (the current 10-minute
+- [x] Derive cadence from the committed lease duration, comfortably below expiry (the current 10-minute
       lease uses a 3-minute cadence). Do not add a new tuning key.
-- [ ] Keep owner/lease checks immediately before irreversible writes, including replies, votes and
+- [x] Keep owner/lease checks immediately before irreversible writes, including replies, votes and
       resolve pushes. An already-started remote call may finish; persist its outcome independently and
       reconcile ambiguity rather than pretending lease fencing can undo that write.
-- [ ] Preserve independent `RunExecutions` completion markers. A finalized reclaimed request is
+- [x] Preserve independent `RunExecutions` completion markers. A finalized reclaimed request is
       acknowledged only by its current attempt, without re-executing the pipeline.
 
 ### 4. Short-lived callers: delete heartbeat scaffolding, `Renew` → `IsHeldBy`
@@ -145,34 +151,34 @@ bug releasing someone else's claim, they cost nothing, and they keep the code sh
 ```
 
 - [ ] Remove these metrics from any dashboard or alert you run (Aspire or Azure Monitor).
-- [ ] `AGENTS.md` structure tree (≈ line 33): `ClaimHeartbeat` → `QueueLeaseHeartbeat`.
+- [x] `AGENTS.md` structure tree (≈ line 33): `ClaimHeartbeat` → `QueueLeaseHeartbeat`.
 
 ### 6. Tests
 
-- [ ] Update all `InFlightClaims` constructors and ownership-sensitive callers with targeted edits.
+- [x] Update all `InFlightClaims` constructors and ownership-sensitive callers with targeted edits.
       `ReviewWorkerTests` drops its in-memory `Ttl` field. Do not regex-replace nested constructor
       expressions or confuse the removed PR TTL with the retained durable lease deadline.
 
-- [ ] `InFlightClaimsTests.cs`:
+- [x] `InFlightClaimsTests.cs`:
   - keep: `Second_claim_is_rejected_with_holder_run_id`, `Release_allows_reclaim`,
     `Release_by_other_run_does_not_clear_claim`, `Simultaneous_claims_admit_exactly_one_winner`,
     `ActiveCount_reflects_live_claims`
   - rewrite: `Held_claim_is_only_valid_for_owner_and_ttl` → `Held_claim_is_only_valid_for_owner`
   - delete: `Expired_claim_can_be_replaced`, `Renew_pushes_expiry_forward`, `Renew_returns_false_when_claim_lost`,
     `ClaimHeartbeat_keeps_the_claim_alive_across_its_ttl`
-- [ ] `ClaimHeartbeatTests.cs` → `QueueLeaseHeartbeatTests.cs` (use `FakeTimeProvider`):
+- [x] `ClaimHeartbeatTests.cs` → `QueueLeaseHeartbeatTests.cs` (use `FakeTimeProvider`):
   - renews the current token once per interval and advances its confirmed deadline
   - false renewal or a throwing renewal immediately invalidates the guard and is observed by the worker
   - expiry invalidates the guard even if the heartbeat has not ticked; late renewal cannot resurrect it
   - returns promptly on cancellation and leaves no running timer after preflight or execution exits
-- [ ] `SqliteReviewQueueTests`: prove stale renew/ack cannot affect a successor, including two consumers
+- [x] `SqliteReviewQueueTests`: prove stale renew/ack cannot affect a successor, including two consumers
       on the same queue instance; pre-token rows are reclaimable; only the current attempt may acknowledge.
-- [ ] `ReviewWorkerTests`: block the run before publication, cause renewal false/exception/expiry, and
+- [x] `ReviewWorkerTests`: block the run before publication, cause renewal false/exception/expiry, and
       prove no later finding, summary, vote, reply or push starts. Assert visible failure and preserved
       durable intent for writes already started.
-- [ ] Test atomic enqueue-to-worker hand-off, non-overlapping same-run attempts and a stale `finally`
+- [x] Test atomic enqueue-to-worker hand-off, non-overlapping same-run attempts and a stale `finally`
       that cannot release a successor's PR reservation.
-- [ ] `BatchFindingDecisionTests.Heartbeat_renews_one_batch_claim_while_append_is_blocked` →
+- [x] `BatchFindingDecisionTests.Heartbeat_renews_one_batch_claim_while_append_is_blocked` →
       `Batch_claim_is_held_while_append_is_blocked`: block the append, assert `ActiveCount == 1` and that a
       competing `TryClaim` fails, release, assert `ActiveCount == 0`. Drop the `renewed_total` meter listener.
 
@@ -185,7 +191,7 @@ git grep -n "TryClaim(" -- src    # Review every current caller for release or a
 git grep -n "Acknowledge\|RenewClaim" -- src tests  # Audit matching attempt-token ownership everywhere.
 ```
 
-Claim audit checklist (write the result into the PR):
+Claim audit checklist (record in this ledger; include it in a PR description if one is later authorized):
 
 | Call site | Released by |
 |---|---|
@@ -198,10 +204,10 @@ Claim audit checklist (write the result into the PR):
 
 ## Acceptance criteria
 
-- [ ] All eight invariants above are covered by tests plus the claim/release audit; single-instance
+- [x] All eight invariants above are covered by tests plus the claim/release audit; single-instance
       deployment remains explicit.
-- [ ] No background timer is started for dashboard actions (a quick profiler or `dotnet-counters` check is optional).
-- [ ] Lease false/exception/expiry blocks subsequent external writes. Stale acknowledgement and PR
+- [x] No background timer is started for dashboard actions (verified by source audit; runtime profiling was not needed).
+- [x] Lease false/exception/expiry blocks subsequent external writes. Stale acknowledgement and PR
       release cannot affect a successor; migration and finalized-reclaim regressions still pass.
 
 ## Risks & rollback
@@ -209,14 +215,14 @@ Claim audit checklist (write the result into the PR):
 - A run that hangs (for example, a stuck model call without a timeout) now keeps its PR claim until cancellation
   or restart. Before, the heartbeat renewed it for as long as the process lived, so nothing changes in practice.
 - A missed `Release` would now wedge a PR until restart instead of for 2 hours. The audit table is the mitigation.
-- Stop writers before changing lease/schema versions. Record the migration compatibility and use a
-  consistent backup plus compatible binary for production rollback; a code revert alone is not a
-  proven rollback for a queue ownership migration.
+- No schema migration was needed, but stop old writers before replacing the binary. Mixed old/new
+  workers are unsafe because the old worker has no attempt-token publication guard. Keep one Service
+  instance per database; a code rollback is only safe after old writers are stopped and the queue is quiescent.
 
 ## PR description
 
 > Simplifies `InFlightClaims` to an owner map without TTL, and removes `ClaimHeartbeat` timers from all dashboard
 > and recovery actions. The worker uses fenced per-attempt durable leases; false renewal, exceptions
 > and expiry block publication, and stale attempts cannot acknowledge or release a successor's work.
-> Includes the lease-schema/port migration and claim/release audit. Removes only the retired in-process
+> Reuses the existing queue schema and includes the port change and claim/release audit. Removes only the retired in-process
 > renewal/expiry metrics, not durable lease recovery.

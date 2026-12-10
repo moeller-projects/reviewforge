@@ -34,9 +34,9 @@ public class QueueTests
         queue.Complete();
 
         var read = new List<ReviewRequest>();
-        await foreach (var request in queue.ReadAllAsync(CancellationToken.None))
+        await foreach (var delivery in queue.ReadAllAsync(CancellationToken.None))
         {
-            read.Add(request);
+            read.Add(delivery.Request);
         }
 
         Assert.Equal(2, read.Count);
@@ -55,13 +55,15 @@ public class QueueTests
         Assert.Null(queue.TryGetQueued(Guid.NewGuid())); // unknown id
 
         queue.Complete();
-        await foreach (var _ in queue.ReadAllAsync(CancellationToken.None))
+        ClaimedReviewRequest? claimed = null;
+        await foreach (var delivery in queue.ReadAllAsync(CancellationToken.None))
         {
+            claimed = delivery;
             break; // consume one item
         }
 
         Assert.Null(queue.TryGetQueued(live.RunId)); // consumed requests are no longer queued
-        queue.Acknowledge(live.RunId); // channel ack is an idempotent no-op
+        Assert.True(queue.Acknowledge(claimed!.Lease));
     }
 
     [Fact]

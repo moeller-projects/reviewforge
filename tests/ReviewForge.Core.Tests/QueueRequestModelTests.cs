@@ -8,6 +8,21 @@ namespace ReviewForge.Core.Tests;
 public sealed class QueueRequestModelTests
 {
     [Fact]
+    public void Claimed_request_carries_an_attempt_token_and_lease_deadline()
+    {
+        var request = new ReviewRequest(Guid.NewGuid(), new("org", "project", "repo", 42), DateTimeOffset.UtcNow);
+        var lease = new QueueLease(request.RunId, Guid.NewGuid(), DateTimeOffset.UtcNow.AddMinutes(10));
+        var claimed = new ClaimedReviewRequest(request, lease);
+        var renewed = lease with { ExpiresAt = lease.ExpiresAt.AddMinutes(10) };
+
+        Assert.Equal(request.RunId, claimed.Request.RunId);
+        Assert.Equal(lease.Token, claimed.Lease.Token);
+        Assert.Equal(lease.ExpiresAt, claimed.Lease.ExpiresAt);
+        Assert.Equal(lease.Token, renewed.Token);
+        Assert.True(renewed.ExpiresAt > lease.ExpiresAt);
+    }
+
+    [Fact]
     public void Review_request_preserves_discovery_metadata()
     {
         var runId = Guid.NewGuid();

@@ -76,7 +76,7 @@ public sealed class DurableQueueRestartTests : IAsyncLifetime
             await foreach (var request in host1.Services.GetRequiredService<IReviewQueue>()
                                .ReadAllAsync(TestContext.Current.CancellationToken))
             {
-                Assert.Equal(runId, request.RunId);
+                Assert.Equal(runId, request.Request.RunId);
                 break; // leave a durable claim before a run shell exists
             }
         }

@@ -320,12 +320,14 @@ Runtime and EF tooling share configuration and database-path resolution. See
   dedupe/audit store. WAL requires POSIX advisory locks: keep `Persistence:StoreConnectionString` on a
   local disk (the shipped container volume is fine); on network filesystems use `Delete`.
 - The ingest queue is durable SQLite rows on the store's database file. Queued runs survive
-  restarts and are re-claimed after the claim lease (10 min). `GET /reviews/{runId}` reads
-  through the queue row (`Queued`) and the store row (`Completed`/`Failed`), and expired claims
-  are counted by `reviewforge.queue.reclaimed_total`. In-flight PR claims remain in-memory for now — a
-  restarted run is re-acquired idempotently at dequeue. Recovery re-executes the request
-  from the beginning; it does not resume a persisted stage. Live stage progress and skipped
-  attempts are transient. Stale persisted run shells can be reaped as failures.
+  restarts and are re-claimed after the queue lease expires (10 min). Each dequeue gets a unique
+  attempt token, so a stale attempt cannot renew or acknowledge its successor's row. The
+  process-local PR claim has no TTL and is not distributed coordination: run exactly one Service
+  instance per database. `GET /reviews/{runId}` reads through the queue row (`Queued`) and the
+  store row (`Completed`/`Failed`); reclaimed rows are counted by
+  `reviewforge.queue.reclaimed_total`. Recovery re-executes the request from the beginning; it
+  does not resume a persisted stage. Live stage progress and skipped attempts are transient.
+  Stale persisted run shells can be reaped as failures.
 - `Review:Sharding` was removed (unused); large diffs use the `MaxDiffChars` truncation path.
 - `Reasoning:FollowUpModel` — optional cheaper/faster model for the Fast tier: follow-up
   reviews and `/fixit` passes route to it; full reviews keep `Reasoning:Model`. Must carry

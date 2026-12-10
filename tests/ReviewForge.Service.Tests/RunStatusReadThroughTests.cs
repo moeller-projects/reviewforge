@@ -80,7 +80,7 @@ public sealed class RunStatusReadThroughTests
             Assert.True(queue.TryEnqueue(request).Accepted);
             await foreach (var claimed in queue.ReadAllAsync(TestContext.Current.CancellationToken))
             {
-                Assert.Equal(request.RunId, claimed.RunId);
+                Assert.Equal(request.RunId, claimed.Request.RunId);
                 break;
             }
 

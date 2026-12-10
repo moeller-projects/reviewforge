@@ -525,8 +525,9 @@ A crash before the first durable shell can leave no journal. Legacy stage histor
 rather than reconstructed. Skipped attempts remain tracker-only: skipped ReviewRun rows are never
 persisted and can disappear after tracker eviction/restart without changing successful coverage.
 
-Durable requests can be reclaimed after claim expiry. An independent finalized-execution marker plus a
-terminal durable run is acknowledged without re-execution, restoring its Completed/Failed status
+Durable requests can be reclaimed after queue-lease expiry. Each attempt uses a fencing token, so
+an expired worker cannot renew or acknowledge a successor's claim. An independent finalized-execution
+marker plus a terminal durable run is acknowledged without re-execution, restoring its Completed/Failed status
 independent of any diagnostic payload that is present or absent. Already-finalized legacy profile markers
 remain recognized. Otherwise execution starts from the beginning, not the last stage; diagnostic
 history is not a checkpoint. Reclaim-preflight read errors preserve durable history, leave the

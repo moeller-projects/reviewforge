@@ -25,7 +25,7 @@ internal sealed class DraftFindingPublisher(
             var botId = (await source.GetCurrentUserAsync(ct).ConfigureAwait(false)).Id;
             foreach (var finding in selected)
             {
-                if (!claims.Renew(run.Pr, claimId)) return new(false, "busy", outcomes);
+                if (!claims.IsHeldBy(run.Pr, claimId, claimId)) return new(false, "busy", outcomes);
                 var row = finding.AcceptedFinding!;
                 if (row.Published)
                     outcomes.Add(new(finding.Id, PublishFindingStatus.AlreadyPosted, row.ThreadId));
@@ -80,7 +80,7 @@ internal sealed class DraftFindingPublisher(
 
         try
         {
-            if (!claims.Renew(run.Pr, claimId)) return await ResultAsync("busy").ConfigureAwait(false);
+            if (!claims.IsHeldBy(run.Pr, claimId, claimId)) return await ResultAsync("busy").ConfigureAwait(false);
             var initialPr = await source.GetPullRequestAsync(run.Pr, ct).ConfigureAwait(false);
             if (!string.Equals(initialPr.SourceCommitSha, run.HeadSha, StringComparison.OrdinalIgnoreCase))
                 return await ResultAsync("head-changed").ConfigureAwait(false);
@@ -91,7 +91,7 @@ internal sealed class DraftFindingPublisher(
                 var compared = await compare(ct).ConfigureAwait(false);
                 comparedFindings = compared.Findings.ToDictionary(f => f.DedupeKey!, StringComparer.Ordinal);
                 currentThreads = compared.Threads;
-                if (!claims.Renew(run.Pr, claimId)) return await ResultAsync("busy").ConfigureAwait(false);
+                if (!claims.IsHeldBy(run.Pr, claimId, claimId)) return await ResultAsync("busy").ConfigureAwait(false);
                 if (comparedFindings.Count > 0)
                     await store.SaveFindingComparisonsAsync(run.Id, run.HeadSha,
                         comparedFindings.ToDictionary(f => f.Key, f => f.Value.Comparison!, StringComparer.Ordinal), ct).ConfigureAwait(false);
@@ -107,7 +107,7 @@ internal sealed class DraftFindingPublisher(
                 externalStarted = false;
                 intentKey = null;
                 observedThreadId = null;
-                if (!claims.Renew(run.Pr, claimId)) return await ResultAsync("busy").ConfigureAwait(false);
+                if (!claims.IsHeldBy(run.Pr, claimId, claimId)) return await ResultAsync("busy").ConfigureAwait(false);
                 var row = selected[index].Row;
                 if (row.Published || completedKeys.ContainsKey(row.DedupeKey))
                 {
@@ -139,18 +139,18 @@ internal sealed class DraftFindingPublisher(
                     continue;
                 }
                 ct.ThrowIfCancellationRequested();
-                if (!claims.Renew(run.Pr, claimId)) return await ResultAsync("busy").ConfigureAwait(false);
+                if (!claims.IsHeldBy(run.Pr, claimId, claimId)) return await ResultAsync("busy").ConfigureAwait(false);
                 var currentPr = await source.GetPullRequestAsync(run.Pr, ct).ConfigureAwait(false);
                 if (!string.Equals(currentPr.SourceCommitSha, run.HeadSha, StringComparison.OrdinalIgnoreCase))
                     return await ResultAsync("head-changed").ConfigureAwait(false);
-                if (!claims.Renew(run.Pr, claimId)) return await ResultAsync("busy").ConfigureAwait(false);
+                if (!claims.IsHeldBy(run.Pr, claimId, claimId)) return await ResultAsync("busy").ConfigureAwait(false);
                 finding.PublicationMarker = FindingPublication.Marker(run.Id, run.HeadSha, finding);
                 var update = FindingPublication.FindUpdateTarget(currentThreads, finding, botId);
                 if (!reviewOptions.Value.IncludeSuggestedFix)
                     finding = finding with { Suggestion = null };
                 intentKey = row.DedupeKey;
                 await SetPublicationIntentAsync(run.Id, intentKey, attempted: true).ConfigureAwait(false);
-                if (!claims.Renew(run.Pr, claimId)) return await ResultAsync("busy").ConfigureAwait(false);
+                if (!claims.IsHeldBy(run.Pr, claimId, claimId)) return await ResultAsync("busy").ConfigureAwait(false);
                 if (update is not null)
                 {
                     currentThreads = await source.GetThreadsAsync(run.Pr, ct).ConfigureAwait(false);
@@ -160,7 +160,7 @@ internal sealed class DraftFindingPublisher(
                 var pinned = await source.GetPullRequestAsync(run.Pr, ct).ConfigureAwait(false);
                 if (!string.Equals(pinned.SourceCommitSha, run.HeadSha, StringComparison.OrdinalIgnoreCase))
                     return await ResultAsync("head-changed").ConfigureAwait(false);
-                if (!claims.Renew(run.Pr, claimId)) return await ResultAsync("busy").ConfigureAwait(false);
+                if (!claims.IsHeldBy(run.Pr, claimId, claimId)) return await ResultAsync("busy").ConfigureAwait(false);
                 // From the moment the host call begins, any exception is ambiguous: reconcile on retry.
                 externalStarted = true;
                 int threadId;
