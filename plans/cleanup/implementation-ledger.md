@@ -84,14 +84,15 @@ Implemented:
 - Left both Aspire configs unchanged pending authorized startup validation.
 
 Evidence: `git diff --check` passed; live README/AGENTS/docs/src searches found no stale deleted-file
-references or the four targeted stale path/stage strings. No runtime/test evidence is claimed.
+references or the four targeted stale path/stage strings. Full solution build/test and dashboard JS
+verification subsequently passed; they do not prove Aspire startup or browser/live-service behavior.
 Review: independent documentation review approved the slice with two minor findings; both corrected.
 Changed prose references from unstable stage number 11 to `commit-fixes` and omitted the
 machine-specific absolute worktree path from the committed ledger.
 
 ### 02 — config warning/audit cleanup (`cleanup/config-warnings`)
 
-Implemented, tests unrun:
+Implemented and green on the passing test run below:
 
 - Removed the one-release warnings for ignored `RepoReadTools:Grep*` and `Review:Sharding` keys.
   The options test still asserts that legacy values do not override the `Review` defaults.
@@ -101,13 +102,21 @@ Implemented, tests unrun:
 
 Static evidence: `git diff --check` passed; `git grep -nE 'P[0-9]-[0-9]+|OBS-[0-9]+' -- src README.md AGENTS.md docs`
 returned no matches; `git grep -n 'Sharding|RepoReadTools:Grep' -- src README.md` returned no matches.
-The regression test was edited before the implementation, but red/green execution, build and restore
-were not authorized and were not run. Independent static review approved with no findings.
+The regression test was edited before the implementation. A passing run was observed below, but
+no red run was authorized before the implementation; therefore the full TDD red/green cycle remains
+unproven. Independent static review approved with no findings.
 
-## Verification gaps
+## Verification
 
-- Not run — not authorized: dependency restore/install, build, .NET tests/coverage, dashboard JS
-  tests, Aspire startup, browser/assistive-technology checks, live Azure DevOps/provider calls.
-- No migration deployment inventory, production database inspection/drain, retained checkout
-  measurement or deployment was performed. No push, new PR or merge was performed.
+- `dotnet restore ReviewForge.slnx --locked-mode` — passed.
+- `dotnet build ReviewForge.slnx --no-restore --configuration Release -warnaserror` — passed,
+  zero warnings/errors.
+- Release tests with `--no-build --no-restore -p:CollectCoverage=true` — Core 1543 passed,
+  95.95% lines; Infrastructure 345 passed, 95.86%; Service 1060 passed, 97.68%; Architecture 21 passed.
+- With fnm Node 24.21.0: `node --test tests/ReviewForge.Service.Tests/dashboard-*.test.mjs` — 58 passed.
+- Yarn 1.22.22 is available through fnm, but no `package.json`/Yarn lock exists; no JS dependency
+  installation was needed or run.
+- Not run: Aspire startup, browser/assistive-technology checks, live Azure DevOps/provider calls,
+  deployment config/migration inventory, production database drain, checkout observation, or deployment.
+  No push, new PR, or merge was performed.
 - Historical gh-stack entries and commit objects are not current implementation or authorization.
