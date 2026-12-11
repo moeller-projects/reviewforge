@@ -54,6 +54,9 @@ public sealed class SqliteReviewQueueTests : IDisposable
         Assert.Equal("head", row.Request.HeadSha);
         Assert.False(Assert.Single(rows, r => r.Request.RunId == pending.RunId).IsClaimed);
         Assert.Null(restarted.TryGetQueued(claimed.RunId));
+        Assert.True(restarted.TryGetByRunId(claimed.RunId)!.IsClaimed);
+        Assert.False(restarted.TryGetByRunId(pending.RunId)!.IsClaimed);
+        Assert.Null(restarted.TryGetByRunId(Guid.NewGuid()));
         Assert.True(queue.RenewClaim(claimed.RunId));
         Assert.False(restarted.RenewClaim(claimed.RunId));
         Assert.Empty(await restarted.GetPendingAsync([], TestContext.Current.CancellationToken));

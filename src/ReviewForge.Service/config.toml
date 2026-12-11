@@ -28,7 +28,6 @@ MaxTotalBytes = 21474836480
 
 [Persistence]
 StoreConnectionString = "Data Source=./work/reviewforge.db"
-QueueMode = "Memory"
 JournalMode = "Wal"
 
 [Persistence.Retention]

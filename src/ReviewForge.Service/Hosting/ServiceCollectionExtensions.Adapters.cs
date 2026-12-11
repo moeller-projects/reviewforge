@@ -20,17 +20,11 @@ public static partial class ServiceCollectionExtensions
             return new SqliteDatabaseInitializer(opts.StoreConnectionString,
                 ParseDefinedEnum<StoreJournalMode>(opts.JournalMode, "Persistence:JournalMode"));
         });
-        services.AddSingleton<ReviewQueue>();
         services.AddSingleton<IReviewQueue>(sp =>
         {
             var opts = sp.GetRequiredService<IOptions<PersistenceOptions>>().Value;
-            return opts.QueueMode switch
-            {
-                QueueMode.Sqlite => new SqliteReviewQueue(opts.StoreConnectionString,
-                    journalMode: ParseDefinedEnum<StoreJournalMode>(opts.JournalMode, "Persistence:JournalMode")),
-                QueueMode.Memory => sp.GetRequiredService<ReviewQueue>(),
-                _ => throw new InvalidOperationException("Unsupported Persistence:QueueMode."),
-            };
+            return new SqliteReviewQueue(opts.StoreConnectionString,
+                journalMode: ParseDefinedEnum<StoreJournalMode>(opts.JournalMode, "Persistence:JournalMode"));
         });
         services.AddSingleton<IPullRequestSource>(sp => new InstrumentedPullRequestSource(
             new AdoPullRequestSource(sp.GetRequiredService<IOptions<AdoOptions>>().Value)));

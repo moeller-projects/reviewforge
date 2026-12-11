@@ -25,7 +25,7 @@ public sealed class RunWorklistQueryServiceTests
         var source = new FakePullRequestSource { Inventory = new([], true, []) };
         using var cache = new DashboardInventoryCache(source, TimeProvider.System);
         var store = new FakeFindingStore();
-        var queue = new ReviewQueue();
+        var queue = new InMemoryReviewQueue();
         var tracker = new RunTracker();
         var pr = new PrKey("closed", "p", "r", 42);
         var old = new ReviewRun(Guid.NewGuid(), pr, "old", ReviewKind.Full, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow, true, []);
@@ -61,7 +61,7 @@ public sealed class RunWorklistQueryServiceTests
         tracker.Set(request.RunId, request.Pr, RunState.Running);
         await store.SaveRunAsync(new(request.RunId, request.Pr, "head", ReviewKind.Full,
             request.EnqueuedAt, request.EnqueuedAt.AddMinutes(1), true, []), ct);
-        var service = new RunWorklistQueryService(cache, tracker, new ReviewQueue(), new InFlightClaims(), store, TimeProvider.System);
+        var service = new RunWorklistQueryService(cache, tracker, new InMemoryReviewQueue(), new InFlightClaims(), store, TimeProvider.System);
 
         var completed = Assert.Single((await service.GetAsync(0, 100, null, false, ct)).Items);
 
@@ -143,7 +143,7 @@ public sealed class RunWorklistQueryServiceTests
         using var cache = new DashboardInventoryCache(new FakePullRequestSource(), TimeProvider.System);
         var store = new FakeFindingStore();
         var claims = new InFlightClaims();
-        var queue = new ReviewQueue();
+        var queue = new InMemoryReviewQueue();
         var pr = new PrKey("o", "p", "r", 1);
         var mutationId = Guid.NewGuid();
         Assert.True(claims.TryClaim(pr, mutationId, out _));
@@ -166,7 +166,7 @@ public sealed class RunWorklistQueryServiceTests
         using var cache = new DashboardInventoryCache(source, TimeProvider.System);
         var store = new FakeFindingStore();
         store.Runs.Add(new(Guid.NewGuid(), new("o", "p", "closed", 1), "", ReviewKind.Full, DateTimeOffset.UtcNow, null, false, []));
-        var response = await new RunWorklistQueryService(cache, new RunTracker(), new ReviewQueue(), new InFlightClaims(), store, TimeProvider.System)
+        var response = await new RunWorklistQueryService(cache, new RunTracker(), new InMemoryReviewQueue(), new InFlightClaims(), store, TimeProvider.System)
             .GetAsync(0, 10, null, false, ct);
         Assert.Single(response.Items);
         Assert.False(response.InventoryComplete);
@@ -189,7 +189,7 @@ public sealed class RunWorklistQueryServiceTests
         store.Runs.Add(older);
         store.Runs.Add(older with { Id = Guid.NewGuid(), HeadSha = "new-head", StartedAt = at });
         store.Runs.Add(older with { Id = Guid.NewGuid(), Pr = pr with { Project = "other" } });
-        var service = new RunWorklistQueryService(cache, new RunTracker(), new ReviewQueue(), new InFlightClaims(), store, TimeProvider.System);
+        var service = new RunWorklistQueryService(cache, new RunTracker(), new InMemoryReviewQueue(), new InFlightClaims(), store, TimeProvider.System);
         var response = await service.GetAsync(0, 100, null, false, ct);
         Assert.Equal(3, response.Items.Count);
         Assert.All(response.Items.Where(i => i.Pr == pr), i =>
@@ -212,7 +212,7 @@ public sealed class RunWorklistQueryServiceTests
         try
         {
             if (sqlite) await new SqliteDatabaseInitializer($"Data Source={path};Pooling=False").InitializeAsync(ct);
-            IReviewQueue queue = sqlite ? new SqliteReviewQueue($"Data Source={path};Pooling=False") : new ReviewQueue();
+            IReviewQueue queue = sqlite ? new SqliteReviewQueue($"Data Source={path};Pooling=False") : new InMemoryReviewQueue();
             var first = new ReviewRequest(Guid.NewGuid(), new("o", "p", "r", 1), DateTimeOffset.UtcNow.AddMinutes(-1));
             var last = new ReviewRequest(Guid.NewGuid(), new("o", "p", "closed", 1), DateTimeOffset.UtcNow);
             Assert.True(queue.TryEnqueue(first).Accepted);
@@ -237,7 +237,7 @@ public sealed class RunWorklistQueryServiceTests
         try
         {
             if (sqlite) await new SqliteDatabaseInitializer($"Data Source={path};Pooling=False").InitializeAsync(ct);
-            IReviewQueue queue = sqlite ? new SqliteReviewQueue($"Data Source={path};Pooling=False") : new ReviewQueue();
+            IReviewQueue queue = sqlite ? new SqliteReviewQueue($"Data Source={path};Pooling=False") : new InMemoryReviewQueue();
             var at = DateTimeOffset.Parse("2026-01-01T00:00:00Z");
             var older = new ReviewRequest(Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff"), new("o", "p", "r", 1), at.AddTicks(1));
             var newer = older with { RunId = Guid.Parse("00000000-0000-0000-0000-000000000001"), EnqueuedAt = at.AddTicks(2).ToOffset(TimeSpan.FromHours(2)) };
@@ -260,7 +260,7 @@ public sealed class RunWorklistQueryServiceTests
         var tracker = new RunTracker();
         var request = new ReviewRequest(Guid.NewGuid(), pr, DateTimeOffset.UtcNow);
         tracker.Register(request);
-        var service = new RunWorklistQueryService(cache, tracker, new ReviewQueue(), new InFlightClaims(), store, TimeProvider.System);
+        var service = new RunWorklistQueryService(cache, tracker, new InMemoryReviewQueue(), new InFlightClaims(), store, TimeProvider.System);
         var first = await service.GetAsync(0, 1, null, false, ct);
         Assert.Equal(request.RunId, first.Items.Single().Run.RunId);
         Assert.True(first.HasMore);

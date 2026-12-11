@@ -18,7 +18,7 @@ public sealed class RunDetailsServiceTests
     {
         var store = new FakeFindingStore();
         var tracker = new RunTracker();
-        var queue = new ReviewQueue();
+        var queue = new InMemoryReviewQueue();
         var runs = new RunSubmissionService(queue, tracker, new InFlightClaims(), store, TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
         var query = new RunDetailsService(runs, store, store);
         var finding = new RichFinding { RuleId = "r", Title = "title", Severity = "high", Category = "bug", Description = "claim", DedupeKey = "key" };
@@ -51,7 +51,7 @@ public sealed class RunDetailsServiceTests
     public async Task Durable_diagnostics_survive_tracker_miss_and_legacy_is_unavailable()
     {
         var store = new FakeFindingStore();
-        var runs = new RunSubmissionService(new ReviewQueue(), new RunTracker(), new InFlightClaims(), store, TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
+        var runs = new RunSubmissionService(new InMemoryReviewQueue(), new RunTracker(), new InFlightClaims(), store, TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
         var query = new RunDetailsService(runs, store, store);
         using var ctx = new ReviewContext(new("o", "p", "r", 1), DateTimeOffset.UtcNow);
         var run = new ReviewRun(ctx.RunId, ctx.Pr, "head", ReviewKind.Full, ctx.StartedAt, DateTimeOffset.UtcNow, true, []);
@@ -65,7 +65,7 @@ public sealed class RunDetailsServiceTests
     public async Task History_is_member_checked_bounded_and_redacts_unrecognized_actor_identity()
     {
         var store = new FakeFindingStore();
-        var runs = new RunSubmissionService(new ReviewQueue(), new RunTracker(), new InFlightClaims(), store, TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
+        var runs = new RunSubmissionService(new InMemoryReviewQueue(), new RunTracker(), new InFlightClaims(), store, TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
         var query = new RunDetailsService(runs, store, store);
         var f = new RichFinding { RuleId = "r", Title = "t", Severity = "high", Category = "bug", Description = "c", DedupeKey = "key" };
         var o = FindingObservation.Create(f);
@@ -88,7 +88,7 @@ public sealed class RunDetailsServiceTests
         var store = new FakeFindingStore();
         var source = new FakePullRequestSource { ThrowOnGetInventory = new InvalidOperationException("private details") };
         using var cache = new DashboardInventoryCache(source, TimeProvider.System);
-        var runs = new RunSubmissionService(new ReviewQueue(), new RunTracker(), new InFlightClaims(), store, TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
+        var runs = new RunSubmissionService(new InMemoryReviewQueue(), new RunTracker(), new InFlightClaims(), store, TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
         var query = new RunDetailsService(runs, store, store, new RunSourceMetadataService(cache));
         var id = Guid.NewGuid();
         store.Runs.Add(new(id, new("o", "p", "r", 1), "reviewed", ReviewKind.Full, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, true, [], FindingObservations: []));
@@ -106,7 +106,7 @@ public sealed class RunDetailsServiceTests
     public async Task Durable_publication_intent_is_unknown_until_thread_audit_is_confirmed(bool captured)
     {
         var store = new FakeFindingStore();
-        var runs = new RunSubmissionService(new ReviewQueue(), new RunTracker(), new InFlightClaims(), store, TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
+        var runs = new RunSubmissionService(new InMemoryReviewQueue(), new RunTracker(), new InFlightClaims(), store, TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
         var query = new RunDetailsService(runs, store, store);
         var finding = new RichFinding { RuleId = "r", Title = "title", Severity = "high", Category = "bug", Description = "claim", DedupeKey = "key" };
         var observation = FindingObservation.Create(finding) with { Validation = FindingValidationStatus.Accepted, PublicationAttempted = true };
@@ -135,7 +135,7 @@ public sealed class RunDetailsServiceTests
     public async Task Unreadable_payload_is_unavailable_and_ineligible(string json)
     {
         var store = new FakeFindingStore();
-        var runs = new RunSubmissionService(new ReviewQueue(), new RunTracker(), new InFlightClaims(), store, TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
+        var runs = new RunSubmissionService(new InMemoryReviewQueue(), new RunTracker(), new InFlightClaims(), store, TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
         var query = new RunDetailsService(runs, store, store);
         var run = new ReviewRun(Guid.NewGuid(), new("o", "p", "r", 1), "head", ReviewKind.Full, DateTimeOffset.UtcNow,
             DateTimeOffset.UtcNow, true, [new("key", "r", "high", "title", null, null, null, FindingJson: json)], Pipeline: "ReviewDraft");
@@ -149,7 +149,7 @@ public sealed class RunDetailsServiceTests
     public async Task Queue_readthrough_running_unknown_empty_and_corrupt_legacy_are_honest()
     {
         var store = new FakeFindingStore();
-        var queue = new ReviewQueue();
+        var queue = new InMemoryReviewQueue();
         var runs = new RunSubmissionService(queue, new RunTracker(), new InFlightClaims(), store, TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
         var query = new RunDetailsService(runs, store, store);
         var ct = TestContext.Current.CancellationToken;

@@ -17,7 +17,7 @@ public sealed class DiscoverySnapshotTests
         var clock = new FakeTimeProvider();
         var source = new FakePullRequestSource();
         var store = new FakeFindingStore();
-        var service = new DiscoveryService(source, store, new ReviewQueue(), new RunTracker(), new InFlightClaims(),
+        var service = new DiscoveryService(source, store, new InMemoryReviewQueue(), new RunTracker(), new InFlightClaims(),
             new DiscoveryOptions(), new RetentionOptions(), clock: clock);
         Assert.Null(service.LatestCompletedSweep);
 
@@ -39,7 +39,7 @@ public sealed class DiscoverySnapshotTests
         Assert.Same(second, service.LatestCompletedSweep!.Report);
         Assert.Equal(clock.GetUtcNow(), service.LatestCompletedSweep.CompletedAt);
         Assert.NotSame(snapshot, service.LatestCompletedSweep);
-        var restarted = new DiscoveryService(source, store, new ReviewQueue(), new RunTracker(), new InFlightClaims(),
+        var restarted = new DiscoveryService(source, store, new InMemoryReviewQueue(), new RunTracker(), new InFlightClaims(),
             new DiscoveryOptions(), new RetentionOptions());
         Assert.Null(restarted.LatestCompletedSweep);
     }
@@ -60,7 +60,7 @@ public sealed class DiscoverySnapshotTests
         source.AfterReply = (_, _) => source.Pr = source.Pr with { SourceCommitSha = "moved" };
         var git = new FakeGitOps();
         var claims = new InFlightClaims();
-        var queue = new ReviewQueue();
+        var queue = new InMemoryReviewQueue();
         var tracker = new RunTracker();
         var recovery = new PushedFixRecoveryService(store, source, git,
             new RepoCheckoutPool(git, new FakeWorkspaceFs(), "partial-snapshot-test"), claims,
@@ -97,7 +97,7 @@ public sealed class DiscoverySnapshotTests
         var clock = new FakeTimeProvider();
         var source = new FakePullRequestSource();
         var store = new FakeFindingStore();
-        var queue = new ReviewQueue();
+        var queue = new InMemoryReviewQueue();
         var tracker = new RunTracker();
         var claims = new InFlightClaims();
         source.OpenPullRequests = Enumerable.Range(1, 12).Select(id => new PullRequestCandidate(

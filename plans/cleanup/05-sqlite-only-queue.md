@@ -81,8 +81,7 @@ Remove `Persistence:QueueMode`. Production always uses `SqliteReviewQueue` on th
              .Validate(o => o.Retention.Days >= 1, "Persistence:Retention:Days must be at least 1")
 ```
 
-- [ ] If `NormalizeEnumConfiguration` has no other caller afterwards, delete it
-      (`git grep -n NormalizeEnumConfiguration src`).
+- [x] Checked callers; retained `NormalizeEnumConfiguration` for Resolve and AutoFix enum binding.
 
 ```diff
 --- a/src/ReviewForge.Service/config.toml
@@ -93,21 +92,19 @@ Remove `Persistence:QueueMode`. Production always uses `SqliteReviewQueue` on th
  JournalMode = "Wal"
 ```
 
-- [ ] Also check `docker-compose.yml`, `src/ReviewForge.AppHost` and any `config.*.toml` for `QueueMode` or
-      `Persistence__QueueMode` and remove them.
+- [x] Checked `docker-compose.yml`, `src/ReviewForge.AppHost` and configuration files; none referenced `QueueMode`.
 
 ### 2. Move the in-memory queue into the test layer
 
 `src/ReviewForge.Service/Queue/ReviewQueue.cs` contains `RunState`, `RunStatus`, the `QueueMode` enum, the
 `ReviewQueue` class and `RunTracker`.
 
-- [ ] Delete the `QueueMode` enum.
-- [ ] Move the `ReviewQueue` class (it only depends on Core: `IReviewQueue`, `ReviewRequest`,
+- [x] Delete the `QueueMode` enum.
+- [x] Move the `ReviewQueue` class (it only depends on Core: `IReviewQueue`, `ReviewRequest`,
       `QueueRunSnapshot`, `EnqueueResult`) to `tests/ReviewForge.Testing/InMemoryReviewQueue.cs`, with namespace
       `ReviewForge.Testing` and type `InMemoryReviewQueue`. Keep its behaviour byte-for-byte.
-- [ ] Keep `RunState`, `RunStatus` and `RunTracker` in the Service. Rename the file to `RunTracker.cs` if that
-      reads better.
-- [ ] Replace all concrete `ReviewQueue` references, including field/parameter types, target-typed
+- [x] Keep `RunState`, `RunStatus` and `RunTracker` in the Service, in `RunTracker.cs`.
+- [x] Replace all concrete `ReviewQueue` references, including field/parameter types, target-typed
       constructors and service-resolution assertions. Search `git grep -n '\bReviewQueue\b' -- tests`.
       The inventory includes `DiscoveryServiceTests`, `DashboardQueryServiceTests`, `DraftReviewServiceTests`,
       `ReviewWorkerTests`, `ServiceTests` and these additional files:
@@ -138,7 +135,7 @@ Dedicated durable fixtures must replace both queue and initializer with adapters
 isolated database path. Initialize explicitly before resolving a queue that is used before host start.
 Keep startup/migration-failure regressions; do not delete them to make fake-host tests pass.
 
-- [ ] Document and test the claimed-before-shell restart window. `TryGetQueued` currently excludes
+- [x] Document and test the claimed-before-shell restart window. `TryGetQueued` currently excludes
       claimed rows, so status can return 404 until a run shell exists. Reuse the pending-row projection
       and add a narrow read-only run-ID lookup if the current port cannot address a claimed row;
       scanning a bounded global history page is not a reliable lookup. Keep the known request visible
@@ -147,16 +144,11 @@ Keep startup/migration-failure regressions; do not delete them to make fake-host
 
 ### 4. Docs
 
-- [ ] README ≈ 128–133 (`GET /reviews/{runId}`): replace "with `Persistence:QueueMode=Sqlite` … lost on restart"
-      with "queued and finalized runs stay visible across host restarts".
-- [ ] README ≈ 323 (`Persistence:QueueMode` bullet): replace it with "The ingest queue is durable SQLite rows on the
-      store's database file. Queued runs survive restarts and are re-claimed after the claim lease (10 min)."
-- [ ] `docs/database-migrations.md` ≈ 13: "including the durable queue even when `Persistence:QueueMode=Memory`" →
-      "including the durable queue".
-- [ ] `AGENTS.md` ≈ 162–166: "so with `QueueMode=Sqlite` runs stay visible across restarts" → "so runs stay visible
-      across restarts".
-- [ ] `docs/dashboard.md` ≈ 528: delete "Memory-queue requests are lost on restart." and change "With
-      `Persistence:QueueMode=Sqlite`, durable requests…" to "Durable requests…".
+- [x] README status endpoint docs now say queued and finalized runs stay visible across host restarts.
+- [x] README config docs now state the ingest queue is durable SQLite on the store database and reclaimed after 10 minutes.
+- [x] `docs/database-migrations.md` now documents shared migration ownership of the durable queue.
+- [x] `AGENTS.md` now documents that runs stay visible across restarts.
+- [x] `docs/dashboard.md` now describes durable request reclamation after claim expiry.
 
 ## Verification
 
@@ -172,15 +164,18 @@ Manual check:
 3. The second review runs. The first is re-claimed after about 10 minutes, and either acknowledged (if it had
    finalized) or re-run. `GET /reviews/{id}` shows the right state throughout.
 
+The live manual check was not run. Deterministic in-process tests cover restart/read-through, but this is not
+operational validation of a real worker crash or the 10-minute lease window.
+
 ## Acceptance criteria
 
-- [ ] There is no configuration path to an in-memory queue in production code.
-- [ ] `DurableQueueRestartTests` and the SQLite rows of `ForcedReviewTests` pass.
-- [ ] Shared fake hosts use an explicitly fake queue; real durable fixtures use a real initializer on
+- [x] There is no configuration path to an in-memory queue in production code.
+- [x] `DurableQueueRestartTests` and the SQLite rows of `ForcedReviewTests` pass.
+- [x] Shared fake hosts use an explicitly fake queue; real durable fixtures use a real initializer on
       the same database. All concrete `ReviewQueue` callers are migrated.
-- [ ] Known requests remain visible through the claimed-before-shell restart window without falsely
+- [x] Known requests remain visible through the claimed-before-shell restart window without falsely
       reporting a live worker. Plan 06 then fences stale attempts and acknowledgement.
-- [ ] The Service coverage gate passes (the moved class no longer counts towards Service coverage).
+- [x] The Service coverage gate passes (the moved class no longer counts towards Service coverage).
 
 ## Risks & rollback
 

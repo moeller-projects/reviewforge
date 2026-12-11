@@ -77,9 +77,9 @@ public sealed class RunSubmissionService(
         return new SubmitOutcome.Accepted(runId, $"/reviews/{runId}");
     }
 
-    /// <summary>Tracker first (authoritative while the process lives); then the durable queue
-    /// row (Queued read-through after restart); then the store's run row (Completed/Failed
-    /// read-through after restart or tracker retention expiry). Null when the run is unknown.</summary>
+    /// <summary>Tracker first (authoritative while the process lives); then an unclaimed queue
+    /// row, or for claimed rows the store's run shell before reporting an awaiting-reclamation
+    /// queue status. Null when neither the queue nor store knows the run.</summary>
     public async Task<RunStatus?> GetStatusAsync(Guid runId, CancellationToken ct)
     {
         if (tracker.Get(runId) is { } status)
@@ -87,9 +87,27 @@ public sealed class RunSubmissionService(
             return status;
         }
 
-        if (queue.TryGetQueued(runId) is { } queued)
+        var pending = queue.TryGetByRunId(runId);
+        if (pending is null || pending.IsClaimed)
         {
-            return new RunStatus(runId, queued.Pr, RunState.Queued, null, queued.EnqueuedAt, queued.Kind)
+            var run = await store.GetRunAsync(runId, ct);
+            if (run is not null)
+            {
+                var state = run.CompletedAt is null ? RunState.Running : run.Success ? RunState.Completed : RunState.Failed;
+                return new RunStatus(runId, run.Pr, state, null, run.CompletedAt ?? run.StartedAt, ParseRunKind(run.Pipeline))
+                {
+                    HeadSha = string.IsNullOrEmpty(run.HeadSha) ? null : run.HeadSha,
+                    StartedAt = run.StartedAt,
+                    CompletedAt = run.CompletedAt,
+                };
+            }
+        }
+
+        if (pending is { } queuedRow)
+        {
+            var queued = queuedRow.Request;
+            return new RunStatus(runId, queued.Pr, RunState.Queued,
+                queuedRow.IsClaimed ? "Awaiting queue lease reclamation" : null, queued.EnqueuedAt, queued.Kind)
             {
                 HeadSha = queued.HeadSha,
                 EnqueuedAt = queued.EnqueuedAt,
@@ -97,15 +115,7 @@ public sealed class RunSubmissionService(
             };
         }
 
-        var run = await store.GetRunAsync(runId, ct);
-        if (run is null) return null;
-        var state = run.CompletedAt is null ? RunState.Running : run.Success ? RunState.Completed : RunState.Failed;
-        return new RunStatus(runId, run.Pr, state, null, run.CompletedAt ?? run.StartedAt, ParseRunKind(run.Pipeline))
-        {
-            HeadSha = string.IsNullOrEmpty(run.HeadSha) ? null : run.HeadSha,
-            StartedAt = run.StartedAt,
-            CompletedAt = run.CompletedAt,
-        };
+        return null;
     }
 
     private static RunKind ParseRunKind(string pipeline)

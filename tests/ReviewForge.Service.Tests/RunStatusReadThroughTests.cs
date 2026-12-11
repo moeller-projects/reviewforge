@@ -24,7 +24,7 @@ public sealed class RunStatusReadThroughTests
             DateTimeOffset.UtcNow.AddMinutes(-1), completed ? DateTimeOffset.UtcNow : null,
             success, [], Pipeline: nameof(RunKind.ReviewDraft));
         store.Runs.Add(run);
-        var service = Create(new ReviewQueue(), new RunTracker(), store);
+        var service = Create(new InMemoryReviewQueue(), new RunTracker(), store);
         var status = (await service.GetStatusAsync(run.Id, CancellationToken.None))!;
         Assert.Equal(state, status.State);
         Assert.Equal(percent, status.ProgressPercent);
@@ -41,7 +41,7 @@ public sealed class RunStatusReadThroughTests
     [Fact]
     public async Task Queue_read_through_preserves_trigger_and_head_but_manual_submission_does_not_guess_head()
     {
-        var queue = new ReviewQueue();
+        var queue = new InMemoryReviewQueue();
         var tracker = new RunTracker();
         var service = Create(queue, tracker, new FakeFindingStore());
         var request = new ReviewRequest(Guid.NewGuid(), Key, DateTimeOffset.UtcNow,
@@ -62,6 +62,42 @@ public sealed class RunStatusReadThroughTests
         Assert.Null(tracked.HeadSha);
         Assert.Equal(queued.EnqueuedAt, tracked.EnqueuedAt);
         Assert.Equal(EnqueueTrigger.Manual, tracked.Trigger);
+    }
+
+    [Theory]
+    [InlineData(false, RunState.Running)]
+    [InlineData(true, RunState.Completed)]
+    public async Task Claimed_queue_row_with_run_shell_reads_store_status(bool completed, RunState expectedState)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "rf-claimed-status-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var connectionString = $"Data Source={Path.Combine(directory, "queue.db")};Pooling=False";
+            await new SqliteDatabaseInitializer(connectionString).InitializeAsync(TestContext.Current.CancellationToken);
+            var queue = new SqliteReviewQueue(connectionString);
+            var request = new ReviewRequest(Guid.NewGuid(), Key, DateTimeOffset.UtcNow);
+            Assert.True(queue.TryEnqueue(request).Accepted);
+            await foreach (var claimed in queue.ReadAllAsync(TestContext.Current.CancellationToken))
+            {
+                Assert.Equal(request.RunId, claimed.RunId);
+                break;
+            }
+
+            var store = new FakeFindingStore();
+            store.Runs.Add(new ReviewRun(request.RunId, Key, "head", ReviewKind.Full,
+                request.EnqueuedAt, completed ? request.EnqueuedAt.AddMinutes(1) : null, completed, []));
+            var service = Create(queue, new RunTracker(), store);
+
+            var status = (await service.GetStatusAsync(request.RunId, TestContext.Current.CancellationToken))!;
+
+            Assert.Equal(expectedState, status.State);
+            Assert.Null(status.Detail);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
     }
 
     [Theory]
@@ -94,6 +130,6 @@ public sealed class RunStatusReadThroughTests
         }
     }
 
-    private static RunSubmissionService Create(ReviewQueue queue, RunTracker tracker, FakeFindingStore store)
+    private static RunSubmissionService Create(IReviewQueue queue, RunTracker tracker, FakeFindingStore store)
         => new(queue, tracker, new InFlightClaims(), store, TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
 }

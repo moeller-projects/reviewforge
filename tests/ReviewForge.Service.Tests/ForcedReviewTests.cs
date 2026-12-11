@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
 using ReviewForge.Infrastructure.Persistence;
@@ -12,23 +14,15 @@ namespace ReviewForge.Service.Tests;
 public sealed class ForcedReviewTests
 {
     [Theory]
-    [InlineData(false, false, RunState.Skipped, "Memory")]
-    [InlineData(true, false, RunState.Completed, "Memory")]
-    [InlineData(true, true, RunState.Skipped, "Memory")]
-    [InlineData(false, false, RunState.Skipped, "Sqlite")]
-    [InlineData(true, false, RunState.Completed, "Sqlite")]
-    [InlineData(true, true, RunState.Skipped, "Sqlite")]
-    public async Task Force_bypasses_only_unchanged_head_not_drafts(bool force, bool draft, RunState expected, string queueMode)
+    [InlineData(false, false, RunState.Skipped)]
+    [InlineData(true, false, RunState.Completed)]
+    [InlineData(true, true, RunState.Skipped)]
+    public async Task Force_bypasses_only_unchanged_head_not_drafts(bool force, bool draft, RunState expected)
     {
-        using var environment = new EnvironmentVariableScope();
-        environment.Set("Persistence__QueueMode", queueMode);
-        using var factory = new ReviewForgeFactory();
-        if (queueMode == "Sqlite")
-        {
-            Directory.CreateDirectory(factory.WorkDir);
-            await new SqliteDatabaseInitializer($"Data Source={Path.Combine(factory.WorkDir, "test.db")};Pooling=False")
-                .InitializeAsync(TestContext.Current.CancellationToken);
-        }
+        using var factory = new DurableReviewForgeFactory();
+        Directory.CreateDirectory(factory.WorkDir);
+        var connectionString = $"Data Source={Path.Combine(factory.WorkDir, "test.db")};Pooling=False";
+        await new SqliteDatabaseInitializer(connectionString).InitializeAsync(TestContext.Current.CancellationToken);
         factory.Source.Pr = factory.Source.Pr with { IsDraft = draft };
         factory.Source.ChangedFiles = [new ChangedFile("src/A.cs", ChangedFileType.Edit)];
         factory.Git.Diff = "diff --git a/src/A.cs b/src/A.cs\n--- a/src/A.cs\n+++ b/src/A.cs\n@@ -1 +1 @@\n-old\n+new\n";
@@ -136,5 +130,21 @@ public sealed class ForcedReviewTests
             """{"Org":"o","Project":"p","RepositoryId":"r","PrId":7,"ForceReview":true}""")!;
         Assert.IsType<SubmitOutcome.Invalid>(runs.Submit(request, kind));
         Assert.IsType<SubmitOutcome.Accepted>(runs.Submit(request, RunKind.Review));
+    }
+
+    private sealed class DurableReviewForgeFactory : ReviewForgeFactory
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            var connectionString = $"Data Source={Path.Combine(WorkDir, "test.db")};Pooling=False";
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IPersistenceInitializer>();
+                services.RemoveAll<IReviewQueue>();
+                services.AddSingleton<IPersistenceInitializer>(new SqliteDatabaseInitializer(connectionString));
+                services.AddSingleton<IReviewQueue>(_ => new SqliteReviewQueue(connectionString));
+            });
+        }
     }
 }
