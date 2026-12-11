@@ -39,7 +39,7 @@ public sealed class ExecuteReasoningStage(
                 ctx.Fetch.PriorRun?.FindingKeys, findingsJsonl, ctx.RunId, ctx.Fetch.PullRequest?.SourceCommitSha),
         };
 
-        // Status-aware dedupe (P1-11): known keys whose live thread is Fixed/Closed
+        // Status-aware dedupe: known keys whose live thread is Fixed/Closed
         // resurface when regressed verbatim; Active/Pending threads keep suppressing.
         // Threads were fetched at stage 1 — no extra ADO call.
         ctx.Fetch = ctx.Fetch with

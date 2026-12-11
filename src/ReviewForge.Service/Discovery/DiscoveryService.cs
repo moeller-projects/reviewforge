@@ -54,7 +54,7 @@ public sealed class DiscoveryService(
     private readonly SemaphoreSlim? _WarmupGate =
         pool is not null && options.WarmupEnabled ? new SemaphoreSlim(Math.Max(1, options.WarmupConcurrency)) : null;
 
-    private DateTimeOffset _LastPrune = DateTimeOffset.MinValue; // sweep-throttled (P2-26)
+    private DateTimeOffset _LastPrune = DateTimeOffset.MinValue; // sweep-throttled
     private CompletedDiscoverySweep? _LatestCompletedSweep;
 
     public CompletedDiscoverySweep? LatestCompletedSweep => Volatile.Read(ref _LatestCompletedSweep);
@@ -150,7 +150,7 @@ public sealed class DiscoveryService(
         DiscoveryTelemetry.DiscoverySweepDurationMilliseconds.Record(
             Stopwatch.GetElapsedTime(sweepStart).TotalMilliseconds);
 
-        // Retention tail (P2-26): prune the store at most once per hour, after the sweep's
+        // Retention tail: prune the store at most once per hour, after the sweep's
         // own work is done so prune cost never delays candidate processing.
         var now = _Clock.GetUtcNow();
         if (now - _LastPrune >= TimeSpan.FromHours(1))
@@ -252,7 +252,7 @@ public sealed class DiscoveryService(
                 }
             }
 
-            // In-flight check first (P1-12): a live run legitimately owns the PR — the
+            // In-flight check first: a live run legitimately owns the PR — the
             // cheap, correct reason ("already in flight") must win the skip attribution
             // over "head failing", and the head-failing-backoff metric must reflect
             // only real failures.
@@ -312,7 +312,7 @@ public sealed class DiscoveryService(
                     return;
                 }
 
-                // Track-then-enqueue (P2-25): Queued is recorded before the channel write so a
+                // Track-then-enqueue: Queued is recorded before the channel write so a
                 // fast worker can never resurrect a finished run with a stale write.
                 var kind = resolveRun ? RunKind.Resolve : RunKind.Review;
                 var request = new ReviewRequest(

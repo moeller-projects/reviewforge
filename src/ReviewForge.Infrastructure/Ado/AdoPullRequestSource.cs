@@ -339,7 +339,7 @@ public sealed class AdoPullRequestSource : IPullRequestSource
 
     // Writes deliberately bypass the retry policy: re-running POSTs can duplicate
     // comments, thread votes, or statuses. The pipeline's publish gate absorbs
-    // transient write failures via run status + follow-up runs (P0-2).
+    // transient write failures via run status + follow-up runs.
 
     public async Task<int> PostFindingThreadAsync(PrKey pr, RichFinding finding, CancellationToken ct)
     {

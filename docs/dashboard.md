@@ -541,10 +541,18 @@ captured journals support investigation. Neither is a checkpoint for resuming ex
 Before production release, obtain both Ubuntu and Windows CI coverage evidence, exercise
 real Azure DevOps paging/partial failures and representative organization scale, and validate
 the selected HTTPS topology with a real browser. Include keyboard/focus/Escape behavior,
-responsive layouts, screen-reader announcements, scroll/filter retention, session expiry,
-logout/reconnect, and WebSocket closure. In-process/component and fetch-module tests do not
-replace those checks. Existing batching tests and simplified indexed-join query-plan checks
-are not a production load benchmark or proof of the complete windowed SQL query's plan.
+responsive layouts, physical touch, assistive technology and screen-reader announcements,
+scroll/filter retention, session expiry, logout/reconnect, and WebSocket closure. Exercise native
+focus, modal reflow and full keyboard-only review/enqueue journeys, plus live Azure DevOps
+submission and publication on an explicitly authorized test PR. In-process/component and
+fetch-module tests do not replace those checks. Existing batching tests and simplified
+indexed-join query-plan checks are not a production load benchmark or proof of the complete
+windowed SQL query's plan.
+
+The token-cost calculator also needs a real-browser price-fetch/rendering check. Its one-rate
+mixed-model, cache, tier and historical-price limitations remain as documented under
+[Aggregate token-cost estimates](#aggregate-token-cost-estimates); it estimates API-equivalent
+value, not subscription charges.
 
 ## Retired session-transcript data
 

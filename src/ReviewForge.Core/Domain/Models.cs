@@ -159,7 +159,7 @@ public sealed record RichFinding
     public string? PublicationMarker { get; set; }
 
     /// <summary>True when this finding was accepted because a known key regressed verbatim
-    /// against a Fixed/Closed thread — the thread is reopened instead of re-posted (P1-11).</summary>
+    /// against a Fixed/Closed thread — the thread is reopened instead of re-posted.</summary>
     public bool IsRegression { get; set; }
 
     /// <summary>Set by the auto-fix stage; when present the published body is the fix
