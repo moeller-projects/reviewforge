@@ -70,7 +70,7 @@ public sealed class RepoPathGuard
             return null;
         }
 
-        // P1-15: the deny policy binds to the content actually read, not the name it is
+        // The deny policy binds to the content actually read, not the name it is
         // reached by — a committed symlink to a contained-but-denied file must not
         // launder the path past the deny list.
         var resolvedRel = RepoPath.Normalize(Path.GetRelativePath(rootReal, resolved));
@@ -93,7 +93,7 @@ public sealed class RepoPathGuard
 
     /// <summary>True when the file's resolved target escapes the root, matches the deny list,
     /// or the file is reached through a symlink inside the checkout — the deny policy binds
-    /// to the content actually read, not the name it is reached by (P1-15).</summary>
+    /// to the content actually read, not the name it is reached by.</summary>
     public bool IsResolvedDenied(string fullPath, string rootReal, int rootLinks)
     {
         var resolved = PathSafety.ResolveReal(fullPath, out var links);
