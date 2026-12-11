@@ -92,7 +92,8 @@ public interface IFindingStore
     /// <summary>
     /// Deletes runs older than <paramref name="olderThan"/> (P2-26), keeping at least
     /// <paramref name="minRunsPerPr"/> runs per PR regardless of age and never the latest
-    /// completed run per PR (dedupe continuity). Finding rows of pruned runs are deleted
+    /// completed run per PR (dedupe continuity). Runs with an unconfirmed resolve push are
+    /// retained until explicit disposition. Finding rows of pruned runs are deleted
     /// with them. Returns the number of runs pruned.
     /// </summary>
     Task<int> PruneAsync(DateTimeOffset olderThan, int minRunsPerPr, CancellationToken ct);

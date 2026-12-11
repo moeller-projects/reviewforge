@@ -259,8 +259,10 @@ public sealed class SqliteReviewQueueTests : IDisposable
         Assert.Null(queue.RenewClaim(new QueueLease(Guid.NewGuid(), Guid.NewGuid(), clock.GetUtcNow().AddMinutes(10))));
     }
 
-    [Fact]
-    public async Task Expired_claim_is_reclaimed_with_new_token_and_fences_old_owner()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Expired_claim_is_reclaimed_with_new_token_and_fences_old_owner(bool separateInstance)
     {
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
         var queue = NewQueue(_DbPath, clock: clock);
@@ -270,7 +272,8 @@ public sealed class SqliteReviewQueueTests : IDisposable
 
         clock.Advance(TimeSpan.FromMinutes(11));
 
-        var next = await ClaimDeliveryAsync(queue);
+        var successor = separateInstance ? NewQueue(_DbPath, clock: clock) : queue;
+        var next = await ClaimDeliveryAsync(successor);
         Assert.Equal(request.RunId, next.Request.RunId);
         Assert.NotEqual(first.Lease.Token, next.Lease.Token);
         Assert.Null(queue.RenewClaim(first.Lease));
@@ -279,7 +282,8 @@ public sealed class SqliteReviewQueueTests : IDisposable
         Assert.Null(queue.RenewClaim(staleButLive));
         Assert.False(queue.Acknowledge(staleButLive));
         Assert.True(queue.TryGetByRunId(request.RunId)!.IsClaimed);
-        Assert.True(queue.Acknowledge(next.Lease));
+        var renewed = Assert.IsType<QueueLease>(successor.RenewClaim(next.Lease));
+        Assert.True(successor.Acknowledge(renewed));
         Assert.Equal(0, queue.ApproximateDepth);
     }
 
@@ -365,6 +369,51 @@ public sealed class SqliteReviewQueueTests : IDisposable
 
         Assert.False(await operation.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
         Assert.True(queue.TryGetByRunId(request.RunId)!.IsClaimed);
+    }
+
+    [Theory]
+    [InlineData(-1, true, "renew")]
+    [InlineData(0, false, "renew")]
+    [InlineData(1, false, "renew")]
+    [InlineData(-1, true, "ack")]
+    [InlineData(0, false, "ack")]
+    [InlineData(1, false, "ack")]
+    public async Task Lease_operations_agree_at_the_expiry_boundary(int offsetTicks, bool live, string operation)
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var queue = NewQueue(_DbPath, clock: clock);
+        var request = Request(1);
+        Assert.True(queue.TryEnqueue(request).Accepted);
+        var delivery = await ClaimDeliveryAsync(queue);
+        clock.Advance(TimeSpan.FromMinutes(10) + TimeSpan.FromTicks(offsetTicks));
+
+        var wrongToken = delivery.Lease with { Token = Guid.NewGuid() };
+        Assert.Null(queue.RenewClaim(wrongToken));
+        Assert.False(queue.Acknowledge(wrongToken));
+        var succeeded = operation == "renew"
+            ? queue.RenewClaim(delivery.Lease) is not null
+            : queue.Acknowledge(delivery.Lease);
+        Assert.Equal(live, succeeded);
+        Assert.Equal(operation != "ack" || !live, queue.TryGetByRunId(request.RunId) is not null);
+    }
+
+    [Theory]
+    [InlineData(-1, false)]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    public async Task Reclaim_uses_the_complementary_expiry_boundary(int offsetTicks, bool reclaimable)
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var queue = NewQueue(_DbPath, clock: clock);
+        var request = Request(1);
+        Assert.True(queue.TryEnqueue(request).Accepted);
+        await ClaimDeliveryAsync(queue);
+        clock.Advance(TimeSpan.FromMinutes(10) + TimeSpan.FromTicks(offsetTicks));
+
+        var reclaimed = await ProbeClaimableAsync(queue);
+
+        Assert.Equal(reclaimable, reclaimed is not null);
+        if (reclaimable) Assert.Equal(request.RunId, reclaimed!.Request.RunId);
     }
 
     [Fact]

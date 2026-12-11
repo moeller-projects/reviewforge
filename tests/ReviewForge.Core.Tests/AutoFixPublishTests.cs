@@ -201,8 +201,7 @@ public class AutoFixPublishTests
             AppliedFixes = [new AppliedFix("thread-42", proposal)],
             FixCommands = [new FixCommand(42, anchor, null, "please quote this")],
         };
-        var guardCalls = 0;
-        ctx.PublishGuard = () => Interlocked.Increment(ref guardCalls) <= 2;
+        ctx.PublishGuard = () => source.PostedSuggestions.Count == 0;
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             new PublishFindingsStage(source, new FakeFindingStore(), NullLogger<PublishFindingsStage>.Instance)

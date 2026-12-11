@@ -146,7 +146,8 @@ public sealed class PublishFindingsStage(
         {
             var thread = publicationThreads.First(t => t.DedupeKey == finding.DedupeKey
                 && t.Status is ReviewThreadStatus.Active or ReviewThreadStatus.Pending);
-            await store.MarkFindingPublishedAsync(ctx.RunId, finding.DedupeKey!, thread.Id, ct).ConfigureAwait(false);
+            using var audit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await store.MarkFindingPublishedAsync(ctx.RunId, finding.DedupeKey!, thread.Id, audit.Token).ConfigureAwait(false);
             posted[finding.DedupeKey!] = thread.Id;
         }
 
@@ -160,7 +161,8 @@ public sealed class PublishFindingsStage(
                 if (currentThreads.Any(t => t.Id == threadId && t.DedupeKey == key
                     && t.Status is ReviewThreadStatus.Active or ReviewThreadStatus.Pending))
                 {
-                    await store.MarkFindingPublishedAsync(ctx.RunId, key, threadId, ct).ConfigureAwait(false);
+                    using var audit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    await store.MarkFindingPublishedAsync(ctx.RunId, key, threadId, audit.Token).ConfigureAwait(false);
                     posted[key] = threadId;
                 }
             }
@@ -190,8 +192,9 @@ public sealed class PublishFindingsStage(
                     var threadId = await source.PostFindingThreadAsync(ctx.Pr, toPublish, ct).ConfigureAwait(false);
                     newlyPosted[finding.DedupeKey!] = threadId;
                     posted[finding.DedupeKey!] = threadId;
-                    // Persist before any follow-up write (including pushed-fix bookkeeping).
-                    await store.MarkFindingPublishedAsync(ctx.RunId, finding.DedupeKey!, threadId, ct).ConfigureAwait(false);
+                    // Confirmed publication bookkeeping must survive execution cancellation.
+                    using var audit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    await store.MarkFindingPublishedAsync(ctx.RunId, finding.DedupeKey!, threadId, audit.Token).ConfigureAwait(false);
                     FindingsTelemetry.FindingsPosted.Add(1, new TagList {{"kind", "inline"}});
                     if (finding.AppliedFix is { } applied)
                     {
@@ -204,7 +207,7 @@ public sealed class PublishFindingsStage(
                         && pushedFixRowIds.TryGetValue(finding.DedupeKey!, out var inlineRowId))
                     {
                         // The commit announcement WAS the finding body — the row is replied.
-                        await store.MarkPushedFixRepliedAsync(inlineRowId, ct).ConfigureAwait(false);
+                        await store.MarkPushedFixRepliedAsync(inlineRowId, audit.Token).ConfigureAwait(false);
                     }
                 }
                 finally
@@ -231,8 +234,9 @@ public sealed class PublishFindingsStage(
                         && await FindPostedGeneralAsync(ctx, finding.DedupeKey!, body, ct).ConfigureAwait(false) is { } existingThreadId)
                     {
                         posted[finding.DedupeKey!] = existingThreadId;
-                        await store.MarkFindingPublishedAsync(ctx.RunId, finding.DedupeKey!, existingThreadId, ct).ConfigureAwait(false);
-                        await store.MarkPushedFixRepliedAsync(existingRowId, ct).ConfigureAwait(false);
+                        using var existingAudit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                        await store.MarkFindingPublishedAsync(ctx.RunId, finding.DedupeKey!, existingThreadId, existingAudit.Token).ConfigureAwait(false);
+                        await store.MarkPushedFixRepliedAsync(existingRowId, existingAudit.Token).ConfigureAwait(false);
                         return;
                     }
 
@@ -241,11 +245,12 @@ public sealed class PublishFindingsStage(
                         .ConfigureAwait(false);
                     newlyPosted[finding.DedupeKey!] = threadId;
                     posted[finding.DedupeKey!] = threadId;
-                    await store.MarkFindingPublishedAsync(ctx.RunId, finding.DedupeKey!, threadId, ct).ConfigureAwait(false);
+                    using var audit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    await store.MarkFindingPublishedAsync(ctx.RunId, finding.DedupeKey!, threadId, audit.Token).ConfigureAwait(false);
                     FindingsTelemetry.FindingsPosted.Add(1, new TagList {{"kind", "general"}});
                     if (committedRowId is { } postedRowId)
                     {
-                        await store.MarkPushedFixRepliedAsync(postedRowId, ct).ConfigureAwait(false);
+                        await store.MarkPushedFixRepliedAsync(postedRowId, audit.Token).ConfigureAwait(false);
                     }
                 }
                 finally
@@ -284,9 +289,10 @@ public sealed class PublishFindingsStage(
                 }
             }
             posted[key] = thread.Id;
-            await store.MarkFindingPublishedAsync(ctx.RunId, key, thread.Id, ct).ConfigureAwait(false);
+            using var audit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await store.MarkFindingPublishedAsync(ctx.RunId, key, thread.Id, audit.Token).ConfigureAwait(false);
             if (pushedFixRowIds.TryGetValue(key, out var updatedRowId))
-                await store.MarkPushedFixRepliedAsync(updatedRowId, ct).ConfigureAwait(false);
+                await store.MarkPushedFixRepliedAsync(updatedRowId, audit.Token).ConfigureAwait(false);
         }
 
         // Live-thread fixed findings: reply with the fix body (never suppressed, never
@@ -300,19 +306,20 @@ public sealed class PublishFindingsStage(
                 logger.LogInformation("thread {ThreadId}: fix reply already posted by a previous attempt — skipping", threadId);
                 if (pushedFixRowIds.TryGetValue(key, out var skippedRowId))
                 {
-                    await store.MarkPushedFixRepliedAsync(skippedRowId, ct).ConfigureAwait(false);
+                    await MarkPushedFixRepliedAsync(skippedRowId).ConfigureAwait(false);
                 }
 
                 continue;
             }
 
+            PublishGuardChecks.ThrowIfClaimLost(ctx, $"at fix reply on thread {threadId}");
             await source.ReplyToThreadAsync(ctx.Pr, threadId, body, ct).ConfigureAwait(false);
             ReviewTelemetry.ThreadsReplied.Add(1);
             AutoFixTelemetry.FixesApplied.Add(1, FixTags(FixOrigin.Deterministic, "existing-thread"));
             Interlocked.Increment(ref publishedFixCount);
             if (pushedFixRowIds.TryGetValue(key, out var rowId))
             {
-                await store.MarkPushedFixRepliedAsync(rowId, ct).ConfigureAwait(false);
+                await MarkPushedFixRepliedAsync(rowId).ConfigureAwait(false);
             }
         }
 
@@ -337,9 +344,10 @@ public sealed class PublishFindingsStage(
                 continue;
             }
 
+            PublishGuardChecks.ThrowIfClaimLost(ctx, "at fix suggestion");
             await source.PostSuggestionThreadAsync(ctx.Pr, anchor, body, ct)
                 .ConfigureAwait(false);
-            await PersistCommandAuditAsync(ctx, ct).ConfigureAwait(false);
+            await PersistCommandAuditAsync(ctx).ConfigureAwait(false);
             Interlocked.Increment(ref publishedFixCount);
             AutoFixTelemetry.FixesApplied.Add(1, FixTags(FixOrigin.LlmCommanded, "thread-command"));
             // This guard deliberately sits after the awaited suggestion write and directly
@@ -372,17 +380,18 @@ public sealed class PublishFindingsStage(
                 logger.LogInformation("thread {ThreadId}: fix reply already posted by a previous attempt — skipping", threadId);
                 if (markedRowId is { } skippedRowId)
                 {
-                    await store.MarkPushedFixRepliedAsync(skippedRowId, ct).ConfigureAwait(false);
+                    await MarkPushedFixRepliedAsync(skippedRowId).ConfigureAwait(false);
                 }
 
                 continue;
             }
 
+            PublishGuardChecks.ThrowIfClaimLost(ctx, $"at fix command reply on thread {threadId}");
             await source.ReplyToThreadAsync(ctx.Pr, threadId, body, ct).ConfigureAwait(false);
             ReviewTelemetry.ThreadsReplied.Add(1);
             if (markedRowId is { } rowId)
             {
-                await store.MarkPushedFixRepliedAsync(rowId, ct).ConfigureAwait(false);
+                await MarkPushedFixRepliedAsync(rowId).ConfigureAwait(false);
             }
         }
 
@@ -437,16 +446,23 @@ public sealed class PublishFindingsStage(
     private static TagList FixTags(FixOrigin origin, string rule)
         => new() {{"origin", origin.ToString().ToLowerInvariant()}, {"rule", rule}};
 
-    private Task PersistCommandAuditAsync(ReviewContext ctx, CancellationToken ct)
+    private async Task MarkPushedFixRepliedAsync(int id)
     {
+        using var audit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await store.MarkPushedFixRepliedAsync(id, audit.Token).ConfigureAwait(false);
+    }
+
+    private async Task PersistCommandAuditAsync(ReviewContext ctx)
+    {
+        using var audit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var findings = AppliedFixPersistence.BuildFinalRows(
             ctx, key => ctx.Published.PostedThreadIds.TryGetValue(key, out var id) ? id : null);
         var pr = ctx.RequirePullRequest();
-        return store.SaveRunAsync(
+        await store.SaveRunAsync(
             new ReviewRun(
                 ctx.RunId, ctx.Pr, pr.SourceCommitSha, ctx.Classification.Kind,
                 ctx.StartedAt, CompletedAt: null, Success: false, findings),
-            ct);
+            audit.Token).ConfigureAwait(false);
     }
 
     private async Task EnsureHeadUnchangedAsync(ReviewContext ctx, CancellationToken ct)

@@ -529,7 +529,9 @@ Durable requests can be reclaimed after queue-lease expiry. Each attempt uses a 
 an expired worker cannot renew or acknowledge a successor's claim. An independent finalized-execution
 marker plus a terminal durable run is acknowledged without re-execution, restoring its Completed/Failed status
 independent of any diagnostic payload that is present or absent. Already-finalized legacy profile markers
-remain recognized. Otherwise execution starts from the beginning, not the last stage; diagnostic
+remain recognized. Once committed, that terminal result remains authoritative even if the old
+attempt subsequently loses its lease or observes a finalization error; the late failure is logged,
+not used to overwrite completed history. Otherwise execution starts from the beginning, not the last stage; diagnostic
 history is not a checkpoint. Reclaim-preflight read errors preserve durable history, leave the
 request unacknowledged and release the PR claim.
 A consumer fault cancels sibling consumers, awaits their shutdown, and propagates the original
@@ -538,6 +540,13 @@ retrying or overwriting completed history. Service/lease recovery is required be
 Persisted run shells are not stage checkpoints; stale shells
 can be reaped as failures. Persisted results and queue rows support status read-through;
 captured journals support investigation. Neither is a checkpoint for resuming execution.
+
+Resolve pushes with an unknown remote outcome retain `PushUnconfirmed` action evidence and fail
+closed rather than retrying. The intent's run/action rows are not aged out by retention until
+explicit disposition. This is not automatic remote-evidence reconciliation; operator review is
+required. After a confirmed reply, lease loss can leave an optional bot-thread status update
+unapplied without reposting the reply. Existing unkeyed review summaries can still duplicate on
+replay; write fencing does not provide blanket exactly-once publication.
 
 Before production release, obtain both Ubuntu and Windows CI coverage evidence, exercise
 real Azure DevOps paging/partial failures and representative organization scale, and validate

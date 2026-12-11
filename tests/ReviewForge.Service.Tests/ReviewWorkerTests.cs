@@ -11,7 +11,7 @@ using Xunit;
 
 namespace ReviewForge.Service.Tests;
 
-public class ReviewWorkerTests
+public partial class ReviewWorkerTests
 {
     private static readonly PrKey Key = new("o", "p", "r", 1);
 
@@ -19,6 +19,7 @@ public class ReviewWorkerTests
     {
         public TaskCompletionSource RenewAttempted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int AcknowledgeCalls;
+        public bool ThrowOnAcknowledge { get; init; }
         public int Capacity => inner.Capacity;
         public int ApproximateDepth => inner.ApproximateDepth;
         public EnqueueResult TryEnqueue(ReviewRequest request) => inner.TryEnqueue(request);
@@ -29,13 +30,15 @@ public class ReviewWorkerTests
             {
                 "exception" => throw new IOException("queue unavailable"),
                 "expired" => lease with { ExpiresAt = clock.GetUtcNow() },
+                "healthy" => lease with { ExpiresAt = clock.GetUtcNow() + leaseDuration },
                 _ => null,
             };
         }
         public bool Acknowledge(QueueLease lease)
         {
             Interlocked.Increment(ref AcknowledgeCalls);
-            return false;
+            if (ThrowOnAcknowledge) throw new IOException("ack failed");
+            return failureMode == "healthy" && inner.Acknowledge(lease);
         }
         public async IAsyncEnumerable<ClaimedReviewRequest> ReadAllAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
         {
@@ -54,8 +57,10 @@ public class ReviewWorkerTests
     {
         public string Name => "finding";
         public bool Published { get; private set; }
+        public TaskCompletionSource CancellationObserved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public async Task ExecuteAsync(ReviewContext ctx, CancellationToken ct)
         {
+            using var registration = ct.Register(() => CancellationObserved.TrySetResult());
             entered.TrySetResult();
             await release.Task; // Deliberately ignore cancellation to exercise the final publish guard.
             PublishGuardChecks.ThrowIfClaimLost(ctx, "before finding write");
@@ -307,6 +312,7 @@ public class ReviewWorkerTests
             clock.Advance(TimeSpan.FromSeconds(1));
             if (failureMode != "expired")
                 await queue.RenewAttempted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            await finding.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
             release.TrySetResult();
 
             for (var i = 0; i < 200 && store.Runs.Count == 0; i++)
@@ -317,7 +323,7 @@ public class ReviewWorkerTests
             Assert.Equal(RunState.Failed, tracker.Get(runId)?.State);
             Assert.False(Assert.Single(store.Runs).Success);
             Assert.True(await store.IsExecutionFinalizedAsync(runId, TestContext.Current.CancellationToken));
-            Assert.Equal(1, queue.AcknowledgeCalls);
+            Assert.Equal(0, queue.AcknowledgeCalls); // sticky loss must not acknowledge even if the row still looks live
         }
         finally
         {

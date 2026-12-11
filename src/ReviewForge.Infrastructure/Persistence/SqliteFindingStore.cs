@@ -455,6 +455,8 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
         "WITH Prunable AS (" +
         "SELECT r.Id FROM Runs r " +
         "WHERE r.StartedAt < $olderThan " +
+        // Retiring evidence of an unknown push would silently remove its replay fence.
+        "AND NOT EXISTS (SELECT 1 FROM ResolveActions a WHERE a.RunId = r.Id AND a.Outcome = 'PushUnconfirmed') " +
         // Never the latest completed run of a PR — dedupe continuity depends on it.
         "AND r.Id NOT IN (" +
         "SELECT r2.Id FROM Runs r2 " +

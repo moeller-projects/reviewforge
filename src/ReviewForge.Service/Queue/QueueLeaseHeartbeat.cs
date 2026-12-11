@@ -41,10 +41,14 @@ public sealed class QueueLeaseHeartbeat(
     {
         if (!IsValid) return;
         using var timer = new PeriodicTimer(_Interval, _Clock);
+        using var expiryStop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        var expiry = WatchExpiryAsync(expiryStop.Token);
         try
         {
             while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
             {
+                // Synchronous SQLite waits must not hold up the provider's timer callbacks.
+                await Task.Yield();
                 if (!IsValid) return;
                 var current = CurrentLease;
                 QueueLease? renewed;
@@ -58,6 +62,8 @@ public sealed class QueueLeaseHeartbeat(
                     return;
                 }
 
+                // A late response cannot bridge a gap in locally confirmed ownership.
+                if (!IsValid) return;
                 if (renewed is null || renewed.RunId != current.RunId || renewed.Token != current.Token
                     || renewed.ExpiresAt <= _Clock.GetUtcNow())
                 {
@@ -68,11 +74,38 @@ public sealed class QueueLeaseHeartbeat(
                 lock (_Gate)
                 {
                     if (_Failure is not null) return;
-                    _CurrentLease = renewed;
+                    if (_Clock.GetUtcNow() < _CurrentLease.ExpiresAt)
+                    {
+                        _CurrentLease = renewed;
+                        continue;
+                    }
                 }
+                Lose(new InvalidOperationException("The durable queue lease expired during renewal."));
+                return;
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            expiryStop.Cancel();
+            await expiry.ConfigureAwait(false);
+        }
+    }
+
+    private async Task WatchExpiryAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (IsValid)
+            {
+                var remaining = CurrentLease.ExpiresAt - _Clock.GetUtcNow();
+                if (remaining <= TimeSpan.Zero) continue;
+                await Task.Delay(remaining < _Interval ? remaining : _Interval, _Clock, ct).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
         }
     }

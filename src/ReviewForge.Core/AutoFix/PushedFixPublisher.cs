@@ -28,7 +28,7 @@ internal sealed class PushedFixPublisher(IPullRequestSource source, IFindingStor
             if (threads.Any(t => t.DedupeKey == fix.DedupeKey && AnnouncementExists(t, body, marker)))
             {
                 announcementObserved?.Invoke(true);
-                await store.MarkPushedFixRepliedAsync(fix.Id, ct).ConfigureAwait(false);
+                await MarkRepliedAsync(fix.Id).ConfigureAwait(false);
                 return;
             }
 
@@ -43,7 +43,7 @@ internal sealed class PushedFixPublisher(IPullRequestSource source, IFindingStor
                 logger.LogInformation(
                     "pushed fix {Key}: announcement already posted by the crashed run — marking replied", fix.DedupeKey);
                 announcementObserved?.Invoke(true);
-                await store.MarkPushedFixRepliedAsync(fix.Id, ct).ConfigureAwait(false);
+                await MarkRepliedAsync(fix.Id).ConfigureAwait(false);
                 return;
             }
 
@@ -54,11 +54,17 @@ internal sealed class PushedFixPublisher(IPullRequestSource source, IFindingStor
 
         // Record the external write before reply bookkeeping, which can fail independently.
         announcementObserved?.Invoke(false);
-        await store.MarkPushedFixRepliedAsync(fix.Id, ct).ConfigureAwait(false);
+        await MarkRepliedAsync(fix.Id).ConfigureAwait(false);
         AutoFixTelemetry.AutoFixReconciledReplies.Add(1);
         logger.LogInformation(
             "pushed fix {Key} ({Sha}): reconciled missing reply from run {RunId}",
             fix.DedupeKey, fix.CommitSha, fix.RunId);
+    }
+
+    private async Task MarkRepliedAsync(int id)
+    {
+        using var audit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await store.MarkPushedFixRepliedAsync(id, audit.Token).ConfigureAwait(false);
     }
 
     private static bool AnnouncementExists(ReviewThread thread, string body, string marker)
