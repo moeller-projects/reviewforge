@@ -25,7 +25,7 @@ public static class Endpoints
     public static WebApplication MapReviewForgeEndpoints(this WebApplication app)
     {
         // Auth lives on the group metadata: routing and enforcement cannot diverge
-        // (endpoint routing matches case-insensitively — see P1-13).
+        // (endpoint routing matches case-insensitively).
         var reviews = app.MapGroup("/reviews")
             .AddEndpointFilter<ApiKeyEndpointFilter>();
 

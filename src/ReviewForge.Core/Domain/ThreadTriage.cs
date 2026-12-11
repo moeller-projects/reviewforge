@@ -16,7 +16,7 @@ public sealed record TriageOperation(int ThreadId, TriageOp Op, string? Comment,
 /// - pending human reply + agent action → apply it (answer / resolve / reopen with follow-up)
 /// - pending human reply without agent action → flag for manual answer (warning, no write)
 /// - active thread whose finding still reproduces → leave untouched
-/// - Fixed/Closed thread whose finding regressed verbatim this run → reopen with a note (P1-11)
+/// - Fixed/Closed thread whose finding regressed verbatim this run → reopen with a note
 /// </summary>
 public static class ThreadTriage
 {
@@ -32,7 +32,7 @@ public static class ThreadTriage
     /// <param name="replyTextForMatch">Maps a planned comment to the exact text a previous
     /// attempt would have posted (e.g. CommentFormatter.WithBotPreamble).</param>
     /// <param name="regressedKeys">Accepted findings that are verbatim regressions of
-    /// previously resolved findings (P1-11). Their Fixed/Closed threads reopen once.</param>
+    /// previously resolved findings. Their Fixed/Closed threads reopen once.</param>
     /// <param name="regressionSha">Reviewed head SHA, embedded in the regression note.</param>
     public static IReadOnlyList<TriageOperation> Plan(
         IReadOnlyList<ReviewThread> botThreads,
@@ -56,7 +56,7 @@ public static class ThreadTriage
                 continue;
             }
 
-            // Regression surfacing (P1-11): the finding regressed verbatim and was accepted
+            // Regression surfacing: the finding regressed verbatim and was accepted
             // as a regression; the publish stage suppresses the duplicate new thread, so the
             // reopen + note here is the single visible action. Outranks the pending-reply
             // flag: the reopen note answers the human's question on the resolved thread.

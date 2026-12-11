@@ -22,6 +22,7 @@ public sealed class ReplyCommentsStage(
     {
         var resolve = ctx.RequireResolveState();
         var unresolved = await store.GetResolveActionsAsync(ctx.Pr, [], ct).ConfigureAwait(false);
+        unresolved = unresolved.Where(a => a.Outcome != ResolutionOutcome.PushUnconfirmed).ToArray();
         var actions = unresolved.Where(a => !a.ReplyPosted).OrderBy(a => a.RunId == ctx.RunId ? 1 : 0).ThenBy(a => a.Id).ToArray();
         logger?.LogDebug("reply processing: storedActions={StoredActionCount}, pendingReplies={PendingReplyCount}, currentApplied={AppliedResolutionCount}",
             unresolved.Count, actions.Length, resolve.AppliedResolutions.Count);
@@ -43,18 +44,26 @@ public sealed class ReplyCommentsStage(
                 && thread.LastNonSystemComment is {IsBot: true} last
                 && string.Equals(last.Text, body, StringComparison.Ordinal))
             {
+                await MarkRepliedAsync(action.Id).ConfigureAwait(false);
                 if (MayMarkFixed(threads, action))
+                {
+                    PublishGuardChecks.ThrowIfClaimLost(ctx, $"before resolve status on thread {action.ThreadId}");
                     await source.SetThreadStatusAsync(ctx.Pr, action.ThreadId, ReviewThreadStatus.Fixed, ct).ConfigureAwait(false);
+                }
                 ResolveTelemetry.ResolveRepliesDeduped.Add(1, new TagList {{"outcome", action.Outcome.ToString().ToLowerInvariant()}});
-                await store.MarkResolveActionRepliedAsync(action.Id, ct).ConfigureAwait(false);
                 logger?.LogDebug("reply deduplicated: outcome={Outcome}, markFixed={MarkFixed}", action.Outcome, MayMarkFixed(threads, action));
                 continue;
             }
 
+            PublishGuardChecks.ThrowIfClaimLost(ctx, $"at resolve reply on thread {action.ThreadId}");
             await source.ReplyToThreadAsync(ctx.Pr, action.ThreadId, body, ct).ConfigureAwait(false);
+            // A confirmed reply survives lease cancellation even if its optional status write is fenced out.
+            await MarkRepliedAsync(action.Id).ConfigureAwait(false);
             if (MayMarkFixed(threads, action))
+            {
+                PublishGuardChecks.ThrowIfClaimLost(ctx, $"before resolve status on thread {action.ThreadId}");
                 await source.SetThreadStatusAsync(ctx.Pr, action.ThreadId, ReviewThreadStatus.Fixed, ct).ConfigureAwait(false);
-            await store.MarkResolveActionRepliedAsync(action.Id, ct).ConfigureAwait(false);
+            }
             logger?.LogDebug("reply posted: outcome={Outcome}, markFixed={MarkFixed}", action.Outcome, MayMarkFixed(threads, action));
             ResolveTelemetry.ResolveRepliesPosted.Add(1, new TagList {{"outcome", action.Outcome.ToString().ToLowerInvariant()}});
             replies++;
@@ -102,6 +111,12 @@ public sealed class ReplyCommentsStage(
         }
 
         logger?.LogInformation("resolve replies posted: {Count}", replies);
+    }
+
+    private async Task MarkRepliedAsync(int id)
+    {
+        using var audit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await store.MarkResolveActionRepliedAsync(id, audit.Token).ConfigureAwait(false);
     }
 
     /// <summary>Fixed-status writes close the thread for every participant — allowed only on

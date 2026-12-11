@@ -85,7 +85,7 @@ public sealed class ValidateFindingsStage(
     {
         var path = Path.GetFullPath(Path.Combine(repoDir, finding.Anchor!.FilePath.Replace('/', Path.DirectorySeparatorChar)));
         // Real-path check: checkout-planted symlinks must not let anchor validation read
-        // outside the checkout (lexical containment alone is insufficient — see P1-10).
+        // outside the checkout (lexical containment alone is insufficient).
         if (!PathSafety.IsContainedReal(repoDir, path) || !File.Exists(path))
             return false;
 

@@ -1832,8 +1832,7 @@ public class StageTests : IDisposable
         };
         ctx.Validation = ctx.Validation with {AcceptedFindings = []};
 
-        var guardCalls = 0;
-        ctx.PublishGuard = () => Interlocked.Increment(ref guardCalls) <= 2; // before-triage + one op pass
+        ctx.PublishGuard = () => source.Replies.Count == 0;
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             new TriageThreadsStage(source, NullLogger<TriageThreadsStage>.Instance).ExecuteAsync(ctx, CancellationToken.None));

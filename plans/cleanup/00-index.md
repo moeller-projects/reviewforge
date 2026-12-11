@@ -8,12 +8,13 @@ those choices and incorporates source inspection at `e2948e0d`. Diff hunks and o
 illustrative, not patches or proof of current compatibility; refresh callers against the implementation base.
 
 **Status:** planning decisions confirmed; implementation is tracked in
-[implementation-ledger.md](implementation-ledger.md). Implemented Plans 01, 02, 05, 06 and 07 have
-open PRs (#109–#113); none has been merged. Plan 08a is implemented and verified locally on an
-integration branch with Plans 06 and 07 merged locally; it has no commit or PR. Plan 05's tests passed with coverage,
-but live worker-crash recovery and lease timing remain unverified; Plan 06's external dashboard/alert
-inventory is also gated.
-Each unchecked task is future work requiring the relevant execution authorization.
+[implementation-ledger.md](implementation-ledger.md). Plans 01, 02, 05, 06 and 07 are present in
+`origin/main`; Plan 08a is implemented on `cleanup/08a-retire-fixit`. Plan 11a's coverage guidance
+is implemented. Historical evidence in the ledger is scoped to its recorded base; the latest
+lease-fencing verification is in [06-lease-fencing-progress.md](06-lease-fencing-progress.md).
+Live worker-crash recovery, lease timing and external dashboard/alert inventory remain
+unverified. Conflict resolution itself is not fresh build/test evidence. Each unchecked task
+requires its relevant execution authorization.
 
 ## Confirmed decisions
 

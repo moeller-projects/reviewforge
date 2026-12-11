@@ -34,7 +34,7 @@ public sealed class PublishFindingsStage(
         // leave a partial publish behind. From here to the end the stage finishes its
         // dedupe-safe write set even under shutdown cancellation — findings without their
         // summary, or a reply without its status, are worse than a slightly delayed
-        // shutdown. The AlreadyReplied/SuggestionAlreadyPosted checks make a re-run safe,
+        // shutdown. The AlreadyReplied checks make a re-run safe,
         // but a clean run is cheaper than a recovered one. Claim guards stay live for
         // every write; the remaining work is bounded (one HTTP round-trip per write).
         ct.ThrowIfCancellationRequested();
@@ -122,7 +122,8 @@ public sealed class PublishFindingsStage(
         {
             var thread = publicationThreads.First(t => t.DedupeKey == finding.DedupeKey
                 && t.Status is ReviewThreadStatus.Active or ReviewThreadStatus.Pending);
-            await store.MarkFindingPublishedAsync(ctx.RunId, finding.DedupeKey!, thread.Id, ct).ConfigureAwait(false);
+            using var audit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await store.MarkFindingPublishedAsync(ctx.RunId, finding.DedupeKey!, thread.Id, audit.Token).ConfigureAwait(false);
             posted[finding.DedupeKey!] = thread.Id;
         }
 
@@ -136,7 +137,8 @@ public sealed class PublishFindingsStage(
                 if (currentThreads.Any(t => t.Id == threadId && t.DedupeKey == key
                     && t.Status is ReviewThreadStatus.Active or ReviewThreadStatus.Pending))
                 {
-                    await store.MarkFindingPublishedAsync(ctx.RunId, key, threadId, ct).ConfigureAwait(false);
+                    using var audit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    await store.MarkFindingPublishedAsync(ctx.RunId, key, threadId, audit.Token).ConfigureAwait(false);
                     posted[key] = threadId;
                 }
             }
@@ -166,8 +168,9 @@ public sealed class PublishFindingsStage(
                     var threadId = await source.PostFindingThreadAsync(ctx.Pr, toPublish, ct).ConfigureAwait(false);
                     newlyPosted[finding.DedupeKey!] = threadId;
                     posted[finding.DedupeKey!] = threadId;
-                    // Persist before any follow-up write (including pushed-fix bookkeeping).
-                    await store.MarkFindingPublishedAsync(ctx.RunId, finding.DedupeKey!, threadId, ct).ConfigureAwait(false);
+                    // Confirmed publication bookkeeping must survive execution cancellation.
+                    using var audit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    await store.MarkFindingPublishedAsync(ctx.RunId, finding.DedupeKey!, threadId, audit.Token).ConfigureAwait(false);
                     FindingsTelemetry.FindingsPosted.Add(1, new TagList {{"kind", "inline"}});
                     if (finding.AppliedFix is { } applied)
                     {
@@ -197,7 +200,8 @@ public sealed class PublishFindingsStage(
                         .ConfigureAwait(false);
                     newlyPosted[finding.DedupeKey!] = threadId;
                     posted[finding.DedupeKey!] = threadId;
-                    await store.MarkFindingPublishedAsync(ctx.RunId, finding.DedupeKey!, threadId, ct).ConfigureAwait(false);
+                    using var audit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    await store.MarkFindingPublishedAsync(ctx.RunId, finding.DedupeKey!, threadId, audit.Token).ConfigureAwait(false);
                     FindingsTelemetry.FindingsPosted.Add(1, new TagList {{"kind", "general"}});
                 }
                 finally
@@ -234,7 +238,8 @@ public sealed class PublishFindingsStage(
                 }
             }
             posted[key] = thread.Id;
-            await store.MarkFindingPublishedAsync(ctx.RunId, key, thread.Id, ct).ConfigureAwait(false);
+            using var audit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await store.MarkFindingPublishedAsync(ctx.RunId, key, thread.Id, audit.Token).ConfigureAwait(false);
         }
 
         // Live-thread fixed findings reply with the suggestion body instead of opening a
@@ -248,6 +253,7 @@ public sealed class PublishFindingsStage(
                 continue;
             }
 
+            PublishGuardChecks.ThrowIfClaimLost(ctx, $"at fix reply on thread {threadId}");
             await source.ReplyToThreadAsync(ctx.Pr, threadId, body, ct).ConfigureAwait(false);
             ReviewTelemetry.ThreadsReplied.Add(1);
             AutoFixTelemetry.FixesApplied.Add(1, FixTags(FixOrigin.Deterministic, "existing-thread"));

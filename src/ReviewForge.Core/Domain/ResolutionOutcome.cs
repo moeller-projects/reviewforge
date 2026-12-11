@@ -10,5 +10,7 @@ public enum ResolutionOutcome
     OutOfScope,
     VerifyFailed,
     PushFailed,
-    Deferred
+    Deferred,
+    // Durable pre-send evidence; manual reconciliation is required before another resolve push.
+    PushUnconfirmed
 }

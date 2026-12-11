@@ -25,6 +25,10 @@ public sealed class ResolveCommitPushStage(
     public async Task ExecuteAsync(ReviewContext ctx, CancellationToken ct)
     {
         var resolve = ctx.RequireResolveState();
+        var priorActions = await store.GetResolveActionsAsync(ctx.Pr, [], ct).ConfigureAwait(false);
+        if (priorActions.Any(a => a.Outcome == ResolutionOutcome.PushUnconfirmed
+                                  || (a.RunId == ctx.RunId && a.CommitSha is not null)))
+            throw new InvalidOperationException("Resolve push has durable evidence from a prior attempt; reconcile it before retrying.");
         var applied = resolve.AppliedResolutions.ToArray();
         logger?.LogDebug("resolve publish starting: appliedResolutions={AppliedResolutionCount}, commitGranularity={CommitGranularity}",
             applied.Length, commitGranularity);
@@ -47,6 +51,7 @@ public sealed class ResolveCommitPushStage(
             else
             {
                 await CommitAndPushAsync(ctx, applied, pr, refName["refs/heads/".Length..], ct).ConfigureAwait(false);
+                return;
             }
         }
 
@@ -63,6 +68,7 @@ public sealed class ResolveCommitPushStage(
             : applied.GroupBy(r => string.Join("\0", r.Files.Order(RepoPath.PathComparer)), StringComparer.Ordinal)
                 .OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => g.ToArray()).ToArray();
         logger?.LogDebug("resolve commit groups: groupCount={GroupCount}, singleCommit={SingleCommit}", groups.Length, single);
+        var pushStarted = false;
         try
         {
             foreach (var group in groups)
@@ -92,28 +98,38 @@ public sealed class ResolveCommitPushStage(
             // above; re-check it at the irreversible boundary itself, directly before push.
             logger?.LogDebug("resolve push boundary: groups={GroupCount}", groups.Length);
             PublishGuardChecks.ThrowIfClaimLost(ctx, "at resolve push");
+            resolve.AppliedResolutions = applied;
+            // shortcut: mutable action rows only fence replay; use immutable intents before adding automatic recovery.
+            await PersistActionsAsync(ctx, ct, ResolutionOutcome.PushUnconfirmed).ConfigureAwait(false);
+            PublishGuardChecks.ThrowIfClaimLost(ctx, "after resolve push-intent persistence");
+            pushStarted = true;
             await git.PushAsync(ctx.RequireRepoDir(), pr.CloneUrl, branch, pr.SourceCommitSha, pat, ct).ConfigureAwait(false);
         }
         catch (PrHeadChangedException)
         {
             ResolveTelemetry.ResolvePushFailures.Add(1, new TagList {{"reason", "pin"}});
-            await PersistPushFailureAsync(ctx, applied, ct).ConfigureAwait(false);
+            await PersistPushFailureAsync(ctx, applied).ConfigureAwait(false);
             throw;
         }
         catch
         {
-            ResolveTelemetry.ResolvePushFailures.Add(1, new TagList {{"reason", "rejected"}});
-            await PersistPushFailureAsync(ctx, applied, ct).ConfigureAwait(false);
+            ResolveTelemetry.ResolvePushFailures.Add(1, new TagList {{"reason", pushStarted ? "unknown" : "rejected"}});
+            if (!pushStarted)
+                await PersistPushFailureAsync(ctx, applied).ConfigureAwait(false);
+            // A sent push can have succeeded despite a transport/cancellation error. Never retry it blindly.
             throw;
         }
 
         logger?.LogDebug("resolve publish completed: pushedGroups={GroupCount}", groups.Length);
         ResolveTelemetry.ResolveCommitsPushed.Add(groups.Length);
         resolve.AppliedResolutions = applied;
+        using var audit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await PersistActionsAsync(ctx, audit.Token).ConfigureAwait(false);
     }
 
-    private async Task PersistPushFailureAsync(ReviewContext ctx, AppliedResolution[] applied, CancellationToken ct)
+    private async Task PersistPushFailureAsync(ReviewContext ctx, AppliedResolution[] applied)
     {
+        using var audit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var resolve = ctx.RequireResolveState();
         var outcomes = new Dictionary<int, ResolutionOutcome>(resolve.ResolutionOutcomes);
         var details = new Dictionary<int, string>(resolve.ResolutionDetails);
@@ -126,10 +142,10 @@ public sealed class ResolveCommitPushStage(
         resolve.ResolutionOutcomes = outcomes;
         resolve.ResolutionDetails = details;
         resolve.AppliedResolutions = applied;
-        await PersistActionsAsync(ctx, ct).ConfigureAwait(false);
+        await PersistActionsAsync(ctx, audit.Token).ConfigureAwait(false);
     }
 
-    private async Task PersistActionsAsync(ReviewContext ctx, CancellationToken ct)
+    private async Task PersistActionsAsync(ReviewContext ctx, CancellationToken ct, ResolutionOutcome? appliedOutcome = null)
     {
         var resolve = ctx.RequireResolveState();
         var verdicts = resolve.ThreadVerdicts.ToDictionary(v => v.ThreadId);
@@ -140,6 +156,7 @@ public sealed class ResolveCommitPushStage(
                           ?? new ThreadVerdict(comment.ThreadId, TriageVerdict.OutOfScope, "no verdict", "low");
             var outcome = resolve.ResolutionOutcomes.GetValueOrDefault(comment.ThreadId, ResolutionOutcome.OutOfScope);
             var commit = resolutions.GetValueOrDefault(comment.ThreadId)?.CommitSha;
+            if (appliedOutcome is { } pending && commit is not null) outcome = pending;
             if (outcome == ResolutionOutcome.Fixed && commit is null) outcome = ResolutionOutcome.OutOfScope;
             return new ResolveAction(0, ctx.RunId, comment.ThreadId, verdict.Verdict, outcome, commit, false, _Clock.GetUtcNow());
         }).ToArray();
