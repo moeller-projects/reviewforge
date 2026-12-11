@@ -20,8 +20,9 @@ public static class ReviewForgeTelemetry
     public const string TagProject = "reviewforge.pr.project";
     public const string TagHeadSha = "reviewforge.pr.head_sha";
     public const string TagStage = "stage";
-    public const string TagResult = "result"; // completed | skipped | failed
+    public const string TagResult = "result"; // bounded outcome; values depend on the instrument
     public const string TagReason = "reason";
     public const string TagWarmed = "warmed"; // true when a discovery mirror warmup prefetched this head
     public const string TagKind = "kind"; // pooled | private (checkout metrics)
+    public const string TagReused = "reused"; // pooled checkout fast-path only
 }

@@ -1,5 +1,8 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
+using ReviewForge.Core.Telemetry;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Workspaces;
 using ReviewForge.Testing;
@@ -32,6 +35,70 @@ public sealed class RepoCheckoutPoolTests : IDisposable
         Assert.Equal("repo_id", RepoCheckoutPool.Sanitize("repo\\id"));
         Assert.NotEqual(RepoCheckoutPool.CheckoutKey("a/b", "head"), RepoCheckoutPool.CheckoutKey("a_b", "head"));
     }
+
+    [Fact]
+    public async Task Checkout_acquisition_metrics_classify_fresh_reused_private_failed_and_cancelled_results()
+    {
+        var samples = new ConcurrentQueue<AcquisitionSample>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meterListener) =>
+        {
+            if (instrument.Name == "reviewforge.checkout.acquire_ms")
+                meterListener.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<double>((instrument, measurement, tags, state) =>
+        {
+            string? kind = null;
+            string? result = null;
+            bool? reused = null;
+            bool? warmed = null;
+            foreach (var tag in tags)
+            {
+                if (tag.Key == ReviewForgeTelemetry.TagKind) kind = tag.Value?.ToString();
+                else if (tag.Key == ReviewForgeTelemetry.TagResult) result = tag.Value?.ToString();
+                else if (tag.Key == ReviewForgeTelemetry.TagReused && bool.TryParse(tag.Value?.ToString(), out var reusedValue))
+                    reused = reusedValue;
+                else if (tag.Key == ReviewForgeTelemetry.TagWarmed && bool.TryParse(tag.Value?.ToString(), out var warmedValue))
+                    warmed = warmedValue;
+            }
+
+            samples.Enqueue(new(kind, result, reused, warmed));
+        });
+        listener.Start();
+
+        var git = new TestGitOps { HeadSha = "head" };
+        var pool = Pool(git);
+        pool.MarkWarmed("repo", "head");
+        using (await pool.AcquireAsync("repo", "url", "base", "head", CancellationToken.None)) { }
+        using (await pool.AcquireAsync("repo", "url", "base", "head", CancellationToken.None)) { }
+        using (await pool.AcquirePrivateAsync(Guid.NewGuid(), "repo", "url", "base", "private-head", CancellationToken.None)) { }
+
+        var failedPool = new RepoCheckoutPool(
+            new TestGitOps { ThrowOnClone = true }, new FakeWorkspaceFs(), Path.Combine(_Root, "failed"));
+        await Assert.ThrowsAsync<IOException>(() => failedPool.AcquireAsync("repo", "url", "base", "failed-head", CancellationToken.None));
+        await Assert.ThrowsAsync<IOException>(() => failedPool.AcquirePrivateAsync(Guid.NewGuid(), "repo", "url", "base", "failed-private", CancellationToken.None));
+
+        using var held = await pool.AcquireAsync("cancel-repo", "url", "base", "cancel-head", CancellationToken.None);
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            pool.AcquireAsync("cancel-repo", "url", "base", "cancel-head", cancelled.Token));
+
+        var recorded = samples.ToArray();
+        Assert.Contains(recorded, sample => sample is { Kind: "pooled", Result: "success", Reused: false, Warmed: true });
+        Assert.Contains(recorded, sample => sample is { Kind: "pooled", Result: "success", Reused: true });
+        Assert.Contains(recorded, sample => sample is { Kind: "private", Result: "success" });
+        Assert.Contains(recorded, sample => sample is { Kind: "pooled", Result: "failure", Reused: null });
+        Assert.Contains(recorded, sample => sample is { Kind: "private", Result: "failure", Reused: null });
+        Assert.Contains(recorded, sample => sample is { Kind: "pooled", Result: "cancelled", Reused: null });
+        var reuseDenominator = recorded.Count(sample =>
+            sample.Kind == "pooled" && sample.Result == "success" && sample.Reused is not null);
+        Assert.True(reuseDenominator >= 2);
+        Assert.DoesNotContain(recorded, sample =>
+            (sample.Result is "failure" or "cancelled") && sample.Reused is not null);
+    }
+
+    private sealed record AcquisitionSample(string? Kind, string? Result, bool? Reused, bool? Warmed);
 
     [Fact]
     public async Task Acquire_returns_per_head_checkout_and_dispose_is_idempotent()

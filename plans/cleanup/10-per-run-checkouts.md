@@ -59,13 +59,19 @@ The private path already exists and is proven. `AcquirePrivateAsync` clones from
                      return new RepoCheckout(repoPath, new CheckoutLease(lockLease));
 ```
 
-- [ ] Tag failed acquisitions `result=failure`; never classify them as successful fresh clones.
+- [x] Tag failed acquisitions `result=failure`; never classify them as successful fresh clones.
       Tag successful private acquisitions `result=success` too, and record failure separately.
-- [ ] Test reuse, fresh pooled, private and failed measurements with `MeterListener`. Verify the
+- [x] Test reuse, fresh pooled, private and failed measurements with `MeterListener`. Verify the
       denominator excludes failed/unclassified acquisitions and the second same-head success is reused.
-- [ ] Save the query and identify a metrics sink that retains histogram counts/buckets through the
-      observation window. A transient Aspire session or an absent OTLP exporter is not two weeks of
-      retained evidence. Do not add an application-side checkout telemetry database.
+- [ ] Save the backend-specific query and identify a metrics sink that retains histogram
+      counts/buckets through the observation window. A transient Aspire session or an absent OTLP
+      exporter is not two weeks of retained evidence. Do not add an application-side checkout telemetry database.
+
+**Implementation status:** Checkout acquisition samples now include bounded `kind`, `result`, `warmed`
+and (pooled only) `reused` tags. Cancellation is a separate `result=cancelled`; only `result=success`
+with an explicit pooled `reused` value belongs in the reuse denominator. The repository has no owned
+metrics dashboard and production sink/retention have not been inspected or selected; this operator
+gate remains open.
 
 ### Read the data (after about two weeks of normal traffic)
 
@@ -127,7 +133,8 @@ and all three directories are gone afterwards.
 
 ## Acceptance criteria
 
-- [ ] 10a: the metric distinguishes reuse. A dashboard or saved query exists.
+- [x] 10a: the metric distinguishes reuse.
+- [ ] 10a: a backend-specific dashboard or saved query exists and retains data through the observation window.
 - [ ] 10b: run completion disposes its working tree. Crash or failed-cleanup leftovers are visible
       and reaped safely; cleanup failure never authorizes deleting a live lease.
 - [ ] 10b: review p95 duration hasn't regressed by more than the measured private-clone delta.
