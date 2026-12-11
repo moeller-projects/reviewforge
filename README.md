@@ -411,9 +411,8 @@ ReviewForge never rebases, never force-pushes, and never opens pull requests.
 Two fix sources, gated by `AutoFix` configuration (env overrides use `AutoFix__…`):
 
 - **Deterministic** — a validated finding whose rule has a registered, enabled fixer
-  (v1: `homoglyph/mixed-script-identifier`, `homoglyph/confusable-keyword`,
-  `bash.unquoted-vars`, `bash.set-e-missing`, `py.mutable-default-arg`,
-  `docker.add-vs-copy`) gets a pure-C# proposal. Suggestion mode performs **zero checkout
+  (`homoglyph/mixed-script-identifier`, `homoglyph/confusable-keyword`) gets a pure-C#
+  proposal. Suggestion mode performs **zero checkout
   writes**; CommitOnHead materializes accepted fixes in a run-scoped private checkout.
 - **Commanded** — the PR author replies `/fixit` on any thread (human, bot, or a
   ReviewForge finding). Only commands from the PR author, newer than the last completed

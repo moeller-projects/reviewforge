@@ -118,8 +118,7 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
     {
         _Environment.Set("AutoFix__Enabled", "true");
         _Environment.Set("AutoFix__AllowedAuthors__0", "creator-1");
-        _Environment.Set("AutoFix__AllowedRuleIds__0", "bash.unquoted-vars");
-        _Environment.Set("AutoFix__AllowedRuleIds__1", "bash.set-e-missing");
+        _Environment.Set("AutoFix__AllowedRuleIds__0", "homoglyph/mixed-script-identifier");
         _Environment.Set(
             "AutoFix__EnableThreadFixCommands",
             threadCommands.ToString().ToLowerInvariant());
@@ -724,31 +723,20 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
         }
 
         [Fact]
-        public async Task AutoFix_enabled_publishes_suggestion_for_allowlisted_rule()
+        public async Task AutoFix_enabled_publishes_suggestion_for_allowlisted_homoglyph_rule()
         {
             await using var factory = new ReviewForgeFactory().WithAutoFix();
             var pr = new PrKey("o", "p", "r", 42);
-            factory.Source.ChangedFiles = [new ChangedFile("script.sh", ChangedFileType.Edit)];
-            factory.Git.Diff = "+++ b/script.sh\n@@ -1,1 +2,1 @@\n+echo $name\n";
+            factory.Source.ChangedFiles = [new ChangedFile("sample.cs", ChangedFileType.Edit)];
+            factory.Git.Diff = "+++ b/sample.cs\n@@ -0,0 +1,1 @@\n+var stаte = 1;\n";
 
             var checkoutDir = CheckoutDir(factory.WorkDir, "r", "head-sha");
             Directory.CreateDirectory(checkoutDir);
-            var scriptPath = Path.Combine(checkoutDir, "script.sh");
-            File.WriteAllLines(scriptPath, ["#!/bin/sh", "echo $name"]);
+            var scriptPath = Path.Combine(checkoutDir, "sample.cs");
+            File.WriteAllText(scriptPath, "var stаte = 1;\n");
 
             factory.Chat.Reset(
-                ScriptedChatClient.FunctionCalls(("GetRulebook", new Dictionary<string, object?> { ["pack"] = "bash" })),
-                ScriptedChatClient.FunctionCalls(("RecordFinding", new Dictionary<string, object?>
-                {
-                    ["ruleId"] = "bash.unquoted-vars",
-                    ["title"] = "unquoted variable",
-                    ["severity"] = "medium",
-                    ["category"] = "bug",
-                    ["description"] = "quote it",
-                    ["snippet"] = "echo $name",
-                    ["filePath"] = "script.sh",
-                    ["startLine"] = 2,
-                })),
+                ScriptedChatClient.FunctionCalls(("GetRulebook", new Dictionary<string, object?> { ["pack"] = "security" })),
                 ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> {["reviewSummary"] = "done"})));
 
             var client = factory.CreateClient();
@@ -773,19 +761,20 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
             Assert.Equal(RunState.Completed, status.State);
 
             var posted = Assert.Single(factory.Source.PostedFindings);
-            Assert.Equal(2, posted.Finding.Anchor!.StartLine); // anchored at the fix range
+            Assert.Equal("homoglyph/mixed-script-identifier", posted.Finding.RuleId);
+            Assert.Equal(1, posted.Finding.Anchor!.StartLine); // anchored at the fix range
             Assert.Contains("**Fix available**", factory.Source.PostedFindingBodies[0]);
             Assert.Contains("```suggestion", factory.Source.PostedFindingBodies[0]);
             Assert.Empty(factory.Source.PostedSuggestions);
             Assert.Contains(factory.Source.GeneralComments, c => c.Contains("> **Auto-fixes:** 1 suggestion(s) posted"));
             // Zero-write deterministic path — the file on disk is untouched.
-            Assert.Equal("echo $name", File.ReadAllLines(scriptPath)[1]);
+            Assert.Equal("var stаte = 1;", File.ReadAllLines(scriptPath)[0]);
             // The store carries the applied-fix record forward.
             var run = Assert.Single(factory.Store.Runs);
             var row = Assert.Single(run.Findings, f => f.AppliedFixJson is not null);
             var persisted = JsonSerializer.Deserialize<AppliedFix>(row.AppliedFixJson!);
             Assert.NotNull(persisted);
-            Assert.Equal("script.sh", persisted.Proposal.FilePath);
+            Assert.Equal("sample.cs", persisted.Proposal.FilePath);
             Assert.Equal(FixOrigin.Deterministic, persisted.Proposal.Origin);
         }
     }
@@ -879,6 +868,35 @@ public class DiWiringTests
             using var context = new ReviewContext(request.Pr, request.EnqueuedAt, request.RunId);
             Assert.NotNull(provider.GetRequiredService<IPipelineBuilder>().Build(RunKind.Review, request, context));
         });
+    }
+
+    [Fact]
+    public void AddReviewForge_registers_only_homoglyph_deterministic_fixers()
+    {
+        WithPat(() =>
+        {
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddReviewForge(BuildConfig());
+            using var provider = services.BuildServiceProvider();
+
+            var ruleIds = provider.GetServices<IFindingFixer>()
+                .Select(fixer => fixer.RuleId)
+                .Order(StringComparer.Ordinal)
+                .ToArray();
+
+            Assert.Equal(new[] { "homoglyph/confusable-keyword", "homoglyph/mixed-script-identifier" }, ruleIds);
+        });
+    }
+
+    [Fact]
+    public async Task Shipped_config_does_not_log_unregistered_fixer_warnings()
+    {
+        var logs = new List<string>();
+        await using var factory = new ReviewForgeFactory().WithoutWorkers().WithLogCollector(logs);
+        _ = factory.Services.GetRequiredService<StageCatalog>();
+
+        Assert.DoesNotContain(logs, message => message.Contains("has no registered fixer", StringComparison.Ordinal));
     }
 
     [Fact]
