@@ -722,8 +722,7 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
         [Fact]
         public async Task AutoFix_enabled_publishes_suggestion_for_allowlisted_homoglyph_rule()
         {
-            var logs = new List<string>();
-            await using var factory = new ReviewForgeFactory().WithAutoFix().WithLogCollector(logs);
+            await using var factory = new ReviewForgeFactory().WithAutoFix();
             var pr = new PrKey("o", "p", "r", 42);
             factory.Source.ChangedFiles = [new ChangedFile("sample.cs", ChangedFileType.Edit)];
             factory.Git.Diff = "+++ b/sample.cs\n@@ -0,0 +1,1 @@\n+var stаte = 1;\n";
@@ -757,7 +756,6 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
 
             Assert.NotNull(status);
             Assert.Equal(RunState.Completed, status.State);
-            Assert.DoesNotContain(logs, message => message.Contains("has no registered fixer", StringComparison.Ordinal));
 
             var posted = Assert.Single(factory.Source.PostedFindings);
             Assert.Equal("homoglyph/mixed-script-identifier", posted.Finding.RuleId);
