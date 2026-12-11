@@ -47,7 +47,16 @@ public sealed class RepoCheckoutPool
         var started = Stopwatch.GetTimestamp();
         var key = CheckoutKey(repositoryId, headSha);
         var warmed = _Mirrors.TryTakeWarmedHead(repositoryId, headSha); // one-shot warmup attribution
-        var lockLease = await _Leases.AcquirePooledAsync(key, ct).ConfigureAwait(false);
+        KeyedLockPool.Lease lockLease;
+        try
+        {
+            lockLease = await _Leases.AcquirePooledAsync(key, ct).ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            RecordAcquisition(started, "pooled", AcquisitionResult(error), warmed);
+            throw;
+        }
         CheckoutTelemetry.CheckoutActive.Add(1, CheckoutEvictionExecutor.PooledKind);
         try
         {
@@ -60,9 +69,7 @@ public sealed class RepoCheckoutPool
                 // No size refresh here: the eviction sweep re-measures entries older than
                 // SizeRefreshInterval — the per-run full walk is not worth MB-scale drift.
                 _Fs.SetLastWriteTimeUtc(path, DateTime.UtcNow);
-                CheckoutTelemetry.CheckoutAcquireMilliseconds.Record(
-                    Stopwatch.GetElapsedTime(started).TotalMilliseconds,
-                    new TagList {{ReviewForgeTelemetry.TagKind, "pooled"}, {ReviewForgeTelemetry.TagWarmed, warmed}});
+                RecordAcquisition(started, "pooled", "success", warmed, reused: true);
                 return new RepoCheckout(path, new CheckoutLease(lockLease));
             }
 
@@ -85,9 +92,7 @@ public sealed class RepoCheckoutPool
 
                     _Sizes.RefreshCachedSize(repoPath);
 
-                    CheckoutTelemetry.CheckoutAcquireMilliseconds.Record(
-                        Stopwatch.GetElapsedTime(started).TotalMilliseconds,
-                        new TagList {{ReviewForgeTelemetry.TagKind, "pooled"}, {ReviewForgeTelemetry.TagWarmed, warmed}});
+                    RecordAcquisition(started, "pooled", "success", warmed, reused: false);
                     return new RepoCheckout(repoPath, new CheckoutLease(lockLease));
                 }
                 catch (Exception)
@@ -104,11 +109,9 @@ public sealed class RepoCheckoutPool
                 }
             }
         }
-        catch
+        catch (Exception error)
         {
-            CheckoutTelemetry.CheckoutAcquireMilliseconds.Record(
-                Stopwatch.GetElapsedTime(started).TotalMilliseconds,
-                new TagList {{ReviewForgeTelemetry.TagKind, "pooled"}, {ReviewForgeTelemetry.TagWarmed, warmed}});
+            RecordAcquisition(started, "pooled", AcquisitionResult(error), warmed);
             CheckoutTelemetry.CheckoutActive.Add(-1, CheckoutEvictionExecutor.PooledKind);
             lockLease.Dispose();
             throw;
@@ -130,7 +133,16 @@ public sealed class RepoCheckoutPool
     {
         var started = Stopwatch.GetTimestamp();
         var path = _Leases.PrivatePath(runId);
-        var lockLease = await _Leases.AcquirePrivateAsync(runId, ct).ConfigureAwait(false);
+        IDisposable lockLease;
+        try
+        {
+            lockLease = await _Leases.AcquirePrivateAsync(runId, ct).ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            RecordAcquisition(started, "private", AcquisitionResult(error));
+            throw;
+        }
         CheckoutTelemetry.CheckoutActive.Add(1, CheckoutEvictionExecutor.PrivateKind);
         try
         {
@@ -147,22 +159,35 @@ public sealed class RepoCheckoutPool
             var repoPath = await _Git.CloneOrOpenAsync(cloneUrl, path, _Pat, ct, MirrorPath(repositoryId)).ConfigureAwait(false);
             await _Git.EnsureCommitsAsync(repoPath, cloneUrl, baseSha, headSha, _Pat, ct).ConfigureAwait(false);
             await _Git.CheckoutAsync(repoPath, headSha, ct).ConfigureAwait(false); // detached at headSha
-            CheckoutTelemetry.CheckoutAcquireMilliseconds.Record(
-                Stopwatch.GetElapsedTime(started).TotalMilliseconds,
-                new TagList {{ReviewForgeTelemetry.TagKind, "private"}});
+            RecordAcquisition(started, "private", "success");
             return new RepoCheckout(repoPath, new PrivateCheckoutLease(lockLease, _Eviction, path));
         }
-        catch
+        catch (Exception error)
         {
             _Eviction.TryDeletePrivateCheckout(path);
-            CheckoutTelemetry.CheckoutAcquireMilliseconds.Record(
-                Stopwatch.GetElapsedTime(started).TotalMilliseconds,
-                new TagList {{ReviewForgeTelemetry.TagKind, "private"}});
+            RecordAcquisition(started, "private", AcquisitionResult(error));
             CheckoutTelemetry.CheckoutActive.Add(-1, CheckoutEvictionExecutor.PrivateKind);
             lockLease.Dispose();
             throw;
         }
     }
+
+    private static void RecordAcquisition(
+        long started, string kind, string result, bool? warmed = null, bool? reused = null)
+    {
+        var tags = new TagList
+        {
+            {ReviewForgeTelemetry.TagKind, kind},
+            {ReviewForgeTelemetry.TagResult, result},
+        };
+        if (warmed is { } wasWarmed) tags.Add(ReviewForgeTelemetry.TagWarmed, wasWarmed);
+        if (reused is { } wasReused) tags.Add(ReviewForgeTelemetry.TagReused, wasReused);
+        CheckoutTelemetry.CheckoutAcquireMilliseconds.Record(
+            Stopwatch.GetElapsedTime(started).TotalMilliseconds, tags);
+    }
+
+    private static string AcquisitionResult(Exception error)
+        => error is OperationCanceledException ? "cancelled" : "failure";
 
     internal string PrivatePath(Guid runId)
         => _Leases.PrivatePath(runId);

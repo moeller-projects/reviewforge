@@ -119,7 +119,7 @@ public sealed class ReviewTools(
         {
             if (collector.WasKnownAtStart(key))
             {
-                // Status-aware dedupe (P1-11): a verbatim regression of a finding whose
+                // Status-aware dedupe: a verbatim regression of a finding whose
                 // thread is Fixed/Closed resurfaces — accepted through the normal path and
                 // reopened by triage. Exactly once per regression (RegressedKeys guard).
                 if (_ResolvedKeys.Contains(key) && !collector.RegressedKeys.Contains(key))

@@ -8,12 +8,14 @@ those choices and incorporates source inspection at `e2948e0d`. Diff hunks and o
 illustrative, not patches or proof of current compatibility; refresh callers against the implementation base.
 
 **Status:** planning decisions confirmed; implementation is tracked in
-[implementation-ledger.md](implementation-ledger.md). Plan 01, Plan 02 and Plan 05 have local commits
-on separate branches; none has been pushed or merged. Plan 06 is implemented on the queue stack;
-its branch commit/push are authorized, with no PR or merge. Plan 05's tests passed with coverage,
-but live worker-crash recovery and lease timing remain unverified; Plan 06's external dashboard/alert
-inventory is also gated.
-Each unchecked task is future work requiring the relevant execution authorization.
+[implementation-ledger.md](implementation-ledger.md). Plans 01 and 02 are present in `origin/main`;
+Plan 05 is implemented on `cleanup/sqlite-queue` and Plan 06 on its dependent
+`cleanup/ttl-free-claims` layer. Plan 11a's coverage guidance is implemented. Historical evidence
+in the ledger is scoped to its recorded base; the latest lease-fencing verification is in
+[06-lease-fencing-progress.md](06-lease-fencing-progress.md). Live worker-crash recovery,
+lease timing and external dashboard/alert inventory remain unverified. Conflict resolution
+itself is not fresh build/test evidence. Each unchecked task requires its relevant execution
+authorization.
 
 ## Confirmed decisions
 

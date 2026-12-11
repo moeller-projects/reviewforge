@@ -206,6 +206,6 @@ checks the fetch module's allowlist, credentials, CSRF and abort behavior, theme
 resolution, and dialog listener/focus lifecycle without credentials or a browser.
 Automated DOM tests do not establish real-browser focus trapping, background inertness,
 first-paint flash, contrast, or responsive layout; those checks remain release gates.
-See the [dashboard guide](../../../docs/dashboard.md) and [implementation ledger](../../../docs/dashboard-refactoring-progress.md).
+See the [dashboard guide](../../../docs/dashboard.md), including its open verification items.
 Real proxy/browser/WebSocket deployment smoke testing remains a deployment-owner responsibility;
 no external credential is needed for the fake-host tests.

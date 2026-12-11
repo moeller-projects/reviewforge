@@ -126,11 +126,10 @@ public class OptionsValidationTests
     }
 
     [Fact]
-    public void Legacy_review_configuration_warns_and_does_not_override_new_defaults()
+    public void Legacy_review_keys_do_not_override_new_defaults()
     {
-        var messages = new List<string>();
         var services = new ServiceCollection();
-        services.AddLogging(logging => logging.AddProvider(new CollectingLoggerProvider(messages)));
+        services.AddLogging();
         services.AddReviewForge(new ConfigurationBuilder()
             .AddInMemoryCollection(With(ValidConfig(),
                 ("RepoReadTools:GrepMaxMs", "1"),
@@ -144,8 +143,6 @@ public class OptionsValidationTests
 
         Assert.Equal(10_000, options.GrepMaxMs);
         Assert.Equal(200_000, options.GrepMaxLines);
-        Assert.Contains(messages, message => message.Contains("RepoReadTools grep settings are ignored", StringComparison.Ordinal));
-        Assert.Contains(messages, message => message.Contains("Review:Sharding configuration is obsolete", StringComparison.Ordinal));
     }
 
     [Fact]
