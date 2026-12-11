@@ -30,6 +30,8 @@ public sealed class CollectCommentsStage(
         foreach (var thread in ctx.Fetch.Threads)
         {
             priorByThread.TryGetValue(thread.Id, out var previousAction);
+            if (previousAction?.Outcome == ResolutionOutcome.PushUnconfirmed)
+                continue;
             var deferred = previousAction?.Outcome == ResolutionOutcome.Deferred;
             if (thread.Status is ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed || thread.Comments.Count == 0)
                 continue;

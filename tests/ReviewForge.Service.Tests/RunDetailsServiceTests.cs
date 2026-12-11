@@ -159,7 +159,11 @@ public sealed class RunDetailsServiceTests
         var queued = (await query.GetAsync(id, ct))!;
         Assert.Equal(RunState.Queued, queued.Status.State);
         Assert.Null(queued.ReviewedHeadSha);
-        queue.Acknowledge(id);
+        await using (var pending = queue.ReadAllAsync(ct).GetAsyncEnumerator(ct))
+        {
+            Assert.True(await pending.MoveNextAsync());
+            Assert.True(queue.Acknowledge(pending.Current.Lease));
+        }
         store.Runs.Add(new(id, new("o", "p", "r", 1), "", ReviewKind.Full, DateTimeOffset.UtcNow, null, false, [], FindingObservations: []));
         var running = (await query.GetAsync(id, ct))!;
         Assert.Equal(RunState.Running, running.Status.State);

@@ -215,6 +215,17 @@ reviewed head. The bot replies with per-thread outcomes; human threads remain op
 `Resolve:SetFixedStatus=true`.
 Resolve stages likewise follow their injected list order; fractional stage numbering is retired.
 
+Before a resolve push, commit-bearing actions are persisted as `PushUnconfirmed`. A confirmed
+push replaces that intent with its outcome. An ambiguous transport/cancellation failure leaves
+the intent intact: no success reply is posted, the affected comments are not recollected, and
+further resolve pushes for that PR fail closed until an operator establishes the remote outcome.
+These action rows and their runs are exempt from retention while unconfirmed. Stop writers and
+preserve/export the evidence before an operator-reviewed disposition; do not delete the intent
+or retry the push to find out what happened. Automatic immutable-intent reconciliation is not
+implemented here. Older binaries cannot read the new outcome, so mixed-version writers and a
+blind binary rollback are unsupported. If ownership is lost after a confirmed reply, its optional
+bot-thread status update may remain unapplied; the reply itself is still recorded.
+
 `VerifyCommand` is configured by the operator but executes against PR-controlled checkout
 content with the service account's host permissions and inherited environment. It is not
 a sandbox: isolate the service identity and do not expose secrets to verification commands.
@@ -322,12 +333,18 @@ Runtime and EF tooling share configuration and database-path resolution. See
   dedupe/audit store. WAL requires POSIX advisory locks: keep `Persistence:StoreConnectionString` on a
   local disk (the shipped container volume is fine); on network filesystems use `Delete`.
 - The ingest queue is durable SQLite rows on the store's database file. Queued runs survive
-  restarts and are re-claimed after the claim lease (10 min). `GET /reviews/{runId}` reads
-  through the queue row (`Queued`) and the store row (`Completed`/`Failed`), and expired claims
-  are counted by `reviewforge.queue.reclaimed_total`. In-flight PR claims remain in-memory for now — a
-  restarted run is re-acquired idempotently at dequeue. Recovery re-executes the request
-  from the beginning; it does not resume a persisted stage. Live stage progress and skipped
-  attempts are transient. Stale persisted run shells can be reaped as failures.
+  restarts and are re-claimed after the queue lease expires (10 min). Each dequeue gets a unique
+  attempt token, so a stale attempt cannot renew or acknowledge its successor's row. The
+  process-local PR claim has no TTL and is not distributed coordination: run exactly one Service
+  instance per database. `GET /reviews/{runId}` reads through the queue row (`Queued`) and the
+  store row (`Completed`/`Failed`); reclaimed rows are counted by
+  `reviewforge.queue.reclaimed_total`. Recovery re-executes the request from the beginning; it
+  does not resume a persisted stage. Live stage progress and skipped attempts are transient.
+  Stale persisted run shells can be reaped as failures. Lease rejection, exceptions or expiry
+  permanently block the attempt's subsequent writes, including while renewal is blocked. Calls
+  already sent can still complete; confirmed outcomes are recorded with independent bounded
+  persistence. Once the execution marker and terminal result are committed, late lease loss or
+  finalizer errors cannot downgrade that result; warnings expose the late failure instead.
 - `Reasoning:FollowUpModel` — optional cheaper/faster model for the Fast tier: follow-up
   reviews and `/fixit` passes route to it; full reviews keep `Reasoning:Model`. Must carry
   the same provider routing prefix (`openai-codex:…` with `openai-codex:…`); mismatches fail
@@ -359,7 +376,8 @@ Runtime and EF tooling share configuration and database-path resolution. See
   bounded window.
 - `Persistence:Retention:Days` / `MinRunsPerPr` — 30 / 5. Old store runs are pruned at the
   discovery-sweep tail (at most hourly); the latest completed run and the last
-  `MinRunsPerPr` runs of a PR are always kept.
+  `MinRunsPerPr` runs of a PR are always kept. Runs carrying `PushUnconfirmed` resolve actions
+  are also kept until the uncertainty is explicitly dispositioned.
 - `Git:MaxConcurrency` — dedicated LibGit2Sharp operation scheduler bound
   (unset defaults to `processorCount/2` clamped to 2–4).
 - `Git:TargetedFetchEnabled` — default true; targeted/partial fetches into the

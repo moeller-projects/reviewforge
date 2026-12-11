@@ -29,6 +29,12 @@ public sealed record ReviewRequest(
 /// <summary>Read-only pending/claimed row; claimed does not imply resumed pipeline progress.</summary>
 public sealed record QueueRunSnapshot(ReviewRequest Request, bool IsClaimed);
 
+/// <summary>Fencing handle for one durable queue attempt. Expiry is committed by the queue.</summary>
+public sealed record QueueLease(Guid RunId, Guid Token, DateTimeOffset ExpiresAt);
+
+/// <summary>A dequeued request paired with the lease that fences its owner.</summary>
+public sealed record ClaimedReviewRequest(ReviewRequest Request, QueueLease Lease);
+
 public sealed record EnqueueResult(bool Accepted, int QueueDepth);
 
 /// <summary>Bounded durable ingest queue shared by the review workers. The worker and endpoints
@@ -49,17 +55,14 @@ public interface IReviewQueue
 
     EnqueueResult TryEnqueue(ReviewRequest request);
 
-    IAsyncEnumerable<ReviewRequest> ReadAllAsync(CancellationToken ct);
+    IAsyncEnumerable<ClaimedReviewRequest> ReadAllAsync(CancellationToken ct);
 
-    /// <summary>Acks a consumed request. Durable implementations delete the row; the in-memory
-    /// test implementation clears its pending lookup.</summary>
-    void Acknowledge(Guid runId);
+    /// <summary>Renews only a live lease owned by this attempt. Null means the attempt lost
+    /// ownership or the lease expired; an expired lease cannot be revived.</summary>
+    QueueLease? RenewClaim(QueueLease lease);
 
-    /// <summary>Renews this consumer's durable claim so a long-running review is not
-    /// reclaimed while still executing. False when this consumer no longer holds the row —
-    /// the caller should let the run wind down rather than renew forever. The in-memory test
-    /// implementation renews trivially.</summary>
-    bool RenewClaim(Guid runId);
+    /// <summary>Deletes a consumed request only when this exact live attempt owns its lease.</summary>
+    bool Acknowledge(QueueLease lease);
 
     /// <summary>The request when it is still live-queued (unclaimed); used for status
     /// read-through after a tracker miss.</summary>

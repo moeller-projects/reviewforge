@@ -877,6 +877,38 @@ public class SqliteFindingStoreTests : IDisposable
         Assert.Empty(await _Store.GetUnrepliedPushedFixesAsync(Key, CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Prune_retains_unconfirmed_resolve_evidence_until_explicit_disposition(bool fake)
+    {
+        IFindingStore store = fake ? new FakeFindingStore() : _Store;
+        var ct = TestContext.Current.CancellationToken;
+        var now = DateTimeOffset.UtcNow;
+        var uncertain = Run("uncertain", now.AddDays(-40), success: false, "intent-key");
+        var ordinary = Run("ordinary", now.AddDays(-39), success: false, "ordinary-key");
+        var latest = Run("latest", now, success: true, "latest-key");
+        await store.SaveRunAsync(uncertain, ct);
+        await store.SaveRunAsync(ordinary, ct);
+        await store.SaveRunAsync(latest, ct);
+        var intent = new ResolveAction(0, uncertain.Id, 7, TriageVerdict.Actionable,
+            ResolutionOutcome.PushUnconfirmed, "commit-sha", false, now.AddDays(-40));
+        await store.SaveResolveActionsAsync(Key, uncertain.Id, [intent], ct);
+
+        Assert.Equal(1, await store.PruneAsync(now.AddDays(-30), 1, ct));
+        Assert.NotNull(await store.GetRunAsync(uncertain.Id, ct));
+        Assert.Null(await store.GetRunAsync(ordinary.Id, ct));
+        var retained = Assert.Single(await store.GetResolveActionsAsync(Key, [], ct));
+        Assert.Equal(ResolutionOutcome.PushUnconfirmed, retained.Outcome);
+        Assert.Equal("commit-sha", retained.CommitSha);
+        Assert.Equal(0, await store.PruneAsync(now.AddDays(-30), 1, ct));
+
+        await store.SaveResolveActionsAsync(Key, uncertain.Id, [intent with { Outcome = ResolutionOutcome.PushFailed }], ct);
+        Assert.Equal(1, await store.PruneAsync(now.AddDays(-30), 1, ct));
+        Assert.Null(await store.GetRunAsync(uncertain.Id, ct));
+        Assert.Empty(await store.GetResolveActionsAsync(Key, [], ct));
+    }
+
     [Fact]
     public async Task Legacy_row_without_watermark_returns_null_watermark()
     {

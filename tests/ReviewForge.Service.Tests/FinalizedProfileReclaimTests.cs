@@ -45,7 +45,7 @@ public class FinalizedProfileReclaimTests
             await using (var pending = originalQueue.ReadAllAsync(ct).GetAsyncEnumerator(ct))
             {
                 Assert.True(await pending.MoveNextAsync());
-                Assert.Equal(request.RunId, pending.Current.RunId);
+                Assert.Equal(request.RunId, pending.Current.Request.RunId);
             }
             IFindingStore store = sqlite ? new SqliteFindingStore(connection) : new FakeFindingStore();
             var profiles = (IModelProfileStore)store;
@@ -65,7 +65,7 @@ public class FinalizedProfileReclaimTests
             var before = JsonSerializer.Serialize(await profiles.ReadModelProfileAsync(request.RunId, 0, 100, time.GetUtcNow(), ct));
             var queue = new SqliteReviewQueue(connection, clock: time);
             var tracker = new RunTracker();
-            var claims = new InFlightClaims(time);
+            var claims = new InFlightClaims();
             var holder = competingClaim ? Guid.NewGuid() : request.RunId;
             Assert.True(claims.TryClaim(key, holder, out _));
             var builder = new CountingBuilder();
@@ -136,7 +136,7 @@ public class FinalizedProfileReclaimTests
             if (failure == "profile-read") store.ThrowOnModelProfileRead = true;
             if (failure == "run-read") store.BeforeGetRun = _ => throw new InvalidOperationException("terminal read failed");
             if (failure == "shutdown") store.BeforeModelProfileRead = _ => lifetime.Cancel();
-            var claims = new InFlightClaims(time);
+            var claims = new InFlightClaims();
             var holder = competingClaim ? Guid.NewGuid() : request.RunId;
             Assert.True(claims.TryClaim(key, holder, out _));
             var tracker = new RunTracker();

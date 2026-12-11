@@ -32,7 +32,7 @@ src/
                                Codex/ (OAuth file), Chat/ (OpenAI/Codex clients + LLM governor),
                                Persistence/ (SQLite via EF Core), Filesystem/ (IWorkspaceFs)
   ReviewForge.Service/         host: Endpoints, Queue/ (RunTracker, InFlightClaims,
-                               ClaimHeartbeat), Security/ (API keys, dashboard sessions),
+                               QueueLeaseHeartbeat), Security/ (API keys, dashboard sessions),
                                Dashboard/ + Components/ (Blazor UI),
                                hosted workers (ReviewWorker, DiscoverySweepWorker,
                                CheckoutEvictionWorker, ShellReaperService),

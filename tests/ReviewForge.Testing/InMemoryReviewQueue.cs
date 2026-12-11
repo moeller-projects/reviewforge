@@ -13,6 +13,8 @@ public sealed class InMemoryReviewQueue : IReviewQueue
     private readonly int _Capacity;
     private readonly Channel<ReviewRequest> _Channel;
     private readonly ConcurrentDictionary<Guid, ReviewRequest> _Pending = new();
+    private readonly Dictionary<Guid, QueueLease> _Claims = [];
+    private readonly object _ClaimGate = new();
 
     public InMemoryReviewQueue(int capacity = 100)
     {
@@ -50,18 +52,38 @@ public sealed class InMemoryReviewQueue : IReviewQueue
         return new EnqueueResult(accepted, depth);
     }
 
-    public async IAsyncEnumerable<ReviewRequest> ReadAllAsync([EnumeratorCancellation] CancellationToken ct)
+    public async IAsyncEnumerable<ClaimedReviewRequest> ReadAllAsync([EnumeratorCancellation] CancellationToken ct)
     {
         await foreach (var request in _Channel.Reader.ReadAllAsync(ct))
         {
             _Pending.TryRemove(request.RunId, out _);
-            yield return request;
+            var lease = new QueueLease(request.RunId, Guid.NewGuid(), DateTimeOffset.MaxValue);
+            lock (_ClaimGate) _Claims[request.RunId] = lease;
+            yield return new ClaimedReviewRequest(request, lease);
         }
     }
 
-    public void Acknowledge(Guid runId) => _Pending.TryRemove(runId, out _);
+    public QueueLease? RenewClaim(QueueLease lease)
+    {
+        lock (_ClaimGate)
+        {
+            return _Claims.TryGetValue(lease.RunId, out var current) && current.Token == lease.Token
+                ? current
+                : null;
+        }
+    }
 
-    public bool RenewClaim(Guid runId) => true; // no durable lease; InFlightClaims renews itself
+    public bool Acknowledge(QueueLease lease)
+    {
+        lock (_ClaimGate)
+        {
+            if (!_Claims.TryGetValue(lease.RunId, out var current) || current.Token != lease.Token)
+                return false;
+            _Claims.Remove(lease.RunId);
+            _Pending.TryRemove(lease.RunId, out _);
+            return true;
+        }
+    }
 
     public ReviewRequest? TryGetQueued(Guid runId)
         => _Pending.TryGetValue(runId, out var request) ? request : null;

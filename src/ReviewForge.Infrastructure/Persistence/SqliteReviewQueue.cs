@@ -10,12 +10,10 @@ using ReviewForge.Core.Telemetry;
 namespace ReviewForge.Infrastructure.Persistence;
 
 /// <summary>
-/// SQLite-backed durable review queue on the store's database file. Enqueue, claim, and ack
-/// are single immediate transactions; WAL plus busy_timeout keep them contention-free with
-/// the finding store. Claimed rows expire after the claim TTL, so a crashed or restarted
-/// worker's run becomes claimable again — the same recovery semantic as the in-memory
-/// InFlightClaims. Poll-based dequeue: each <see cref="ReadAllAsync"/> enumerator loops
-/// claim-then-wait, so competing consumers never double-claim a row.
+/// SQLite-backed durable review queue on the store's database file. Enqueue, claim, renew,
+/// and acknowledgement serialize through immediate transactions. Each dequeue has a unique
+/// attempt token; expiry permits recovery, while renewal and acknowledgement are fenced by
+/// that token. Poll-based dequeue: competing consumers never double-claim a live row.
 /// </summary>
 public sealed class SqliteReviewQueue : IReviewQueue
 {
@@ -25,7 +23,6 @@ public sealed class SqliteReviewQueue : IReviewQueue
     private readonly TimeSpan _ClaimTtl;
     private readonly TimeSpan _PollInterval;
     private readonly string _Pragmas;
-    private readonly string _ClaimWorker = $"{Environment.MachineName}-{Guid.NewGuid():N}";
 
     public SqliteReviewQueue(
         string connectionString,
@@ -101,7 +98,7 @@ public sealed class SqliteReviewQueue : IReviewQueue
         return new EnqueueResult(true, unclaimed + 1);
     }
 
-    public async IAsyncEnumerable<ReviewRequest> ReadAllAsync([EnumeratorCancellation] CancellationToken ct)
+    public async IAsyncEnumerable<ClaimedReviewRequest> ReadAllAsync([EnumeratorCancellation] CancellationToken ct)
     {
         while (true)
         {
@@ -117,25 +114,40 @@ public sealed class SqliteReviewQueue : IReviewQueue
         }
     }
 
-    public void Acknowledge(Guid runId)
+    public bool Acknowledge(QueueLease lease)
     {
         using var connection = Open();
+        using var transaction = connection.BeginTransaction(deferred: false);
+        var now = _Clock.GetUtcNow();
+        if (lease.ExpiresAt <= now) return false;
         using var cmd = connection.CreateCommand();
-        cmd.CommandText = "DELETE FROM QueuedRuns WHERE RunId = $runId";
-        cmd.Parameters.AddWithValue("$runId", runId.ToString());
-        cmd.ExecuteNonQuery();
+        cmd.Transaction = transaction;
+        cmd.CommandText = "DELETE FROM QueuedRuns WHERE RunId = $runId AND ClaimedBy = $token AND ClaimedAt > $liveAfter";
+        cmd.Parameters.AddWithValue("$runId", lease.RunId.ToString());
+        cmd.Parameters.AddWithValue("$token", lease.Token.ToString("N"));
+        cmd.Parameters.AddWithValue("$liveAfter", Stamp(now - _ClaimTtl));
+        var acknowledged = cmd.ExecuteNonQuery() == 1;
+        transaction.Commit();
+        return acknowledged;
     }
 
-    public bool RenewClaim(Guid runId)
+    public QueueLease? RenewClaim(QueueLease lease)
     {
         using var connection = Open();
+        using var transaction = connection.BeginTransaction(deferred: false);
+        var now = _Clock.GetUtcNow();
+        if (lease.ExpiresAt <= now) return null;
         using var cmd = connection.CreateCommand();
+        cmd.Transaction = transaction;
         cmd.CommandText =
-            "UPDATE QueuedRuns SET ClaimedAt = $now WHERE RunId = $runId AND ClaimedBy = $worker;";
-        cmd.Parameters.AddWithValue("$now", Stamp(_Clock.GetUtcNow()));
-        cmd.Parameters.AddWithValue("$worker", _ClaimWorker);
-        cmd.Parameters.AddWithValue("$runId", runId.ToString());
-        return cmd.ExecuteNonQuery() > 0;
+            "UPDATE QueuedRuns SET ClaimedAt = $now WHERE RunId = $runId AND ClaimedBy = $token AND ClaimedAt > $liveAfter;";
+        cmd.Parameters.AddWithValue("$now", Stamp(now));
+        cmd.Parameters.AddWithValue("$token", lease.Token.ToString("N"));
+        cmd.Parameters.AddWithValue("$runId", lease.RunId.ToString());
+        cmd.Parameters.AddWithValue("$liveAfter", Stamp(now - _ClaimTtl));
+        if (cmd.ExecuteNonQuery() != 1) return null;
+        transaction.Commit();
+        return lease with { ExpiresAt = now + _ClaimTtl };
     }
 
     public ReviewRequest? TryGetQueued(Guid runId)
@@ -203,11 +215,11 @@ public sealed class SqliteReviewQueue : IReviewQueue
         return result;
     }
 
-    private async Task<ReviewRequest?> TryClaimAsync(CancellationToken ct)
+    private async Task<ClaimedReviewRequest?> TryClaimAsync(CancellationToken ct)
     {
-        var now = _Clock.GetUtcNow();
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
+        var now = _Clock.GetUtcNow();
         ReviewRequest? request;
         bool reclaimed;
         using (var select = connection.CreateCommand())
@@ -216,7 +228,7 @@ public sealed class SqliteReviewQueue : IReviewQueue
             select.CommandText =
                 "SELECT RunId, Org, Project, RepositoryId, PrId, EnqueuedAt, HeadSha, TraceParent, TraceState, Trigger, Kind, ForceReview, " +
                 "ClaimedBy IS NOT NULL FROM QueuedRuns " +
-                "WHERE ClaimedBy IS NULL OR ClaimedAt < $reclaimBefore ORDER BY rowid LIMIT 1;";
+                "WHERE ClaimedBy IS NULL OR ClaimedAt <= $reclaimBefore ORDER BY rowid LIMIT 1;";
             select.Parameters.AddWithValue("$reclaimBefore", Stamp(now - _ClaimTtl));
             await using var reader = await select.ExecuteReaderAsync(ct).ConfigureAwait(false);
             if (!await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -228,14 +240,16 @@ public sealed class SqliteReviewQueue : IReviewQueue
             reclaimed = reader.GetBoolean(12);
         }
 
+        var token = Guid.NewGuid();
         using (var update = connection.CreateCommand())
         {
             update.Transaction = transaction;
-            update.CommandText = "UPDATE QueuedRuns SET ClaimedBy = $worker, ClaimedAt = $now WHERE RunId = $runId;";
-            update.Parameters.AddWithValue("$worker", _ClaimWorker);
+            update.CommandText = "UPDATE QueuedRuns SET ClaimedBy = $token, ClaimedAt = $now WHERE RunId = $runId AND (ClaimedBy IS NULL OR ClaimedAt <= $reclaimBefore);";
+            update.Parameters.AddWithValue("$token", token.ToString("N"));
             update.Parameters.AddWithValue("$now", Stamp(now));
             update.Parameters.AddWithValue("$runId", request.RunId.ToString());
-            update.ExecuteNonQuery();
+            update.Parameters.AddWithValue("$reclaimBefore", Stamp(now - _ClaimTtl));
+            if (update.ExecuteNonQuery() != 1) return null;
         }
 
         transaction.Commit();
@@ -244,7 +258,8 @@ public sealed class SqliteReviewQueue : IReviewQueue
             QueueTelemetry.QueueReclaimed.Add(1);
         }
 
-        return request;
+        return new ClaimedReviewRequest(request,
+            new QueueLease(request.RunId, token, now + _ClaimTtl));
     }
 
     private SqliteConnection Open()

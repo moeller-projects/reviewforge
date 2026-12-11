@@ -129,8 +129,6 @@ public sealed class DraftReviewService(
         var pr = run.Pr;
         var claimId = Guid.NewGuid();
         if (!claims.TryClaim(pr, claimId, out _)) return new(false, "busy");
-        using var heartbeatStop = new CancellationTokenSource();
-        var heartbeat = new ClaimHeartbeat(claims, pr, claimId, claims.Ttl / 3).RunUntilCancelled(heartbeatStop.Token);
         try
         {
             run = await store.GetRunAsync(runId, ct).ConfigureAwait(false);
@@ -143,10 +141,10 @@ public sealed class DraftReviewService(
             var rows = FindingDecisionService.ResolveFindings(run).Where(f => f.PublicationEligible).Select(f => f.AcceptedFinding!).ToArray();
             var compared = await CompareAsync(pr, run.HeadSha, ComparisonCandidates(run, rows), ct).ConfigureAwait(false);
             var assessments = compared.Findings.ToDictionary(f => f.DedupeKey!, f => f.Comparison!, StringComparer.Ordinal);
-            if (!claims.Renew(pr, claimId)) return new(false, "busy");
+            if (!claims.IsHeldBy(pr, claimId, claimId)) return new(false, "busy");
             current = await source.GetPullRequestAsync(pr, ct).ConfigureAwait(false);
             if (!string.Equals(current.SourceCommitSha, run.HeadSha, StringComparison.OrdinalIgnoreCase)) return new(false, "head-changed");
-            if (!claims.Renew(pr, claimId)) return new(false, "busy");
+            if (!claims.IsHeldBy(pr, claimId, claimId)) return new(false, "busy");
             if (assessments.Count > 0)
                 await store.SaveFindingComparisonsAsync(run.Id, run.HeadSha, assessments, ct).ConfigureAwait(false);
             return new(true, null, assessments.Count);
@@ -154,8 +152,6 @@ public sealed class DraftReviewService(
         catch (Exception) when (!ct.IsCancellationRequested) { return new(false, "comparison-unavailable"); }
         finally
         {
-            await heartbeatStop.CancelAsync().ConfigureAwait(false);
-            await heartbeat.ConfigureAwait(false);
             claims.Release(pr, claimId);
         }
     }
@@ -187,8 +183,6 @@ public sealed class DraftReviewService(
         if (!claims.TryClaim(pr, claimId, out var holder))
             return Rejected($"a run for this pull request is already in flight ({holder})");
 
-        using var heartbeatStop = new CancellationTokenSource();
-        var heartbeat = new ClaimHeartbeat(claims, pr, claimId, claims.Ttl / 3).RunUntilCancelled(heartbeatStop.Token);
         try
         {
             // Re-read publication intents under the claim, not from a pre-claim snapshot.
@@ -217,8 +211,6 @@ public sealed class DraftReviewService(
         }
         finally
         {
-            await heartbeatStop.CancelAsync().ConfigureAwait(false);
-            await heartbeat.ConfigureAwait(false);
             claims.Release(pr, claimId);
         }
     }
@@ -248,8 +240,6 @@ public sealed class DraftReviewService(
         var claimId = Guid.NewGuid();
         var pr = run.Pr;
         if (!claims.TryClaim(pr, claimId, out _)) return Reject("busy");
-        using var heartbeatStop = new CancellationTokenSource();
-        var heartbeat = new ClaimHeartbeat(claims, pr, claimId, claims.Ttl / 3).RunUntilCancelled(heartbeatStop.Token);
         try
         {
             // Re-read durable state only after acquiring exclusion, not from a stale browser projection.
@@ -286,8 +276,6 @@ public sealed class DraftReviewService(
         }
         finally
         {
-            await heartbeatStop.CancelAsync().ConfigureAwait(false);
-            await heartbeat.ConfigureAwait(false);
             claims.Release(pr, claimId);
         }
     }

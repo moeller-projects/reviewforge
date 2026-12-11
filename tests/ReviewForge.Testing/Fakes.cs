@@ -122,10 +122,13 @@ public class FakePullRequestSource : IPullRequestSource
 
     public virtual Task<IReadOnlyList<ChangedFile>> GetChangedFilesAsync(PrKey pr, CancellationToken ct) => Task.FromResult<IReadOnlyList<ChangedFile>>(ChangedFiles);
 
-    public virtual Task<IReadOnlyList<ReviewThread>> GetThreadsAsync(PrKey pr, CancellationToken ct)
+    public Func<CancellationToken, Task>? BeforeGetThreads { get; set; }
+
+    public virtual async Task<IReadOnlyList<ReviewThread>> GetThreadsAsync(PrKey pr, CancellationToken ct)
     {
+        if (BeforeGetThreads is { } before) await before(ct);
         Interlocked.Increment(ref _ThreadFetches);
-        return Task.FromResult<IReadOnlyList<ReviewThread>>(Threads);
+        return Threads;
     }
 
     public virtual Task<CurrentUser> GetCurrentUserAsync(CancellationToken ct) => Task.FromResult(User);
@@ -190,6 +193,8 @@ public class FakePullRequestSource : IPullRequestSource
         return Task.CompletedTask;
     }
 
+    public Action? AfterSetThreadStatus { get; set; }
+
     public virtual Task SetThreadStatusAsync(PrKey pr, int threadId, ReviewThreadStatus status, CancellationToken ct)
     {
         lock (_Gate)
@@ -197,6 +202,7 @@ public class FakePullRequestSource : IPullRequestSource
             StatusChanges.Add((threadId, status));
             var index = Threads.FindIndex(t => t.Id == threadId);
             if (index >= 0) Threads[index] = Threads[index] with { Status = status };
+            AfterSetThreadStatus?.Invoke();
         }
 
         return Task.CompletedTask;
@@ -373,11 +379,13 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
             var retained = Runs.GroupBy(r => r.Pr).SelectMany(g =>
                 g.Reverse().Take(Math.Max(0, minRunsPerPr)).Select(r => r.Id)
                     .Concat(g.Reverse().Where(r => r.CompletedAt is not null && r.Success).Take(1).Select(r => r.Id)))
+                .Concat(ResolveActions.Where(a => a.Outcome == ResolutionOutcome.PushUnconfirmed).Select(a => a.RunId))
                 .ToHashSet();
             var removed = Runs.Where(r => r.StartedAt < olderThan && !retained.Contains(r.Id)).Select(r => r.Id).ToHashSet();
             Runs.RemoveAll(r => removed.Contains(r.Id));
             RecentRuns.RemoveAll(r => removed.Contains(r.Id));
             _FindingDecisions.RemoveAll(d => removed.Contains(d.RunId));
+            ResolveActions.RemoveAll(a => removed.Contains(a.RunId));
             return Task.FromResult(removed.Count);
         }
     }
@@ -466,9 +474,12 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
         return Task.CompletedTask;
     }
 
+    public Action<CancellationToken>? BeforeMarkFindingPublished { get; set; }
+
     public virtual Task MarkFindingPublishedAsync(Guid runId, string dedupeKey, int? threadId, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        BeforeMarkFindingPublished?.Invoke(ct);
         lock (Runs)
         {
             if (threadId is { } id)
@@ -570,9 +581,13 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
                 .Where(a => threadIds.Count == 0 || threadIds.Contains(a.ThreadId))
         ]);
 
-    public virtual Task SaveResolveActionsAsync(
+    public Func<CancellationToken, Task>? BeforeSaveResolveActions { get; set; }
+
+    public virtual async Task SaveResolveActionsAsync(
         PrKey pr, Guid runId, IReadOnlyList<ResolveAction> actions, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
+        if (BeforeSaveResolveActions is { } before) await before(ct);
         foreach (var action in actions)
         {
             var index = ResolveActions.FindIndex(a =>
@@ -586,12 +601,14 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
             else ResolveActions.Add(saved);
             _ResolveActionPrs[saved.Id] = pr;
         }
-
-        return Task.CompletedTask;
     }
+
+    public Action<CancellationToken>? BeforeMarkResolveActionReplied { get; set; }
 
     public virtual Task MarkResolveActionRepliedAsync(int id, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
+        BeforeMarkResolveActionReplied?.Invoke(ct);
         var index = ResolveActions.FindIndex(a => a.Id == id);
         if (index >= 0) ResolveActions[index] = ResolveActions[index] with {ReplyPosted = true};
         return Task.CompletedTask;
@@ -646,8 +663,12 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
     public virtual Task<IReadOnlyList<PushedFix>> GetUnrepliedPushedFixesAsync(PrKey pr, CancellationToken ct)
         => Task.FromResult<IReadOnlyList<PushedFix>>([.. PushedFixes.Where(f => f.Pushed && !f.ReplyPosted)]);
 
+    public Action<CancellationToken>? BeforeMarkPushedFixReplied { get; set; }
+
     public virtual Task MarkPushedFixRepliedAsync(int pushedFixId, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
+        BeforeMarkPushedFixReplied?.Invoke(ct);
         var index = PushedFixes.FindIndex(f => f.Id == pushedFixId);
         if (index >= 0)
         {
@@ -719,12 +740,16 @@ public class FakeGitOps : IGitOps
         }
     }
 
-    public virtual Task PushAsync(
+    public Func<CancellationToken, Task>? BeforePush { get; set; }
+    public Action? BeforeGetRemoteTip { get; set; }
+
+    public virtual async Task PushAsync(
         string repoPath, string cloneUrl, string remoteBranch, string expectedRemoteTipSha, string? pat, CancellationToken ct)
     {
+        if (BeforePush is { } before) await before(ct);
         if (ThrowOnPush is { } error)
         {
-            return Task.FromException(error);
+            throw error;
         }
 
         lock (_Gate)
@@ -737,13 +762,14 @@ public class FakeGitOps : IGitOps
 
             Pushes.Add((remoteBranch, expectedRemoteTipSha));
         }
-
-        return Task.CompletedTask;
     }
 
     public virtual Task<string?> GetRemoteTipAsync(
         string repoPath, string cloneUrl, string remoteBranch, string? pat, CancellationToken ct)
-        => Task.FromResult(RemoteTip);
+    {
+        BeforeGetRemoteTip?.Invoke();
+        return Task.FromResult(RemoteTip);
+    }
 
     public HashSet<string> RemoteBranchCommits { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Exception? ThrowOnRemoteBranchCommits { get; set; }

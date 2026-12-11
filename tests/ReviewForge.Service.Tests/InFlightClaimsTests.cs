@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Time.Testing;
 using ReviewForge.Core.Domain;
 using Xunit;
 
@@ -43,63 +42,36 @@ public class InFlightClaimsTests
     }
 
     [Fact]
-    public void Expired_claim_can_be_replaced()
+    public void Held_claim_is_only_valid_for_owner()
     {
-        var clock = new FakeTimeProvider();
-        var claims = new InFlightClaims(clock, TimeSpan.FromHours(2));
-        claims.TryClaim(Key, Guid.NewGuid(), out _);
-
-        clock.Advance(TimeSpan.FromHours(3));
-
-        Assert.True(claims.TryClaim(Key, Guid.NewGuid(), out _));
-    }
-
-    [Fact]
-    public void Held_claim_is_only_valid_for_owner_and_ttl()
-    {
-        var clock = new FakeTimeProvider();
+        var claims = new InFlightClaims();
         var runId = Guid.NewGuid();
-        var claims = new InFlightClaims(clock, TimeSpan.FromHours(1));
         claims.TryClaim(Key, runId, out _);
 
         Assert.True(claims.IsHeldBy(Key, runId));
         Assert.False(claims.IsHeldBy(Key, Guid.NewGuid()));
-        clock.Advance(TimeSpan.FromHours(1).Add(TimeSpan.FromTicks(1)));
-        Assert.False(claims.IsHeldBy(Key, runId));
+        Assert.Equal(1, claims.ActiveCount);
     }
 
     [Fact]
-    public void Renew_pushes_expiry_forward()
+    public void Same_run_attempts_are_exclusive_and_stale_release_cannot_clear_successor()
     {
-        var clock = new FakeTimeProvider();
-        var claims = new InFlightClaims(clock, TimeSpan.FromHours(1));
+        var claims = new InFlightClaims();
         var runId = Guid.NewGuid();
-        claims.TryClaim(Key, runId, out _);
+        var firstAttempt = Guid.NewGuid();
+        var secondAttempt = Guid.NewGuid();
 
-        clock.Advance(TimeSpan.FromMinutes(50));
-        Assert.True(claims.Renew(Key, runId));
+        Assert.True(claims.TryClaimOrTransfer(Key, runId, runId, firstAttempt, out _));
+        Assert.False(claims.TryClaimOrTransfer(Key, runId, runId, secondAttempt, out var holder));
+        Assert.Equal(runId, holder);
+        claims.Release(Key, runId, firstAttempt);
+        Assert.True(claims.TryClaimOrTransfer(Key, runId, runId, secondAttempt, out _));
 
-        // Beyond the original TTL, but within the renewed lease, the claim still blocks competitors.
-        clock.Advance(TimeSpan.FromMinutes(50));
-        Assert.True(claims.IsHeldBy(Key, runId));
-        Assert.False(claims.TryClaim(Key, Guid.NewGuid(), out _));
-    }
+        claims.Release(Key, runId, firstAttempt);
+        claims.Release(Key, runId); // a late enqueue rollback cannot release a transferred reservation
 
-    [Fact]
-    public void Renew_returns_false_when_claim_lost()
-    {
-        var clock = new FakeTimeProvider();
-        var claims = new InFlightClaims(clock, TimeSpan.FromHours(1));
-        var first = Guid.NewGuid();
-        claims.TryClaim(Key, first, out _);
-
-        // Expire the first claim so a competitor replaces it.
-        clock.Advance(TimeSpan.FromHours(2));
-        var second = Guid.NewGuid();
-        Assert.True(claims.TryClaim(Key, second, out _));
-
-        Assert.False(claims.Renew(Key, first));
-        Assert.True(claims.Renew(Key, second));
+        Assert.True(claims.IsHeldBy(Key, runId, secondAttempt));
+        Assert.Equal(runId, claims.Snapshot()[Key]);
     }
 
     [Fact]
@@ -115,28 +87,20 @@ public class InFlightClaimsTests
     }
 
     [Fact]
-    public async Task ClaimHeartbeat_keeps_the_claim_alive_across_its_ttl()
+    public async Task Enqueue_reservation_transfers_to_exactly_one_competing_attempt()
     {
-        var clock = new FakeTimeProvider();
-        var claims = new InFlightClaims(clock, TimeSpan.FromMinutes(1));
+        var claims = new InFlightClaims();
         var runId = Guid.NewGuid();
         Assert.True(claims.TryClaim(Key, runId, out _));
+        var attempts = Enumerable.Range(0, 32).Select(_ => Guid.NewGuid()).ToArray();
+        var transferred = await Task.WhenAll(attempts.Select(token => Task.Run(
+            () => claims.TryClaimOrTransfer(Key, runId, runId, token, out _), TestContext.Current.CancellationToken)));
+        var owner = Assert.Single(attempts.Where((_, index) => transferred[index]));
 
-        using var cts = new CancellationTokenSource();
-        var heartbeat = new ClaimHeartbeat(claims, Key, runId, TimeSpan.FromSeconds(20), clock)
-            .RunUntilCancelled(cts.Token);
-
-        await Task.Yield();
-        for (var i = 0; i < 5; i++)
-        {
-            clock.Advance(TimeSpan.FromSeconds(20));
-            await Task.Yield();
-        }
-
-        Assert.True(claims.IsHeldBy(Key, runId));
-
-        cts.Cancel();
-        await heartbeat;
+        claims.Release(Key, runId);
+        Assert.True(claims.IsHeldBy(Key, runId, owner));
+        claims.Release(Key, runId, owner);
+        Assert.Equal(0, claims.ActiveCount);
     }
 
     [Fact]

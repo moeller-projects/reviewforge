@@ -11,10 +11,80 @@ using Xunit;
 
 namespace ReviewForge.Service.Tests;
 
-public class ReviewWorkerTests
+public partial class ReviewWorkerTests
 {
     private static readonly PrKey Key = new("o", "p", "r", 1);
-    private static readonly TimeSpan Ttl = TimeSpan.FromHours(2);
+
+    private sealed class FailingLeaseQueue(IReviewQueue inner, FakeTimeProvider clock, TimeSpan leaseDuration, string failureMode) : IReviewQueue
+    {
+        public TaskCompletionSource RenewAttempted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int AcknowledgeCalls;
+        public bool ThrowOnAcknowledge { get; init; }
+        public int Capacity => inner.Capacity;
+        public int ApproximateDepth => inner.ApproximateDepth;
+        public EnqueueResult TryEnqueue(ReviewRequest request) => inner.TryEnqueue(request);
+        public QueueLease? RenewClaim(QueueLease lease)
+        {
+            RenewAttempted.TrySetResult();
+            return failureMode switch
+            {
+                "exception" => throw new IOException("queue unavailable"),
+                "expired" => lease with { ExpiresAt = clock.GetUtcNow() },
+                "healthy" => lease with { ExpiresAt = clock.GetUtcNow() + leaseDuration },
+                _ => null,
+            };
+        }
+        public bool Acknowledge(QueueLease lease)
+        {
+            Interlocked.Increment(ref AcknowledgeCalls);
+            if (ThrowOnAcknowledge) throw new IOException("ack failed");
+            return failureMode == "healthy" && inner.Acknowledge(lease);
+        }
+        public async IAsyncEnumerable<ClaimedReviewRequest> ReadAllAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            await foreach (var delivery in inner.ReadAllAsync(ct))
+                yield return delivery with { Lease = delivery.Lease with { ExpiresAt = clock.GetUtcNow() + leaseDuration } };
+        }
+        public ReviewRequest? TryGetQueued(Guid runId) => inner.TryGetQueued(runId);
+        public QueueRunSnapshot? TryGetByRunId(Guid runId) => inner.TryGetByRunId(runId);
+        public Task<IReadOnlyList<QueueRunSnapshot>> GetPendingAsync(IReadOnlyCollection<PrKey> prs, CancellationToken ct)
+            => inner.GetPendingAsync(prs, ct);
+        public Task<IReadOnlyList<QueueRunSnapshot>> GetPendingHistoryAsync(int count, CancellationToken ct)
+            => inner.GetPendingHistoryAsync(count, ct);
+    }
+
+    private sealed class GuardedPublishStage(TaskCompletionSource entered, TaskCompletionSource release) : IReviewStage
+    {
+        public string Name => "finding";
+        public bool Published { get; private set; }
+        public TaskCompletionSource CancellationObserved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async Task ExecuteAsync(ReviewContext ctx, CancellationToken ct)
+        {
+            using var registration = ct.Register(() => CancellationObserved.TrySetResult());
+            entered.TrySetResult();
+            await release.Task; // Deliberately ignore cancellation to exercise the final publish guard.
+            PublishGuardChecks.ThrowIfClaimLost(ctx, "before finding write");
+            Published = true;
+        }
+    }
+
+    private sealed class CountingPublishStage(string name) : IReviewStage
+    {
+        public string Name => name;
+        public bool Started { get; private set; }
+        public Task ExecuteAsync(ReviewContext ctx, CancellationToken ct)
+        {
+            PublishGuardChecks.ThrowIfClaimLost(ctx, $"before {Name} write");
+            Started = true;
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class TestPipelineBuilder(IReadOnlyList<IReviewStage> stages) : IPipelineBuilder
+    {
+        public ReviewPipeline Build(RunKind kind, ReviewRequest request, ReviewContext context, IRunProgress? progress = null)
+            => new(stages, NullLogger<ReviewPipeline>.Instance);
+    }
 
     private sealed class Harness : IDisposable
     {
@@ -38,7 +108,7 @@ public class ReviewWorkerTests
         {
             _WorkDir = Path.Combine(Path.GetTempPath(), "reviewforge-worker-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Path.Combine(_WorkDir, "findings"));
-            Claims = new InFlightClaims(Clock, Ttl);
+            Claims = new InFlightClaims();
             Store = store ?? new FakeFindingStore();
             Source = source ?? new FakePullRequestSource();
             var chatClientFactory = new FakeChatClientFactory(chat ?? new ScriptedChatClient(
@@ -211,17 +281,69 @@ public class ReviewWorkerTests
         Assert.False(h.Claims.IsHeldBy(Key, id));
     }
 
+    [Theory]
+    [InlineData("lost")]
+    [InlineData("exception")]
+    [InlineData("expired")]
+    public async Task Worker_blocks_external_writes_and_fails_when_queue_lease_is_lost(string failureMode)
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var leaseDuration = failureMode == "expired" ? TimeSpan.FromSeconds(1) : TimeSpan.FromSeconds(3);
+        var queue = new FailingLeaseQueue(new InMemoryReviewQueue(), clock, leaseDuration, failureMode);
+        var runId = Guid.NewGuid();
+        var request = new ReviewRequest(runId, Key, clock.GetUtcNow());
+        Assert.True(queue.TryEnqueue(request).Accepted);
+        var claims = new InFlightClaims();
+        Assert.True(claims.TryClaim(Key, runId, out _));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finding = new GuardedPublishStage(entered, release);
+        var laterWrites = new[] { "summary", "vote", "reply", "push" }.Select(name => new CountingPublishStage(name)).ToArray();
+        IReviewStage[] stages = [finding, .. laterWrites];
+        var store = new FakeFindingStore();
+        var tracker = new RunTracker();
+        var worker = new ReviewWorker(queue, Options.Create(new HostOptions { WorkerCount = 1 }), tracker,
+            new TestPipelineBuilder(stages), claims, store, NullLogger<ReviewWorker>.Instance, clock);
+        using var stop = new CancellationTokenSource();
+        await worker.StartAsync(stop.Token);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            if (failureMode != "expired")
+                await queue.RenewAttempted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            await finding.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            release.TrySetResult();
+
+            for (var i = 0; i < 200 && store.Runs.Count == 0; i++)
+                await Task.Delay(10, TestContext.Current.CancellationToken);
+
+            Assert.False(finding.Published);
+            Assert.All(laterWrites, stage => Assert.False(stage.Started));
+            Assert.Equal(RunState.Failed, tracker.Get(runId)?.State);
+            Assert.False(Assert.Single(store.Runs).Success);
+            Assert.True(await store.IsExecutionFinalizedAsync(runId, TestContext.Current.CancellationToken));
+            Assert.Equal(0, queue.AcknowledgeCalls); // sticky loss must not acknowledge even if the row still looks live
+        }
+        finally
+        {
+            release.TrySetResult();
+            await stop.CancelAsync();
+            await worker.StopAsync(CancellationToken.None);
+        }
+    }
+
     [Fact]
-    public async Task Worker_skips_run_whose_claim_was_lost_while_queued()
+    public async Task Worker_skips_queued_run_when_another_run_owns_the_pr_claim()
     {
         using var h = new Harness();
         var runA = Guid.NewGuid();
         Assert.True(h.Claims.TryClaim(Key, runA, out _));
         Assert.True(h.Queue.TryEnqueue(new ReviewRequest(runA, Key, h.Clock.GetUtcNow())).Accepted);
 
-        h.Clock.Advance(TimeSpan.FromHours(3)); // A's claim expires while queued
+        h.Claims.Release(Key, runA); // the enqueue reservation is released before dequeue
         var runB = Guid.NewGuid();
-        Assert.True(h.Claims.TryClaim(Key, runB, out _)); // a duplicate re-claims the PR
+        Assert.True(h.Claims.TryClaim(Key, runB, out _));
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var workerTask = h.Worker.StartAsync(cts.Token);
@@ -248,14 +370,12 @@ public class ReviewWorkerTests
     }
 
     [Fact]
-    public async Task Worker_reclaims_expired_uncontested_claim_at_dequeue()
+    public async Task Worker_transfers_enqueue_reservation_to_attempt_owner()
     {
         using var h = new Harness();
         var runA = Guid.NewGuid();
         Assert.True(h.Claims.TryClaim(Key, runA, out _));
         Assert.True(h.Queue.TryEnqueue(new ReviewRequest(runA, Key, h.Clock.GetUtcNow())).Accepted);
-
-        h.Clock.Advance(TimeSpan.FromHours(3)); // expired, but no competitor
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var workerTask = h.Worker.StartAsync(cts.Token);

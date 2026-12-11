@@ -8,11 +8,14 @@ those choices and incorporates source inspection at `e2948e0d`. Diff hunks and o
 illustrative, not patches or proof of current compatibility; refresh callers against the implementation base.
 
 **Status:** planning decisions confirmed; implementation is tracked in
-[implementation-ledger.md](implementation-ledger.md). Plan 11a's coverage guidance is implemented.
-Plan 05's earlier coverage report belongs to historical cleanup work, not the current implementation
-base: production still supports `Persistence:QueueMode` at `5d0274c9`. Reassess that work against this
-plan before reuse; no current-checkout test success is implied. Each unchecked task is future work
-requiring the relevant execution authorization.
+[implementation-ledger.md](implementation-ledger.md). Plans 01 and 02 are present in `origin/main`;
+Plan 05 is implemented on `cleanup/sqlite-queue` and Plan 06 on its dependent
+`cleanup/ttl-free-claims` layer. Plan 11a's coverage guidance is implemented. Historical evidence
+in the ledger is scoped to its recorded base; the latest lease-fencing verification is in
+[06-lease-fencing-progress.md](06-lease-fencing-progress.md). Live worker-crash recovery,
+lease timing and external dashboard/alert inventory remain unverified. Conflict resolution
+itself is not fresh build/test evidence. Each unchecked task requires its relevant execution
+authorization.
 
 ## Confirmed decisions
 
@@ -58,7 +61,7 @@ schema/package version just because a branch happens to sit above another branch
 |---|---|---|---|
 | **Stack A: docs/deletion** | 01 docs → 02 config shims → 03 profiling | Soft order for shared docs only; 01 Aspire startup check and 03 schema preflight remain required | S/M; medium |
 | **Standalone: 04** | Upstream Responses replacement | Exact package/wire parity + authorized smoke evidence; fallback is the bounded unused-member cleanup | M; low until compatibility is demonstrated |
-| **Queue stack** | 05 SQLite-only → 06 TTL-free PR claims + fenced queue leases | 06 requires 05; lease ownership/expiry/stale-ack tests gate 06 | M/L; low for fencing migration |
+| **Queue stack** | `cleanup/sqlite-queue` (05) → `cleanup/ttl-free-claims` (06) | 06 requires 05; lease ownership/expiry/stale-ack tests gate 06 | M/L; high fencing risk, no schema migration |
 | **Standalone: 07** | Homoglyph-only fixers | No queue/provider dependency; migrate the service fixture too | M; medium |
 | **Behaviour stack** | 08a retire `/fixit`/review pushes → 08r resolve push recovery → 08b drop drained legacy recovery → 09b shared writer → 09c draft-first | Starts after 06 + 07; 08b also waits on full legacy drain/quiescence; 09c is required | L; low until recovery/policy migrations are designed |
 | **Standalone: 10a** | Successful/failure-classified checkout reuse telemetry | Merge early; identify retained queries/metrics before beginning the observation window | S; high |
@@ -81,8 +84,8 @@ rollout cleanup cannot block that path merely because they used to share Stack A
 - **10b:** deployment owner supplies retained, representative successful acquisition distributions,
   sample counts and observation conditions. Without them keep the pool and its operational controls.
 
-Unknown compatibility/data outcomes remain explicit gates with the bounded paths above; updating this
-plan does not claim that a gate passed or authorize deployments, provider calls, tests or PR writes.
+Unknown compatibility/data outcomes remain explicit gates with the bounded paths above. Updating this
+plan is not operational or PR authorization; current test/build authorization is recorded in the ledger.
 
 | # | Plan | Branch | Risk |
 |---|---|---|---|
@@ -90,8 +93,8 @@ plan does not claim that a gate passed or authorize deployments, provider calls,
 | 02 | [02-config-shims.md](02-config-shims.md) | `cleanup/02-config-shims` | none |
 | 03 | [03-remove-model-profiling.md](03-remove-model-profiling.md) | `cleanup/03-profiling` | low |
 | 04 | [04-upstream-responses-client.md](04-upstream-responses-client.md) | `cleanup/04-upstream-responses` | medium |
-| 05 | [05-sqlite-only-queue.md](05-sqlite-only-queue.md) | `cleanup/05-sqlite-queue` | low–medium (durable default) |
-| 06 | [06-ttl-free-claims.md](06-ttl-free-claims.md) | `cleanup/06-claims` | high (lease fencing) |
+| 05 | [05-sqlite-only-queue.md](05-sqlite-only-queue.md) | `cleanup/sqlite-queue` | low–medium (durable default) |
+| 06 | [06-ttl-free-claims.md](06-ttl-free-claims.md) | `cleanup/ttl-free-claims` | high (lease fencing) |
 | 07 | [07-homoglyph-only-fixers.md](07-homoglyph-only-fixers.md) | `cleanup/07-fixers` | low |
 | 08 | [08-fixit-via-resolve.md](08-fixit-via-resolve.md) | `cleanup/08a-retire-fixit` → `cleanup/08r-resolve-push-recovery` → `cleanup/08b-remove-commit-on-head` | high |
 | 09 | [09-single-publication-path.md](09-single-publication-path.md) | `cleanup/09b-shared-finding-writer` → `cleanup/09c-draft-first` (required) | high |
@@ -130,7 +133,7 @@ gh stack view --json                   # non-interactive order, PR links and sta
 
 Use each plan's PR-description template, replacing future-tense or assumed results with actual
 behaviour changes and evidence. Keep independent 04/07/10a/11 out of this chain. Start the queue
-stack separately with `cleanup/05-sqlite-queue`, followed by `cleanup/06-claims`.
+stack separately with `cleanup/sqlite-queue`, followed by `cleanup/ttl-free-claims`.
 
 ### Fix review comments on a lower layer
 

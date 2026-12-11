@@ -50,8 +50,10 @@ public sealed class ReviewWorker(
 
     private async Task ProcessQueueAsync(CancellationToken stoppingToken)
     {
-        await foreach (var request in queue.ReadAllAsync(stoppingToken))
+        await foreach (var delivery in queue.ReadAllAsync(stoppingToken))
         {
+            var request = delivery.Request;
+            var lease = delivery.Lease;
             using var runScope = logger.BeginScope(new Dictionary<string, object>
             {
                 ["RunId"] = request.RunId,
@@ -60,51 +62,73 @@ public sealed class ReviewWorker(
                 ["Pr"] = request.Pr.ToString(),
             });
 
-            // Durable requests may outlive this process and have no tracker entry yet.
-            tracker.Register(request);
-
             var repoTag = new TagList {{ReviewForgeTelemetry.TagRepoId, request.Pr.RepositoryId}, {"kind", request.Kind.ToString().ToLowerInvariant()}};
             var runStart = Stopwatch.GetTimestamp();
             ReviewContext? ctx = null;
+            var ownsClaim = false;
+            using var executionCancellation = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+            using var heartbeatStop = new CancellationTokenSource();
+            QueueLeaseHeartbeat? heartbeat = null;
+            Task? heartbeatTask = null;
+            async Task<bool> AcknowledgeAsync()
+            {
+                heartbeatStop.Cancel();
+                if (heartbeatTask is not null) await heartbeatTask.ConfigureAwait(false);
+                return heartbeat is { IsValid: true } && queue.Acknowledge(heartbeat.CurrentLease);
+            }
             try
             {
+                var activeHeartbeat = new QueueLeaseHeartbeat(
+                    currentLease => queue.RenewClaim(currentLease), lease, executionCancellation, _Clock);
+                heartbeat = activeHeartbeat;
+                heartbeatTask = activeHeartbeat.RunUntilCancelled(heartbeatStop.Token);
                 // A crash after execution finalization but before queue ack must not run the
                 // same execution again. Finalized is independent of diagnostic capture,
-                // expiry, emptiness and completeness. Check before execution claim validation:
-                // a newer run may already hold the PR claim. Marker-only interruptions still resume.
+                // expiry, emptiness and completeness. The durable queue lease is renewed
+                // during this read; PR ownership is transferred only for unfinished work.
                 if (store is IRunExecutionStore executions &&
-                    await executions.IsExecutionFinalizedAsync(request.RunId, stoppingToken))
+                    await executions.IsExecutionFinalizedAsync(request.RunId, executionCancellation.Token))
                 {
-                    var terminal = await store.GetRunAsync(request.RunId, stoppingToken);
+                    var terminal = await store.GetRunAsync(request.RunId, executionCancellation.Token);
                     if (terminal?.CompletedAt is null)
                         throw new InvalidOperationException("Finalized execution has no terminal run.");
                     tracker.Set(request.RunId, request.Pr, terminal.Success ? RunState.Completed : RunState.Failed,
                         kind: request.Kind);
-                    logger.LogInformation("run {RunId} already finalized; acknowledging reclaimed request", request.RunId);
-                    queue.Acknowledge(request.RunId);
-                    continue; // finally releases only this run's PR claim
+                    if (await AcknowledgeAsync())
+                        logger.LogInformation("run {RunId} already finalized; acknowledging reclaimed request", request.RunId);
+                    else
+                    {
+                        logger.LogInformation("run {RunId} was finalized but its queue lease was lost before acknowledgement", request.RunId);
+                    }
+                    continue;
                 }
 
-                // The claim was taken at enqueue with a finite TTL; if this request sat
-                // queued past expiry, another run may own the PR now. Only unfinished runs
-                // need an execution claim: re-claim if free, skip if a different run holds it.
-                if (!claims.IsHeldBy(request.Pr, request.RunId)
-                    && !claims.TryClaim(request.Pr, request.RunId, out var holder))
+                if (!activeHeartbeat.IsValid)
                 {
-                    logger.LogInformation(
-                        "skipping run {RunId} for {Pr}: claim lost while queued (held by {Holder})",
-                        request.RunId, request.Pr, holder);
-                    tracker.Set(request.RunId, request.Pr, RunState.Skipped, "claim lost while queued", request.Kind);
-                    // The request was already dequeued (claimed) from the queue; without this
-                    // ack a durable row would stay claimed and be reclaimed forever.
-                    queue.Acknowledge(request.RunId);
-                    continue; // finally cannot release the competing run's claim
+                    logger.LogWarning("queue lease was lost during preflight for run {RunId}; leaving request for reclamation", request.RunId);
+                    continue;
+                }
+                if (!claims.TryClaimOrTransfer(request.Pr, request.RunId, request.RunId, lease.Token, out var holder))
+                {
+                    if (holder == request.RunId)
+                    {
+                        logger.LogInformation("leaving duplicate attempt {RunId} unacknowledged while its owner finishes", request.RunId);
+                    }
+                    else
+                    {
+                        logger.LogInformation("skipping run {RunId} for {Pr}: claim held by {Holder}", request.RunId, request.Pr, holder);
+                        if (await AcknowledgeAsync())
+                            tracker.Set(request.RunId, request.Pr, RunState.Skipped, "claim lost while queued", request.Kind);
+                    }
+                    continue;
                 }
 
+                ownsClaim = true;
+                tracker.Register(request);
                 ctx = new ReviewContext(request.Pr, _Clock.GetUtcNow(), request.RunId)
                 {
                     RunKind = request.Kind,
-                    PublishGuard = () => claims.IsHeldBy(request.Pr, request.RunId),
+                    PublishGuard = () => claims.IsHeldBy(request.Pr, request.RunId, lease.Token) && activeHeartbeat.IsValid,
                     EnqueueContext = request.EnqueueContext,
                     Trigger = request.Trigger,
                     ForceReview = request.ForceReview,
@@ -114,36 +138,17 @@ public sealed class ReviewWorker(
                 logger.LogInformation("review run {RunId} started for {Pr}", request.RunId, request.Pr);
                 ReviewTelemetry.ReviewsStarted.Add(1, repoTag);
 
-                // Keep the reservation alive for the whole run so a review that outlives the
-                // claim TTL does not admit a duplicate; the publish guard still fails the run
-                // safely if the claim is ever lost. The durable queue's claim lease (default
-                // 10 min) renews on the same tick, so the interval is capped well under it —
-                // the in-memory TTL alone would allow a 30-minute cadence.
-                using var heartbeatCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-                var heartbeatInterval = TimeSpan.FromTicks(Math.Max(claims.Ttl.Ticks / 4, TimeSpan.FromSeconds(1).Ticks));
-                if (heartbeatInterval > TimeSpan.FromMinutes(3))
-                {
-                    heartbeatInterval = TimeSpan.FromMinutes(3);
-                }
-
-                var heartbeat = new ClaimHeartbeat(
-                        claims, request.Pr, request.RunId, heartbeatInterval,
-                        time: _Clock,
-                        renewDurableClaim: () => queue.RenewClaim(request.RunId))
-                    .RunUntilCancelled(heartbeatCts.Token);
-                try
-                {
-                    await pipelineBuilder.Build(request.Kind, request, ctx,
-                        new TrackedRunProgress(tracker, request.RunId)).RunAsync(ctx, stoppingToken);
-                }
-                finally
-                {
-                    heartbeatCts.Cancel();
-                    await heartbeat.ConfigureAwait(false);
-                }
+                await pipelineBuilder.Build(request.Kind, request, ctx,
+                    new TrackedRunProgress(tracker, request.RunId)).RunAsync(ctx, executionCancellation.Token);
+                activeHeartbeat.ThrowIfLost();
 
                 if (!ctx.Terminated)
+                {
                     await FinalizeExecutionAsync(ctx, TimeSpan.FromSeconds(5));
+                    if (!activeHeartbeat.IsValid)
+                        logger.LogWarning("run {RunId} finalized but lost its queue lease; preserving the committed outcome for recovery", request.RunId);
+                }
+                else activeHeartbeat.ThrowIfLost();
                 var state = ctx.Terminated ? RunState.Skipped : RunState.Completed;
                 tracker.Set(request.RunId, request.Pr, state, ctx.TerminationReason, request.Kind);
                 logger.LogInformation("run {RunId} {State}: {Reason}",
@@ -156,12 +161,13 @@ public sealed class ReviewWorker(
             }
             catch (Exception ex) when (ctx is null)
             {
+                tracker.Register(request);
                 // Preflight is not execution: never replace an existing terminal result or
                 // acknowledge a request whose durable status could not be established.
                 logger.LogError(ex, "preflight failed for run {RunId}; durable records preserved and request left for reclamation", request.RunId);
                 throw;
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested && heartbeat?.IsValid != false)
             {
                 // Host shutdown mid-run: leave a truthful failure record. Best-effort with a
                 // hard timeout — never the (cancelled) stoppingToken — and if the store is
@@ -185,24 +191,57 @@ public sealed class ReviewWorker(
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, "run {RunId} for {Pr} failed", request.RunId, request.Pr);
-                // Raw exception messages can carry internal paths/URLs — keep detail in
-                // the logs, expose a generic reason through the run-status API.
-                tracker.Set(request.RunId, request.Pr, RunState.Failed, "internal error — see run log", request.Kind);
-                var tags = repoTag;
-                tags.Add(ReviewForgeTelemetry.TagResult, "failed");
-                ReviewTelemetry.ReviewsCompleted.Add(1, tags);
-                ReviewTelemetry.ReviewDurationMilliseconds.Record(
-                    Stopwatch.GetElapsedTime(runStart).TotalMilliseconds, tags);
-                await PersistFailureAsync(request, ctx, TimeSpan.FromSeconds(5));
+                var failure = ex;
+                if (heartbeat is { IsValid: false })
+                {
+                    try { heartbeat.ThrowIfLost(); }
+                    catch (Exception leaseFailure) { failure = leaseFailure; }
+                }
+                if (ctx?.Terminated == true && heartbeat is { IsValid: false })
+                {
+                    logger.LogWarning(failure, "run {RunId} lost its queue lease after a gate skip; leaving the request for reclamation", request.RunId);
+                    tracker.Remove(request.RunId);
+                }
+                else
+                {
+                    logger.LogError(failure, "run {RunId} for {Pr} failed", request.RunId, request.Pr);
+                    tracker.Set(request.RunId, request.Pr, RunState.Failed, "internal error — see run log", request.Kind);
+                    var tags = repoTag;
+                    tags.Add(ReviewForgeTelemetry.TagResult, "failed");
+                    ReviewTelemetry.ReviewsCompleted.Add(1, tags);
+                    ReviewTelemetry.ReviewDurationMilliseconds.Record(
+                        Stopwatch.GetElapsedTime(runStart).TotalMilliseconds, tags);
+                    await PersistFailureAsync(request, ctx, TimeSpan.FromSeconds(5));
+                }
             }
             finally
             {
                 // Only executions we actually started are acked here. Successful preflight
                 // of a finalized request acknowledges explicitly; failed preflight remains reclaimable.
-                if (ctx is not null) queue.Acknowledge(request.RunId);
-                ctx?.Dispose();
-                claims.Release(request.Pr, request.RunId);
+                heartbeatStop.Cancel();
+                try
+                {
+                    if (heartbeatTask is not null) await heartbeatTask.ConfigureAwait(false);
+                }
+                finally
+                {
+                    try
+                    {
+                        if (ctx is not null && !await AcknowledgeAsync())
+                        {
+                            logger.LogInformation("run {RunId} finished without owning its queue lease; request left for reclamation", request.RunId);
+                        }
+                    }
+                    finally
+                    {
+                        try { ctx?.Dispose(); }
+                        finally
+                        {
+                            if (ownsClaim) claims.Release(request.Pr, request.RunId, lease.Token);
+                            else claims.Release(request.Pr, request.RunId);
+                        }
+                    }
+                }
             }
         }
     }
@@ -227,6 +266,16 @@ public sealed class ReviewWorker(
         try
         {
             using var timeoutCts = new CancellationTokenSource(timeout);
+            // Finalization may have committed before its caller observed a fault or lease loss.
+            if (store is IRunExecutionStore finalized && await finalized.IsExecutionFinalizedAsync(request.RunId, timeoutCts.Token))
+            {
+                var terminal = await store.GetRunAsync(request.RunId, timeoutCts.Token);
+                if (terminal?.CompletedAt is null)
+                    throw new InvalidOperationException("Finalized execution has no terminal run.");
+                tracker.Set(request.RunId, request.Pr, terminal.Success ? RunState.Completed : RunState.Failed, kind: request.Kind);
+                logger.LogWarning("run {RunId} already finalized; preserving its committed outcome after a late failure", request.RunId);
+                return;
+            }
             await store.SaveRunAsync(new ReviewRun(
                 request.RunId,
                 request.Pr,

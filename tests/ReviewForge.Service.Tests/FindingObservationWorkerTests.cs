@@ -21,7 +21,7 @@ public sealed class FindingObservationWorkerTests
         var key = new PrKey("org", "project", "repo", 1);
         var queue = new InMemoryReviewQueue();
         var tracker = new RunTracker();
-        var claims = new InFlightClaims(TimeProvider.System, TimeSpan.FromHours(1));
+        var claims = new InFlightClaims();
         var store = new FakeFindingStore();
         var request = new ReviewRequest(Guid.NewGuid(), key, DateTimeOffset.UtcNow, Kind: RunKind.ReviewDraft);
         Assert.True(queue.TryEnqueue(request).Accepted);

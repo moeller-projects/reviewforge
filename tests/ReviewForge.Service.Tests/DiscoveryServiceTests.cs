@@ -652,9 +652,9 @@ public class DiscoveryServiceTests
         var report = await service.RunSweepAsync(CancellationToken.None);
 
         Assert.Single(report.Enqueued);
-        await foreach (var request in queue.ReadAllAsync(CancellationToken.None))
+        await foreach (var delivery in queue.ReadAllAsync(CancellationToken.None))
         {
-            Assert.Equal(RunState.Queued, tracker.Get(request.RunId)!.State);
+            Assert.Equal(RunState.Queued, tracker.Get(delivery.Request.RunId)!.State);
             break;
         }
     }
@@ -1035,17 +1035,15 @@ public class DiscoverySweepWorkerTests
         public int ApproximateDepth => 0;
         public EnqueueResult TryEnqueue(ReviewRequest request) => throw new InvalidOperationException("db down");
 
-        public async IAsyncEnumerable<ReviewRequest> ReadAllAsync([EnumeratorCancellation] CancellationToken ct)
+        public async IAsyncEnumerable<ClaimedReviewRequest> ReadAllAsync([EnumeratorCancellation] CancellationToken ct)
         {
             await Task.CompletedTask;
             yield break;
         }
 
-        public void Acknowledge(Guid runId)
-        {
-        }
+        public bool Acknowledge(QueueLease lease) => false;
 
-        public bool RenewClaim(Guid runId) => true;
+        public QueueLease? RenewClaim(QueueLease lease) => null;
         public ReviewRequest? TryGetQueued(Guid runId) => null;
         public QueueRunSnapshot? TryGetByRunId(Guid runId) => null;
         public Task<IReadOnlyList<QueueRunSnapshot>> GetPendingAsync(IReadOnlyCollection<PrKey> prs, CancellationToken ct)
@@ -1085,9 +1083,9 @@ public class DiscoverySweepWorkerTests
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var workerTask = worker.StartAsync(cts.Token);
 
-        await foreach (var request in queue.ReadAllAsync(CancellationToken.None))
+        await foreach (var delivery in queue.ReadAllAsync(CancellationToken.None))
         {
-            Assert.Equal(RunState.Queued, tracker.Get(request.RunId)!.State);
+            Assert.Equal(RunState.Queued, tracker.Get(delivery.Request.RunId)!.State);
             break;
         }
 
