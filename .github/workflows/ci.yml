@@ -29,6 +29,27 @@ jobs:
         with:
           dotnet-version: "11.0.x"
 
+      # AppHost uses the CLI bundle; keep this version aligned with Aspire.Hosting.AppHost.
+      - name: Install Aspire CLI (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'aspire-install.ps1'
+          Invoke-WebRequest https://aspire.dev/install.ps1 -OutFile $installer
+          & $installer -Version '17.0.1'
+          Join-Path $HOME '.aspire/bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Install Aspire CLI (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          curl -fsSL https://aspire.dev/install.sh -o "$RUNNER_TEMP/aspire-install.sh"
+          bash "$RUNNER_TEMP/aspire-install.sh" --version 17.0.1
+          echo "$HOME/.aspire/bin" >> "$GITHUB_PATH"
+
+      - name: Verify Aspire CLI
+        run: aspire --version
+
       - name: Restore
         run: dotnet restore ReviewForge.slnx --locked-mode
 

@@ -11,7 +11,8 @@ src/
   ReviewForge.Core/           pure domain + pipeline + agent loop (no IO adapters)
     Domain/                   models, ReviewGate, RunClassifier, ThreadTriage, FailureBackoff
     Analysis/                 DedupeKey (shift-proof), DiffIndex, AnchorResolver, DiffBlockSplit,
-                              homoglyph analyzer, LineEditEngine, PathSafety
+                              homoglyph analyzer, PathSafety
+    Shared/Editing/           LineEditEngine, HashLineEditor (hash-anchored edits for fix passes)
     Reasoning/                NativeReviewAgent, RepoReadTools, prompt preparation, RuleBook
     Templates/                shared embedded Scriban prompts and PR comments, ITextTemplateRenderer
     AutoFix/                  fixer registry + deterministic fixers, fix-pass prompt, applied-fix rows
@@ -24,7 +25,7 @@ src/
                               scheduler), Codex/ (OAuth file, streaming client), Chat/ (OpenAI/Codex
                               clients + LLM governor), Persistence/ (SQLite via EF Core), Filesystem/
   ReviewForge.Service/        ASP.NET host: Endpoints, Queue/ (ReviewQueue+RunTracker, InFlightClaims),
-                              Security/ (API-key filter), Logging/ (per-run JSONL), hosted workers
+                              Security/ (API keys, dashboard sessions), Dashboard/ + Components/ (Blazor UI), hosted workers
                               (ReviewWorker, DiscoverySweepWorker, CheckoutEvictionWorker,
                               ShellReaperService), Pipelines/ (AgentFactory, ReviewPipelineBuilder,
                               StageCatalog), OpenTelemetry
@@ -52,7 +53,7 @@ failed stage fails the run.
 | 6  | execute-reasoning  | agent loop: repo read tools + record_finding/record_uncertainty/task_done, sliding-window compaction, iteration cap, findings streamed to per-run `findings/{runId}.jsonl` files                                                            |
 | 7  | validate-findings  | re-anchors via snippet (AnchorResolver); rejects missing anchors and findings outside changed lines; weak snippets are downgraded to general comments                                                                                       |
 | 8  | compare-findings   | bounded fast-tier comparison against fresh Active/Pending discussions from any reviewer; clear duplicates stay visible but receive no repeated finding comment or automatic fix |
-| 9  | auto-fix-findings  | fixes (off by default): deterministic rule fixers + author-commanded `/fixit` passes; published as suggestions (default) or committed by stage 11 (`AutoFix:PublishMode=CommitOnHead`)                                                     |
+| 9  | auto-fix-findings  | fixes (off by default): deterministic rule fixers + author-commanded `/fixit` passes; published as suggestions (default) or committed by `commit-fixes` (`AutoFix:PublishMode=CommitOnHead`)                                                     |
 | 10 | begin-run          | persists the in-flight run shell (run row + finding keys, `Success=false`) so an interrupted run stays visible and later stages backfill durable rows; finalized by PersistRunStage or the startup ShellReaperService                       |
 | 11 | commit-fixes       | CommitOnHead only (no-op otherwise): commits the materialized fixes in the run's private checkout, pushes fast-forward-only to the PR source branch (claim check + head pin + server-side CAS), persists pushed_fixes rows before any reply |
 | 12 | triage-threads     | answers/resolves/reopens threads per agent decision, auto-resolves vanished findings, flags unanswered threads                                                                                                                              |
@@ -147,6 +148,7 @@ JSON-RPC message is a POST, so the submit budget would strangle a session). Tool
 `enqueue_review_draft(org, project, repositoryId, prId)` → the same submission result for a read-only draft with verification (requires `VerifyFindings:Enabled=true`),
 `get_review_findings(runId)` → validated findings (including unverified findings), stable `findingId` values, and `verification` / `verificationExplanation` metadata (`null` when unavailable for legacy runs),
 `publish_review_findings(runId, findingIds?)` → explicit publication result; omit `findingIds` to publish all eligible findings. Unverified findings require a current-head human approval; publish-all skips them until approved,
+`enqueue_resolution(org, project, repositoryId, prId)` → the same submission result for an opt-in resolution run (requires `Resolve:Enabled=true`),
 `get_review_status(runId)` → the run status or null, and `list_open_prs(project?, repositoryId?,
 maxResults=100)` → open PRs in the org with title/author/draft/branch fields (bounded — when
 `truncated` is true, narrow the filters), so an agent can call `enqueue_review` or
@@ -355,7 +357,7 @@ Runtime and EF tooling share configuration and database-path resolution. See
   published inline/general findings, including draft publication. Stored findings and API
   responses retain suggestions; actual auto-fix suggestion blocks and commit replies are unchanged.
 - `Host:StaleShellMinutes` — 10 by default. At startup, in-flight run shells
-  (persisted by begin-run, never finalized — a crash between stages 9 and 13) older than
+  (persisted by begin-run, never finalized — a crash between begin-run and persist-run) older than
   this are reaped and finalized as failures so a crashed head can be re-reviewed after a
   bounded window.
 - `Persistence:Retention:Days` / `MinRunsPerPr` — 30 / 5. Old store runs are pruned at the
@@ -388,7 +390,7 @@ In the default **Suggestion** mode every fix ReviewForge produces is an ADO ` ``
 block the PR author applies with one click; the pipeline performs zero checkout writes and
 the PAT keeps comment-only permissions. In **CommitOnHead** mode
 (`AutoFix:PublishMode=CommitOnHead`) accepted fixes are committed in a run-scoped private
-checkout and pushed fast-forward-only to the PR source branch (stage 11: claim re-check
+checkout and pushed fast-forward-only to the PR source branch (`commit-fixes`: claim re-check
 immediately before push, remote-tip pin, server-side compare-and-swap — never a force-push).
 CommitOnHead additionally requires the PAT to have **Contribute** on the target repos, and a
 branch-policy rejection fails the run visibly (a configuration fact, not a transient error).
@@ -689,6 +691,9 @@ same change.
 
 - Agent filesystem is read-only, rooted at the checkout, escape-proof, deny-regex for
   `.git`, `.env*`, `*.pem`, `*.key`, `secrets`. No shell tool exists.
-- ADO writes happen only in stages 8–10. PAT is never logged.
+- Azure DevOps writes happen in `commit-fixes` (push), `triage-threads` and
+  `publish-findings` (review pipeline), `resolve-commit-push` and `reply-comments` (resolve
+  pipeline), and outside pipelines in explicit draft publication and pushed-fix recovery.
+  The PAT is never logged.
 - Codex auth file is rewritten atomically (temp + move) on token rotation.
 - No engine fallback: a failed stage fails the run (exit/visible in status), never silently.
