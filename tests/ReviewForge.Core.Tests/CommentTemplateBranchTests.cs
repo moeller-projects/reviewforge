@@ -1,3 +1,6 @@
+using ReviewForge.Core.AutoFix;
+using ReviewForge.Core.Domain;
+using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Templates;
 using Xunit;
 
@@ -5,6 +8,40 @@ namespace ReviewForge.Core.Tests;
 
 public sealed class CommentTemplateBranchTests
 {
+    [Theory]
+    [InlineData("critical", "😱", "Must fix")]
+    [InlineData("high", "😨", "Must fix")]
+    [InlineData("medium", "😟", "Should fix")]
+    [InlineData("low", "🤔", "Nice to have")]
+    [InlineData("info", "😌", "Nice to have")]
+    [InlineData("CrItIcAl", "😱", "Must fix")]
+    [InlineData("HiGh", "😨", "Must fix")]
+    [InlineData("MeDiUm", "😟", "Should fix")]
+    [InlineData("LoW", "🤔", "Nice to have")]
+    [InlineData("InFo", "😌", "Nice to have")]
+    public void Finding_paths_use_case_insensitive_action_labels_and_metadata_footers(
+        string severity, string icon, string action)
+    {
+        var finding = new RichFinding
+        {
+            RuleId = "rule", Title = "title", Severity = severity, Category = "bug", Description = "description",
+            PublicationMarker = "<!--reviewforge:test-->",
+        };
+        var ordinary = CommentFormatter.FormatFinding(finding);
+        finding.AppliedFix = new AppliedFix("key", new FixProposal("src/A.cs", 1, 1, "replacement", "rationale"));
+        var deterministic = CommentFormatter.FormatFinding(finding);
+
+        Assert.Contains($"\n\n### {icon} {action}: title\n\ndescription", ordinary);
+        Assert.Contains($"\n\n### 🔧 {action}: title\n\ndescription", deterministic);
+        foreach (var body in new[] { ordinary, deterministic })
+        {
+            Assert.StartsWith(CommentFormatter.BotPreamble, body);
+            Assert.Contains($"\n\n<small>`{severity}` / `rule` / `bug`</small>\n", body);
+            Assert.EndsWith("\n\n<!--reviewforge:test-->", body);
+        }
+        Assert.Contains("**Fix available** — rationale\n\n```suggestion\nreplacement\n```\n\n<small>", deterministic);
+    }
+
     [Theory]
     [InlineData("Fixed", "abcdef1", "fix: update", "applied", null, null, "Fixed in abcdef1 — fix: update. applied")]
     [InlineData("Fixed", "abcdef1", null, null, null, null, "Fixed in abcdef1 — applied the requested correction. ")]

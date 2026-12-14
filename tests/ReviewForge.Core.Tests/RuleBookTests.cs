@@ -7,6 +7,82 @@ namespace ReviewForge.Core.Tests;
 
 public sealed class RuleBookTests
 {
+    [Theory]
+    [InlineData("id")]
+    [InlineData("title")]
+    [InlineData("description")]
+    [InlineData("category")]
+    [InlineData("severity")]
+    [InlineData("enabled")]
+    public void Hash_changes_for_each_rule_field_without_a_version_bump(string field)
+    {
+        var rule = new Rule("example", "Title", "Description", "bug", "medium", true);
+        var changed = field switch
+        {
+            "id" => rule with { Id = "another" },
+            "title" => rule with { Title = "Another title" },
+            "description" => rule with { Description = "Different exclusions" },
+            "category" => rule with { Category = "security" },
+            "severity" => rule with { DefaultSeverity = "high" },
+            _ => rule with { Enabled = false },
+        };
+        var pack = new RulePack("custom", "Custom", 1, new(true, [], [], []), [rule]);
+
+        Assert.NotEqual(new RuleBook([pack]).VersionHash,
+            new RuleBook([pack with { Rules = [changed] }]).VersionHash);
+    }
+
+    [Theory]
+    [InlineData("id")]
+    [InlineData("title")]
+    [InlineData("version")]
+    [InlineData("always")]
+    [InlineData("extensions")]
+    [InlineData("patterns")]
+    [InlineData("roots")]
+    public void Hash_changes_for_pack_metadata_and_activation(string field)
+    {
+        var pack = new RulePack("custom", "Custom", 1, new(true, [], [], []), []);
+        var changed = field switch
+        {
+            "id" => pack with { Id = "another" },
+            "title" => pack with { Title = "Another title" },
+            "version" => pack with { Version = 2 },
+            "always" => pack with { Activation = pack.Activation with { Always = false } },
+            "extensions" => pack with { Activation = pack.Activation with { Extensions = [".cs"] } },
+            "patterns" => pack with { Activation = pack.Activation with { PathPatterns = ["src/*"] } },
+            _ => pack with { Activation = pack.Activation with { RootFiles = [".marker"] } },
+        };
+
+        Assert.NotEqual(new RuleBook([pack]).VersionHash, new RuleBook([changed]).VersionHash);
+    }
+
+    [Fact]
+    public void Hash_ignores_pack_rule_and_activation_list_order()
+    {
+        var a = new Rule("a", "A", "First", "bug", "medium", true);
+        var b = a with { Id = "b" };
+        var pack = new RulePack("custom", "Custom", 1,
+            new(false, [".cs", ".ts"], ["src/*", "lib/*"], ["a.json", "b.json"]), [a, b]);
+        var other = pack with { Id = "other", Rules = [] };
+        var reordered = pack with
+        {
+            Rules = [b, a],
+            Activation = new(false, [".ts", ".cs"], ["lib/*", "src/*"], ["b.json", "a.json"]),
+        };
+
+        Assert.Equal(new RuleBook([pack, other]).VersionHash, new RuleBook([other, reordered]).VersionHash);
+    }
+
+    [Fact]
+    public void Hash_does_not_alias_delimiters_or_field_boundaries()
+    {
+        var pack = new RulePack("a|b", "c", 1, new(true, [], [], []), []);
+
+        Assert.NotEqual(new RuleBook([pack]).VersionHash,
+            new RuleBook([pack with { Id = "a", Title = "b|c" }]).VersionHash);
+    }
+
     [Fact]
     public void Compose_reuses_embedded_pack_instances()
     {

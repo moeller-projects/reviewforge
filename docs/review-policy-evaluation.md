@@ -55,6 +55,33 @@ For live evaluation:
 6. Inspect verifier abstentions and strict-draft failures. Repeating the original claim is
    not independent evidence; unsupported certainty is not a successful evaluation.
 
+## Offline quality-loop foundations
+
+The developer tools in [`tools/review-quality`](../tools/review-quality/README.md) provide a read-only
+per-rule decision report, frozen executable examples, an isolated draft driver, per-run scoring and
+paired analysis. They never publish comments. Dashboard acceptance rates are preference signals,
+not correctness labels. Unknown claims require blinded human adjudication, not automatic noise labels.
+
+The driver uses the real draft pipeline with synthetic PR/Git ports, fresh SQLite persistence and
+separate source/expected-label inputs. It captures filtered observations, evidence, effective hashes
+and usage, not conversation transcripts. The runner interleaves current/candidate repetitions and
+withholds analyzer-ready input when any planned capture is missing or invalid. Paired analysis
+checks provenance/sample/adjudication gates, reports failures and handles zero/missing denominators.
+
+Default scripted-reference runs establish instrument/pipeline behavior only. Real provider use
+requires an explicit live invocation and separate authorization; no live-model improvement follows
+from passing deterministic tests. The retained candidate changes are now implemented for evaluation:
+comparison includes explicit won't-fix/by-design decisions without hiding new impact; comments show
+action labels and metadata footers; review prompts require a concrete case and stated workload;
+verification receives the original operator rule snapshot; resolve prompts inspect shared causes
+without expanding edit authority. Measured improvement plus regression cases remain merge-readiness
+evidence, not a prerequisite to writing these candidates. See the [execution ledger](../plans/review-quality-loop-progress.md).
+
+`RuleBook.VersionHash` now includes full rule and activation definitions using canonical JSON, so
+changing exclusions, categories or severities changes provenance without depending on a version bump.
+Pack-version discipline still applies to human-visible manifests. Historical title-only hashes and
+new full-definition hashes must not be treated as the same provenance algorithm.
+
 ## Acceptance-scope cases
 
 `PromptPolicyRegressionTests` retains each scope/criterion/diff in the assembled prompt while

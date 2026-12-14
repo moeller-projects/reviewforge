@@ -33,15 +33,7 @@ public sealed class ExecuteReasoningStage(
         using var findingsJsonl = findingsDir is null
             ? null
             : new StreamWriter(Path.Combine(findingsDir, $"{ctx.RunId:N}.jsonl"), append: true) {AutoFlush = true};
-        ctx.Reasoning = ctx.Reasoning with
-        {
-            Collector = new ReviewCollector(
-                ctx.Fetch.PriorRun?.FindingKeys, findingsJsonl, ctx.RunId, ctx.Fetch.PullRequest?.SourceCommitSha),
-        };
-
-        // Status-aware dedupe: known keys whose live thread is Fixed/Closed
-        // resurface when regressed verbatim; Active/Pending threads keep suppressing.
-        // Threads were fetched at stage 1 — no extra ADO call.
+        // Fixed/Closed history must retain the existing regression path even when a decision shares its key.
         ctx.Fetch = ctx.Fetch with
         {
             ResolvedKeys = ctx.Fetch.Threads
@@ -49,6 +41,15 @@ public sealed class ExecuteReasoningStage(
                             && t.Status is ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed)
                 .Select(t => t.DedupeKey!)
                 .ToHashSet(StringComparer.Ordinal),
+        };
+        var decisionKeys = ctx.Fetch.Threads.Where(t => t.IsDecision && t.DedupeKey is not null)
+            .Select(t => t.DedupeKey!).ToHashSet(StringComparer.Ordinal);
+        ctx.Reasoning = ctx.Reasoning with
+        {
+            // A decision key alone cannot distinguish a repeated claim from materially new impact.
+            Collector = new ReviewCollector(
+                ctx.Fetch.PriorRun?.FindingKeys.Where(key => !decisionKeys.Contains(key) || ctx.Fetch.ResolvedKeys.Contains(key)),
+                findingsJsonl, ctx.RunId, ctx.Fetch.PullRequest?.SourceCommitSha),
         };
         logger?.LogDebug("computed resolved finding keys for {Pr}: count={ResolvedKeyCount}", ctx.Pr, ctx.Fetch.ResolvedKeys.Count);
 
@@ -119,6 +120,7 @@ public sealed class ExecuteReasoningStage(
 
         var ruleBook = agent.ComposeRuleBook(ctx.Fetch.ChangedFiles, rootFiles);
         ctx.DiagnosticRuleBookVersion = ruleBook.VersionHash;
+        ctx.Reasoning = ctx.Reasoning with { RuleBook = ruleBook };
         var prompt = PromptBuilder.Build(new PromptInput(
             Pr: ctx.RequirePullRequest(), Kind: ctx.Classification.Kind, WorkItems: ctx.Fetch.WorkItems, ChangedFiles: ctx.Fetch.ChangedFiles,
             PendingReplies: ctx.Classification.PendingReplies, DiffText: ctx.Repository.DiffText, Enrichment: null, ContextNames: ctx.Reasoning.ContextStore.Names,

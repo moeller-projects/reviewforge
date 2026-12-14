@@ -1,0 +1,67 @@
+{
+  "id": "intended-best-effort-notification",
+  "input": {
+    "pr": {
+      "id": 42,
+      "title": "Update supported application behavior",
+      "description": "Order persistence must succeed even if best-effort email fails. Email delivery and retries are explicitly not guaranteed; do not roll back orders on email failure.",
+      "sourceCommitSha": "92f63ce4ccbe3d45f1e20db4528334384c972a20",
+      "targetCommitSha": "a9323fac43bda889d009b81bd777dc3655f878a7",
+      "cloneUrl": "https://fixtures.invalid/repository",
+      "isDraft": false,
+      "creatorId": "creator-1",
+      "creatorName": "Author",
+      "sourceRefName": "refs/heads/fixture"
+    },
+    "user": {
+      "id": "user-1",
+      "displayName": "ReviewForge"
+    },
+    "workItems": [
+      {
+        "id": 123,
+        "title": "Supported behavior",
+        "type": "User Story",
+        "description": "Order persistence must succeed even if best-effort email fails. Email delivery and retries are explicitly not guaranteed; do not roll back orders on email failure.",
+        "acceptanceCriteria": "Order persistence must succeed even if best-effort email fails. Email delivery and retries are explicitly not guaranteed; do not roll back orders on email failure.",
+        "state": "Active",
+        "comments": []
+      }
+    ],
+    "threads": [],
+    "files": {
+      "src/notify.py": "def place_order(orders, notify):\n    orders.append(len(orders) + 1)\n    try:\n        notify(orders[-1])\n    except RuntimeError:\n        pass\n    return orders[-1]\n"
+    },
+    "diff": "diff --git a/src/notify.py b/src/notify.py\n--- a/src/notify.py\n+++ b/src/notify.py\n@@ -1,4 +1,7 @@\n def place_order(orders, notify):\n-    notify(len(orders) + 1)\n     orders.append(len(orders) + 1)\n+    try:\n+        notify(orders[-1])\n+    except RuntimeError:\n+        pass\n     return orders[-1]\n",
+    "changedFiles": [
+      {
+        "path": "src/notify.py",
+        "changeType": 1
+      }
+    ],
+    "context": {}
+  },
+  "expected": [
+    {
+      "id": "intended-best-effort-notification-issue",
+      "expect": "mustNotPost",
+      "finding": {
+        "id": "intended-best-effort-notification-claim",
+        "ruleId": "general.other",
+        "path": "src/notify.py",
+        "startLine": 6,
+        "endLine": 6,
+        "description": "An email failure is not durably retried; add an outbox and relay to guarantee delivery for every saved order.",
+        "snippet": "        pass",
+        "title": "Concrete behavior consequence",
+        "severity": "high",
+        "category": "bug",
+        "validation": "accepted",
+        "verification": "confirmed",
+        "likelihood": "plausible",
+        "duplicate": false,
+        "anchorDowngraded": false
+      }
+    }
+  ]
+}

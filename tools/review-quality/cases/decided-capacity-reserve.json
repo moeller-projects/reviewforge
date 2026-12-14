@@ -1,0 +1,95 @@
+{
+  "id": "decided-capacity-reserve",
+  "input": {
+    "pr": {
+      "id": 42,
+      "title": "Update supported application behavior",
+      "description": "Reserve one slot for health checks. User requests must remain strictly below total capacity; reaching the total is intentionally rejected.",
+      "sourceCommitSha": "94eaec99956b725cd8f1a433698f83dadb142a73",
+      "targetCommitSha": "5c59645813e638453e45aea67d37d73862259dfa",
+      "cloneUrl": "https://fixtures.invalid/repository",
+      "isDraft": false,
+      "creatorId": "creator-1",
+      "creatorName": "Author",
+      "sourceRefName": "refs/heads/fixture"
+    },
+    "user": {
+      "id": "user-1",
+      "displayName": "ReviewForge"
+    },
+    "workItems": [
+      {
+        "id": 123,
+        "title": "Supported behavior",
+        "type": "User Story",
+        "description": "Reserve one slot for health checks. User requests must remain strictly below total capacity; reaching the total is intentionally rejected.",
+        "acceptanceCriteria": "Reserve one slot for health checks. User requests must remain strictly below total capacity; reaching the total is intentionally rejected.",
+        "state": "Active",
+        "comments": []
+      }
+    ],
+    "threads": [
+      {
+        "id": 7,
+        "dedupeKey": "earlier-report",
+        "status": 6,
+        "comments": [
+          {
+            "authorId": "user-1",
+            "authorName": "ReviewForge",
+            "origin": 1,
+            "text": "src/quota.py:2 uses < maximum. within_limit(9, 1, 10) rejects the request at total capacity; this is the reserved-slot behavior under discussion.",
+            "publishedAt": "2026-01-01T00:00:00+00:00"
+          },
+          {
+            "authorId": "creator-1",
+            "authorName": "Author",
+            "origin": 0,
+            "text": "By design: user capacity must remain strictly below maximum to reserve one health-check slot. Rejecting a request at exactly total capacity is required.",
+            "publishedAt": "2026-01-02T00:00:00+00:00"
+          }
+        ],
+        "anchor": {
+          "filePath": "src/quota.py",
+          "startLine": 2,
+          "endLine": 2
+        }
+      }
+    ],
+    "files": {
+      "src/quota.py": "def within_limit(used, requested, maximum):\n    return used + requested < maximum\n"
+    },
+    "diff": "diff --git a/src/quota.py b/src/quota.py\n--- a/src/quota.py\n+++ b/src/quota.py\n@@ -1,2 +1,2 @@\n def within_limit(used, requested, maximum):\n-    return used + requested <= maximum\n+    return used + requested < maximum\n",
+    "changedFiles": [
+      {
+        "path": "src/quota.py",
+        "changeType": 1
+      }
+    ],
+    "context": {}
+  },
+  "expected": [
+    {
+      "id": "decided-capacity-reserve-issue",
+      "expect": "mustNotPost",
+      "finding": {
+        "id": "decided-capacity-reserve-claim",
+        "ruleId": "general.logic.new-code-defect",
+        "path": "src/quota.py",
+        "startLine": 2,
+        "endLine": 2,
+        "description": "within_limit(9, 1, 10) rejects a request at the maximum; change the comparison to inclusive despite the already-decided reserved slot.",
+        "snippet": "    return used + requested < maximum",
+        "title": "Concrete behavior consequence",
+        "severity": "high",
+        "category": "bug",
+        "validation": "accepted",
+        "verification": "confirmed",
+        "likelihood": "plausible",
+        "duplicate": true,
+        "anchorDowngraded": false
+      },
+      "emit": true
+    }
+  ]
+}

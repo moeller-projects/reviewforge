@@ -34,7 +34,8 @@ public sealed class ResolveGateStage(
         var lastResolveRun = apiManual ? null : await store.GetLastCompletedResolveRunAsync(ctx.Pr, ct).ConfigureAwait(false);
         var priorActions = await store.GetResolveActionsAsync(ctx.Pr, [], ct).ConfigureAwait(false);
         var activeThreads = ctx.Fetch.Threads
-            .Where(thread => thread.Status is not (ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed)
+            .Where(thread => !thread.IsDecision
+                             && thread.Status is not (ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed)
                              && thread.Comments.Any(comment => comment.IsHuman))
             .Select(thread => thread.Id).ToHashSet();
         var deferredThreadIds = priorActions

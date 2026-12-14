@@ -114,7 +114,8 @@ public sealed class ReplyCommentsStage(
         => setFixedStatus
            && action.Outcome == ResolutionOutcome.Fixed
            && threads.TryGetValue(action.ThreadId, out var thread)
-           && thread.DedupeKey is not null;
+           && thread.DedupeKey is not null
+           && !thread.IsDecision;
 
     internal static string FormatOutcome(ReviewContext ctx, ResolveAction action,
         IReadOnlyDictionary<int, AppliedResolution> applied, ITextTemplateRenderer renderer)

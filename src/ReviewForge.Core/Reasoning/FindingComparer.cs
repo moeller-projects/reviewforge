@@ -37,19 +37,19 @@ public sealed class FindingComparer(IChatClientFactory chatFactory, ITextTemplat
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(120));
-        var discussions = threads.Where(t => t.Status is ReviewThreadStatus.Active or ReviewThreadStatus.Pending)
+        var discussions = threads.Where(t => t.IsDecision || t.Status is ReviewThreadStatus.Active or ReviewThreadStatus.Pending)
             .Where(t => t.Comments.Any(c => !string.IsNullOrWhiteSpace(c.Text))).ToArray();
         var results = new Dictionary<string, FindingComparison>(StringComparer.Ordinal);
         if (discussions.Length == 0)
         {
             foreach (var finding in candidates)
                 results.Add(finding.DedupeKey!, new(head, FindingComparisonStatus.NoMatch, [],
-                    "No nonempty Active/Pending PR discussions.", DateTimeOffset.UtcNow));
+                    "No nonempty open or decision PR discussions.", DateTimeOffset.UtcNow));
         }
         else
         {
             var instructions = renderer.Render("Prompts/compare-findings");
-            var discussionData = JsonSerializer.SerializeToElement(discussions.Select(t => new { t.Id, t.Status, t.Anchor, t.Comments }), JsonOptions);
+            var discussionData = JsonSerializer.SerializeToElement(discussions.Select(t => new { t.Id, Status = t.Status.ToString(), t.Anchor, t.Comments }), JsonOptions);
             EnsurePromptBudget(discussionData.GetRawText(), instructions);
             var prompts = candidates.Select(f =>
             {

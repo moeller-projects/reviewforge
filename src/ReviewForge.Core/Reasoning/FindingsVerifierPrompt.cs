@@ -1,5 +1,6 @@
 using System.Text;
 using ReviewForge.Core.Domain;
+using ReviewForge.Core.Reasoning.Rules;
 using ReviewForge.Core.Templates;
 
 namespace ReviewForge.Core.Reasoning;
@@ -19,12 +20,14 @@ public static class FindingsVerifierPrompt
         + Environment.NewLine + ScribanTextTemplateRenderer.Default.Render("Prompts/verify-findings-likelihood");
 
     /// <summary>Includes each complete cleaned claim, suggestion and usable local slice or
-    /// skips it with a reason. Submission identity comes from the manifest, never rendered text.</summary>
+    /// skips it with a reason. Captured operator rule text is outside the untrusted boundary and
+    /// counts against the same budget. Submission identity comes from the manifest, never rendered text.</summary>
     public static BuildResult Build(
         IReadOnlyList<RichFinding> candidates,
         Func<FindingAnchor, string?> slice,
         int maxPromptChars,
-        ITextTemplateRenderer? renderer = null)
+        ITextTemplateRenderer? renderer = null,
+        RuleBook? ruleBook = null)
     {
         renderer ??= ScribanTextTemplateRenderer.Default;
         var sb = new StringBuilder(maxPromptChars);
@@ -34,6 +37,12 @@ public static class FindingsVerifierPrompt
         if (header.Length <= maxPromptChars) sb.Append(header);
         foreach (var finding in candidates)
         {
+            Rule? rule = null;
+            if (ruleBook is not null && !ruleBook.TryGetRule(finding.RuleId, out rule))
+            {
+                skipped.Add(new(finding.DedupeKey, "rule-unavailable"));
+                continue;
+            }
             var fileSlice = finding.Anchor is { } a ? PromptText.Clean(slice(a)) : null;
             if (string.IsNullOrWhiteSpace(fileSlice))
             {
@@ -47,6 +56,9 @@ public static class FindingsVerifierPrompt
                 Nl = Environment.NewLine,
                 Key = PromptText.Clean(finding.DedupeKey),
                 Rule = PromptText.Clean(finding.RuleId),
+                HasRule = rule is not null,
+                TrustedRule = rule?.Id,
+                RuleDescription = rule?.Description,
                 Severity = PromptText.Clean(finding.Severity),
                 Path = PromptText.Clean(anchor.FilePath),
                 anchor.StartLine,

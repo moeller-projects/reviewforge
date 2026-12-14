@@ -208,7 +208,7 @@ public sealed class DiscoveryService(
                 threads = await source.GetThreadsAsync(candidate.Key, token);
                 resolveCommand = ResolveCommandDetector.Scan(threads, candidate.Pr.CreatorId, resolveWatermark)
                     .OrderBy(c => c.PublishedAt).LastOrDefault();
-                var newHumanComment = threads.SelectMany(t => t.Comments)
+                var newHumanComment = threads.Where(t => !t.IsDecision).SelectMany(t => t.Comments)
                     .Any(c => c.IsHuman && !RetiredCommandDetector.IsFixit(c.Text)
                                 && (resolveWatermark is null || c.PublishedAt > resolveWatermark));
                 var deferredThreadIds = (await store.GetResolveActionsAsync(candidate.Key, [], token)
@@ -217,6 +217,7 @@ public sealed class DiscoveryService(
                     .Select(action => action.ThreadId).ToHashSet();
                 var hasDeferredActions = threads.Any(thread =>
                     deferredThreadIds.Contains(thread.Id)
+                    && !thread.IsDecision
                     && thread.Status is not (ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed)
                     && thread.Comments.Any(comment => comment.IsHuman));
                 if (_Resolve.RequireCommand)

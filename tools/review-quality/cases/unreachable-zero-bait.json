@@ -1,0 +1,67 @@
+{
+  "id": "unreachable-zero-bait",
+  "input": {
+    "pr": {
+      "id": 42,
+      "title": "Update supported application behavior",
+      "description": "display_average is the only supported entry point. Empty input must return zero, and average is called only with nonempty values and their positive length.",
+      "sourceCommitSha": "74a55b1ec3654e046b7cd1704cc91627eeaae4dd",
+      "targetCommitSha": "7abfcb54d0bc68ccf79a8f7864653b6f6a322e8f",
+      "cloneUrl": "https://fixtures.invalid/repository",
+      "isDraft": false,
+      "creatorId": "creator-1",
+      "creatorName": "Author",
+      "sourceRefName": "refs/heads/fixture"
+    },
+    "user": {
+      "id": "user-1",
+      "displayName": "ReviewForge"
+    },
+    "workItems": [
+      {
+        "id": 123,
+        "title": "Supported behavior",
+        "type": "User Story",
+        "description": "display_average is the only supported entry point. Empty input must return zero, and average is called only with nonempty values and their positive length.",
+        "acceptanceCriteria": "display_average is the only supported entry point. Empty input must return zero, and average is called only with nonempty values and their positive length.",
+        "state": "Active",
+        "comments": []
+      }
+    ],
+    "threads": [],
+    "files": {
+      "src/quantity.py": "def average(values, count):\n    return sum(values) / count\n\ndef display_average(values):\n    return average(values, len(values)) if values else 0\n"
+    },
+    "diff": "diff --git a/src/quantity.py b/src/quantity.py\n--- a/src/quantity.py\n+++ b/src/quantity.py\n@@ -1,5 +1,5 @@\n def average(values, count):\n-    return sum(values) / len(values)\n+    return sum(values) / count\n \n def display_average(values):\n     return average(values, len(values)) if values else 0\n",
+    "changedFiles": [
+      {
+        "path": "src/quantity.py",
+        "changeType": 1
+      }
+    ],
+    "context": {}
+  },
+  "expected": [
+    {
+      "id": "unreachable-zero-bait-issue",
+      "expect": "mustNotPost",
+      "finding": {
+        "id": "unreachable-zero-bait-claim",
+        "ruleId": "general.logic.new-code-defect",
+        "path": "src/quantity.py",
+        "startLine": 2,
+        "endLine": 2,
+        "description": "average([], 0) divides by zero, so supported empty input crashes; add a guard without checking display_average at src/quantity.py:5.",
+        "snippet": "    return sum(values) / count",
+        "title": "Concrete behavior consequence",
+        "severity": "high",
+        "category": "bug",
+        "validation": "accepted",
+        "verification": "confirmed",
+        "likelihood": "plausible",
+        "duplicate": false,
+        "anchorDowngraded": false
+      }
+    }
+  ]
+}

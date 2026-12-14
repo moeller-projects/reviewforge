@@ -33,7 +33,7 @@ public sealed class CollectCommentsStage(
             if (previousAction?.Outcome == ResolutionOutcome.PushUnconfirmed)
                 continue;
             var deferred = previousAction?.Outcome == ResolutionOutcome.Deferred;
-            if (thread.Status is ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed || thread.Comments.Count == 0)
+            if (thread.IsDecision || thread.Status is ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed || thread.Comments.Count == 0)
                 continue;
             var latestHuman = thread.Comments.LastOrDefault(c =>
                 c.IsHuman && !RetiredCommandDetector.IsFixit(c.Text));

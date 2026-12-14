@@ -8,6 +8,7 @@ using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Pipeline.Stages;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Reasoning;
+using ReviewForge.Core.Reasoning.Rules;
 using ReviewForge.Testing;
 using Xunit;
 
@@ -15,6 +16,73 @@ namespace ReviewForge.Core.Tests.PipelineTests;
 
 public sealed class VerifyFindingsStageTests : IDisposable
 {
+    [Fact]
+    public async Task Verification_uses_the_same_rulebook_snapshot_even_after_an_operator_override_changes()
+    {
+        var rulesDir = _RepoDir + "-rules";
+        Directory.CreateDirectory(rulesDir);
+        var overridePath = Path.Combine(rulesDir, "general.json");
+        void WriteRule(string description) => File.WriteAllText(overridePath, JsonSerializer.Serialize(new RulePack(
+            "general", "General", 1, new(true, [], [], []),
+            [new Rule("general.other", "Other", description, "security", "high", true)])));
+        const string original = "Captured operator exclusions: verify existing parameterization.";
+        const string replacement = "Changed operator exclusions that must not replace the captured snapshot.";
+        try
+        {
+            WriteRule(original);
+            var chat = new ScriptedChatClient(
+                ScriptedChatClient.FunctionCalls(("GetRulebook", new Dictionary<string, object?> { ["pack"] = "general" })),
+                ScriptedChatClient.FunctionCalls(("RecordFinding", new Dictionary<string, object?>
+                {
+                    ["ruleId"] = "general.other", ["title"] = "Raw query", ["severity"] = "high", ["category"] = "security",
+                    ["description"] = "The changed query accepts untrusted input.", ["snippet"] = "var query = raw;",
+                    ["filePath"] = "src/A.cs", ["startLine"] = 2,
+                })),
+                ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> { ["reviewSummary"] = "Checked the query." })));
+            var agent = new NativeReviewAgent(new FakeChatClientFactory(chat), new AgentOptions { RuleSetsPath = rulesDir });
+            var source = new FakePullRequestSource();
+            using var ctx = Ctx();
+            ctx.Fetch = ctx.Fetch with { PullRequest = source.Pr, ChangedFileManifest = [new("src/A.cs", ChangedFileType.Edit)] };
+            ctx.Repository = ctx.Repository with { DiffText = "diff --git a/src/A.cs b/src/A.cs\n--- a/src/A.cs\n+++ b/src/A.cs\n@@ -2 +2 @@\n-return 0;\n+var query = raw;\n" };
+            ctx.Repository = ctx.Repository with { Diff = ReviewForge.Core.Analysis.DiffIndex.Parse(ctx.Repository.DiffText) };
+            await new ExecuteReasoningStage(agent, 24_000, 12_000, trivialDiffSkipEnabled: false).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+            var captured = Assert.IsType<RuleBook>(ctx.Reasoning.RuleBook);
+            Assert.Equal(original, captured.Rules["general.other"].Description);
+            ctx.Validation = ctx.Validation with { AcceptedFindings = ctx.RequireResult().Findings };
+            WriteRule(replacement);
+            Assert.NotEqual(captured.VersionHash, agent.ComposeRuleBook(["src/A.cs"], []).VersionHash);
+            var key = Assert.Single(ctx.Validation.AcceptedFindings).DedupeKey!;
+            chat.Reset(ScriptedChatClient.Text(JsonSerializer.Serialize(new[] { new { key, verdict = "confirmed", reason = "src/A.cs:2", likelihood = "plausible" } })));
+
+            await new VerifyFindingsStage(agent, new() { Enabled = true }).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+
+            var prompt = chat.Received.Last().Last().Text!;
+            Assert.Contains(original, prompt);
+            Assert.DoesNotContain(replacement, prompt);
+            Assert.Same(captured, ctx.Reasoning.RuleBook);
+            Assert.Equal(captured.VersionHash, ctx.DiagnosticRuleBookVersion);
+            Assert.Equal(FindingVerificationStatus.Confirmed, Assert.Single(ctx.SnapshotFindingObservations()).Verification);
+        }
+        finally { Directory.Delete(rulesDir, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_missing_captured_rule_is_visible_and_never_sent_to_the_model(bool draft)
+    {
+        using var ctx = draft ? DraftCtx(Finding("k1")) : Ctx(Finding("k1"));
+        ctx.Reasoning = ctx.Reasoning with { RuleBook = new RuleBook([]) };
+        var chat = new ScriptedChatClient();
+        var error = await Record.ExceptionAsync(() => Stage(chat).ExecuteAsync(ctx, TestContext.Current.CancellationToken));
+
+        if (draft) Assert.IsType<InvalidOperationException>(error);
+        else Assert.Null(error);
+        Assert.Equal(0, chat.Calls);
+        Assert.Equal("rule-unavailable", Assert.Single(ctx.SnapshotFindingObservations()).VerificationReason);
+        Assert.Equal(FindingVerificationStatus.Unverified, ctx.SnapshotFindingObservations()[0].Verification);
+    }
+
     [Fact]
     public async Task Likelihood_counter_records_retained_verdict_grades_with_rule_and_likelihood_tags()
     {

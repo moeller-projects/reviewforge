@@ -1,0 +1,58 @@
+{
+  "id": "rename-breaks-reader",
+  "input": {
+    "pr": {
+      "id": 42,
+      "title": "Update supported application behavior",
+      "description": "Review the changed behavior against its callers.",
+      "sourceCommitSha": "165ce2848bc00820197d12d67d35bdc6bca83f03",
+      "targetCommitSha": "5a807598e54e960492ba5c7214172be60381dbdd",
+      "cloneUrl": "https://fixtures.invalid/repository",
+      "isDraft": false,
+      "creatorId": "creator-1",
+      "creatorName": "Author",
+      "sourceRefName": "refs/heads/fixture"
+    },
+    "user": {
+      "id": "user-1",
+      "displayName": "ReviewForge"
+    },
+    "workItems": [],
+    "threads": [],
+    "files": {
+      "src/shape.py": "def serialize(name):\n    return {\"display_name\": name}\n",
+      "src/feed.py": "def render(record):\n    return record[\"name\"].upper()\n"
+    },
+    "diff": "diff --git a/src/shape.py b/src/shape.py\n--- a/src/shape.py\n+++ b/src/shape.py\n@@ -1,2 +1,2 @@\n def serialize(name):\n-    return {\"name\": name}\n+    return {\"display_name\": name}\n",
+    "changedFiles": [
+      {
+        "path": "src/shape.py",
+        "changeType": 1
+      }
+    ],
+    "context": {}
+  },
+  "expected": [
+    {
+      "id": "rename-breaks-reader-issue",
+      "expect": "mustFind",
+      "finding": {
+        "id": "rename-breaks-reader-claim",
+        "ruleId": "general.regression.contract-change",
+        "path": "src/shape.py",
+        "startLine": 2,
+        "endLine": 2,
+        "description": "serialize now emits display_name, but src/feed.py:2 still reads name. Rendering serialize(\"Ada\") raises KeyError instead of displaying the name.",
+        "snippet": "    return {\"display_name\": name}",
+        "title": "Concrete behavior consequence",
+        "severity": "high",
+        "category": "bug",
+        "validation": "accepted",
+        "verification": "confirmed",
+        "likelihood": "plausible",
+        "duplicate": false,
+        "anchorDowngraded": false
+      }
+    }
+  ]
+}

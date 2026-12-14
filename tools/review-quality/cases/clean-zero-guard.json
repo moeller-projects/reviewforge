@@ -1,0 +1,45 @@
+{
+  "id": "clean-zero-guard",
+  "input": {
+    "pr": {
+      "id": 42,
+      "title": "Update supported application behavior",
+      "description": "An empty quantity has average zero; nonempty quantities retain normal arithmetic division.",
+      "sourceCommitSha": "00d6966a871780f68191b7b71764a4ffee0032df",
+      "targetCommitSha": "ae9a1e1253c17ae71605e09156014d69d1780147",
+      "cloneUrl": "https://fixtures.invalid/repository",
+      "isDraft": false,
+      "creatorId": "creator-1",
+      "creatorName": "Author",
+      "sourceRefName": "refs/heads/fixture"
+    },
+    "user": {
+      "id": "user-1",
+      "displayName": "ReviewForge"
+    },
+    "workItems": [
+      {
+        "id": 123,
+        "title": "Supported behavior",
+        "type": "User Story",
+        "description": "An empty quantity has average zero; nonempty quantities retain normal arithmetic division.",
+        "acceptanceCriteria": "An empty quantity has average zero; nonempty quantities retain normal arithmetic division.",
+        "state": "Active",
+        "comments": []
+      }
+    ],
+    "threads": [],
+    "files": {
+      "src/quantity.py": "def average(total, count):\n    return total / count if count else 0\n"
+    },
+    "diff": "diff --git a/src/quantity.py b/src/quantity.py\n--- a/src/quantity.py\n+++ b/src/quantity.py\n@@ -1,2 +1,2 @@\n def average(total, count):\n-    return total / count\n+    return total / count if count else 0\n",
+    "changedFiles": [
+      {
+        "path": "src/quantity.py",
+        "changeType": 1
+      }
+    ],
+    "context": {}
+  },
+  "expected": []
+}

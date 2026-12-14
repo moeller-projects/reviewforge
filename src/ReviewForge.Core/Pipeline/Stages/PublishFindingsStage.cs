@@ -81,7 +81,8 @@ public sealed class PublishFindingsStage(
                         && liveThreadKeys.Contains(f.DedupeKey)
                         && !regressedThreadIds.ContainsKey(f.DedupeKey))
             .Select(f => (Key: f.DedupeKey!,
-                ThreadId: publicationThreads.First(t => t.DedupeKey == f.DedupeKey).Id,
+                ThreadId: publicationThreads.First(t => t.DedupeKey == f.DedupeKey
+                    && t.Status is ReviewThreadStatus.Active or ReviewThreadStatus.Pending).Id,
                 Body: FixCommentFormatter.FormatFixedFinding(f, f.AppliedFix!)))
             .ToList();
         if (logger.IsEnabled(LogLevel.Debug))

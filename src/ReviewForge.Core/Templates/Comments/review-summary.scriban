@@ -3,7 +3,7 @@
 ## Review · {{ if is_full }}full review{{ else }}follow-up review{{ end }}
 
 > **Findings:** **{{ finding_count }}** · **Review depth:** {{ review_depth }}
-{{ if duplicate_count > 0 }}> **Duplicates suppressed:** {{ duplicate_count }} already discussed in open PR threads; no repeated finding comment or automatic fix.
+{{ if duplicate_count > 0 }}> **Duplicates suppressed:** {{ duplicate_count }} already discussed or decided; no repeated finding comment or automatic fix.
 {{ end -}}
 {{ if applied_fix_count > 0 }}> **Auto-fixes:** {{ applied_fix_count }} suggestion(s) posted — review and apply individually.
 {{ end -}}

@@ -1,6 +1,6 @@
 {{ preamble }}
 
-### 🔧 {{ title }} (<small>`{{ severity }}` / `{{ rule_id }}` / `{{ category }}`</small>)
+### 🔧 {{ severity_key = severity | string.downcase }}{{ if severity_key == "critical" || severity_key == "high" }}Must fix{{ else if severity_key == "medium" }}Should fix{{ else }}Nice to have{{ end }}: {{ title }}
 
 {{ description }}
 
@@ -9,3 +9,5 @@
 {{ fence }}suggestion
 {{ replacement }}
 {{ fence }}
+
+<small>`{{ severity }}` / `{{ rule_id }}` / `{{ category }}`</small>

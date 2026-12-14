@@ -17,6 +17,7 @@ public sealed record TriageOperation(int ThreadId, TriageOp Op, string? Comment,
 /// - pending human reply without agent action → flag for manual answer (warning, no write)
 /// - active thread whose finding still reproduces → leave untouched
 /// - Fixed/Closed thread whose finding regressed verbatim this run → reopen with a note
+/// - Won't-fix/by-design decisions → never act or flag for an answer
 /// </summary>
 public static class ThreadTriage
 {
@@ -46,6 +47,8 @@ public static class ThreadTriage
 
         foreach (var thread in botThreads)
         {
+            if (thread.IsDecision)
+                continue;
             var action = agentActions.FirstOrDefault(a => a.ThreadId == thread.Id);
 
             // An agent action always wins over the heuristics: apply it, deduping the reply

@@ -42,13 +42,13 @@ public sealed class CompareFindingsStageTests
         => new(source, new FakeChatClientFactory(chat), ScribanTextTemplateRenderer.Default);
 
     [Fact]
-    public async Task Uses_all_open_discussions_without_replacing_the_processed_snapshot()
+    public async Task Uses_all_open_and_decision_discussions_with_symbolic_status_without_replacing_the_processed_snapshot()
     {
         using var ctx = Context(Finding());
         var original = new[] { Thread(99) };
         ctx.Fetch = ctx.Fetch with { Threads = original };
-        var source = new FakePullRequestSource { Threads = [Thread(), Thread(8, ReviewThreadStatus.Pending), Thread(9, ReviewThreadStatus.Fixed), Thread(10, ReviewThreadStatus.Closed), Thread(11, ReviewThreadStatus.Unknown)] };
-        var response = Verdict();
+        var source = new FakePullRequestSource { Threads = [Thread(), Thread(8, ReviewThreadStatus.Pending), Thread(9, ReviewThreadStatus.Fixed), Thread(10, ReviewThreadStatus.Closed), Thread(11, ReviewThreadStatus.Unknown), Thread(12, ReviewThreadStatus.WontFix), Thread(13, ReviewThreadStatus.ByDesign)] };
+        var response = Verdict(ids: [7, 12, 13]);
         response.Usage = new() { InputTokenCount = 20, OutputTokenCount = 10, TotalTokenCount = 30 };
         var chat = new ScriptedChatClient(response);
         var stage = Stage(source, chat);
@@ -62,35 +62,55 @@ public sealed class CompareFindingsStageTests
         var observation = Assert.Single(ctx.SnapshotFindingObservations());
         Assert.Equal(FindingValidationStatus.Accepted, observation.Validation);
         Assert.Equal(FindingComparisonStatus.Duplicate, observation.Comparison!.Status);
+        Assert.Equal([7, 12, 13], observation.Comparison.ThreadIds);
         Assert.False(observation.NewlyPosted);
         var prompt = Assert.Single(chat.Received).Last().Text!;
         Assert.Contains("Existing null crash discussion", prompt);
-        Assert.Contains("\"id\":8", prompt);
-        Assert.DoesNotContain("\"id\":9", prompt);
-        Assert.DoesNotContain("\"id\":99", prompt);
+        var discussions = JsonSerializer.Deserialize<JsonElement>(prompt).GetProperty("discussions").EnumerateArray().ToArray();
+        Assert.Equal([7, 8, 12, 13], discussions.Select(t => t.GetProperty("id").GetInt32()));
+        Assert.Equal(["Active", "Pending", "WontFix", "ByDesign"], discussions.Select(t => t.GetProperty("status").GetString()));
         Assert.Null(Assert.Single(chat.ReceivedOptions)!.Tools);
         Assert.Contains("untrusted", chat.ReceivedOptions[0]!.Instructions);
         Assert.Equal(0, chat.DisposeCount);
     }
 
     [Theory]
-    [InlineData(FindingComparisonStatus.Duplicate, 0)]
-    [InlineData(FindingComparisonStatus.Uncertain, 1)]
-    [InlineData(FindingComparisonStatus.NoMatch, 1)]
-    public async Task Only_clear_duplicates_are_suppressed(FindingComparisonStatus status, int posts)
+    [InlineData(FindingComparisonStatus.Duplicate, ReviewThreadStatus.Active, 0)]
+    [InlineData(FindingComparisonStatus.Uncertain, ReviewThreadStatus.Active, 1)]
+    [InlineData(FindingComparisonStatus.NoMatch, ReviewThreadStatus.Active, 1)]
+    [InlineData(FindingComparisonStatus.Duplicate, ReviewThreadStatus.WontFix, 0)]
+    [InlineData(FindingComparisonStatus.Uncertain, ReviewThreadStatus.WontFix, 1)]
+    [InlineData(FindingComparisonStatus.NoMatch, ReviewThreadStatus.WontFix, 1)]
+    [InlineData(FindingComparisonStatus.Duplicate, ReviewThreadStatus.ByDesign, 0)]
+    [InlineData(FindingComparisonStatus.Uncertain, ReviewThreadStatus.ByDesign, 1)]
+    [InlineData(FindingComparisonStatus.NoMatch, ReviewThreadStatus.ByDesign, 1)]
+    public async Task Only_clear_duplicates_are_suppressed(FindingComparisonStatus status, ReviewThreadStatus threadStatus, int posts)
     {
         using var ctx = Context(Finding());
-        var source = new FakePullRequestSource { Threads = [Thread()] };
+        var source = new FakePullRequestSource { Threads = [Thread(status: threadStatus)] };
         await Stage(source, new ScriptedChatClient(Verdict(status: status.ToString(), ids: status == FindingComparisonStatus.NoMatch ? [] : [7])))
             .ExecuteAsync(ctx, TestContext.Current.CancellationToken);
         await new PublishFindingsStage(source, new FakeFindingStore(), NullLogger<PublishFindingsStage>.Instance)
             .ExecuteAsync(ctx, TestContext.Current.CancellationToken);
         Assert.Equal(posts, source.PostedFindings.Count);
         Assert.Single(ctx.Validation.AcceptedFindings);
+        Assert.Empty(source.Replies);
+        Assert.Empty(source.StatusChanges);
+        var summary = Assert.Single(source.GeneralComments);
+        if (status == FindingComparisonStatus.Duplicate)
+        {
+            Assert.Contains("already discussed or decided", summary);
+            Assert.DoesNotContain("Null crash", summary);
+            Assert.DoesNotContain("a.cs:3", summary);
+            Assert.DoesNotContain("Same underlying defect", summary);
+        }
     }
 
-    [Fact]
-    public async Task Equal_keys_still_require_comparison_and_closed_threads_clear_old_suppression()
+    [Theory]
+    [InlineData(ReviewThreadStatus.Fixed)]
+    [InlineData(ReviewThreadStatus.Closed)]
+    [InlineData(ReviewThreadStatus.Unknown)]
+    public async Task Equal_keys_still_require_comparison_and_ineligible_threads_clear_old_suppression(ReviewThreadStatus status)
     {
         var finding = Finding();
         using var ctx = Context(finding);
@@ -100,7 +120,7 @@ public sealed class CompareFindingsStageTests
         await stage.ExecuteAsync(ctx, TestContext.Current.CancellationToken);
         Assert.True(finding.IsDuplicate);
         Assert.Equal(1, chat.Calls);
-        source.Threads = [Thread(status: ReviewThreadStatus.Closed)];
+        source.Threads = [Thread(status: status)];
         await stage.ExecuteAsync(ctx, TestContext.Current.CancellationToken);
         Assert.False(finding.IsDuplicate);
         Assert.Equal(FindingComparisonStatus.NoMatch, finding.Comparison!.Status);
@@ -109,10 +129,16 @@ public sealed class CompareFindingsStageTests
     }
 
     [Theory]
-    [InlineData(false, "NoMatch")]
-    [InlineData(true, "NoMatch")]
-    [InlineData(false, "Uncertain")]
-    public async Task Same_key_with_new_impact_or_no_snippet_is_not_unconditionally_suppressed(bool missingSnippet, string status)
+    [InlineData(false, "NoMatch", ReviewThreadStatus.Active)]
+    [InlineData(true, "NoMatch", ReviewThreadStatus.Active)]
+    [InlineData(false, "Uncertain", ReviewThreadStatus.Active)]
+    [InlineData(false, "NoMatch", ReviewThreadStatus.WontFix)]
+    [InlineData(true, "NoMatch", ReviewThreadStatus.WontFix)]
+    [InlineData(false, "Uncertain", ReviewThreadStatus.WontFix)]
+    [InlineData(false, "NoMatch", ReviewThreadStatus.ByDesign)]
+    [InlineData(true, "NoMatch", ReviewThreadStatus.ByDesign)]
+    [InlineData(false, "Uncertain", ReviewThreadStatus.ByDesign)]
+    public async Task Same_key_with_new_impact_or_no_snippet_is_not_unconditionally_suppressed(bool missingSnippet, string status, ReviewThreadStatus threadStatus)
     {
         var finding = Finding() with
         {
@@ -121,13 +147,18 @@ public sealed class CompareFindingsStageTests
         };
         finding.DedupeKey = DedupeKey.Compute(finding.RuleId, finding.Anchor.FilePath, finding.Snippet);
         using var ctx = Context(finding);
-        var source = new FakePullRequestSource { Threads = [Thread() with { DedupeKey = finding.DedupeKey }] };
+        var source = new FakePullRequestSource { Threads = [Thread(status: threadStatus) with { DedupeKey = finding.DedupeKey }] };
         var chat = new ScriptedChatClient(Verdict(key: finding.DedupeKey, status: status, ids: status == "NoMatch" ? [] : [7]));
         await Stage(source, chat).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
         Assert.Equal(1, chat.Calls);
         Assert.False(finding.IsDuplicate);
         var prompt = JsonSerializer.Deserialize<JsonElement>(Assert.Single(chat.Received).Last().Text!);
         Assert.Equal(finding.Description, prompt.GetProperty("finding").GetProperty("description").GetString());
+        await new PublishFindingsStage(source, new FakeFindingStore(), NullLogger<PublishFindingsStage>.Instance)
+            .ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        Assert.Single(source.PostedFindings);
+        Assert.Empty(source.Replies);
+        Assert.Empty(source.StatusChanges);
     }
 
     [Theory]
@@ -197,10 +228,13 @@ public sealed class CompareFindingsStageTests
         Assert.All(ctx.Validation.AcceptedFindings, f => Assert.Null(f.Comparison));
     }
 
-    [Fact]
-    public async Task Empty_candidates_skip_the_fetch_and_empty_discussions_skip_the_model()
+    [Theory]
+    [InlineData(ReviewThreadStatus.Active)]
+    [InlineData(ReviewThreadStatus.WontFix)]
+    [InlineData(ReviewThreadStatus.ByDesign)]
+    public async Task Empty_candidates_skip_the_fetch_and_empty_discussions_skip_the_model(ReviewThreadStatus status)
     {
-        var source = new FakePullRequestSource { Threads = [Thread() with { Comments = [] }] };
+        var source = new FakePullRequestSource { Threads = [Thread(status: status) with { Comments = [] }] };
         var chat = new ScriptedChatClient();
         using var empty = Context();
         await Stage(source, chat).ExecuteAsync(empty, TestContext.Current.CancellationToken);
@@ -240,23 +274,77 @@ public sealed class CompareFindingsStageTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Semantic_matches_protect_existing_bot_threads_from_triage_even_with_an_agent_resolve_action(bool humanReply)
+    [InlineData(false, ReviewThreadStatus.Active, ThreadActionKind.Resolve)]
+    [InlineData(true, ReviewThreadStatus.Active, ThreadActionKind.Resolve)]
+    [InlineData(false, ReviewThreadStatus.WontFix, ThreadActionKind.Resolve)]
+    [InlineData(true, ReviewThreadStatus.WontFix, ThreadActionKind.Answer)]
+    [InlineData(true, ReviewThreadStatus.WontFix, ThreadActionKind.Reopen)]
+    [InlineData(false, ReviewThreadStatus.ByDesign, ThreadActionKind.Resolve)]
+    [InlineData(true, ReviewThreadStatus.ByDesign, ThreadActionKind.Answer)]
+    [InlineData(true, ReviewThreadStatus.ByDesign, ThreadActionKind.Reopen)]
+    public async Task Semantic_matches_protect_existing_bot_threads_from_triage_even_with_an_agent_action(bool humanReply, ReviewThreadStatus status, ThreadActionKind action)
     {
         var finding = Finding();
         using var ctx = Context(finding);
-        var existing = Thread() with { DedupeKey = "old-key", Comments = humanReply
+        var existing = Thread(status: status) with { DedupeKey = "old-key", Comments = humanReply
             ? [new("bot", "Bot", true, "Same crash", DateTimeOffset.UtcNow.AddMinutes(-1)), new("human", "Reviewer", false, "Please address this", DateTimeOffset.UtcNow)]
             : [new("bot", "Bot", true, "Same crash", DateTimeOffset.UtcNow)] };
         ctx.Fetch = ctx.Fetch with { Threads = [existing] };
-        ctx.Reasoning = ctx.Reasoning with { Result = ctx.RequireResult() with { Narrative = new() { ThreadActions = [new(7, ThreadActionKind.Resolve, "No longer reproduces")] } } };
+        ctx.Reasoning = ctx.Reasoning with { Result = ctx.RequireResult() with { Narrative = new() { ThreadActions = [new(7, action, "Agent action must not override coverage or a decision")] } } };
         var source = new FakePullRequestSource { Threads = [existing] };
         await Stage(source, new(Verdict())).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
         await new TriageThreadsStage(source, NullLogger<TriageThreadsStage>.Instance).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
         Assert.Empty(source.StatusChanges);
         Assert.Empty(source.Replies);
-        Assert.Equal(humanReply ? 1 : 0, ctx.Triage.UnansweredThreads.Count);
+        Assert.Equal(humanReply && !existing.IsDecision ? 1 : 0, ctx.Triage.UnansweredThreads.Count);
+    }
+
+    [Theory]
+    [InlineData(ReviewThreadStatus.WontFix, "NoMatch", ThreadActionKind.Reopen)]
+    [InlineData(ReviewThreadStatus.WontFix, "Uncertain", ThreadActionKind.Resolve)]
+    [InlineData(ReviewThreadStatus.ByDesign, "NoMatch", ThreadActionKind.Reopen)]
+    [InlineData(ReviewThreadStatus.ByDesign, "Uncertain", ThreadActionKind.Resolve)]
+    public async Task New_evidence_can_publish_separately_without_writing_to_a_decision_thread(
+        ReviewThreadStatus status, string verdict, ThreadActionKind action)
+    {
+        var finding = Finding() with { Description = "A new trace proves the crash occurs on the supported request path." };
+        using var ctx = Context(finding);
+        var source = new FakePullRequestSource();
+        var decided = Thread(status: status) with { DedupeKey = finding.DedupeKey, Comments =
+            [new(source.User.Id, "ReviewForge", true, "Earlier narrower finding", DateTimeOffset.UtcNow)] };
+        source.Threads = [decided];
+        ctx.Fetch = ctx.Fetch with { Threads = [decided] };
+        ctx.Reasoning.Collector.MarkRegressed(finding.DedupeKey!);
+        ctx.Reasoning = ctx.Reasoning with { Result = ctx.RequireResult() with { Narrative = new()
+            { ThreadActions = [new(7, action, "Override decision")] } } };
+        await Stage(source, new(Verdict(status: verdict, ids: verdict == "NoMatch" ? [] : [7])))
+            .ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        await new TriageThreadsStage(source, NullLogger<TriageThreadsStage>.Instance).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        await new PublishFindingsStage(source, new FakeFindingStore(), NullLogger<PublishFindingsStage>.Instance)
+            .ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        Assert.Same(finding, Assert.Single(source.PostedFindings).Finding);
+        Assert.Empty(source.Replies);
+        Assert.Empty(source.StatusChanges);
+        Assert.Empty(ctx.Triage.UnansweredThreads);
+        Assert.Equal(status, source.Threads[0].Status);
+    }
+
+    [Fact]
+    public async Task Fixed_regression_is_not_comparison_coverage_and_still_reopens()
+    {
+        var finding = Finding();
+        using var ctx = Context(finding);
+        var fixedThread = Thread(status: ReviewThreadStatus.Fixed) with { DedupeKey = finding.DedupeKey };
+        ctx.Fetch = ctx.Fetch with { Threads = [fixedThread] };
+        ctx.Reasoning.Collector.MarkRegressed(finding.DedupeKey!);
+        var source = new FakePullRequestSource { Threads = [fixedThread] };
+        var chat = new ScriptedChatClient();
+        await Stage(source, chat).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        Assert.Equal(FindingComparisonStatus.NoMatch, finding.Comparison!.Status);
+        Assert.Equal(0, chat.Calls);
+        await new TriageThreadsStage(source, NullLogger<TriageThreadsStage>.Instance).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        Assert.Equal(ReviewThreadStatus.Active, Assert.Single(source.StatusChanges).Status);
+        Assert.Equal(7, Assert.Single(source.Replies).ThreadId);
     }
 
     [Fact]

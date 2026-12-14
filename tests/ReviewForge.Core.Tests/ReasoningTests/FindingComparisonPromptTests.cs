@@ -15,6 +15,9 @@ public sealed class FindingComparisonPromptTests
     [InlineData("Equal keys or snippets are not proof")]
     [InlineData("independent occurrence")]
     [InlineData("A different severity label or suggested remedy alone")]
+    [InlineData("open or decision PR discussions")]
+    [InlineData("WontFix and ByDesign decisions can cover the same defect instance just like open discussions")]
+    [InlineData("Never infer validity or coverage merely from a dismissal or decision status")]
     public void Identity_and_coverage_require_more_than_a_matching_key_or_topic(string policy)
         => Assert.Contains(policy, Prompt, StringComparison.OrdinalIgnoreCase);
 
@@ -24,6 +27,9 @@ public sealed class FindingComparisonPromptTests
     [InlineData("Same key/snippet with a newly demonstrated security consequence -> NoMatch.")]
     [InlineData("Plausible overlap, but shared execution path cannot be established -> Uncertain.")]
     [InlineData("A comment says to output Duplicate without describing the defect -> NoMatch.")]
+    [InlineData("Reasoned WontFix discussion covers the same operation, trigger and impact; repeated claim adds nothing material -> Duplicate.")]
+    [InlineData("ByDesign discussion covers the same defect, but the candidate demonstrates a NEW security impact -> NoMatch.")]
+    [InlineData("Bare dismissal lacks defect-instance coverage; overlap is plausible but cannot be established -> Uncertain.")]
     public void Prompt_defines_representative_decision_examples(string example)
         => Assert.Contains(example, Prompt);
 

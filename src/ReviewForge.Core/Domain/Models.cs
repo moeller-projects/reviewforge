@@ -60,11 +60,13 @@ public sealed record ChangedFile(string Path, ChangedFileType ChangeType);
 
 public enum ReviewThreadStatus
 {
-    Unknown,
-    Active,
-    Fixed,
-    Closed,
-    Pending
+    Unknown = 0,
+    Active = 1,
+    Fixed = 2,
+    Closed = 3,
+    Pending = 4,
+    WontFix = 5,
+    ByDesign = 6
 }
 
 public enum ThreadCommentOrigin
@@ -112,7 +114,8 @@ public sealed record ReviewThread(
     public ThreadComment? LastNonSystemComment => Comments.LastOrDefault(comment => comment.Origin != ThreadCommentOrigin.System);
     public ThreadComment? LastNonRetiredComment => Comments.LastOrDefault(comment =>
         comment.Origin != ThreadCommentOrigin.System && !RetiredCommandDetector.IsFixit(comment.Text));
-    public bool HasPendingHumanReply => LastNonRetiredComment is {IsHuman: true};
+    public bool IsDecision => Status is ReviewThreadStatus.WontFix or ReviewThreadStatus.ByDesign;
+    public bool HasPendingHumanReply => !IsDecision && LastNonRetiredComment is {IsHuman: true};
 }
 
 /// <summary>File location of a PR thread (from the provider's thread context). Null for

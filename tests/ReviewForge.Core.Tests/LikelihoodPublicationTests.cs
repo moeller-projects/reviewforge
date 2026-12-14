@@ -24,16 +24,18 @@ public sealed class LikelihoodPublicationTests
     };
 
     [Theory]
-    [InlineData(FindingLikelihood.Unknown, false, "### 🤔 Unusual input (<small>`low` / `general.other` / `bug`</small>)")]
-    [InlineData(FindingLikelihood.Expected, false, "### 🤔 👣 Unusual input (<small>`low` / `Expected` / `general.other` / `bug`</small>)")]
-    [InlineData(FindingLikelihood.Plausible, false, "### 🤔 🔎 Unusual input (<small>`low` / `Plausible` / `general.other` / `bug`</small>)")]
-    [InlineData(FindingLikelihood.Theoretical, false, "### 🤔 💭 Unusual input (<small>`low` / `Theoretical` / `general.other` / `bug`</small>)")]
-    [InlineData(FindingLikelihood.Theoretical, true, "### 🤔 💭 ⚠️ regressed: Unusual input (<small>`low` / `Theoretical` / `general.other` / `bug`</small>)")]
-    public void Ordinary_comment_heading_combines_icons_and_metadata(FindingLikelihood likelihood, bool regression, string heading)
+    [InlineData(FindingLikelihood.Unknown, false, "### 🤔 Nice to have: Unusual input")]
+    [InlineData(FindingLikelihood.Expected, false, "### 🤔 👣 Nice to have: Unusual input")]
+    [InlineData(FindingLikelihood.Plausible, false, "### 🤔 🔎 Nice to have: Unusual input")]
+    [InlineData(FindingLikelihood.Theoretical, false, "### 🤔 💭 Nice to have: Unusual input")]
+    [InlineData(FindingLikelihood.Theoretical, true, "### 🤔 💭 Nice to have: ⚠️ regressed: Unusual input")]
+    public void Ordinary_comment_keeps_icons_in_heading_and_metadata_in_footer(FindingLikelihood likelihood, bool regression, string heading)
     {
         var body = CommentFormatter.FormatFinding(Finding(likelihood) with { IsRegression = regression });
         Assert.StartsWith(CommentFormatter.BotPreamble, body);
         Assert.Contains(heading + "\n\nClaim", body);
+        var likelihoodMetadata = likelihood == FindingLikelihood.Unknown ? "" : $" / `{likelihood}`";
+        Assert.EndsWith($"\n\n<small>`low`{likelihoodMetadata} / `general.other` / `bug`</small>\n", body);
         Assert.DoesNotContain("Likelihood:", body);
         Assert.DoesNotContain("caller.cs:4", body);
         Assert.DoesNotContain("Edge case", body);

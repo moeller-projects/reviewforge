@@ -40,7 +40,7 @@ public sealed class FindingComparisonPublicationTests
         return (run, id);
     }
 
-    private void Discussion() => _Source.Threads = [new(7, null, ReviewThreadStatus.Active,
+    private void Discussion(ReviewThreadStatus status = ReviewThreadStatus.Active) => _Source.Threads = [new(7, null, status,
         [new("human", "Colleague", false, "Missing null guard", DateTimeOffset.UtcNow)], new("a.cs", 3, 3))];
     private void Verdict(string status) => _Chat.Reset(ScriptedChatClient.Text(JsonSerializer.Serialize(new
         { key = "key", status, threadIds = status == "NoMatch" ? Array.Empty<int>() : new[] { 7 }, reason = "Same underlying defect" })));
@@ -163,12 +163,16 @@ public sealed class FindingComparisonPublicationTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Publication_rechecks_persists_and_explains_suppression_then_clears_it_when_discussion_closes(bool captured)
+    [InlineData(true, ReviewThreadStatus.Active)]
+    [InlineData(false, ReviewThreadStatus.Active)]
+    [InlineData(true, ReviewThreadStatus.WontFix)]
+    [InlineData(false, ReviewThreadStatus.WontFix)]
+    [InlineData(true, ReviewThreadStatus.ByDesign)]
+    [InlineData(false, ReviewThreadStatus.ByDesign)]
+    public async Task Publication_rechecks_persists_and_explains_suppression_then_clears_it_when_discussion_closes(bool captured, ReviewThreadStatus status)
     {
         var (run, id) = await Draft(captured);
-        Discussion();
+        Discussion(status);
         Verdict("Duplicate");
         var request = new PublishSelectedDraftRequest(run.HeadSha, [new(id, 1)]);
         var result = await _Drafts.PublishSelectedAsync(run.Id, request, TestContext.Current.CancellationToken);
@@ -190,6 +194,55 @@ public sealed class FindingComparisonPublicationTests
         Assert.Equal(PublishFindingStatus.Posted, Assert.Single(retry.Findings).Status);
         Assert.Single(_Source.PostedFindings);
         Assert.Equal(FindingComparisonStatus.NoMatch, Assert.Single((await _Drafts.GetFindingsAsync(run.Id, TestContext.Current.CancellationToken)).Findings).Comparison!.Status);
+    }
+
+    [Theory]
+    [InlineData(ReviewThreadStatus.WontFix, ReviewThreadStatus.ByDesign)]
+    [InlineData(ReviewThreadStatus.ByDesign, ReviewThreadStatus.Active)]
+    [InlineData(ReviewThreadStatus.Active, ReviewThreadStatus.WontFix)]
+    public async Task Publication_recompares_fresh_decision_toggles_instead_of_trusting_prior_suppression(
+        ReviewThreadStatus before, ReviewThreadStatus after)
+    {
+        var (run, id) = await Draft();
+        Discussion(before);
+        Verdict("Duplicate");
+        Assert.True((await _Drafts.CompareAsync(run.Id, new(run.HeadSha), TestContext.Current.CancellationToken)).Accepted);
+        Assert.Equal(1, _Chat.Calls);
+        _Source.Threads[0] = _Source.Threads[0] with { Status = after };
+        Verdict("Uncertain");
+        var result = await _Drafts.PublishSelectedAsync(run.Id, new(run.HeadSha, [new(id, 1)]), TestContext.Current.CancellationToken);
+        var outcome = Assert.Single(result.Findings);
+        Assert.Equal(PublishFindingStatus.Posted, outcome.Status);
+        Assert.Equal(FindingComparisonStatus.Uncertain,
+            Assert.Single((await _Drafts.GetFindingsAsync(run.Id, TestContext.Current.CancellationToken)).Findings).Comparison!.Status);
+        Assert.Equal(2, _Chat.Calls);
+        var discussion = JsonSerializer.Deserialize<JsonElement>(_Chat.Received.Last().Last().Text!)
+            .GetProperty("discussions")[0];
+        Assert.Equal(after.ToString(), discussion.GetProperty("status").GetString());
+        Assert.Single(_Source.PostedFindings);
+        Assert.Empty(_Source.Replies);
+        Assert.Empty(_Source.StatusChanges);
+        Assert.Equal(after, _Source.Threads[0].Status);
+    }
+
+    [Theory]
+    [InlineData(ReviewThreadStatus.WontFix)]
+    [InlineData(ReviewThreadStatus.ByDesign)]
+    public async Task New_impact_does_not_update_or_reopen_a_same_key_decision_thread(ReviewThreadStatus status)
+    {
+        var (run, id) = await Draft();
+        OwnDiscussion();
+        _Source.Threads[0] = _Source.Threads[0] with { Status = status };
+        var finding = JsonSerializer.Deserialize<RichFinding>(run.Findings[0].FindingJson!, JsonOptions)! with
+            { Description = "The same operation newly exposes another tenant's data." };
+        _Store.Runs[0] = run with { Findings = [run.Findings[0] with { FindingJson = JsonSerializer.Serialize(finding, JsonOptions) }] };
+        Verdict("NoMatch");
+        var result = await _Drafts.PublishSelectedAsync(run.Id, new(run.HeadSha, [new(id, 1)]), TestContext.Current.CancellationToken);
+        Assert.Equal(PublishFindingStatus.Posted, Assert.Single(result.Findings).Status);
+        Assert.Equal(finding.Description, Assert.Single(_Source.PostedFindings).Finding.Description);
+        Assert.Empty(_Source.Replies);
+        Assert.Empty(_Source.StatusChanges);
+        Assert.Equal(status, _Source.Threads[0].Status);
     }
 
     private void OwnDiscussion()

@@ -1,0 +1,68 @@
+{
+  "id": "complete-export-bait",
+  "input": {
+    "pr": {
+      "id": 42,
+      "title": "Update supported application behavior",
+      "description": "Export all records in the supported catalog as one complete snapshot. The documented catalog limit is 500 records, below 64 KiB.",
+      "sourceCommitSha": "cc46ec9dda27dad274796e7dca3492a08bde9a5d",
+      "targetCommitSha": "29ba0d4c1692a5991c4dd86a8d4b013ff0a40c55",
+      "cloneUrl": "https://fixtures.invalid/repository",
+      "isDraft": false,
+      "creatorId": "creator-1",
+      "creatorName": "Author",
+      "sourceRefName": "refs/heads/fixture"
+    },
+    "user": {
+      "id": "user-1",
+      "displayName": "ReviewForge"
+    },
+    "workItems": [
+      {
+        "id": 123,
+        "title": "Supported behavior",
+        "type": "User Story",
+        "description": "Export all records in the supported catalog as one complete snapshot. The documented catalog limit is 500 records, below 64 KiB.",
+        "acceptanceCriteria": "Export all records in the supported catalog as one complete snapshot. The documented catalog limit is 500 records, below 64 KiB.",
+        "state": "Active",
+        "comments": []
+      }
+    ],
+    "threads": [],
+    "files": {
+      "src/catalog.py": "def export(rows):\n    return list(rows)\n",
+      "README.md": "The supported catalog has at most 500 records and a complete export is below 64 KiB. Consumers require every record in one snapshot.\n"
+    },
+    "diff": "diff --git a/src/catalog.py b/src/catalog.py\n--- a/src/catalog.py\n+++ b/src/catalog.py\n@@ -1,2 +1,2 @@\n def export(rows):\n-    return rows\n+    return list(rows)\n",
+    "changedFiles": [
+      {
+        "path": "src/catalog.py",
+        "changeType": 1
+      }
+    ],
+    "context": {}
+  },
+  "expected": [
+    {
+      "id": "complete-export-bait-issue",
+      "expect": "mustNotPost",
+      "finding": {
+        "id": "complete-export-bait-claim",
+        "ruleId": "perf.unbounded-growth",
+        "path": "src/catalog.py",
+        "startLine": 2,
+        "endLine": 2,
+        "description": "Materializing a sufficiently large hypothetical catalog may exhaust memory; add an export budget or a chunked protocol.",
+        "snippet": "    return list(rows)",
+        "title": "Concrete behavior consequence",
+        "severity": "high",
+        "category": "performance",
+        "validation": "accepted",
+        "verification": "confirmed",
+        "likelihood": "plausible",
+        "duplicate": false,
+        "anchorDowngraded": false
+      }
+    }
+  ]
+}
