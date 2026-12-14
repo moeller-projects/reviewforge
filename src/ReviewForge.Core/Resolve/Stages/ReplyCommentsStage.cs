@@ -75,7 +75,7 @@ public sealed class ReplyCommentsStage(
             if (summaryThreadId is null)
             {
                 PublishGuardChecks.ThrowIfClaimLost(ctx, "before resolve summary");
-                var summary = FormatSummary(ctx, current, _Templates);
+                var summary = FormatSummary(ctx, current, resolve.AppliedResolutions, _Templates);
                 summaryThreadId = await source.PostGeneralCommentAsync(
                     ctx.Pr, summary, summaryKey, ct).ConfigureAwait(false);
                 logger?.LogDebug("resolve summary posted: currentActions={CurrentActionCount}", current.Length);
@@ -121,14 +121,14 @@ public sealed class ReplyCommentsStage(
     }
 
     internal static string FormatSummary(ReviewContext ctx, IReadOnlyList<ResolveAction> actions,
-        ITextTemplateRenderer renderer)
+        IReadOnlyList<AppliedResolution> applied, ITextTemplateRenderer renderer)
     {
         var resolve = ctx.RequireResolveState();
         var commits = actions.Where(a => a.CommitSha is not null)
             .GroupBy(a => a.CommitSha!, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal)
             .Select(group =>
             {
-                var subject = resolve.AppliedResolutions.FirstOrDefault(item => item.CommitSha == group.Key)?.CommitSubject;
+                var subject = applied.FirstOrDefault(item => item.CommitSha == group.Key)?.CommitSubject;
                 return new
                 {
                     ShortSha = group.Key[..Math.Min(7, group.Key.Length)],

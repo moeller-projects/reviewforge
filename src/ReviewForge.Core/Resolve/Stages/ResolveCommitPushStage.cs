@@ -159,7 +159,7 @@ public sealed class ResolveCommitPushStage(
             return new ResolvePushIntentAction(action.ThreadId, action.Verdict, action.Outcome,
                 item.CommitSha!, item.CommitSubject ?? string.Empty, reply);
         }).ToArray();
-        var summary = ReplyCommentsStage.FormatSummary(ctx, actions, _Renderer);
+        var summary = ReplyCommentsStage.FormatSummary(ctx, actions, applied, _Renderer);
         if (pushActions.Length > ResolvePushIntent.MaxActions
             || summary.Length + pushActions.Sum(action => action.ReplyText.Length) > ResolvePushIntent.MaxReplyPayloadChars)
             throw new InvalidOperationException($"Resolve push reply payload exceeds the {ResolvePushIntent.MaxReplyPayloadChars}-character durable limit.");
