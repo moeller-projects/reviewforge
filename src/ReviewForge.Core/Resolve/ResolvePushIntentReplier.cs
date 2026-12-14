@@ -50,7 +50,7 @@ public static class ResolvePushIntentReplier
             }
 
             if (setFixedStatus && action.Outcome == ResolutionOutcome.Fixed && thread.DedupeKey is not null
-                && thread.Status != ReviewThreadStatus.Fixed)
+                && !thread.IsDecision && thread.Status != ReviewThreadStatus.Fixed)
             {
                 PublishGuardChecks.ThrowIfClaimLost(ctx, $"before recovered resolve status on thread {action.ThreadId}");
                 await source.SetThreadStatusAsync(ctx.Pr, action.ThreadId, ReviewThreadStatus.Fixed, ct).ConfigureAwait(false);

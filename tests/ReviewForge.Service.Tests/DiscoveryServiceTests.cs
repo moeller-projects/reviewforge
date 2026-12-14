@@ -32,6 +32,53 @@ public class DiscoveryServiceTests
         DiscoveryOptions? options = null, InFlightClaims? claims = null, ResolveOptions? resolveOptions = null)
         => new(source, store, queue, tracker, claims ?? new InFlightClaims(), options ?? new DiscoveryOptions {TargetBranches = ["main"]}, new RetentionOptions(), resolveOptions: resolveOptions);
 
+    [Theory]
+    [InlineData(ReviewThreadStatus.WontFix, false)]
+    [InlineData(ReviewThreadStatus.WontFix, true)]
+    [InlineData(ReviewThreadStatus.ByDesign, false)]
+    [InlineData(ReviewThreadStatus.ByDesign, true)]
+    public async Task Sweep_excludes_decisions_from_resolve_commands_feedback_and_deferred_retries(
+        ReviewThreadStatus status, bool requireCommand)
+    {
+        var candidate = Candidate(80);
+        var published = DateTimeOffset.UtcNow;
+        var source = new FakePullRequestSource
+        {
+            OpenPullRequests = [candidate],
+            WorkItems = [],
+            Threads =
+            [
+                new ReviewThread(42, "decision-command", status,
+                    [new ThreadComment("alice", "Alice", false, "/resolve fix it", published)]),
+                new ReviewThread(43, "decision-feedback", status,
+                    [new ThreadComment("alice", "Alice", false, "please fix it", published)]),
+            ],
+        };
+        var store = new FakeFindingStore();
+        var queue = new InMemoryReviewQueue();
+        var tracker = new RunTracker();
+        var service = Service(source, store, queue, tracker,
+            resolveOptions: new ResolveOptions
+            {
+                Enabled = true, AllowedAuthors = ["alice"], DiscoveryEnabled = true, RequireCommand = requireCommand,
+            });
+
+        var report = await service.RunSweepAsync(CancellationToken.None);
+        Assert.Empty(report.Enqueued);
+        Assert.Empty(tracker.Snapshot());
+        Assert.Empty(source.Replies);
+
+        var previousRun = Guid.NewGuid();
+        await store.SaveResolveActionsAsync(candidate.Key, previousRun,
+            [new ResolveAction(0, previousRun, 43, TriageVerdict.Actionable, ResolutionOutcome.Deferred,
+                null, true, published.AddMinutes(1))], CancellationToken.None);
+
+        report = await service.RunSweepAsync(CancellationToken.None);
+        Assert.Empty(report.Enqueued);
+        Assert.Empty(tracker.Snapshot());
+        Assert.Empty(source.Replies);
+    }
+
     [Fact]
     public async Task Sweep_enqueues_new_author_resolve_command_with_resolve_trigger()
     {

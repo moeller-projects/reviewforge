@@ -23,6 +23,7 @@ public static class ResolveGate
         if (!authorAllowed) return ResolveGateDecision.AuthorNotAllowed;
         var hasDeferredThread = deferredThreadIds is not null && threads.Any(thread =>
             deferredThreadIds.Contains(thread.Id)
+            && !thread.IsDecision
             && thread.Status is not (ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed)
             && thread.Comments.Any(comment => comment.IsHuman));
         if (!threads.SelectMany(t => t.Comments).Any(c =>
@@ -39,7 +40,7 @@ public static class ResolveGate
         // predate the completed-run watermark or contain only a retired command.
         if (hasDeferredThread) return ResolveGateDecision.Continue;
         var eligible = threads
-            .Where(t => t.Status is not (ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed))
+            .Where(t => !t.IsDecision && t.Status is not (ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed))
             .Where(t =>
             {
                 if (t.Comments.Count == 0 || !t.Comments.Any(c =>
@@ -56,7 +57,8 @@ public static class ResolveGate
             .SelectMany(t => t.Comments.Where(c =>
                 c.IsHuman && !RetiredCommandDetector.IsFixit(c.Text)))
             .ToArray();
-        return resolveWatermark is { } watermark && eligible.All(c => c.PublishedAt <= watermark)
+        return eligible.Length == 0
+            || (resolveWatermark is { } watermark && eligible.All(c => c.PublishedAt <= watermark))
             ? ResolveGateDecision.NoNewComments
             : ResolveGateDecision.Continue;
     }

@@ -83,6 +83,26 @@ public class AutoFixPublishTests
         Assert.Contains("```suggestion", text);
     }
 
+    [Theory]
+    [InlineData(ReviewThreadStatus.WontFix)]
+    [InlineData(ReviewThreadStatus.ByDesign)]
+    public async Task Legacy_suggestion_reply_targets_the_live_thread_not_an_earlier_decision_with_the_same_key(ReviewThreadStatus decision)
+    {
+        var source = new FakePullRequestSource();
+        var root = new ThreadComment("b", "bot", true, "old finding", DateTimeOffset.UtcNow);
+        source.Threads.Add(new ReviewThread(7, "k1", decision, [root]));
+        source.Threads.Add(new ReviewThread(8, "k1", ReviewThreadStatus.Active, [root]));
+        using var ctx = Ctx(source);
+        ctx.Validation = ctx.Validation with { AcceptedFindings = [Fixable()] };
+
+        await new PublishFindingsStage(source, new FakeFindingStore(), NullLogger<PublishFindingsStage>.Instance)
+            .ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+
+        Assert.Equal(8, Assert.Single(source.Replies).ThreadId);
+        Assert.Empty(source.PostedFindings);
+        Assert.DoesNotContain(source.StatusChanges, change => change.ThreadId == 7);
+    }
+
     [Fact]
     public async Task Compared_non_duplicate_suggestion_uses_a_fresh_fix_range_instead_of_the_old_thread_anchor()
     {

@@ -72,6 +72,8 @@ public static class PriorReviewContextBuilder
             {
                 ReviewThreadStatus.Fixed => "fixed",
                 ReviewThreadStatus.Closed => "closed-by-author",
+                ReviewThreadStatus.WontFix => "wont-fix",
+                ReviewThreadStatus.ByDesign => "by-design",
                 _ => "open",
             }
             : "no-longer-visible";

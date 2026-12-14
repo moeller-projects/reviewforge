@@ -505,6 +505,8 @@ public sealed class AdoPullRequestSource : IPullRequestSource
         AdoThreadStatus.Fixed => ReviewThreadStatus.Fixed,
         AdoThreadStatus.Closed => ReviewThreadStatus.Closed,
         AdoThreadStatus.Pending => ReviewThreadStatus.Pending,
+        AdoThreadStatus.WontFix => ReviewThreadStatus.WontFix,
+        AdoThreadStatus.ByDesign => ReviewThreadStatus.ByDesign,
         _ => ReviewThreadStatus.Unknown,
     };
 
@@ -514,6 +516,8 @@ public sealed class AdoPullRequestSource : IPullRequestSource
         ReviewThreadStatus.Fixed => AdoThreadStatus.Fixed,
         ReviewThreadStatus.Closed => AdoThreadStatus.Closed,
         ReviewThreadStatus.Pending => AdoThreadStatus.Pending,
+        ReviewThreadStatus.WontFix => AdoThreadStatus.WontFix,
+        ReviewThreadStatus.ByDesign => AdoThreadStatus.ByDesign,
         _ => AdoThreadStatus.Unknown,
     };
 }

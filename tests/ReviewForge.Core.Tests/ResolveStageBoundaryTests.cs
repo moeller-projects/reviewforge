@@ -546,6 +546,42 @@ public sealed class ResolveStageBoundaryTests : IDisposable
         Assert.True(store.ResolveActions[0].ReplyPosted);
     }
 
+    [Theory]
+    [InlineData(ReviewThreadStatus.WontFix, false)]
+    [InlineData(ReviewThreadStatus.ByDesign, false)]
+    [InlineData(ReviewThreadStatus.WontFix, true)]
+    [InlineData(ReviewThreadStatus.ByDesign, true)]
+    public async Task Reconciled_fixed_outcomes_never_overwrite_a_later_human_decision(ReviewThreadStatus status, bool durableIntent)
+    {
+        var source = new FakePullRequestSource();
+        var store = new FakeFindingStore();
+        var run = Guid.NewGuid();
+        const string body = "Already captured fixed outcome.";
+        if (durableIntent)
+        {
+            await store.SaveResolvePushIntentAsync(Key, new ResolvePushIntent(run, "head-sha", "feature",
+                ["commit-sha"], [new ResolvePushIntentAction(1, TriageVerdict.Actionable, ResolutionOutcome.Fixed,
+                    "commit-sha", "fix(resolve): update", body)], "Captured summary.", true,
+                DateTimeOffset.UtcNow, null, new HashSet<int>(), false), CancellationToken.None);
+            await store.ConfirmResolvePushIntentAsync(Key, run, DateTimeOffset.UtcNow, CancellationToken.None);
+        }
+        else
+        {
+            await store.SaveResolveActionsAsync(Key, run, [new ResolveAction(0, run, 1, TriageVerdict.Actionable,
+                ResolutionOutcome.Fixed, "commit-sha", false, DateTimeOffset.UtcNow, body)], CancellationToken.None);
+        }
+        using var ctx = Context(run);
+        ctx.Fetch = ctx.Fetch with { Threads = [new ReviewThread(1, "k1", status,
+            [new ThreadComment("bot", "ReviewForge", true, body, DateTimeOffset.UtcNow)])] };
+
+        await new ReplyCommentsStage(source, store, setFixedStatus: true).ExecuteAsync(ctx, CancellationToken.None);
+
+        Assert.Empty(source.Replies);
+        Assert.DoesNotContain(source.StatusChanges, change => change.ThreadId == 1);
+        if (durableIntent) Assert.Contains(1, Assert.Single(store.ResolvePushIntents).RepliedThreadIds);
+        else Assert.True(Assert.Single(store.ResolveActions).ReplyPosted);
+    }
+
     [Fact]
     public async Task Reply_never_marks_a_human_authored_thread_fixed()
     {

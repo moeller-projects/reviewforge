@@ -24,7 +24,7 @@ public static class ResolveCommandDetector
         string creatorId,
         DateTimeOffset? watermark)
     {
-        if (thread.Status is ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed || thread.Comments.Count == 0)
+        if (thread.IsDecision || thread.Status is ReviewThreadStatus.Fixed or ReviewThreadStatus.Closed || thread.Comments.Count == 0)
             return null;
         var last = thread.Comments.LastOrDefault(comment => comment.IsHuman);
         if (last is null || !string.Equals(last.AuthorId, creatorId, StringComparison.OrdinalIgnoreCase)
