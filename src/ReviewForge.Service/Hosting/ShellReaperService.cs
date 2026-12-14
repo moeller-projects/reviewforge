@@ -4,7 +4,7 @@ using ReviewForge.Core.Ports;
 namespace ReviewForge.Service;
 
 /// <summary>
-/// One-shot startup pass (P1-12) finalizing stale in-flight shells: a run that crashed or
+/// One-shot startup pass finalizing stale in-flight shells: a run that crashed or
 /// was killed between BeginRunStage and PersistRunStage left Success=false/CompletedAt=null,
 /// which would otherwise read as neither success nor failure and mislead the discovery
 /// sweep. Each stale shell is finalized as a normal failure record — finding rows are

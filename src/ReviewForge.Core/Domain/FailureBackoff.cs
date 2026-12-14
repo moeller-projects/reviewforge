@@ -13,7 +13,7 @@ public static class FailureBackoff
     /// returns the time before which the head must not be re-enqueued, or null when
     /// the head may run now. A successful run resets the streak; a headed failure at a
     /// different head breaks it. Head-less failure records (empty HeadSha — endpoint
-    /// submits that died in fetch before the head was known, P2-33) count toward the
+    /// submits that died in fetch before the head was known) count toward the
     /// streak for any head and never break it. In-flight shells (CompletedAt == null)
     /// prove nothing about failure and are skipped entirely; the startup reaper
     /// converts stale ones into real records.

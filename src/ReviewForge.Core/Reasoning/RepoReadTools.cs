@@ -22,10 +22,10 @@ public class RepoReadTools
     public const long DefaultMaxGrepFileBytes = 1_048_576;
 
     /// <summary>Aggregate wall-clock budget (ms) for one Grep call; the scan aborts with a
-    /// truncation marker when exceeded (P2-28).</summary>
+    /// truncation marker when exceeded.</summary>
     public const int DefaultGrepMaxMs = 10_000;
 
-    /// <summary>Aggregate line budget for one Grep call (P2-28).</summary>
+    /// <summary>Aggregate line budget for one Grep call.</summary>
     public const int DefaultGrepMaxLines = 200_000;
 
     private static readonly string[] DefaultExcludeDirs =
@@ -231,8 +231,8 @@ public class RepoReadTools
         var patternFallback = false;
         try
         {
-            // Linear-time engine: a model-supplied catastrophic pattern cannot backtrack
-            // (P2-28). Constructs it rejects (lookarounds, backreferences) fall back below.
+            // Linear-time engine: a model-supplied catastrophic pattern cannot backtrack.
+            // Constructs it rejects (lookarounds, backreferences) fall back below.
             matcher = new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
         }
         catch (NotSupportedException)
@@ -281,7 +281,7 @@ public class RepoReadTools
 
                 // A symlinked file can point at a contained-but-denied target, so the deny
                 // list is re-applied to the resolved path; symlink-traversed files are
-                // refused outright (P1-15). Resolution (per-component stat'ing) is
+                // refused outright. Resolution (per-component stat'ing) is
                 // reserved for symlinked files only: enumeration never descends into
                 // reparse-point directories, so a regular file (LinkTarget null) shares
                 // the root's outside-the-checkout prefix — it resolves to itself, and
@@ -487,7 +487,7 @@ public class RepoReadTools
 
     /// <summary>Recursive enumeration that never descends into excluded directory names.
     /// Yields FileInfo so the per-file size check reuses the enumeration's stat instead of
-    /// re-statting (P2-28).</summary>
+    /// re-statting.</summary>
     private IEnumerable<FileInfo> EnumerateSearchableFiles(string startDir, string glob)
     {
         var pending = new Stack<string>();

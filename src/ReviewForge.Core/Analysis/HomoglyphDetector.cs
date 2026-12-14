@@ -25,7 +25,7 @@ public static class HomoglyphDetector
         public IReadOnlySet<string> AllowedAsciiKeywords { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {"return", "import", "public", "static", "string", "class", "null"};
 
-        /// <summary>Shared immutable default (P2-27): resolved once per scan instead of being
+        /// <summary>Shared immutable default: resolved once per scan instead of being
         /// allocated per line. Do not mutate the sets — construct an <see cref="Options"/>
         /// for custom policies.</summary>
         public static Options Default { get; } = new()
@@ -37,7 +37,7 @@ public static class HomoglyphDetector
     }
 
     // Latin-lookalike mappings pinned from Unicode 16.0.0 confusables.txt (2024-08-14),
-    // Cyrillic/Greek/Armenian blocks plus visual Arabic-Indic digits (P2-30). Only
+    // Cyrillic/Greek/Armenian blocks plus visual Arabic-Indic digits. Only
     // letter/digit targets — Skeleton runs over identifier tokens, never punctuation.
     private static readonly IReadOnlyDictionary<char, char> Confusables = new Dictionary<char, char>
     {
@@ -141,7 +141,7 @@ public static class HomoglyphDetector
             {
                 (findings ??= []).Add(new ConfusableToken(tokenText, lineNumber, start, "mixed-script identifier", skeleton));
             }
-            // P2-30 — whole-token lookalike: a single non-Latin script spelling an ASCII-looking
+            // Whole-token lookalike: a single non-Latin script spelling an ASCII-looking
             // identifier evades both rules above (one script, skeleton not a whitelisted keyword).
             // Fire when the skeleton is fully ASCII and differs from the raw token. Prose in one
             // script keeps non-ASCII skeleton chars (unmapped letters), so Greek/Russian text
@@ -202,7 +202,7 @@ public static class HomoglyphDetector
     }
 
     /// <summary>Token ranges with an inline all-ASCII flag — substrings are materialized only
-    /// for tokens that flag (P2-27).</summary>
+    /// for tokens that flag.</summary>
     private static List<(int Start, int Length, bool AllAscii)> TokenizeRanges(string line, out bool hasAsciiToken)
     {
         hasAsciiToken = false;

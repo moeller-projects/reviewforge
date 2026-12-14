@@ -112,6 +112,7 @@ public sealed class TriageThreadsStage(IPullRequestSource source, ILogger<Triage
                 }
                 else
                 {
+                    PublishGuardChecks.ThrowIfClaimLost(ctx, $"at reply on thread {op.ThreadId}");
                     await source.ReplyToThreadAsync(ctx.Pr, op.ThreadId, text, ct).ConfigureAwait(false);
                     ReviewTelemetry.ThreadsReplied.Add(1);
                 }

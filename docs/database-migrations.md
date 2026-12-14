@@ -15,6 +15,10 @@ schema files live under
 
 - The EF model and snapshot describe `Runs`, `Findings`, `PushedFixes`, `ResolveActions` and `ResolvePushIntents`.
 - `ResolvePushIntents` has no foreign key to run history. Pruning keeps a run while its push is unknown or its confirmed replies/summary are incomplete; completed intent rows are pruned with that run.
+- Lease fencing reuses the existing queue columns; no schema migration is required for fencing.
+  Legacy `PushUnconfirmed` outcomes in existing action rows and their runs are retained until
+  explicit disposition. Older binaries cannot parse that outcome: stop writers, preserve
+  pending/uncertain evidence, and assess binary/data compatibility before rollback.
 - Migrations also explicitly own the raw-SQL tables: `FindingDecisions`, `ModelProfiles`,
   `ModelCalls`, `ExecutionActivities`, `RunExecutions` and `QueuedRuns`.
 - Operational SQL remains in use for queue claims, conditional updates, JSON and ranked queries.

@@ -112,7 +112,7 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
     public async Task<PriorRun?> GetLastCompletedRunAsync(PrKey pr, CancellationToken ct)
     {
         await using var db = CreateContext();
-        // Single-row lookup (P2-26): runs of one PR never overlap (in-flight claims), so
+        // Single-row lookup: runs of one PR never overlap (in-flight claims), so
         // rowid order is completion order. Findings load in a second query — never the
         // whole run history.
         var id = await QuerySingleRunId(db,
@@ -375,7 +375,7 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
     public async Task<IReadOnlyList<ReviewRun>> GetRecentRunsAsync(PrKey pr, int count, CancellationToken ct)
     {
         await using var db = CreateContext();
-        // Bounded in SQL (P2-26): rowid DESC matches completion order per PR (runs of one
+        // Bounded in SQL: rowid DESC matches completion order per PR (runs of one
         // PR never overlap), then findings load only for the selected runs.
         var ids = await QueryRunIds(db,
             "SELECT Id FROM Runs " +
@@ -435,6 +435,8 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
         "WITH Prunable AS (" +
         "SELECT r.Id FROM Runs r " +
         "WHERE r.StartedAt < $olderThan " +
+        // Retiring evidence of an unknown push would silently remove its replay fence.
+        "AND NOT EXISTS (SELECT 1 FROM ResolveActions a WHERE a.RunId = r.Id AND a.Outcome = 'PushUnconfirmed') " +
         // Never the latest completed run of a PR — dedupe continuity depends on it.
         "AND r.Id NOT IN (" +
         "SELECT r2.Id FROM Runs r2 " +

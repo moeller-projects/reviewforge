@@ -223,7 +223,7 @@ public sealed class ResolveStageBoundaryTests : IDisposable
         };
         var git = new FakeGitOps
         {
-            BeforePush = _ => events.Add("push"),
+            BeforePush = _ => { events.Add("push"); return Task.CompletedTask; },
         };
         var ctx = Context();
         ctx.Resolve!.ResolvableComments = [Comment(1)];

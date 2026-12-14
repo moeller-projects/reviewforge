@@ -27,6 +27,10 @@ public sealed class ResolveCommitPushStage(
     public async Task ExecuteAsync(ReviewContext ctx, CancellationToken ct)
     {
         var resolve = ctx.RequireResolveState();
+        var priorActions = await store.GetResolveActionsAsync(ctx.Pr, [], ct).ConfigureAwait(false);
+        if (priorActions.Any(a => a.Outcome == ResolutionOutcome.PushUnconfirmed
+                                  || (a.RunId == ctx.RunId && a.CommitSha is not null)))
+            throw new InvalidOperationException("Resolve push has durable evidence from a prior attempt; reconcile it before retrying.");
         var applied = resolve.AppliedResolutions.ToArray();
         logger?.LogDebug("resolve publish starting: appliedResolutions={AppliedResolutionCount}, commitGranularity={CommitGranularity}",
             applied.Length, commitGranularity);
@@ -71,6 +75,7 @@ public sealed class ResolveCommitPushStage(
                 .OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => g.ToArray()).ToArray();
         logger?.LogDebug("resolve commit groups: groupCount={GroupCount}, singleCommit={SingleCommit}", groups.Length, single);
         var intentPersisted = false;
+        var pushStarted = false;
         try
         {
             foreach (var group in groups)
@@ -104,6 +109,7 @@ public sealed class ResolveCommitPushStage(
                 throw new PrHeadChangedException(pr.SourceCommitSha, tip ?? "<missing>");
             logger?.LogDebug("resolve push boundary: groups={GroupCount}", groups.Length);
             PublishGuardChecks.ThrowIfClaimLost(ctx, "at resolve push");
+            pushStarted = true;
             await git.PushAsync(ctx.RequireRepoDir(), pr.CloneUrl, branch, pr.SourceCommitSha, pat, ct).ConfigureAwait(false);
 
             using var audit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -113,14 +119,14 @@ public sealed class ResolveCommitPushStage(
         catch (PrHeadChangedException)
         {
             ResolveTelemetry.ResolvePushFailures.Add(1, new TagList {{"reason", "pin"}});
-            if (!intentPersisted) await PersistPushFailureAsync(ctx, applied, ct).ConfigureAwait(false);
+            if (!intentPersisted) await PersistPushFailureAsync(ctx, applied).ConfigureAwait(false);
             else resolve.AppliedResolutions = applied;
             throw;
         }
         catch
         {
-            ResolveTelemetry.ResolvePushFailures.Add(1, new TagList {{"reason", "rejected"}});
-            if (!intentPersisted) await PersistPushFailureAsync(ctx, applied, ct).ConfigureAwait(false);
+            ResolveTelemetry.ResolvePushFailures.Add(1, new TagList {{"reason", pushStarted ? "unknown" : "rejected"}});
+            if (!intentPersisted) await PersistPushFailureAsync(ctx, applied).ConfigureAwait(false);
             else resolve.AppliedResolutions = applied;
             throw;
         }
@@ -130,8 +136,9 @@ public sealed class ResolveCommitPushStage(
         resolve.AppliedResolutions = applied;
     }
 
-    private async Task PersistPushFailureAsync(ReviewContext ctx, AppliedResolution[] applied, CancellationToken ct)
+    private async Task PersistPushFailureAsync(ReviewContext ctx, AppliedResolution[] applied)
     {
+        using var audit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var resolve = ctx.RequireResolveState();
         var outcomes = new Dictionary<int, ResolutionOutcome>(resolve.ResolutionOutcomes);
         var details = new Dictionary<int, string>(resolve.ResolutionDetails);
@@ -144,7 +151,7 @@ public sealed class ResolveCommitPushStage(
         resolve.ResolutionOutcomes = outcomes;
         resolve.ResolutionDetails = details;
         resolve.AppliedResolutions = applied;
-        await PersistActionsAsync(ctx, ct).ConfigureAwait(false);
+        await PersistActionsAsync(ctx, audit.Token).ConfigureAwait(false);
     }
 
     private ResolvePushIntent CreateIntent(ReviewContext ctx, PullRequest pr, string branch, AppliedResolution[] applied)
