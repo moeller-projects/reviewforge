@@ -241,12 +241,13 @@ public sealed class ExternalWriteBoundaryTests
         var git = new FakeGitOps();
         var owned = true;
         ctx.PublishGuard = () => owned;
-        store.BeforeSaveResolveActions = _ => { owned = false; return Task.CompletedTask; };
+        store.BeforeSaveResolvePushIntent = _ => owned = false;
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             new ResolveCommitPushStage(git, store, ResolveCommitGranularity.Single, "bot", "bot@example")
                 .ExecuteAsync(ctx, CancellationToken.None));
         Assert.Empty(git.Pushes);
-        Assert.Equal(ResolutionOutcome.PushFailed, Assert.Single(store.ResolveActions).Outcome);
+        Assert.Null(Assert.Single(store.ResolvePushIntents).ConfirmedAt);
+        Assert.Empty(store.ResolveActions);
     }
 
     private static void PrepareResolve(ReviewContext ctx)
@@ -285,9 +286,11 @@ public sealed class ExternalWriteBoundaryTests
         release.SetResult();
         if (rejected) await Assert.ThrowsAsync<PrHeadChangedException>(() => executing);
         else await executing;
-        var action = Assert.Single(store.ResolveActions);
-        Assert.Equal(rejected ? ResolutionOutcome.PushFailed : ResolutionOutcome.Fixed, action.Outcome);
-        Assert.NotNull(action.CommitSha);
+        var intent = Assert.Single(store.ResolvePushIntents);
+        Assert.Equal(!rejected, intent.ConfirmedAt is not null);
+        Assert.NotEmpty(Assert.Single(intent.Actions).CommitSha);
+        if (rejected) Assert.Empty(store.ResolveActions);
+        else Assert.Equal(ResolutionOutcome.Fixed, Assert.Single(store.ResolveActions).Outcome);
         Assert.Equal(rejected ? 0 : 1, git.Pushes.Count);
     }
 
@@ -301,27 +304,57 @@ public sealed class ExternalWriteBoundaryTests
         var git = new FakeGitOps();
         git.BeforePush = _ =>
         {
-            var intent = Assert.Single(store.ResolveActions);
-            Assert.Equal("PushUnconfirmed", intent.Outcome.ToString());
-            Assert.NotNull(intent.CommitSha);
+            var intent = Assert.Single(store.ResolvePushIntents);
+            Assert.Null(intent.ConfirmedAt);
+            Assert.NotEmpty(Assert.Single(intent.Actions).CommitSha);
             throw new IOException("response lost after send");
         };
         var stage = new ResolveCommitPushStage(git, store, ResolveCommitGranularity.Single, "bot", "bot@example");
         await Assert.ThrowsAsync<IOException>(() => stage.ExecuteAsync(ctx, CancellationToken.None));
-        Assert.Equal("PushUnconfirmed", Assert.Single(store.ResolveActions).Outcome.ToString());
+        Assert.Null(Assert.Single(store.ResolvePushIntents).ConfirmedAt);
         await Assert.ThrowsAsync<InvalidOperationException>(() => stage.ExecuteAsync(ctx, CancellationToken.None));
         Assert.Single(git.Commits);
         await new ReplyCommentsStage(source, store, true).ExecuteAsync(ctx, CancellationToken.None);
         Assert.Empty(source.Replies);
         Assert.Empty(source.GeneralComments);
-        Assert.False(Assert.Single(store.ResolveActions).ReplyPosted);
+        Assert.Empty(store.ResolveActions);
+        Assert.Empty(store.ResolvePushIntents[0].RepliedThreadIds);
         source.Threads.Add(new(7, null, ReviewThreadStatus.Active,
-            [new ThreadComment(source.Pr.CreatorId!, "Creator", false, "retry this", DateTimeOffset.UtcNow.AddMinutes(1))]));
+            [new ThreadComment(source.Pr.CreatorId!, "Creator", false, "/resolve retry this", DateTimeOffset.UtcNow.AddMinutes(1))]));
         var replay = Context(source);
-        await new CollectCommentsStage(source, store, new HashSet<string>()).ExecuteAsync(replay, CancellationToken.None);
-        Assert.Empty(replay.Resolve!.ResolvableComments);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => stage.ExecuteAsync(replay, CancellationToken.None));
+        replay.RunKind = RunKind.Resolve;
+        await new ResolveGateStage(store, new HashSet<string>([source.Pr.CreatorId!]))
+            .ExecuteAsync(replay, CancellationToken.None);
+        Assert.Equal("ResolvePushPending", replay.TerminationReason);
         Assert.Single(git.Commits);
+        Assert.Single(git.PushAttempts);
+    }
+
+    [Fact]
+    public async Task Legacy_unconfirmed_resolve_action_still_blocks_collection_and_push()
+    {
+        var source = new FakePullRequestSource();
+        source.Threads.Add(new(7, null, ReviewThreadStatus.Active,
+            [new ThreadComment(source.Pr.CreatorId!, "Creator", false, "/resolve retry this", DateTimeOffset.UtcNow)]));
+        var ctx = Context(source);
+        var store = new FakeFindingStore();
+        var previousRun = Guid.NewGuid();
+        await store.SaveResolveActionsAsync(ctx.Pr, previousRun,
+            [new(0, previousRun, 7, TriageVerdict.Actionable, ResolutionOutcome.PushUnconfirmed,
+                "commit", false, DateTimeOffset.UtcNow.AddMinutes(-1))], CancellationToken.None);
+        var git = new FakeGitOps();
+
+        await new CollectCommentsStage(source, store, new HashSet<string>()).ExecuteAsync(ctx, CancellationToken.None);
+        Assert.Empty(ctx.Resolve!.ResolvableComments);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new ResolveCommitPushStage(git, store, ResolveCommitGranularity.Single, "bot", "bot@example")
+                .ExecuteAsync(ctx, CancellationToken.None));
+        await new ReplyCommentsStage(source, store, true).ExecuteAsync(ctx, CancellationToken.None);
+        Assert.Empty(git.Commits);
+        Assert.Empty(git.PushAttempts);
+        Assert.Empty(source.Replies);
+        Assert.Empty(source.GeneralComments);
+        Assert.False(Assert.Single(store.ResolveActions).ReplyPosted);
     }
 
     [Fact]

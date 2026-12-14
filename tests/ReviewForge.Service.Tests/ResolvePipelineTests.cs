@@ -75,10 +75,12 @@ public sealed class ResolvePipelineTests : IDisposable
             new ReplyCommentsStage(source, store, setFixedStatus: true),
         ], NullLogger<ReviewPipeline>.Instance).RunAsync(ctx, CancellationToken.None);
 
-        var action = Assert.Single(store.ResolveActions);
+        var intent = Assert.Single(store.ResolvePushIntents);
+        var action = Assert.Single(intent.Actions);
         Assert.Equal(ResolutionOutcome.Fixed, action.Outcome);
         Assert.Equal("fake-0000000000000000000000000000000000000001", action.CommitSha);
-        Assert.True(action.ReplyPosted);
+        Assert.Contains(7, intent.RepliedThreadIds);
+        Assert.True(intent.SummaryPosted);
         Assert.Contains((7, ReviewThreadStatus.Fixed), source.StatusChanges);
         Assert.Contains("Commit:", Assert.Single(source.GeneralComments));
         Assert.Equal(("feature/test", "head-sha"), Assert.Single(git.Pushes));

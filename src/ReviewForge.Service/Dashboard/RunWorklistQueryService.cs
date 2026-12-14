@@ -10,7 +10,10 @@ public sealed record RunWorklistResponse(IReadOnlyList<RunWorklistItem> Items, b
     public DiscoverySweepSummary? Discovery { get; init; }
 }
 
-public sealed record DiscoveryRecoveryRow(PrKey Pr, string Status, int Posted, int Observed, int Confirmed, int Unresolved);
+public sealed record DiscoveryRecoveryRow(PrKey Pr, string Status, int Posted, int Observed, int Confirmed, int Unresolved)
+{
+    public string Kind { get; init; } = "legacy";
+}
 
 /// <summary>Recovery totals cover the entire latest sweep; detail rows are bounded independently of run paging.</summary>
 public sealed record DiscoverySweepSummary(DateTimeOffset CompletedAt, int Enqueued, int Skipped,
@@ -135,13 +138,19 @@ public sealed class RunWorklistQueryService(DashboardInventoryCache inventory, R
     {
         if (discovery?.LatestCompletedSweep is not { } snapshot) return null;
         var report = snapshot.Report;
-        var recoveries = report.Recoveries;
+        var recoveries = report.Recoveries.Select(r => new DiscoveryRecoveryRow(r.Pr, r.Status,
+                r.Outcome.PostedReplies, r.Outcome.ObservedReplies, r.Outcome.ConfirmedIntents, r.Outcome.Unresolved)
+            { Kind = "legacy" })
+            .Concat(report.ResolvePushRecoveries.Select(r => new DiscoveryRecoveryRow(r.Pr, r.Status,
+                r.Outcome.PostedReplies, r.Outcome.ObservedReplies, r.Outcome.ConfirmedIntents, r.Outcome.Unresolved)
+            { Kind = "Resolve" }))
+            .OrderBy(r => r.Pr.Org, StringComparer.Ordinal).ThenBy(r => r.Pr.Project, StringComparer.Ordinal)
+            .ThenBy(r => r.Pr.RepositoryId, StringComparer.Ordinal).ThenBy(r => r.Pr.PrId).ThenBy(r => r.Kind, StringComparer.Ordinal)
+            .ToArray();
         return new(snapshot.CompletedAt, report.Enqueued.Count, report.Skipped.Count,
-            recoveries.Sum(r => r.Outcome.PostedReplies), recoveries.Sum(r => r.Outcome.ObservedReplies),
-            recoveries.Sum(r => r.Outcome.ConfirmedIntents), recoveries.Sum(r => r.Outcome.Unresolved),
+            recoveries.Sum(r => r.Posted), recoveries.Sum(r => r.Observed),
+            recoveries.Sum(r => r.Confirmed), recoveries.Sum(r => r.Unresolved),
             recoveries.Count(r => r.Status == "busy"), recoveries.Count(r => r.Status == "failed"),
-            recoveries.Take(10).Select(r => new DiscoveryRecoveryRow(r.Pr, r.Status,
-                r.Outcome.PostedReplies, r.Outcome.ObservedReplies, r.Outcome.ConfirmedIntents, r.Outcome.Unresolved)).ToArray(),
-            Math.Max(0, recoveries.Count - 10));
+            recoveries.Take(10).ToArray(), Math.Max(0, recoveries.Length - 10));
     }
 }

@@ -21,6 +21,7 @@ public sealed record DiscoveryReport(
     IReadOnlyList<SkippedPr> Skipped)
 {
     public IReadOnlyList<PrRecovery> Recoveries { get; init; } = [];
+    public IReadOnlyList<ResolvePushPrRecovery> ResolvePushRecoveries { get; init; } = [];
 }
 
 /// <summary>The latest completed sweep, retained in memory only.</summary>
@@ -42,13 +43,15 @@ public sealed class DiscoveryService(
     ILogger<DiscoveryService>? logger = null,
     TimeProvider? clock = null,
     ResolveOptions? resolveOptions = null,
-    PushedFixRecoveryService? pushRecovery = null)
+    PushedFixRecoveryService? pushRecovery = null,
+    ResolvePushRecoveryService? resolvePushRecovery = null)
 {
-    private const int PushedFixRecoveryPageSize = 100;
+    private const int RecoveryPageSize = 100;
     private readonly TimeProvider _Clock = clock ?? TimeProvider.System;
     private readonly DiscoveryRules _Rules = new(options.TargetBranches, options.Creators, options.MaxEnqueuesPerSweep);
     private readonly RepoCheckoutPool? _Pool = pool;
     private readonly ResolveOptions? _Resolve = resolveOptions;
+    private readonly ResolvePushRecoveryService? _ResolvePushRecovery = resolvePushRecovery;
 
     private readonly SemaphoreSlim? _WarmupGate =
         pool is not null && options.WarmupEnabled ? new SemaphoreSlim(Math.Max(1, options.WarmupConcurrency)) : null;
@@ -64,12 +67,13 @@ public sealed class DiscoveryService(
         using var sweepActivity = ReviewForgeTelemetry.Source.StartActivity("discovery.sweep");
         var sweepStart = Stopwatch.GetTimestamp();
         var recoveries = new ConcurrentQueue<PrRecovery>();
+        var resolvePushRecoveries = new ConcurrentQueue<ResolvePushPrRecovery>();
         if (pushRecovery is not null)
         {
             PrKey? after = null;
             while (true)
             {
-                var page = await store.GetPendingPushedFixPrsAsync(after, PushedFixRecoveryPageSize, ct)
+                var page = await store.GetPendingPushedFixPrsAsync(after, RecoveryPageSize, ct)
                     .ConfigureAwait(false);
                 if (page.Count == 0) break;
                 await Parallel.ForEachAsync(page, new ParallelOptions
@@ -80,6 +84,26 @@ public sealed class DiscoveryService(
                 {
                     var recovery = await pushRecovery.TryRecoverAsync(pr, token).ConfigureAwait(false);
                     if (recovery is not null) recoveries.Enqueue(recovery);
+                }).ConfigureAwait(false);
+                after = page[^1];
+            }
+        }
+        if (_ResolvePushRecovery is not null)
+        {
+            PrKey? after = null;
+            while (true)
+            {
+                var page = await store.GetPendingResolvePushIntentPrsAsync(after, RecoveryPageSize, ct)
+                    .ConfigureAwait(false);
+                if (page.Count == 0) break;
+                await Parallel.ForEachAsync(page, new ParallelOptions
+                {
+                    MaxDegreeOfParallelism = Math.Max(1, options.MaxDegreeOfParallelism),
+                    CancellationToken = ct,
+                }, async (pr, token) =>
+                {
+                    var recovery = await _ResolvePushRecovery.TryRecoverAsync(pr, token).ConfigureAwait(false);
+                    if (recovery is not null) resolvePushRecoveries.Enqueue(recovery);
                 }).ConfigureAwait(false);
                 after = page[^1];
             }
@@ -144,6 +168,10 @@ public sealed class DiscoveryService(
                 .ThenBy(r => r.Pr.Project, StringComparer.Ordinal)
                 .ThenBy(r => r.Pr.RepositoryId, StringComparer.Ordinal)
                 .ThenBy(r => r.Pr.PrId)],
+            ResolvePushRecoveries = [.. resolvePushRecoveries.OrderBy(r => r.Pr.Org, StringComparer.Ordinal)
+                .ThenBy(r => r.Pr.Project, StringComparer.Ordinal)
+                .ThenBy(r => r.Pr.RepositoryId, StringComparer.Ordinal)
+                .ThenBy(r => r.Pr.PrId)],
         };
         logger?.LogInformation(
             "discovery sweep: {Candidates} candidates, {Interesting} interesting, {Enqueued} enqueued, {Skipped} skipped",
@@ -151,7 +179,14 @@ public sealed class DiscoveryService(
         foreach (var recovery in report.Recoveries)
         {
             logger?.LogInformation(
-                "discovery recovery {Pr}: {Status}, {Confirmed} confirmed intents, {Posted} posted replies, {Observed} observed replies, {Unresolved} unresolved, error {Error}",
+                "legacy push recovery {Pr}: {Status}, {Confirmed} confirmed intents, {Posted} posted replies, {Observed} observed replies, {Unresolved} unresolved, error {Error}",
+                recovery.Pr, recovery.Status, recovery.Outcome.ConfirmedIntents, recovery.Outcome.PostedReplies,
+                recovery.Outcome.ObservedReplies, recovery.Outcome.Unresolved, recovery.Error);
+        }
+        foreach (var recovery in report.ResolvePushRecoveries)
+        {
+            logger?.LogInformation(
+                "Resolve push recovery {Pr}: {Status}, {Confirmed} confirmed intents, {Posted} replies, {Observed} existing replies, {Unresolved} unresolved, error {Error}",
                 recovery.Pr, recovery.Status, recovery.Outcome.ConfirmedIntents, recovery.Outcome.PostedReplies,
                 recovery.Outcome.ObservedReplies, recovery.Outcome.Unresolved, recovery.Error);
         }

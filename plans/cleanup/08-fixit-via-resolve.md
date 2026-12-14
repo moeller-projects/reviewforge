@@ -19,7 +19,7 @@ verification and claim/head-pin/fast-forward push guards.
 This file keeps its existing filename so links into `plans/cleanup` remain valid. Applying this plan
 never enables `Resolve:Enabled` or `Resolve:DiscoveryEnabled` by default.
 
-## Today: two systems doing the same job
+## Before 08a: two systems doing the same job
 
 | Concern | `/fixit` (review pipeline) | `/resolve` (resolve pipeline) |
 |---|---|---|
@@ -121,27 +121,27 @@ as permission to commit. `ResolveCommandDetector` must continue to recognize onl
 
 This is a required, independently reviewable prerequisite, not a second output mode or a provider fallback.
 
-- [ ] Persist resolve-owned, run-scoped push intent BEFORE the external push: pinned head/branch,
+- [x] Persist resolve-owned, run-scoped push intent BEFORE the external push: pinned head/branch,
       committed SHAs, affected threads and enough bounded reply data to reconstruct confirmed outcomes.
       `ResolveActions` currently upserts one row per PR/thread; do not overwrite an unresolved attempt
       when a newer command arrives. Add the minimum durable port/model/schema needed for immutable intent.
-- [ ] Keep claim/lease/head-pin/CAS checks immediately before push, including after intent persistence.
+- [x] Keep claim/lease/head-pin/CAS checks immediately before push, including after intent persistence.
       Confirm the durable outcome before replies using a bounded audit token independent of request cancellation.
-- [ ] On a transport exception or crash, retain an unknown outcome. Reconcile via remote commit ancestry;
+- [x] On a transport exception or crash, retain an unknown outcome. Reconcile via remote commit ancestry;
       never retry the push or rerun edits merely because confirmation/replies are missing. Unreachable
       commits can mean a later force-push, so they require an explicit operator disposition, not a
       fabricated rejection/success. Preserve captured action/reply provenance across restarts.
-- [ ] Ensure recovery is reachable when the latest command is already watermarked, the head is unchanged,
+- [x] Ensure recovery is reachable when the latest command is already watermarked, the head is unchanged,
       or new-work gates would otherwise skip the run. Recovery does not execute the agent or create new commits.
-- [ ] Add forward schema migrations for deployed databases, shared fakes and architecture assertions.
+- [x] Add forward schema migrations for deployed databases, shared fakes and architecture assertions.
       Port every relevant existing push-intent regression to the surviving resolve system before retiring it.
 
 ### 08r done when
 
-- [ ] Crash before push, remote-accepted push followed by transport failure, crash before confirmation,
+- [x] Crash before push, remote-accepted push followed by transport failure, crash before confirmation,
       crash before reply, later force-push, repeated recovery and a newer command on the same thread
       are covered by deterministic tests. Confirmed recovery replies once and makes zero new pushes.
-- [ ] A lost claim/lease prevents the irreversible boundary; durable execution completion remains
+- [x] A lost claim/lease prevents the irreversible boundary; durable execution completion remains
       independent of recovery diagnostics. Unresolved outcomes are visible and never auto-reclassified.
 
 ---

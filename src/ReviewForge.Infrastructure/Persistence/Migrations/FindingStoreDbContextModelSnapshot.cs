@@ -15,12 +15,12 @@ partial class FindingStoreDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261205202635_InitialSqliteSchema";
+    public override string LastMigrationId => "20261210171416_ResolvePushIntents";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
 #pragma warning disable 612, 618
-        modelBuilder.HasAnnotation("ProductVersion", "11.0.0");
+        modelBuilder.HasAnnotation("ProductVersion", "11.0.1");
 
         modelBuilder.Entity("ReviewForge.Infrastructure.Persistence.FindingEntity", b =>
             {
@@ -189,6 +189,84 @@ partial class FindingStoreDbContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("IX_ResolveActions_Pr_Thread");
 
                 b.ToTable("ResolveActions");
+            });
+
+        modelBuilder.Entity("ReviewForge.Infrastructure.Persistence.ResolvePushIntentEntity", b =>
+            {
+                b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("ActionCount")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("ActionsJson")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("BranchName")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("CloseSummary")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("CommitShasJson")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTimeOffset?>("ConfirmedAt")
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Org")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("PinnedHeadSha")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("PrId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Project")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("RepliedThreadIdsJson")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("ReplyCount")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("RepositoryId")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<Guid>("RunId")
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("SummaryPosted")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("SummaryText")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("Org", "Project", "RepositoryId", "PrId", "RunId")
+                    .IsUnique()
+                    .HasDatabaseName("IX_ResolvePushIntents_Pr_Run");
+
+                b.HasIndex("Org", "Project", "RepositoryId", "PrId", "ConfirmedAt", "SummaryPosted", "ReplyCount", "ActionCount")
+                    .HasDatabaseName("IX_ResolvePushIntents_Pending");
+
+                b.ToTable("ResolvePushIntents");
             });
 
         modelBuilder.Entity("ReviewForge.Infrastructure.Persistence.RunEntity", b =>

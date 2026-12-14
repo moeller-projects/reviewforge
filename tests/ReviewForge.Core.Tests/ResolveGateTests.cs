@@ -195,6 +195,80 @@ public sealed class ResolveGateTests
                 .ExecuteAsync(ctx, CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData(false, false, false, EnqueueTrigger.Discovery, "ResolvePushPending")]
+    [InlineData(false, false, true, EnqueueTrigger.ResolveCommand, "ResolvePushPending")]
+    [InlineData(false, false, false, EnqueueTrigger.Manual, "ResolvePushPending")]
+    [InlineData(true, false, false, EnqueueTrigger.Discovery, "ResolvePushPending")]
+    [InlineData(true, false, false, EnqueueTrigger.Manual, "ResolvePushPending")]
+    [InlineData(true, true, true, EnqueueTrigger.Discovery, "ResolvePushPending")]
+    [InlineData(true, true, false, EnqueueTrigger.Discovery, null)]
+    public async Task Stage_blocks_pending_pushes_before_new_work_including_manual_and_same_run_replay(
+        bool confirmed, bool completed, bool sameRun, EnqueueTrigger trigger, string? expectedReason)
+    {
+        var pr = new PrKey("o", "p", "r", 1);
+        var store = new FakeFindingStore();
+        var intentRun = Guid.NewGuid();
+        await store.SaveResolvePushIntentAsync(pr, new ResolvePushIntent(intentRun, "head", "feature",
+            ["commit"], [new ResolvePushIntentAction(1, TriageVerdict.Actionable, ResolutionOutcome.Fixed,
+                "commit", "fix(resolve): update", "Captured reply")], "Captured summary", true,
+            Watermark, null, new HashSet<int>(), false), CancellationToken.None);
+        if (confirmed)
+            await store.ConfirmResolvePushIntentAsync(pr, intentRun, Watermark, CancellationToken.None);
+        if (completed)
+        {
+            await store.MarkResolvePushIntentReplyPostedAsync(pr, intentRun, 1, CancellationToken.None);
+            await store.MarkResolvePushIntentSummaryPostedAsync(pr, intentRun, CancellationToken.None);
+        }
+        var ctx = new ReviewContext(pr, Watermark.AddDays(1), sameRun ? intentRun : Guid.NewGuid())
+        {
+            Fetch = new FetchOutcome
+            {
+                PullRequest = Pr(),
+                Threads = [Thread(1, Human("creator", "/resolve fix this", Watermark))],
+            },
+            RunKind = RunKind.Resolve,
+            Trigger = trigger,
+            Resolve = new ResolveState(),
+        };
+
+        await new ResolveGateStage(store, new HashSet<string>(["creator"]), requireCommand: true)
+            .ExecuteAsync(ctx, CancellationToken.None);
+
+        Assert.Equal(expectedReason, ctx.TerminationReason);
+        Assert.Equal(confirmed ? 1 : 0, store.ResolveActions.Count);
+        Assert.All(store.ResolveActions, action => Assert.Equal(ResolutionOutcome.Fixed, action.Outcome));
+        Assert.Empty(store.Runs);
+        Assert.Equal(confirmed, Assert.Single(store.ResolvePushIntents).ConfirmedAt is not null);
+    }
+
+    [Fact]
+    public async Task Stage_ignores_pending_pushes_owned_by_another_pr()
+    {
+        var pr = new PrKey("o", "p", "r", 1);
+        var store = new FakeFindingStore();
+        await store.SaveResolvePushIntentAsync(pr with { PrId = 2 }, new ResolvePushIntent(Guid.NewGuid(), "head", "feature",
+            ["commit"], [new ResolvePushIntentAction(1, TriageVerdict.Actionable, ResolutionOutcome.Fixed,
+                "commit", "fix(resolve): update", "Captured reply")], "Captured summary", true,
+            Watermark, null, new HashSet<int>(), false), CancellationToken.None);
+        var ctx = new ReviewContext(pr, Watermark.AddDays(1))
+        {
+            Fetch = new FetchOutcome
+            {
+                PullRequest = Pr(),
+                Threads = [Thread(1, Human("creator", "/resolve fix this", Watermark))],
+            },
+            RunKind = RunKind.Resolve,
+            Trigger = EnqueueTrigger.Discovery,
+            Resolve = new ResolveState(),
+        };
+
+        await new ResolveGateStage(store, new HashSet<string>(["creator"]), requireCommand: true)
+            .ExecuteAsync(ctx, CancellationToken.None);
+
+        Assert.Null(ctx.TerminationReason);
+    }
+
     [Fact]
     public async Task Stage_allows_explicit_api_manual_run_without_allowlist_or_watermark()
     {
