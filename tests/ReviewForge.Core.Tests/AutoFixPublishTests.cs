@@ -57,7 +57,8 @@ public class AutoFixPublishTests
         Assert.Equal(3, finding.Anchor.StartLine); // moved from the finding anchor (5,5) to the fix range
         Assert.Equal(3, finding.Anchor.EndLine);
         var body = Assert.Single(source.PostedFindingBodies);
-        Assert.Contains("### 🔧 Quote the variable", body);
+        Assert.Contains("### 🔧 Should fix: Quote the variable\n", body);
+        Assert.Contains("<small>`medium` / `bash.unquoted-vars` / `bug`</small>", body);
         Assert.Contains("**Fix available** — Quoting prevents word-splitting on the value.", body);
         Assert.Contains("```suggestion\necho \"$name\"\n```", body);
         // The finding keeps its fix attribution after publishing (persistence reads it).
@@ -79,7 +80,8 @@ public class AutoFixPublishTests
         Assert.Empty(source.PostedFindings); // Mechanism B would re-post; the fix must not duplicate
         var (threadId, text) = Assert.Single(source.Replies);
         Assert.Equal(7, threadId);
-        Assert.Contains("### 🔧 Quote the variable", text);
+        Assert.Contains("### 🔧 Should fix: Quote the variable\n", text);
+        Assert.EndsWith("<small>`medium` / `bash.unquoted-vars` / `bug`</small>\n", text);
         Assert.Contains("```suggestion", text);
     }
 
@@ -222,10 +224,9 @@ public class AutoFixPublishTests
         var text = CommentFormatter.FormatFinding(finding, includeSuggestedFix: includeProse);
 
         Assert.StartsWith(CommentFormatter.BotPreamble, text);
-        Assert.Contains("### 🔧 Quote the variable", text);
-        Assert.Contains("```suggestion", text);
-        Assert.Contains("echo \"$name\"", text);
-        Assert.EndsWith("```\n", text);
+        Assert.Contains("### 🔧 Should fix: Quote the variable\n", text);
+        Assert.Contains("```suggestion\necho \"$name\"\n```\n\n", text);
+        Assert.EndsWith("<small>`medium` / `bash.unquoted-vars` / `bug`</small>\n", text);
     }
 
     [Fact]

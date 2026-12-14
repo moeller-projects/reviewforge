@@ -1,6 +1,6 @@
 {{ preamble }}
 
-### {{ icon }}{{ if likelihood != "" }} {{ likelihood_icon }}{{ end }}{{ if is_regression }} ⚠️ regressed:{{ end }} {{ title }} (<small>`{{ severity }}`{{ if likelihood != "" }} / `{{ likelihood }}`{{ end }} / `{{ rule_id }}` / `{{ category }}`</small>)
+### {{ icon }}{{ if likelihood != "" }} {{ likelihood_icon }}{{ end }} {{ severity_key = severity | string.downcase }}{{ if severity_key == "critical" || severity_key == "high" }}Must fix{{ else if severity_key == "medium" }}Should fix{{ else }}Nice to have{{ end }}:{{ if is_regression }} ⚠️ regressed:{{ end }} {{ title }}
 
 {{ description }}
 {{ if suggestion != "" }}
@@ -13,4 +13,5 @@
 >
 > `{{ path }}:{{ start_line }}` was not found in the latest PR iteration.
 > This finding was posted as a general comment.
-{{ end -}}
+{{ end }}
+<small>`{{ severity }}`{{ if likelihood != "" }} / `{{ likelihood }}`{{ end }} / `{{ rule_id }}` / `{{ category }}`</small>

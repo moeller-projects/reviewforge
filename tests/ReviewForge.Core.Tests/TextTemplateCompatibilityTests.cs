@@ -20,10 +20,11 @@ public sealed class TextTemplateCompatibilityTests
             AnchorDowngraded = true, Anchor = new("src/A.cs", 3, 3),
         };
         Assert.Equal("<small>🤖 *Automated review*</small>", CommentFormatter.BotPreamble);
-        Assert.Equal(CommentFormatter.BotPreamble + "\n\n### 😨 ⚠️ regressed: title (<small>`high` / `r` / `bug`</small>)\n\ndescription\n\n"
+        Assert.Equal(CommentFormatter.BotPreamble + "\n\n### 😨 Must fix: ⚠️ regressed: title\n\ndescription\n\n"
             + "**Suggested fix**\n\ncorrection\n\n> **Location could not be verified**\n>\n"
             + "> `src/A.cs:3` was not found in the latest PR iteration.\n"
-            + "> This finding was posted as a general comment.\n", CommentFormatter.FormatFinding(finding));
+            + "> This finding was posted as a general comment.\n\n"
+            + "<small>`high` / `r` / `bug`</small>\n", CommentFormatter.FormatFinding(finding));
     }
 
     [Fact]
@@ -38,8 +39,9 @@ public sealed class TextTemplateCompatibilityTests
         var text = FixCommentFormatter.FormatFixedFinding(finding, fix);
 
         Assert.Equal(CommentFormatter.BotPreamble
-            + "\n\n### 🔧 title (<small>`high` / `r` / `bug`</small>)\n\ndescription\n\n"
-            + "**Fix available** — rationale\n\n```suggestion\nreplacement\n```\n", text);
+            + "\n\n### 🔧 Must fix: title\n\ndescription\n\n"
+            + "**Fix available** — rationale\n\n```suggestion\nreplacement\n```\n\n"
+            + "<small>`high` / `r` / `bug`</small>\n", text);
     }
 
     [Fact]

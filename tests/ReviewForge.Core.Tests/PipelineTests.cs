@@ -2135,8 +2135,8 @@ public class CommentFormatterTests
             Suggestion = "fix it", Anchor = new FindingAnchor("f.cs", 3, 3), AnchorDowngraded = true,
         };
         var text = CommentFormatter.FormatFinding(finding);
-        Assert.Contains("### 😨 t", text);
-        Assert.Contains("(<small>`high` / `r` / `bug`</small>)", text);
+        Assert.Contains("### 😨 Must fix: t\n", text);
+        Assert.EndsWith("<small>`high` / `r` / `bug`</small>\n", text);
         Assert.Contains("**Suggested fix**", text);
         Assert.Contains("fix it", text);
         Assert.Contains("Location could not be verified", text);
@@ -2158,8 +2158,9 @@ public class CommentFormatterTests
 
         Assert.Equal(include, text.Contains("**Suggested fix**", StringComparison.Ordinal));
         Assert.Equal(include, text.Contains("proposed correction", StringComparison.Ordinal));
-        Assert.Contains("verified defect", text);
+        Assert.Contains("### 😨 Must fix: t\n\nverified defect", text);
         Assert.Contains("Location could not be verified", text);
+        Assert.EndsWith("<small>`high` / `r` / `bug`</small>\n", text);
         Assert.Equal("proposed correction", finding.Suggestion);
     }
 
@@ -2174,7 +2175,7 @@ public class CommentFormatterTests
 
         var text = CommentFormatter.FormatFinding(finding);
 
-        Assert.Contains("### 😨 ⚠️ regressed: t", text);
+        Assert.Contains("### 😨 Must fix: ⚠️ regressed: t\n", text);
     }
 
     [Fact]
@@ -2187,6 +2188,8 @@ public class CommentFormatterTests
 
         var text = CommentFormatter.FormatFinding(finding);
 
+        Assert.Contains("### 😌 Nice to have: t\n\nd", text);
+        Assert.EndsWith("<small>`info` / `r` / `docs`</small>\n", text);
         Assert.DoesNotContain("Suggested fix", text);
         Assert.DoesNotContain("Location could not be verified", text);
     }
