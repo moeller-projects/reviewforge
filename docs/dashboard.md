@@ -8,8 +8,8 @@ publish automatically. Opening or refreshing the dashboard never enqueues review
 ## Discovery recovery results
 
 Discovery has two independent outcomes. `POST /reviews/discover` reports new-review
-`enqueued` / `skipped` results and a separate `recoveries` list for Resolve push intents. A draft,
-watermarked or otherwise ineligible PR can skip new work while recovery reconciles its stored
+`enqueued` / `skipped` results and a separate `resolvePushRecoveries` list for Resolve push intents.
+A draft, watermarked or otherwise ineligible PR can skip new work while recovery reconciles its stored
 outcome. Recovery never runs reasoning, edits files, creates commits or retries a push; it checks
 the PR claim before host writes.
 
