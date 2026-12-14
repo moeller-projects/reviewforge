@@ -109,7 +109,8 @@ public sealed class VerifyFindingsStage(
         var repoDir = ctx.RequireRepoDir();
         var pathGuard = new RepoPathGuard(repoDir);
         var submission = FindingsVerifierPrompt.Build(
-            candidates, anchor => Slice(pathGuard, anchor, options.ContextLines), options.MaxPromptChars);
+            candidates, anchor => Slice(pathGuard, anchor, options.ContextLines), options.MaxPromptChars,
+            ruleBook: ctx.Reasoning.RuleBook);
         foreach (var skipped in submission.Skipped)
             Observe(ctx, candidates.Where(f => f.DedupeKey == skipped.Key), FindingVerificationStatus.Unverified, skipped.Reason);
         if (strictDraft && submission.Skipped.Count > 0)

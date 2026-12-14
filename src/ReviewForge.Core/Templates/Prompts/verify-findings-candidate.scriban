@@ -1,4 +1,5 @@
 ### {{ key }}{{ nl -}}
+{{ if has_rule }}Rule {{ trusted_rule }}: {{ rule_description }}{{ nl }}{{ end -}}
 <pr-supplied-data>{{ nl -}}
 key: {{ key }}{{ nl -}}
 rule: {{ rule }} · severity: {{ severity }} · {{ path }}:{{ start_line }}-{{ end_line }}{{ nl -}}

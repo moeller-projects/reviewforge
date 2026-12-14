@@ -120,6 +120,7 @@ public sealed class ExecuteReasoningStage(
 
         var ruleBook = agent.ComposeRuleBook(ctx.Fetch.ChangedFiles, rootFiles);
         ctx.DiagnosticRuleBookVersion = ruleBook.VersionHash;
+        ctx.Reasoning = ctx.Reasoning with { RuleBook = ruleBook };
         var prompt = PromptBuilder.Build(new PromptInput(
             Pr: ctx.RequirePullRequest(), Kind: ctx.Classification.Kind, WorkItems: ctx.Fetch.WorkItems, ChangedFiles: ctx.Fetch.ChangedFiles,
             PendingReplies: ctx.Classification.PendingReplies, DiffText: ctx.Repository.DiffText, Enrichment: null, ContextNames: ctx.Reasoning.ContextStore.Names,
