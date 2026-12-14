@@ -40,6 +40,38 @@ public sealed class PromptPolicyRegressionTests
     }
 
     [Fact]
+    public void Review_candidate_requires_a_trigger_impact_and_evidenced_workload()
+    {
+        var prompt = SystemPromptComposer.Compose();
+        Assert.Contains("Every finding needs a concrete case", prompt);
+        Assert.Contains("No case, no finding", prompt);
+        Assert.Contains("expected load", prompt);
+        Assert.Contains("verification_summary", prompt);
+        Assert.Contains("If we skip it:", prompt);
+        Assert.Contains("one or two short sentences", prompt);
+        var description = typeof(ReviewTools).GetMethod(nameof(ReviewTools.RecordFinding))!.GetParameters()
+            .Single(p => p.Name == "description").GetCustomAttribute<DescriptionAttribute>()!.Description;
+        Assert.Contains("concrete consequence", description);
+        Assert.Contains("supporting evidence", description);
+        Assert.Contains("remediation only in suggestion", description);
+    }
+
+    [Fact]
+    public void Resolve_candidates_trace_the_shared_cause_without_expanding_edit_authority()
+    {
+        var triage = SystemPromptComposer.ComposeTriage();
+        Assert.Contains("grep callers", triage);
+        Assert.Contains("shared function as file:line", triage);
+        Assert.Contains("tool budgets", triage);
+        var fix = SystemPromptComposer.ComposeFixPass();
+        Assert.Contains("callers visible in this writable file", fix);
+        Assert.Contains("shared cause once", fix);
+        Assert.Contains("make no edit and name the location in TaskDone", fix);
+        Assert.Contains("do not search or edit outside the authorized file", fix);
+        Assert.Contains("only ReadFileWithHashes, EditFile and TaskDone", fix);
+    }
+
+    [Fact]
     public void Secret_suppression_has_explicit_precedence_over_verbatim_snippets()
     {
         var prompt = SystemPromptComposer.Compose();
