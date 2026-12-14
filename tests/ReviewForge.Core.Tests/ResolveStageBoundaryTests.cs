@@ -249,6 +249,54 @@ public sealed class ResolveStageBoundaryTests : IDisposable
         Assert.False(intent.SummaryPosted);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Confirmed_push_replaces_deferred_retry_and_posts_only_the_captured_reply(bool completedRun)
+    {
+        var store = new FakeFindingStore();
+        var previousRun = Guid.NewGuid();
+        var humanAt = DateTimeOffset.UtcNow.AddMinutes(-2);
+        await store.SaveResolveActionsAsync(Key, previousRun,
+            [new ResolveAction(0, previousRun, 1, TriageVerdict.Actionable, ResolutionOutcome.Deferred,
+                null, false, humanAt.AddMinutes(1), "Stale deferred reply")], CancellationToken.None);
+        var source = new FakePullRequestSource
+        {
+            Threads = [new ReviewThread(1, null, ReviewThreadStatus.Active,
+                [new ThreadComment("creator", "Creator", false, "/resolve fix this", humanAt)])],
+        };
+        var ctx = Context();
+        ctx.Fetch = ctx.Fetch with { Threads = source.Threads };
+        ctx.Resolve!.ResolvableComments = [Comment(1)];
+        ctx.Resolve.ThreadVerdicts = [new ThreadVerdict(1, TriageVerdict.Actionable, "A.cs:1", "high")];
+        ctx.Resolve.AppliedResolutions = [new AppliedResolution(1, "fixed", ["A.cs"])];
+        ctx.Resolve.ResolutionOutcomes = new Dictionary<int, ResolutionOutcome> { [1] = ResolutionOutcome.Fixed };
+
+        await new ResolveCommitPushStage(new FakeGitOps(), store, ResolveCommitGranularity.PerThread, "bot", "bot@example")
+            .ExecuteAsync(ctx, CancellationToken.None);
+        await new ReplyCommentsStage(source, store, setFixedStatus: false).ExecuteAsync(ctx, CancellationToken.None);
+
+        var intent = Assert.Single(store.ResolvePushIntents);
+        Assert.Equal((1, Assert.Single(intent.Actions).ReplyText), Assert.Single(source.Replies));
+        Assert.Equal(intent.SummaryText, Assert.Single(source.GeneralComments));
+        Assert.Equal(ResolutionOutcome.Fixed, Assert.Single(store.ResolveActions).Outcome);
+        Assert.True(store.ResolveActions[0].ReplyPosted);
+        Assert.Empty(source.StatusChanges.Where(change => change.Item1 == 1));
+        if (completedRun)
+            await store.SaveRunAsync(new ReviewRun(ctx.RunId, Key, "head-sha", ReviewKind.Full,
+                ctx.StartedAt, DateTimeOffset.UtcNow, true, [], humanAt, "Resolve"), CancellationToken.None);
+        var next = Context();
+        next.RunKind = RunKind.Resolve;
+        next.Trigger = EnqueueTrigger.Discovery;
+        next.Fetch = next.Fetch with { Threads = source.Threads };
+        await new ResolveGateStage(store, new HashSet<string>(["creator"]), requireCommand: true)
+            .ExecuteAsync(next, CancellationToken.None);
+        Assert.Equal(completedRun ? ResolveGateDecision.NoNewComments.ToString() : null, next.TerminationReason);
+        await new CollectCommentsStage(source, store, new HashSet<string>(), requireCommand: true)
+            .ExecuteAsync(next, CancellationToken.None);
+        Assert.Empty(next.Resolve!.ResolvableComments);
+    }
+
     [Fact]
     public async Task Commit_push_claim_loss_after_intent_persistence_prevents_push_and_keeps_unknown_intent()
     {

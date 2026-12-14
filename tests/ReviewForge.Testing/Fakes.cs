@@ -602,8 +602,21 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
         var index = ResolvePushIntents.FindIndex(intent => intent.RunId == runId
             && _ResolvePushIntentPrs.TryGetValue(intent.RunId, out var owner) && owner == pr);
         if (index < 0) throw new InvalidOperationException("resolve push intent does not exist");
-        if (ResolvePushIntents[index].ConfirmedAt is null)
-            ResolvePushIntents[index] = ResolvePushIntents[index] with { ConfirmedAt = confirmedAt };
+        var intent = ResolvePushIntents[index];
+        if (intent.ConfirmedAt is null)
+            ResolvePushIntents[index] = intent with { ConfirmedAt = confirmedAt };
+        foreach (var action in intent.Actions)
+        {
+            var actionIndex = ResolveActions.FindIndex(existing => existing.ThreadId == action.ThreadId
+                && _ResolveActionPrs.TryGetValue(existing.Id, out var owner) && owner == pr);
+            if (actionIndex >= 0 && ResolveActions[actionIndex].CreatedAt >= intent.CreatedAt) continue;
+            var projected = new ResolveAction(actionIndex >= 0 ? ResolveActions[actionIndex].Id : _NextResolveActionId++,
+                runId, action.ThreadId, action.Verdict, action.Outcome, action.CommitSha, true,
+                intent.CreatedAt, action.ReplyText);
+            if (actionIndex >= 0) ResolveActions[actionIndex] = projected;
+            else ResolveActions.Add(projected);
+            _ResolveActionPrs[projected.Id] = pr;
+        }
         return Task.CompletedTask;
     }
 

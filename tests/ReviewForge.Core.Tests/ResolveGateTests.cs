@@ -236,7 +236,8 @@ public sealed class ResolveGateTests
             .ExecuteAsync(ctx, CancellationToken.None);
 
         Assert.Equal(expectedReason, ctx.TerminationReason);
-        Assert.Empty(store.ResolveActions);
+        Assert.Equal(confirmed ? 1 : 0, store.ResolveActions.Count);
+        Assert.All(store.ResolveActions, action => Assert.Equal(ResolutionOutcome.Fixed, action.Outcome));
         Assert.Empty(store.Runs);
         Assert.Equal(confirmed, Assert.Single(store.ResolvePushIntents).ConfirmedAt is not null);
     }
