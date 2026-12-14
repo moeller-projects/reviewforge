@@ -34,8 +34,8 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton(typeof(PushCredentials), sp =>
         {
             var ado = sp.GetRequiredService<IOptions<AdoOptions>>().Value;
-            var autoFix = sp.GetRequiredService<AutoFixOptions>();
-            return new PushCredentials(ado.Pat, autoFix.CommitAuthorName, autoFix.CommitAuthorEmail);
+            var resolve = sp.GetRequiredService<ResolveOptions>();
+            return new PushCredentials(ado.Pat, resolve.CommitAuthorName, resolve.CommitAuthorEmail);
         });
         services.AddSingleton<AgentFactory>();
         services.AddSingleton<StageCatalog>(sp => new StageCatalog(

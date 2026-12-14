@@ -36,6 +36,16 @@ public class DomainTests
     }
 
     [Fact]
+    public void Gate_reviews_new_head_even_when_the_comment_is_retired_fixit()
+    {
+        var prior = new PriorRun(new PrKey("o", "p", "r", 7), "old-sha", Now.AddHours(-1), []);
+        var thread = new ReviewThread(1, null, ReviewThreadStatus.Active,
+            [new ThreadComment("u", "human", false, "/fixit", Now)]);
+
+        Assert.True(ReviewGate.Evaluate(Pr(head: "new-sha"), prior, [thread], Now).ShouldReview);
+    }
+
+    [Fact]
     public void Gate_skips_same_head_without_new_human_comments()
     {
         var prior = new PriorRun(new PrKey("o", "p", "r", 7), "sha-1", Now.AddHours(-1), []);
@@ -49,6 +59,24 @@ public class DomainTests
     {
         var prior = new PriorRun(new PrKey("o", "p", "r", 7), "sha-1", Now.AddHours(-1), []);
         Assert.True(ReviewGate.Evaluate(Pr(), prior, [HumanThread(Now)], Now).ShouldReview);
+    }
+
+    [Theory]
+    [InlineData("/fixit", false)]
+    [InlineData("  /FIXIT quote this", false)]
+    [InlineData("/fixitnow", true)]
+    public void Gate_ignores_retired_fixit_but_keeps_unrelated_comments(string text, bool expectedReview)
+    {
+        var prior = new PriorRun(new PrKey("o", "p", "r", 7), "sha-1", Now.AddHours(-1), [],
+            LastObservedCommentAt: Now.AddHours(-1));
+        var thread = new ReviewThread(1, "key", ReviewThreadStatus.Active,
+            [new ThreadComment("u", "human", false, text, Now)]);
+
+        Assert.Equal(expectedReview, ReviewGate.Evaluate(Pr(), prior, [thread], Now).ShouldReview);
+        Assert.Equal(expectedReview, thread.HasPendingHumanReply);
+        var pending = RunClassifier.PendingReplies([thread]);
+        Assert.Equal(expectedReview, pending.Count == 1);
+        if (expectedReview) Assert.Equal(text, Assert.Single(pending).Text);
     }
 
     [Fact]

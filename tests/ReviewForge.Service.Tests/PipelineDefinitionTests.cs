@@ -2,6 +2,7 @@ using System.Diagnostics;
 using ReviewForge.Core.AutoFix;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
+using ReviewForge.Core.Pipeline.Stages;
 using ReviewForge.Core.Ports;
 using Xunit;
 
@@ -14,16 +15,14 @@ public sealed class PipelineDefinitionTests
     [Fact]
     public void Review_definition_preserves_stage_order_and_optional_stage_positions()
     {
-        var standard = Pipelines.Review(
-            new ReviewOptions(), new AutoFixOptions(), new VerifyFindingsOptions(), hasGitOps: true);
-        var verified = Pipelines.Review(
-            new ReviewOptions(), new AutoFixOptions(), new VerifyFindingsOptions {Enabled = true}, hasGitOps: true);
+        var standard = Pipelines.Review(new ReviewOptions(), new VerifyFindingsOptions());
+        var verified = Pipelines.Review(new ReviewOptions(), new VerifyFindingsOptions {Enabled = true});
 
         Assert.Equal(
             [
                 StageId.FetchPrContext, StageId.ReviewGate, StageId.PrepareRepository, StageId.ClassifyRun,
                 StageId.EnrichContext, StageId.ExecuteReasoning, StageId.ValidateFindings,
-                StageId.CompareFindings, StageId.AutoFixFindings, StageId.BeginRun, StageId.CommitFixes, StageId.TriageThreads,
+                StageId.CompareFindings, StageId.AutoFixFindings, StageId.BeginRun, StageId.TriageThreads,
                 StageId.PublishFindings, StageId.PersistRun,
             ],
             standard.Stages);
@@ -31,22 +30,18 @@ public sealed class PipelineDefinitionTests
             [
                 StageId.FetchPrContext, StageId.ReviewGate, StageId.PrepareRepository, StageId.ClassifyRun,
                 StageId.EnrichContext, StageId.ExecuteReasoning, StageId.ValidateFindings, StageId.VerifyFindings,
-                StageId.CompareFindings, StageId.AutoFixFindings, StageId.BeginRun, StageId.CommitFixes, StageId.TriageThreads,
+                StageId.CompareFindings, StageId.AutoFixFindings, StageId.BeginRun, StageId.TriageThreads,
                 StageId.PublishFindings, StageId.PersistRun,
             ],
             verified.Stages);
     }
 
     [Fact]
-    public void Review_definition_omits_unavailable_commit_stage_and_rejects_required_git_ops()
+    public void Review_definition_never_materializes_or_commits_fixes()
     {
-        var standard = Pipelines.Review(
-            new ReviewOptions(), new AutoFixOptions(), new VerifyFindingsOptions(), hasGitOps: false);
-        Assert.DoesNotContain(StageId.CommitFixes, standard.Stages);
+        var definition = Pipelines.Review(new ReviewOptions(), new VerifyFindingsOptions());
 
-        var commitOnHead = new AutoFixOptions {Enabled = true, PublishMode = AutoFixOptions.ModeCommitOnHead};
-        Assert.Throws<InvalidOperationException>(() =>
-            Pipelines.Review(new ReviewOptions(), commitOnHead, new VerifyFindingsOptions(), hasGitOps: false));
+        Assert.Equal(CheckoutMode.Pooled, definition.Features.CheckoutMode);
     }
 
     [Fact]

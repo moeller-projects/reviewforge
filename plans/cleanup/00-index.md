@@ -8,14 +8,13 @@ those choices and incorporates source inspection at `e2948e0d`. Diff hunks and o
 illustrative, not patches or proof of current compatibility; refresh callers against the implementation base.
 
 **Status:** planning decisions confirmed; implementation is tracked in
-[implementation-ledger.md](implementation-ledger.md). Plans 01 and 02 are present in `origin/main`;
-Plan 05 is implemented on `cleanup/sqlite-queue` and Plan 06 on its dependent
-`cleanup/ttl-free-claims` layer. Plan 11a's coverage guidance is implemented. Historical evidence
-in the ledger is scoped to its recorded base; the latest lease-fencing verification is in
-[06-lease-fencing-progress.md](06-lease-fencing-progress.md). Live worker-crash recovery,
-lease timing and external dashboard/alert inventory remain unverified. Conflict resolution
-itself is not fresh build/test evidence. Each unchecked task requires its relevant execution
-authorization.
+[implementation-ledger.md](implementation-ledger.md). Plans 01, 02, 05, 06 and 07 are present in
+`origin/main`; Plan 08a is implemented on `cleanup/08a-retire-fixit`. Plan 11a's coverage guidance
+is implemented. Historical evidence in the ledger is scoped to its recorded base; the latest
+lease-fencing verification is in [06-lease-fencing-progress.md](06-lease-fencing-progress.md).
+Live worker-crash recovery, lease timing and external dashboard/alert inventory remain
+unverified. Conflict resolution itself is not fresh build/test evidence. Each unchecked task
+requires its relevant execution authorization.
 
 ## Confirmed decisions
 
@@ -173,7 +172,7 @@ Keep independently gated work in separate stacks from the outset. `gh stack modi
 not an unattended agent command. If restructuring is needed, obtain approval and follow extension
 recovery guidance; do not delete/reorder branches to bypass a hard dependency.
 
-### Start the behaviour stack after 06 and 07 have merged
+### Behaviour stack setup (current Plan 08a uses a local integration branch)
 
 ```bash
 git switch main && git pull

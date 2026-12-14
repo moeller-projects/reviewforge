@@ -39,10 +39,6 @@ public sealed class ArchitectureTests
 
 
     [Fact]
-    public void LoopGuard_lives_in_domain()
-        => Assert.Equal("ReviewForge.Core.Domain", typeof(LoopGuard).Namespace);
-
-    [Fact]
     public void ConventionalCommitBuilder_is_not_owned_by_auto_fix()
         => Assert.Equal("ReviewForge.Core.Commits", typeof(ConventionalCommitBuilder).Namespace);
 
@@ -147,7 +143,7 @@ public sealed class ArchitectureTests
         var approvedValueTypes = new HashSet<string>(StringComparer.Ordinal)
         {
             "ChatTier", "DiffBudget", "EnqueueTrigger",
-            "PushedFix", "ReviewRequest", "QueueRunSnapshot", "QueueLease", "ClaimedReviewRequest", "EnqueueResult", "TipCommitInfo", "ProcessRunResult",
+            "PushedFix", "ReviewRequest", "QueueRunSnapshot", "QueueLease", "ClaimedReviewRequest", "EnqueueResult", "ProcessRunResult",
             // Bounded scalar projections returned by the global history port (no adapter entities).
             "RunHistoryItem", "RunHistoryPage", "ModelProfilePage",
         };

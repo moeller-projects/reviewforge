@@ -79,8 +79,39 @@ public class SqliteFindingStoreTests : IDisposable
     }
 
     private static ReviewRun Run(string head, DateTimeOffset completed, bool success = true, params string[] keys)
-        => new(Guid.NewGuid(), Key, head, ReviewKind.Full, completed.AddMinutes(-5), completed, success,
+        => RunFor(Key, head, completed, success, keys);
+
+    private static ReviewRun RunFor(PrKey pr, string head, DateTimeOffset completed, bool success = true,
+        params string[] keys)
+        => new(Guid.NewGuid(), pr, head, ReviewKind.Full, completed.AddMinutes(-5), completed, success,
             [.. keys.Select(k => new StoredFinding(k, "rule", "high", "title", "f.cs", 1, null))]);
+
+    private async Task SeedLegacyPushedFixesAsync(
+        PrKey pr, Guid runId, IReadOnlyList<PushedFix> fixes, CancellationToken ct)
+    {
+        await using var db = SqliteDatabaseInitializer.CreateContext(_ConnectionString);
+        foreach (var fix in fixes)
+        {
+            db.PushedFixes.Add(new PushedFixEntity
+            {
+                RunId = runId,
+                Org = pr.Org,
+                Project = pr.Project,
+                RepositoryId = pr.RepositoryId,
+                PrId = pr.PrId,
+                DedupeKey = fix.DedupeKey,
+                CommitSha = fix.CommitSha,
+                CommitSubject = fix.CommitSubject,
+                ThreadId = fix.ThreadId,
+                Pushed = fix.Pushed,
+                AiDrafted = fix.AiDrafted,
+                ReplyPosted = fix.ReplyPosted,
+                CreatedAt = fix.CreatedAt,
+            });
+        }
+
+        await db.SaveChangesAsync(ct);
+    }
 
     [Theory]
     [InlineData(false)]
@@ -521,28 +552,6 @@ public class SqliteFindingStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Commanded_fix_thread_ids_include_valid_keys_for_the_requested_pr_only()
-    {
-        var run = new ReviewRun(Guid.NewGuid(), Key, "head", ReviewKind.Full,
-            DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, true,
-            [
-                new StoredFinding("thread-42", "rule", "high", "title", "f.cs", 1, null),
-                new StoredFinding("thread-not-a-number", "rule", "high", "title", "f.cs", 1, null),
-                new StoredFinding("ordinary", "rule", "high", "title", "f.cs", 1, null)
-            ]);
-        var otherPrRun = new ReviewRun(Guid.NewGuid(), Key with {PrId = 8}, "other",
-            ReviewKind.Full, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, true,
-            [new StoredFinding("thread-99", "rule", "high", "title", "f.cs", 1, null)]);
-
-        await _Store.SaveRunAsync(run, CancellationToken.None);
-        await _Store.SaveRunAsync(otherPrRun, CancellationToken.None);
-
-        var ids = await _Store.GetCommandedFixThreadIdsAsync(Key, CancellationToken.None);
-
-        Assert.Equal([42L], ids);
-    }
-
-    [Fact]
     public async Task GetRunAsync_returns_null_for_unknown_run_id()
         => Assert.Null(await _Store.GetRunAsync(Guid.NewGuid(), CancellationToken.None));
 
@@ -795,9 +804,8 @@ public class SqliteFindingStoreTests : IDisposable
         var now = DateTimeOffset.UtcNow;
         var run = Run("head", now);
         await _Store.SaveRunAsync(run, CancellationToken.None);
-        await _Store.SavePushedFixesAsync(
-            Key,
-            run.Id,
+        await SeedLegacyPushedFixesAsync(
+            Key, run.Id,
             [new PushedFix(0, run.Id, "k1", "abcdef123456", "fix(src): change", 42, Pushed: false, AiDrafted: false, ReplyPosted: false, now)],
             CancellationToken.None);
 
@@ -828,33 +836,35 @@ public class SqliteFindingStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Abandon_deletes_only_unconfirmed_intent_rows()
+    public async Task Pending_push_worklist_paginates_only_prs_with_unconfirmed_or_unreplied_rows()
     {
         var now = DateTimeOffset.UtcNow;
-        var run = Run("head", now);
-        await _Store.SaveRunAsync(run, CancellationToken.None);
-        await _Store.SavePushedFixesAsync(
-            Key,
-            run.Id,
-            [new PushedFix(0, run.Id, "k1", "abcdef123456", "fix(src): change", null, Pushed: false, AiDrafted: false, ReplyPosted: false, now)],
-            CancellationToken.None);
+        var pendingIntent = Key with {PrId = 1};
+        var completed = Key with {PrId = 2};
+        var pendingReply = Key with {PrId = 3};
+        var intentRun = RunFor(pendingIntent, "head-1", now);
+        var completedRun = RunFor(completed, "head-2", now);
+        var replyRun = RunFor(pendingReply, "head-3", now);
+        foreach (var run in new[] {intentRun, completedRun, replyRun})
+            await _Store.SaveRunAsync(run, CancellationToken.None);
+        foreach (var (pr, run) in new[] {(pendingIntent, intentRun), (completed, completedRun), (pendingReply, replyRun)})
+            await SeedLegacyPushedFixesAsync(pr, run.Id,
+                [new(0, run.Id, "k1", "sha", "fix: repair", 7, false, false, false, now)], CancellationToken.None);
 
-        await _Store.AbandonPushedFixesAsync(Key, run.Id, CancellationToken.None);
+        await _Store.ConfirmPushedFixesAsync(completed, completedRun.Id, CancellationToken.None);
+        var completedRow = Assert.Single(await _Store.GetUnrepliedPushedFixesAsync(completed, CancellationToken.None));
+        await _Store.MarkPushedFixRepliedAsync(completedRow.Id, CancellationToken.None);
+        await _Store.ConfirmPushedFixesAsync(pendingReply, replyRun.Id, CancellationToken.None);
 
-        Assert.Empty(await _Store.GetUnrepliedPushedFixesAsync(Key, CancellationToken.None));
-        // A rejected push leaves nothing to confirm.
-        await _Store.ConfirmPushedFixesAsync(Key, run.Id, CancellationToken.None);
-        Assert.Empty(await _Store.GetUnrepliedPushedFixesAsync(Key, CancellationToken.None));
+        var firstPage = await _Store.GetPendingPushedFixPrsAsync(after: null, limit: 1, CancellationToken.None);
+        var secondPage = await _Store.GetPendingPushedFixPrsAsync(firstPage[0], limit: 1, CancellationToken.None);
+        var exhausted = await _Store.GetPendingPushedFixPrsAsync(secondPage[0], limit: 1, CancellationToken.None);
 
-        // Confirmed rows survive abandon (a second rejection must not erase a pushed fix).
-        await _Store.SavePushedFixesAsync(
-            Key,
-            run.Id,
-            [new PushedFix(0, run.Id, "k2", "abcdef123456", "fix(src): change", null, Pushed: false, AiDrafted: false, ReplyPosted: false, now)],
-            CancellationToken.None);
-        await _Store.ConfirmPushedFixesAsync(Key, run.Id, CancellationToken.None);
-        await _Store.AbandonPushedFixesAsync(Key, run.Id, CancellationToken.None);
-        Assert.Single(await _Store.GetUnrepliedPushedFixesAsync(Key, CancellationToken.None));
+        Assert.Equal(pendingIntent, Assert.Single(firstPage));
+        Assert.Equal(pendingReply, Assert.Single(secondPage));
+        Assert.Empty(exhausted);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            _Store.GetPendingPushedFixPrsAsync(after: null, limit: 0, ct: CancellationToken.None));
     }
 
     [Fact]
@@ -865,9 +875,8 @@ public class SqliteFindingStoreTests : IDisposable
         var latestRun = Run("latest", now, success: true, "latest-key");
         await _Store.SaveRunAsync(oldRun, CancellationToken.None);
         await _Store.SaveRunAsync(latestRun, CancellationToken.None);
-        await _Store.SavePushedFixesAsync(
-            Key,
-            oldRun.Id,
+        await SeedLegacyPushedFixesAsync(
+            Key, oldRun.Id,
             [new PushedFix(0, oldRun.Id, "old-key", "deadbeef", "fix: old", null, false, false, false, now.AddDays(-10))],
             CancellationToken.None);
 

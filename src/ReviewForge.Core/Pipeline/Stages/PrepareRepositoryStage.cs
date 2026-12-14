@@ -1,30 +1,25 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using ReviewForge.Core.Analysis;
-using ReviewForge.Core.AutoFix;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
-using ReviewForge.Core.Telemetry;
 using ReviewForge.Core.Workspaces;
 
 namespace ReviewForge.Core.Pipeline.Stages;
 
-/// <summary>How stage 3 materializes the workspace. Pooled (default) shares the per-head
-/// checkout with sibling runs; Private gives CommitOnHead runs a run-scoped writable checkout
-/// that is deleted on disposal (see RepoCheckoutPool.AcquirePrivateAsync).</summary>
+/// <summary>How stage 3 materializes the workspace. Pooled shares the read-only per-head
+/// checkout; Private gives Resolve runs a run-scoped writable checkout that is deleted on
+/// disposal (see RepoCheckoutPool.AcquirePrivateAsync).</summary>
 public enum CheckoutMode
 {
     Pooled,
     Private
 }
 
-/// <summary>Stage 3: acquire a per-head checkout and compute the unified change diff.
+/// <summary>Stage 3: acquire the configured checkout and compute the unified change diff.
 /// Also starts the stage-4 threads refresh and the stage-5 enrichment call so both round-trips
 /// overlap the clone/fetch window; the stage-order contract is untouched — stages 4 and 5
-/// consume the in-flight tasks with the same freshness and fail-safe semantics as before.
-/// Loop guard: after checkout the head commit's author/message is read (cheap local lookup);
-/// a discovery-triggered run on a verifiably bot-authored head terminates here — the review
-/// gate (order 20) runs before the checkout exists, so the rule cannot live there.</summary>
+/// consume the in-flight tasks with the same freshness and fail-safe semantics as before.</summary>
 public sealed class PrepareRepositoryStage(
     RepoCheckoutPool pool,
     ILogger<PrepareRepositoryStage>? logger = null,
@@ -32,8 +27,7 @@ public sealed class PrepareRepositoryStage(
     IPullRequestSource? source = null,
     IContextEnricher? enricher = null,
     TimeProvider? clock = null,
-    CheckoutMode checkoutMode = CheckoutMode.Pooled,
-    AutoFixOptions? autoFix = null) : IReviewStage
+    CheckoutMode checkoutMode = CheckoutMode.Pooled) : IReviewStage
 {
     private readonly TimeProvider _Clock = clock ?? TimeProvider.System;
 
@@ -65,23 +59,7 @@ public sealed class PrepareRepositoryStage(
         ctx.RepoLease = checkout;
         logger?.LogDebug("checkout acquired for {Pr}: mode={CheckoutMode}", ctx.Pr, checkoutMode);
 
-        // Loop-guard input: cheap local lookup, filled for every run so the gate rule and
-        // tests observe the same value. Null (commit not found) reads as "proceed".
-        var headCommitInfo = await pool.GetCommitInfoAsync(checkout.Path, pr.SourceCommitSha, ct).ConfigureAwait(false);
-        ctx.Repository = ctx.Repository with {RepoDir = checkout.Path, HeadCommitInfo = headCommitInfo};
-        if (ctx.Trigger == EnqueueTrigger.Discovery
-            && headCommitInfo is { } headInfo
-            && autoFix is { IsCommitOnHead: true }
-            && LoopGuard.IsBotAuthoredHead(headInfo, autoFix.CommitAuthorEmail))
-        {
-            ReviewTelemetry.LoopGuardSkips.Add(
-                1, new TagList {{"source", "gate"}});
-            logger?.LogInformation(
-                "loop guard: discovery-triggered run on bot-authored head {Sha} suppressed (run {RunId})",
-                pr.SourceCommitSha, ctx.RunId);
-            ctx.Terminate("bot-authored head");
-            return;
-        }
+        ctx.Repository = ctx.Repository with {RepoDir = checkout.Path};
 
         var mergeBaseSha = await pool.GetMergeBaseShaAsync(
             checkout.Path, pr.TargetCommitSha, pr.SourceCommitSha, ct).ConfigureAwait(false);

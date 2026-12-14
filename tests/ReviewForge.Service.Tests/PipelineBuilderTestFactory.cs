@@ -22,17 +22,16 @@ internal static class PipelineBuilderTestFactory
         IEnumerable<IFindingFixer>? findingFixers = null)
     {
         var reviewOptions = Options.Create(review ?? new ReviewOptions());
-        var resolveOptions = Options.Create(resolve ?? new ResolveOptions());
-        var autoFixOptions = autoFix ?? new AutoFixOptions
-        {
-            CommitAuthorName = "ReviewForge",
-            CommitAuthorEmail = "bot@example.test",
-        };
+        var resolveValue = resolve ?? new ResolveOptions();
+        resolveValue.CommitAuthorName ??= "ReviewForge";
+        resolveValue.CommitAuthorEmail ??= "bot@example.test";
+        var resolveOptions = Options.Create(resolveValue);
+        var autoFixOptions = autoFix ?? new AutoFixOptions();
         var verifyOptions = Options.Create(new VerifyFindingsOptions());
         var workspaceOptions = Options.Create(new WorkspaceOptions {WorkDir = workDir});
         var checkoutPool = new RepoCheckoutPool(git, new FakeWorkspaceFs(), workDir);
         var loggerFactory = NullLoggerFactory.Instance;
-        var credentials = new PushCredentials("test-pat", autoFixOptions.CommitAuthorName, autoFixOptions.CommitAuthorEmail);
+        var credentials = new PushCredentials("test-pat", resolveValue.CommitAuthorName, resolveValue.CommitAuthorEmail);
         var catalog = new StageCatalog(
             source,
             store,
@@ -55,8 +54,6 @@ internal static class PipelineBuilderTestFactory
             reviewOptions,
             resolveOptions,
             verifyOptions,
-            autoFixOptions,
-            git,
             agentFactory,
             catalog,
             new ResolveContextInitializer(),

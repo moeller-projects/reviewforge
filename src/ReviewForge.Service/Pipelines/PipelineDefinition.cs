@@ -1,4 +1,3 @@
-using ReviewForge.Core.AutoFix;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Pipeline.Stages;
@@ -20,7 +19,6 @@ public enum StageId
     CompareFindings,
     AutoFixFindings,
     BeginRun,
-    CommitFixes,
     TriageThreads,
     PublishFindings,
     CollectComments,
@@ -37,7 +35,6 @@ public enum StageId
 public sealed record PipelineFeatures(
     CheckoutMode CheckoutMode,
     bool IncludeVerifyFindings,
-    bool IncludeCommitFixes,
     bool IncludeVerifyBuild,
     ReviewerVote? CleanRunVote);
 
@@ -50,19 +47,13 @@ public static class Pipelines
 {
     public static PipelineDefinition Review(
         ReviewOptions review,
-        AutoFixOptions autoFix,
-        VerifyFindingsOptions verifyFindings,
-        bool hasGitOps)
+        VerifyFindingsOptions verifyFindings)
     {
         var cleanRunVote = ParseCleanVote(review.CleanRunVote);
 
-        if (autoFix.IsCommitOnHead && !hasGitOps)
-            throw new InvalidOperationException("IGitOps is required when AutoFix:PublishMode is CommitOnHead");
-
         var features = new PipelineFeatures(
-            CheckoutMode: autoFix.IsCommitOnHead ? CheckoutMode.Private : CheckoutMode.Pooled,
+            CheckoutMode: CheckoutMode.Pooled,
             IncludeVerifyFindings: verifyFindings.Enabled,
-            IncludeCommitFixes: hasGitOps,
             IncludeVerifyBuild: false,
             CleanRunVote: cleanRunVote);
         var stages = new List<StageId>
@@ -77,10 +68,8 @@ public static class Pipelines
         };
         if (features.IncludeVerifyFindings)
             stages.Add(StageId.VerifyFindings);
-        stages.AddRange([StageId.CompareFindings, StageId.AutoFixFindings, StageId.BeginRun]);
-        if (features.IncludeCommitFixes)
-            stages.Add(StageId.CommitFixes);
-        stages.AddRange([StageId.TriageThreads, StageId.PublishFindings, StageId.PersistRun]);
+        stages.AddRange([StageId.CompareFindings, StageId.AutoFixFindings, StageId.BeginRun,
+            StageId.TriageThreads, StageId.PublishFindings, StageId.PersistRun]);
 
         return new PipelineDefinition(RunKind.Review, stages, features);
     }
@@ -93,7 +82,6 @@ public static class Pipelines
         var features = new PipelineFeatures(
             CheckoutMode: CheckoutMode.Pooled,
             IncludeVerifyFindings: true,
-            IncludeCommitFixes: false,
             IncludeVerifyBuild: false,
             CleanRunVote: null);
         var stages = new List<StageId>
@@ -122,7 +110,6 @@ public static class Pipelines
         var features = new PipelineFeatures(
             CheckoutMode: CheckoutMode.Private,
             IncludeVerifyFindings: false,
-            IncludeCommitFixes: false,
             IncludeVerifyBuild: includeVerifyBuild,
             CleanRunVote: null);
         var stages = new List<StageId>

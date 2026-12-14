@@ -10,9 +10,6 @@ public static class FixCommentFormatter
     public static string FormatFixedFinding(RichFinding finding, AppliedFix fix, ITextTemplateRenderer? renderer = null)
         => FormatFinding(finding, fix, renderer ?? ScribanTextTemplateRenderer.Default);
 
-    public static string FormatCommittedFix(RichFinding finding, AppliedFix fix, ITextTemplateRenderer? renderer = null)
-        => FormatFinding(finding, fix, renderer ?? ScribanTextTemplateRenderer.Default);
-
     private static string FormatFinding(RichFinding finding, AppliedFix fix, ITextTemplateRenderer renderer)
         => renderer.Render("Comments/fixed-finding", new
         {
@@ -23,8 +20,6 @@ public static class FixCommentFormatter
             finding.Category,
             Description = finding.Description.Trim(),
             fix.Proposal.Rationale,
-            CommittedLine = fix.CommitSha is null ? null : CommittedFixLine(fix.CommitSha,
-                fix.CommitSubject ?? string.Empty, fix.Proposal.Origin == FixOrigin.LlmCommanded, renderer),
             Fence = SuggestionFence(fix.Proposal.Replacement),
             fix.Proposal.Replacement,
         });
@@ -50,17 +45,6 @@ public static class FixCommentFormatter
         }).TrimEnd();
     }
 
-    public static string FormatFixedFinding(FixProposal fix, string threadExcerpt, ITextTemplateRenderer? renderer = null)
-        => (renderer ?? ScribanTextTemplateRenderer.Default).Render("Comments/requested-fix", new
-        {
-            Preamble = CommentFormatter.BotPreamble,
-            ThreadId = fix.SourceThreadId,
-            fix.Rationale,
-            Excerpt = OneLine(threadExcerpt),
-            Fence = SuggestionFence(fix.Replacement),
-            fix.Replacement,
-        });
-
     private static string SuggestionFence(string replacement)
     {
         var longestRun = 0;
@@ -81,10 +65,4 @@ public static class FixCommentFormatter
         return new string('`', Math.Max(3, longestRun + 1));
     }
 
-    private static string OneLine(string text)
-    {
-        var collapsed = text.Replace("\r", " ").Replace("\n", " ").Trim();
-        const int max = 200;
-        return collapsed.Length <= max ? collapsed : collapsed[..max] + "…";
-    }
 }

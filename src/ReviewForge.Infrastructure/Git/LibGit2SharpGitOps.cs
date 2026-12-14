@@ -145,14 +145,6 @@ public sealed class LibGit2SharpGitOps : IGitOps
             finally { RemoveRef(repo, recoveryRef); }
         }, ct);
 
-    public Task<TipCommitInfo?> GetCommitInfoAsync(string repoPath, string commitSha, CancellationToken ct)
-        => _Scheduler.RunAsync(() =>
-        {
-            using var repo = new Repository(repoPath);
-            var commit = repo.Lookup<Commit>(commitSha);
-            return commit is null ? null : new TipCommitInfo(commit.Author.Email, commit.Message);
-        }, ct);
-
     /// <summary>The remote that talks to the authoritative clone URL. A checkout cloned from
     /// the local mirror has "origin" pointing at that mirror — pushes and remote-tip reads
     /// must never use it.</summary>

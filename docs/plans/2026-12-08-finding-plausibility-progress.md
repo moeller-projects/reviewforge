@@ -98,6 +98,6 @@ Existing clean harness-managed linked worktree: `C:/Users/Lukasvonlaekkeraicom/.
 - Publication-only `ShowLikelihood` is JSON-ignored so the same adapter/formatter can label routed findings without changing shadow-mode comments or persisted models.
 - Drop mode retains history but excludes dropped findings from non-blocking remainder, following the plan's `inline + summaryOnly > blocking` formula.
 - Feature options flow through the existing StageCatalog already supplied with VerifyFindingsOptions; no redundant PipelineDefinition or DI parameters needed.
-- Routed theoretical findings skip registered automatic fixers (all presentation modes) to avoid hidden edits/pushes and later announcement reconciliation bypassing suppression. Explicit author-commanded `/fixit` remains independently authorized and unchanged.
+- Routed theoretical findings skip registered automatic fixers (all presentation modes) to avoid hidden edits and announcement reconciliation bypassing suppression. This historical note predates cleanup Plan 08a, which retired `/fixit` and its review-side agent path.
 - Triage protects all existing theoretical threads before writes, including Fixed/Closed regressions; effective actions still determine unanswered human questions. Full-set dedupe/regression evidence remains intact, but a theoretical grade does not reopen a suppressed report.
 - Theoretical policy is shared through PlausibilityOptions.IsTheoretical across publication, triage and auto-fix; this avoids inconsistent suppression at connected write paths.

@@ -151,8 +151,8 @@ public class ApiKeyAuthTests
     {
         Environment.SetEnvironmentVariable("Resolve__Enabled", "true");
         Environment.SetEnvironmentVariable("Resolve__AllowedAuthors__0", "creator-1");
-        Environment.SetEnvironmentVariable("AutoFix__CommitAuthorName", "reviewforge[bot]");
-        Environment.SetEnvironmentVariable("AutoFix__CommitAuthorEmail", "reviewforge@example.com");
+        Environment.SetEnvironmentVariable("Resolve__CommitAuthorName", "reviewforge[bot]");
+        Environment.SetEnvironmentVariable("Resolve__CommitAuthorEmail", "reviewforge@example.com");
         try
         {
             using var factory = new ReviewForgeFactory().WithoutWorkers();
@@ -166,8 +166,8 @@ public class ApiKeyAuthTests
         {
             Environment.SetEnvironmentVariable("Resolve__Enabled", null);
             Environment.SetEnvironmentVariable("Resolve__AllowedAuthors__0", null);
-            Environment.SetEnvironmentVariable("AutoFix__CommitAuthorName", null);
-            Environment.SetEnvironmentVariable("AutoFix__CommitAuthorEmail", null);
+            Environment.SetEnvironmentVariable("Resolve__CommitAuthorName", null);
+            Environment.SetEnvironmentVariable("Resolve__CommitAuthorEmail", null);
         }
     }
 

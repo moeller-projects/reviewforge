@@ -373,34 +373,6 @@ public sealed class AdoPullRequestSource : IPullRequestSource
         return created.Id;
     }
 
-    public async Task<int> PostSuggestionThreadAsync(PrKey pr, ThreadAnchor anchor, string body, CancellationToken ct)
-    {
-        var git = await GitClientAsync(ct);
-        var thread = new GitPullRequestCommentThread
-        {
-            Comments =
-            [
-                new AdoComment
-                {
-                    Content = body,
-                    CommentType = AdoCommentType.Text,
-                },
-            ],
-            Status = AdoThreadStatus.Active,
-            ThreadContext = new CommentThreadContext
-            {
-                FilePath = "/" + anchor.FilePath.TrimStart('/'),
-                RightFileStart = new CommentPosition {Line = anchor.StartLine, Offset = 1},
-                RightFileEnd = new CommentPosition {Line = anchor.EndLine, Offset = 1},
-            },
-            // Deliberately NO Properties: a dedupe key would make triage's auto-resolve
-            // and publish suppression see this thread; suggestion threads must stay invisible.
-        };
-
-        var created = await git.CreateThreadAsync(thread, pr.Project, pr.RepositoryId, pr.PrId, cancellationToken: ct);
-        return created.Id;
-    }
-
     public async Task<int> PostGeneralCommentAsync(
         PrKey pr,
         string text,

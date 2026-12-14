@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
-using ReviewForge.Core.AutoFix;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
@@ -42,10 +41,10 @@ public sealed class DiscoveryService(
     RepoCheckoutPool? pool = null,
     ILogger<DiscoveryService>? logger = null,
     TimeProvider? clock = null,
-    AutoFixOptions? autoFix = null,
     ResolveOptions? resolveOptions = null,
     PushedFixRecoveryService? pushRecovery = null)
 {
+    private const int PushedFixRecoveryPageSize = 100;
     private readonly TimeProvider _Clock = clock ?? TimeProvider.System;
     private readonly DiscoveryRules _Rules = new(options.TargetBranches, options.Creators, options.MaxEnqueuesPerSweep);
     private readonly RepoCheckoutPool? _Pool = pool;
@@ -64,11 +63,32 @@ public sealed class DiscoveryService(
         ct.ThrowIfCancellationRequested();
         using var sweepActivity = ReviewForgeTelemetry.Source.StartActivity("discovery.sweep");
         var sweepStart = Stopwatch.GetTimestamp();
+        var recoveries = new ConcurrentQueue<PrRecovery>();
+        if (pushRecovery is not null)
+        {
+            PrKey? after = null;
+            while (true)
+            {
+                var page = await store.GetPendingPushedFixPrsAsync(after, PushedFixRecoveryPageSize, ct)
+                    .ConfigureAwait(false);
+                if (page.Count == 0) break;
+                await Parallel.ForEachAsync(page, new ParallelOptions
+                {
+                    MaxDegreeOfParallelism = Math.Max(1, options.MaxDegreeOfParallelism),
+                    CancellationToken = ct,
+                }, async (pr, token) =>
+                {
+                    var recovery = await pushRecovery.TryRecoverAsync(pr, token).ConfigureAwait(false);
+                    if (recovery is not null) recoveries.Enqueue(recovery);
+                }).ConfigureAwait(false);
+                after = page[^1];
+            }
+        }
+
         var candidates = await source.GetOpenPullRequestsAsync(ct);
         DiscoveryTelemetry.DiscoveryCandidates.Add(candidates.Count);
         var enqueued = new ConcurrentQueue<PrKey>();
         var skipped = new ConcurrentQueue<SkippedPr>();
-        var recoveries = new ConcurrentQueue<PrRecovery>();
         var interesting = 0;
         var gate = new object(); // guards the cap-check/claim/enqueue critical section
         var warmups = _WarmupGate is null ? (List<Task>?) null : []; // mirror prefetches, awaited before the sweep returns
@@ -170,20 +190,6 @@ public sealed class DiscoveryService(
 
         async Task EvaluateCandidateAsync(PullRequestCandidate candidate, CancellationToken token)
         {
-            // Durable outcomes are independent of new-review eligibility and bot-head suppression.
-            if (autoFix is { IsCommitOnHead: true } && pushRecovery is not null)
-            {
-                var recovery = await pushRecovery.TryRecoverAsync(candidate.Key, token).ConfigureAwait(false);
-                if (recovery is not null)
-                {
-                    recoveries.Enqueue(recovery);
-                    if (recovery.Status == "failed")
-                    {
-                        Skip(candidate.Key, $"error: {recovery.Error}");
-                        return;
-                    }
-                }
-            }
             var cheap = DiscoveryFilter.Evaluate(candidate, linkedWorkItemCount: 1, lastReviewedHeadSha: null, _Rules);
             if (!cheap.Interesting)
             {
@@ -202,7 +208,8 @@ public sealed class DiscoveryService(
                 resolveCommand = ResolveCommandDetector.Scan(threads, candidate.Pr.CreatorId, resolveWatermark)
                     .OrderBy(c => c.PublishedAt).LastOrDefault();
                 var newHumanComment = threads.SelectMany(t => t.Comments)
-                    .Any(c => c.IsHuman && (resolveWatermark is null || c.PublishedAt > resolveWatermark));
+                    .Any(c => c.IsHuman && !RetiredCommandDetector.IsFixit(c.Text)
+                                && (resolveWatermark is null || c.PublishedAt > resolveWatermark));
                 var deferredThreadIds = (await store.GetResolveActionsAsync(candidate.Key, [], token)
                         .ConfigureAwait(false))
                     .Where(action => action.Outcome == ResolutionOutcome.Deferred)
@@ -238,7 +245,7 @@ public sealed class DiscoveryService(
                 var watermark = prior.LastObservedCommentAt ?? prior.CompletedAt;
                 hasNewHumanComments = threads
                     .SelectMany(t => t.Comments)
-                    .Any(c => c.IsHuman && c.PublishedAt > watermark);
+                    .Any(c => c.IsHuman && !RetiredCommandDetector.IsFixit(c.Text) && c.PublishedAt > watermark);
             }
 
             if (!resolveRun)
@@ -271,21 +278,6 @@ public sealed class DiscoveryService(
                 if (blockedUntil is not null)
                 {
                     Skip(candidate.Key, $"head failing; backoff until {blockedUntil.Value:u}");
-                    return;
-                }
-            }
-
-            // Loop guard suppresses discovery-triggered runs only. An author-issued resolve
-            // command is manual and may intentionally address the bot's preceding commit.
-            if (resolveCommand is null && autoFix is not null && _Pool is not null)
-            {
-                var headInfo = await _Pool.GetMirrorCommitInfoAsync(
-                    candidate.Key.RepositoryId, candidate.Pr.SourceCommitSha, token);
-                if (headInfo is not null && autoFix.IsCommitOnHead
-                    && LoopGuard.IsBotAuthoredHead(headInfo, autoFix.CommitAuthorEmail))
-                {
-                    ReviewTelemetry.LoopGuardSkips.Add(1, new TagList {{"source", "discovery"}});
-                    Skip(candidate.Key, "bot-authored head");
                     return;
                 }
             }

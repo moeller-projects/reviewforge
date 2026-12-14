@@ -28,7 +28,7 @@ public class AppliedFixPersistenceTests
         };
 
         foreach (var row in new[] {Assert.Single(AppliedFixPersistence.BuildRows(ctx)),
-                     Assert.Single(AppliedFixPersistence.BuildFinalRows(ctx, _ => 17))})
+                     Assert.Single(AppliedFixPersistence.BuildRows(ctx, _ => 17))})
         {
             Assert.NotNull(row.FindingJson);
             Assert.Equal(finding, JsonSerializer.Deserialize<RichFinding>(row.FindingJson,
@@ -37,40 +37,6 @@ public class AppliedFixPersistenceTests
             Assert.NotNull(row.AppliedFixJson);
             Assert.False(row.Published);
         }
-    }
-
-    [Fact]
-    public void Commanded_fix_uses_source_thread_when_posted_thread_is_not_resolved()
-    {
-        var proposal = new FixProposal(
-            "script.sh", 3, 3, "echo \"$name\"", "Quote the variable.",
-            FixOrigin.LlmCommanded, SourceThreadId: 42);
-        var ctx = new ReviewContext(Key, DateTimeOffset.UtcNow)
-        {
-            AutoFix = new AutoFixOutcome {AppliedFixes = [new AppliedFix("thread-42", proposal)]},
-        };
-
-        var row = Assert.Single(AppliedFixPersistence.BuildFinalRows(ctx, _ => null));
-
-        Assert.Equal("thread-42", row.DedupeKey);
-        Assert.Equal(42, row.ThreadId);
-        Assert.NotNull(row.AppliedFixJson);
-    }
-
-    [Fact]
-    public void Commanded_fix_prefers_resolved_posted_thread_id()
-    {
-        var proposal = new FixProposal(
-            "script.sh", 3, 3, "echo \"$name\"", "Quote the variable.",
-            FixOrigin.LlmCommanded, SourceThreadId: 42);
-        var ctx = new ReviewContext(Key, DateTimeOffset.UtcNow)
-        {
-            AutoFix = new AutoFixOutcome {AppliedFixes = [new AppliedFix("thread-42", proposal)]},
-        };
-
-        var row = Assert.Single(AppliedFixPersistence.BuildFinalRows(ctx, _ => 99));
-
-        Assert.Equal(99, row.ThreadId);
     }
 
     [Fact]
@@ -88,7 +54,7 @@ public class AppliedFixPersistenceTests
             },
         };
 
-        var row = Assert.Single(AppliedFixPersistence.BuildFinalRows(ctx, _ => null));
+        var row = Assert.Single(AppliedFixPersistence.BuildRows(ctx, _ => null));
 
         Assert.Equal("k1", row.DedupeKey);
         Assert.Null(row.AppliedFixJson);

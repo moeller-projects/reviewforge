@@ -89,15 +89,15 @@ On record buttons, Up/Down and Home/End navigate; Tab/Enter provide native alter
 
 ## Coverage matrix
 
-This is an instrumentation inventory, not a claim of live-provider or browser verification. `ExecutionProfilingTests.Registered_tool_matrix_preserves_behavior_and_correlates_every_dispatch` exercises the registered-function seam with scripted provider calls in both API modes. Existing stage tests additionally exercise the real author-commanded fix, resolve triage and declined-edit callers. Host tests cover authenticated terminal reads for all three run kinds.
+This is an instrumentation inventory, not a claim of live-provider or browser verification. `ExecutionProfilingTests.Registered_tool_matrix_preserves_behavior_and_correlates_every_dispatch` exercises the registered-function seam with scripted provider calls in both API modes. Existing stage tests additionally exercise Resolve triage and edit callers. Host tests cover authenticated terminal reads for all three run kinds. The former review-side `/fixit` caller is retired; any historical profile rows remain historical only.
 
 | Run kind | Stage / profile | Caller mode | Logical / application attempt / provider | Registered dispatches | Evidence / disposition |
 | --- | --- | --- | --- | --- | --- |
 | Review, ReviewDraft | ExecuteReasoning / Review | Nonstream + stream | Captured, linked | ReadFile, List, Grep, repo_file_diff, FindReferences, ReadContext, GetRulebook, RecordFinding, RecordUncertainty, TaskDone | `tests/ReviewForge.Core.Tests/ExecutionProfilingTests.cs` matrix |
 | Review, ReviewDraft | VerifyFindings / Verifier, initial + format repair | Nonstream; Codex adapter uses a physical stream internally | Each format request has its own logical ID and attempt(s), not a fabricated transport retry | None: verifier registers no tools | `tests/ReviewForge.Core.Tests/PipelineTests/VerifyFindingsStageTests.cs`; direct streaming verifier caller is genuinely not applicable |
-| Review | AutoFixFindings / Fix, author `/fixit` | Nonstream production caller; stream seam also tested | Captured, linked | ReadFileWithHashes, EditFile, TaskDone | Matrix plus `AutoFixStageTests.Command_happy_path_captures_fix_and_reverts` |
 | Resolve | TriageComments / Triage | Nonstream production caller; stream seam also tested | Captured, linked | ReadFile, List, Grep, repo_file_diff, FindReferences, ReadContext, RecordVerdict, TaskDone | Matrix plus `ResolveStageBoundaryTests.Triage_normalizes_duplicate_missing_unknown_and_evidence_less_pushback`; structurally no edit/finding tools |
 | Resolve | ApplyFixes / Fix | Nonstream production caller; stream seam also tested | Captured, linked | ReadFileWithHashes, EditFile, TaskDone | Matrix plus `ResolveStageBoundaryTests.Apply_fixes_reverts_edits_when_task_done_is_missing_and_declines_cluster` |
+| Review | AutoFixFindings | No model API | Not applicable | None | Deterministic suggestion preparation only; `/fixit` is retired |
 | ReviewDraft | Author fix / bounded edit | None | Not applicable | None | Draft pipeline does not include AutoFixFindings; profiling does not enable it |
 | Resolve | VerifyBuild | External verification command, not model streaming | Not applicable | None | Not an agent/provider/tool-dispatch path; existing stage diagnostics remain authoritative |
 | All | Gates, deterministic fixers, planning, persistence, push/replies | No model API | Not applicable | None | Do not fabricate model/tool records for ordinary pipeline operations |

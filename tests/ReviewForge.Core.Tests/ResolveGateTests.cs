@@ -47,6 +47,28 @@ public sealed class ResolveGateTests
             ResolveGate.Evaluate(Pr(), [humanThenSystem], Watermark, authorAllowed: true));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Evaluate_ignores_retired_fixit_without_a_deferred_retry(bool requireCommand)
+    {
+        var thread = Thread(1, Human("creator", " /FIXIT quote this", Watermark.AddTicks(1)));
+
+        Assert.Equal(ResolveGateDecision.NoComments,
+            ResolveGate.Evaluate(Pr(), [thread], Watermark, authorAllowed: true,
+                requireCommand: requireCommand, creatorId: "creator"));
+    }
+
+    [Fact]
+    public void Evaluate_still_retries_deferred_thread_with_only_retired_comment()
+    {
+        var thread = Thread(1, Human("creator", "/fixit", Watermark.AddTicks(1)));
+
+        Assert.Equal(ResolveGateDecision.Continue,
+            ResolveGate.Evaluate(Pr(), [thread], Watermark, authorAllowed: true,
+                deferredThreadIds: new HashSet<int> {1}, requireCommand: true, creatorId: "creator"));
+    }
+
     [Fact]
     public void Evaluate_requires_a_human_comment_newer_than_watermark()
     {

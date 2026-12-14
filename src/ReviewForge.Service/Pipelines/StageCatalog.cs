@@ -113,8 +113,7 @@ public sealed class StageCatalog
                 _Source,
                 _Enricher,
                 _Clock,
-                checkoutMode: features.CheckoutMode,
-                autoFix: _AutoFixOptions),
+                checkoutMode: features.CheckoutMode),
             StageId.ClassifyRun => new ClassifyRunStage(
                 _Source, _Clock, _LoggerFactory.CreateLogger<ClassifyRunStage>()),
             StageId.EnrichContext => new EnrichContextStage(
@@ -137,18 +136,10 @@ public sealed class StageCatalog
                 _Store, _Clock, _LoggerFactory.CreateLogger<PersistDraftRunStage>()),
             StageId.AutoFixFindings => new AutoFixFindingsStage(
                 _FixerRegistry,
-                build.Agent,
                 _AutoFixOptions,
-                _LoggerFactory.CreateLogger<AutoFixFindingsStage>(),
-                store: _Store),
+                _LoggerFactory.CreateLogger<AutoFixFindingsStage>()),
             StageId.BeginRun => new BeginRunStage(
                 _Store, _LoggerFactory.CreateLogger<BeginRunStage>()),
-            StageId.CommitFixes => new CommitFixesStage(
-                _GitOps ?? throw new InvalidOperationException("IGitOps is required for the commit-fixes stage"),
-                _Store,
-                _AutoFixOptions,
-                _LoggerFactory.CreateLogger<CommitFixesStage>(),
-                _PushCredentials.Pat),
             StageId.TriageThreads => new TriageThreadsStage(
                 _Source, _LoggerFactory.CreateLogger<TriageThreadsStage>()),
             StageId.PublishFindings => new PublishFindingsStage(
@@ -156,7 +147,6 @@ public sealed class StageCatalog
                 _Store,
                 _LoggerFactory.CreateLogger<PublishFindingsStage>(),
                 features.CleanRunVote,
-                _AutoFixOptions,
                 includeSuggestedFix: _ReviewOptions.IncludeSuggestedFix),
             StageId.CollectComments => new CollectCommentsStage(
                 _Source,

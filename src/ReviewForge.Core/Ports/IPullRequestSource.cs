@@ -32,11 +32,6 @@ public interface IPullRequestSource
     /// <summary>Post an inline (anchored) or general finding thread; returns the new thread id.</summary>
     Task<int> PostFindingThreadAsync(PrKey pr, RichFinding finding, CancellationToken ct);
 
-    /// <summary>Posts an inline suggestion thread at an anchor WITHOUT a dedupe-key property.
-    /// Used for commanded fixes: no property = invisible to triage's auto-resolve and to
-    /// publish suppression. Returns the new thread id.</summary>
-    Task<int> PostSuggestionThreadAsync(PrKey pr, ThreadAnchor anchor, string body, CancellationToken ct);
-
     /// <summary>Posts a general comment thread and returns its thread id.</summary>
     Task<int> PostGeneralCommentAsync(PrKey pr, string text, string? dedupeKey, CancellationToken ct);
 

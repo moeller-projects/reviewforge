@@ -30,8 +30,6 @@ public sealed class ExternalWriteBoundaryTests
 
     [Theory]
     [InlineData("live-fix")]
-    [InlineData("suggestion")]
-    [InlineData("command")]
     [InlineData("triage")]
     public async Task Loss_during_dedupe_read_prevents_the_next_external_write(string kind)
     {
@@ -48,9 +46,6 @@ public sealed class ExternalWriteBoundaryTests
         switch (kind)
         {
             case "live-fix": ctx.Validation = ctx.Validation with { AcceptedFindings = [Finding()] }; break;
-            case "suggestion": ctx.AutoFix = ctx.AutoFix with
-                { AppliedFixes = [new("thread-7", new("A.cs", 1, 1, "fixed", "fix", FixOrigin.LlmCommanded, SourceThreadId: 7))] }; break;
-            case "command": ctx.AutoFix = ctx.AutoFix with { FixCommandReplies = [(7, "declined")] }; break;
             case "triage":
                 ctx.Reasoning = ctx.Reasoning with { Result = new ReviewResult
                     { Narrative = new() { ThreadActions = [new(7, ThreadActionKind.Resolve, "fixed")] }, Findings = [], Uncertainties = [] } };
@@ -63,7 +58,7 @@ public sealed class ExternalWriteBoundaryTests
         release.SetResult();
         await Assert.ThrowsAsync<InvalidOperationException>(() => executing);
         Assert.Empty(source.Replies);
-        Assert.Empty(source.PostedSuggestions);
+        Assert.Empty(source.PostedFindings);
         Assert.Empty(source.GeneralComments);
         Assert.Empty(source.StatusChanges);
         Assert.Empty(source.Votes);
@@ -211,7 +206,10 @@ public sealed class ExternalWriteBoundaryTests
         var source = new FakePullRequestSource();
         var store = new FakeFindingStore();
         var ctx = Context(source);
-        store.PushedFixes.Add(new(1, Guid.NewGuid(), "key", "abcdef123", "fix: repair", 7, true, false, false, default));
+        var priorRunId = Guid.NewGuid();
+        store.SeedPushedFixes(ctx.Pr, priorRunId,
+            [new(0, priorRunId, "key", "abcdef123", "fix: repair", 7, false, false, false, default)]);
+        await store.ConfirmPushedFixesAsync(ctx.Pr, priorRunId, TestContext.Current.CancellationToken);
         if (!general) source.Threads.Add(new(7, "key", ReviewThreadStatus.Active, []));
         using var execution = new CancellationTokenSource();
         var owned = true;
@@ -326,10 +324,8 @@ public sealed class ExternalWriteBoundaryTests
         Assert.Single(git.Commits);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Loss_at_real_push_preparation_prevents_push(bool resolve)
+    [Fact]
+    public async Task Loss_at_resolve_push_preparation_prevents_push()
     {
         var source = new FakePullRequestSource();
         var ctx = Context(source);
@@ -338,21 +334,8 @@ public sealed class ExternalWriteBoundaryTests
         var owned = true;
         ctx.PublishGuard = () => owned;
         git.BeforeGetRemoteTip = () => owned = false;
-        IReviewStage stage;
-        if (resolve)
-        {
-            PrepareResolve(ctx);
-            stage = new ResolveCommitPushStage(git, store, ResolveCommitGranularity.Single, "bot", "bot@example");
-        }
-        else
-        {
-            var fix = Finding().AppliedFix!;
-            fix.AppliedToTree = true;
-            ctx.AutoFix = ctx.AutoFix with { AppliedFixes = [fix] };
-            stage = new CommitFixesStage(git, store,
-                new() { Enabled = true, PublishMode = AutoFixPublishMode.CommitOnHead, CommitAuthorName = "bot", CommitAuthorEmail = "bot@example" },
-                NullLogger<CommitFixesStage>.Instance);
-        }
+        PrepareResolve(ctx);
+        var stage = new ResolveCommitPushStage(git, store, ResolveCommitGranularity.Single, "bot", "bot@example");
         await Assert.ThrowsAsync<InvalidOperationException>(() => stage.ExecuteAsync(ctx, CancellationToken.None));
         Assert.Single(git.Commits);
         Assert.Empty(git.Pushes);

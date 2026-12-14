@@ -22,9 +22,11 @@ public sealed class PushedFixRecoveryTests
     {
         var source = new FakePullRequestSource();
         var store = new FakeFindingStore();
-        var fix = new PushedFix(1, Guid.NewGuid(), "k1", "abcdef123456", "fix(src): repair", 7,
-            !unknown, false, false, default);
-        store.PushedFixes.Add(fix);
+        var runId = Guid.NewGuid();
+        var fix = new PushedFix(0, runId, "k1", "abcdef123456", "fix(src): repair", 7,
+            false, false, false, default);
+        store.SeedPushedFixes(Key, runId, [fix]);
+        if (!unknown) await store.ConfirmPushedFixesAsync(Key, runId, TestContext.Current.CancellationToken);
         source.Threads.Add(new(7, "k1", closed ? ReviewThreadStatus.Closed : ReviewThreadStatus.Active,
             [new ThreadComment("bot", "bot", true, observed
                 ? FixCommentFormatter.FormatCommittedFixReply(fix.CommitSha, fix.CommitSubject, fix.AiDrafted)
@@ -57,12 +59,15 @@ public sealed class PushedFixRecoveryTests
         var pinned = source.Pr;
         source.AfterReply = (_, _) => source.Pr = pinned with { SourceCommitSha = "moved" };
         var store = new FakeFindingStore();
+        var runId = Guid.NewGuid();
+        store.SeedPushedFixes(Key, runId,
+        [
+            new(0, runId, "k1", "abcdef123456", "fix(src): repair", 1, false, false, false, default),
+            new(0, runId, "k2", "abcdef123456", "fix(src): repair", 2, false, false, false, default),
+        ]);
+        await store.ConfirmPushedFixesAsync(Key, runId, TestContext.Current.CancellationToken);
         for (var id = 1; id <= 2; id++)
-        {
-            store.PushedFixes.Add(new(id, Guid.NewGuid(), $"k{id}", "abcdef123456", "fix(src): repair", id,
-                true, false, false, default));
             source.Threads.Add(new(id, $"k{id}", ReviewThreadStatus.Active, []));
-        }
         using var ctx = new ReviewContext(Key, DateTimeOffset.UtcNow)
         {
             Fetch = new() { PullRequest = pinned },
@@ -91,8 +96,10 @@ public sealed class PushedFixRecoveryTests
         source.Threads.Add(new(7, "k1", ReviewThreadStatus.Active,
             [new ThreadComment("bot", "bot", true, "original finding", DateTimeOffset.UtcNow)]));
         var store = new FakeFindingStore();
-        store.PushedFixes.Add(new(1, Guid.NewGuid(), "k1", "abcdef123456", "fix(src): repair", 7,
-            true, false, false, default));
+        var runId = Guid.NewGuid();
+        store.SeedPushedFixes(Key, runId,
+            [new(0, runId, "k1", "abcdef123456", "fix(src): repair", 7, false, false, false, default)]);
+        await store.ConfirmPushedFixesAsync(Key, runId, TestContext.Current.CancellationToken);
         using var ctx = new ReviewContext(Key, DateTimeOffset.UtcNow)
         {
             Fetch = new() { PullRequest = pinned },

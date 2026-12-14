@@ -1,5 +1,4 @@
 using Microsoft.Extensions.Options;
-using ReviewForge.Core.AutoFix;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
@@ -15,8 +14,6 @@ public sealed class ReviewPipelineBuilder(
     IOptions<ReviewOptions> reviewOptions,
     IOptions<ResolveOptions> resolveOptions,
     IOptions<VerifyFindingsOptions> verifyFindingsOptions,
-    AutoFixOptions autoFixOptions,
-    IGitOps? gitOps,
     AgentFactory agentFactory,
     StageCatalog stageCatalog,
     ResolveContextInitializer resolveContextInitializer,
@@ -33,9 +30,7 @@ public sealed class ReviewPipelineBuilder(
         {
             RunKind.Review => Pipelines.Review(
                 reviewOptions.Value,
-                autoFixOptions,
-                verifyFindingsOptions.Value,
-                gitOps is not null),
+                verifyFindingsOptions.Value),
             RunKind.ReviewDraft => Pipelines.ReviewDraft(verifyFindingsOptions.Value),
             RunKind.Resolve => Pipelines.Resolve(resolveOptions.Value),
             _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown run kind."),

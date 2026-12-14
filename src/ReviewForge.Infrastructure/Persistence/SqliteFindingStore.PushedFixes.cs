@@ -6,30 +6,28 @@ namespace ReviewForge.Infrastructure.Persistence;
 
 public sealed partial class SqliteFindingStore
 {
-    public async Task SavePushedFixesAsync(PrKey pr, Guid runId, IReadOnlyList<PushedFix> fixes, CancellationToken ct)
+    public async Task<IReadOnlyList<PrKey>> GetPendingPushedFixPrsAsync(
+        PrKey? after, int limit, CancellationToken ct)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+        var pageSize = Math.Min(limit, 100);
         await using var db = CreateContext();
-        foreach (var fix in fixes)
+        var query = db.PushedFixes.AsNoTracking().Where(p => !p.Pushed || !p.ReplyPosted);
+        if (after is { } cursor)
         {
-            db.PushedFixes.Add(new PushedFixEntity
-            {
-                RunId = runId,
-                Org = pr.Org,
-                Project = pr.Project,
-                RepositoryId = pr.RepositoryId,
-                PrId = pr.PrId,
-                DedupeKey = fix.DedupeKey,
-                CommitSha = fix.CommitSha,
-                CommitSubject = fix.CommitSubject,
-                ThreadId = fix.ThreadId,
-                Pushed = false,
-                AiDrafted = fix.AiDrafted,
-                ReplyPosted = false,
-                CreatedAt = DateTimeOffset.UtcNow,
-            });
+            query = query.Where(p => string.Compare(p.Org, cursor.Org) > 0
+                || (p.Org == cursor.Org && string.Compare(p.Project, cursor.Project) > 0)
+                || (p.Org == cursor.Org && p.Project == cursor.Project && string.Compare(p.RepositoryId, cursor.RepositoryId) > 0)
+                || (p.Org == cursor.Org && p.Project == cursor.Project && p.RepositoryId == cursor.RepositoryId && p.PrId > cursor.PrId));
         }
 
-        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+        var rows = await query
+            .Select(p => new {p.Org, p.Project, p.RepositoryId, p.PrId})
+            .Distinct()
+            .OrderBy(p => p.Org).ThenBy(p => p.Project).ThenBy(p => p.RepositoryId).ThenBy(p => p.PrId)
+            .Take(pageSize)
+            .ToListAsync(ct).ConfigureAwait(false);
+        return rows.Select(p => new PrKey(p.Org, p.Project, p.RepositoryId, p.PrId)).ToArray();
     }
 
     public async Task<IReadOnlyList<PushedFix>> GetUnconfirmedPushedFixesAsync(PrKey pr, CancellationToken ct)
@@ -50,16 +48,6 @@ public sealed partial class SqliteFindingStore
             .Where(p => p.Org == pr.Org && p.Project == pr.Project && p.RepositoryId == pr.RepositoryId
                         && p.PrId == pr.PrId && p.RunId == runId && !p.Pushed)
             .ExecuteUpdateAsync(s => s.SetProperty(p => p.Pushed, true), ct)
-            .ConfigureAwait(false);
-    }
-
-    public async Task AbandonPushedFixesAsync(PrKey pr, Guid runId, CancellationToken ct)
-    {
-        await using var db = CreateContext();
-        await db.PushedFixes
-            .Where(p => p.Org == pr.Org && p.Project == pr.Project && p.RepositoryId == pr.RepositoryId
-                        && p.PrId == pr.PrId && p.RunId == runId && !p.Pushed)
-            .ExecuteDeleteAsync(ct)
             .ConfigureAwait(false);
     }
 
