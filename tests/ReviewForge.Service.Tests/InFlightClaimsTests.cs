@@ -68,6 +68,7 @@ public class InFlightClaimsTests
         Assert.True(claims.TryClaimOrTransfer(Key, runId, runId, secondAttempt, out _));
 
         claims.Release(Key, runId, firstAttempt);
+        claims.Release(Key, runId); // a late enqueue rollback cannot release a transferred reservation
 
         Assert.True(claims.IsHeldBy(Key, runId, secondAttempt));
         Assert.Equal(runId, claims.Snapshot()[Key]);
@@ -83,6 +84,23 @@ public class InFlightClaimsTests
         var results = await Task.WhenAll(ids.Select(id => Task.Run(() => claims.TryClaim(Key, id, out _))));
 
         Assert.Equal(1, results.Count(win => win));
+    }
+
+    [Fact]
+    public async Task Enqueue_reservation_transfers_to_exactly_one_competing_attempt()
+    {
+        var claims = new InFlightClaims();
+        var runId = Guid.NewGuid();
+        Assert.True(claims.TryClaim(Key, runId, out _));
+        var attempts = Enumerable.Range(0, 32).Select(_ => Guid.NewGuid()).ToArray();
+        var transferred = await Task.WhenAll(attempts.Select(token => Task.Run(
+            () => claims.TryClaimOrTransfer(Key, runId, runId, token, out _), TestContext.Current.CancellationToken)));
+        var owner = Assert.Single(attempts.Where((_, index) => transferred[index]));
+
+        claims.Release(Key, runId);
+        Assert.True(claims.IsHeldBy(Key, runId, owner));
+        claims.Release(Key, runId, owner);
+        Assert.Equal(0, claims.ActiveCount);
     }
 
     [Fact]

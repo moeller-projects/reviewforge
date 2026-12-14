@@ -21,6 +21,15 @@ public sealed class ResolveGateStage(
         if (!string.IsNullOrWhiteSpace(resolve.RequestedHeadSha)
             && !string.Equals(resolve.RequestedHeadSha, pr.SourceCommitSha, StringComparison.OrdinalIgnoreCase))
             throw new PrHeadChangedException(resolve.RequestedHeadSha, pr.SourceCommitSha);
+        // The PR claim serializes this gate with recovery; manual runs must not bypass unknown external outcomes.
+        if ((await store.GetUnconfirmedResolvePushIntentsAsync(ctx.Pr, ct).ConfigureAwait(false)).Count > 0
+            || (await store.GetUnrepliedResolvePushIntentsAsync(ctx.Pr, ct).ConfigureAwait(false)).Count > 0
+            || await store.GetResolvePushIntentAsync(ctx.Pr, ctx.RunId, ct).ConfigureAwait(false) is not null)
+        {
+            logger?.LogInformation("resolve gate terminated run: existing push intent requires reconciliation");
+            ctx.Terminate("ResolvePushPending");
+            return;
+        }
         var apiManual = ctx.RunKind == RunKind.Resolve && ctx.Trigger == EnqueueTrigger.Manual;
         var lastResolveRun = apiManual ? null : await store.GetLastCompletedResolveRunAsync(ctx.Pr, ct).ConfigureAwait(false);
         var priorActions = await store.GetResolveActionsAsync(ctx.Pr, [], ct).ConfigureAwait(false);

@@ -60,17 +60,6 @@ public static partial class ServiceCollectionExtensions
             .ValidateOnStart();
         services.AddOptions<ReviewOptions>()
             .Bind(configuration.GetSection(ReviewOptions.SectionName))
-            .PostConfigure<ILoggerFactory>((_, loggerFactory) =>
-            {
-                var logger = loggerFactory.CreateLogger<ReviewOptions>();
-                if (configuration["RepoReadTools:GrepMaxMs"] is not null
-                    || configuration["RepoReadTools:GrepMaxLines"] is not null)
-                    logger.LogWarning(
-                        "Legacy RepoReadTools grep settings are ignored; configure Review:GrepMaxMs and Review:GrepMaxLines.");
-                if (configuration.GetSection("Review:Sharding").Exists())
-                    logger.LogWarning(
-                        "Review:Sharding configuration is obsolete and ignored; large diffs use Review:MaxDiffChars truncation.");
-            })
             .ValidateDataAnnotations()
             .Validate(o => ReviewOptions.IsValidCleanRunVote(o.CleanRunVote),
                 "Review:CleanRunVote must be NoResponse | Approved | ApprovedWithSuggestions | None")

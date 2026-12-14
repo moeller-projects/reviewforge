@@ -30,10 +30,10 @@ public sealed record AgentOptions
     /// <summary>Directory names Grep never descends into; null = defaults (bin, obj, node_modules, .git, .vs, packages).</summary>
     public IEnumerable<string>? GrepExcludeDirs { get; init; }
 
-    /// <summary>Aggregate wall-clock budget (ms) for one Grep tool call (P2-28).</summary>
+    /// <summary>Aggregate wall-clock budget (ms) for one Grep tool call.</summary>
     public int GrepMaxMs { get; init; } = RepoReadTools.DefaultGrepMaxMs;
 
-    /// <summary>Aggregate line budget for one Grep tool call (P2-28).</summary>
+    /// <summary>Aggregate line budget for one Grep tool call.</summary>
     public int GrepMaxLines { get; init; } = RepoReadTools.DefaultGrepMaxLines;
 
     public ReasoningEffort? Effort { get; init; }

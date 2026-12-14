@@ -58,6 +58,31 @@ public sealed partial class SqliteFindingStore
             && p.RepositoryId == pr.RepositoryId && p.PrId == pr.PrId && p.RunId == runId, ct).ConfigureAwait(false)
             ?? throw new InvalidOperationException("Resolve push intent does not exist.");
         row.ConfirmedAt ??= confirmedAt;
+        foreach (var action in Deserialize<ResolvePushIntentAction[]>(row.ActionsJson, "reply actions"))
+        {
+            var existing = await db.ResolveActions.FirstOrDefaultAsync(a => a.Org == pr.Org && a.Project == pr.Project
+                && a.RepositoryId == pr.RepositoryId && a.PrId == pr.PrId && a.ThreadId == action.ThreadId, ct)
+                .ConfigureAwait(false);
+            if (existing is not null && existing.CreatedAt >= row.CreatedAt) continue;
+            if (existing is null)
+            {
+                existing = new ResolveActionEntity
+                {
+                    Org = pr.Org, Project = pr.Project, RepositoryId = pr.RepositoryId,
+                    PrId = pr.PrId, ThreadId = action.ThreadId,
+                    Verdict = action.Verdict.ToString(), Outcome = action.Outcome.ToString(),
+                };
+                db.ResolveActions.Add(existing);
+            }
+            existing.RunId = runId;
+            existing.Verdict = action.Verdict.ToString();
+            existing.Outcome = action.Outcome.ToString();
+            existing.CommitSha = action.CommitSha;
+            existing.CreatedAt = row.CreatedAt;
+            existing.ReplyText = action.ReplyText;
+            // Publication belongs exclusively to the immutable intent, not the mutable reply loop.
+            existing.ReplyPosted = true;
+        }
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
     }
 

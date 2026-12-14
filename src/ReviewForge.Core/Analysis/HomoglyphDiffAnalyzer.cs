@@ -7,7 +7,7 @@ namespace ReviewForge.Core.Analysis;
 /// Three detector rules, in priority order: confusable keyword (skeleton matches a
 /// whitelisted ASCII keyword — high), mixed-script identifier (scripts mix with a
 /// disallowed script — medium), whole-token lookalike (single non-Latin script whose
-/// skeleton is entirely ASCII but differs from the token — medium, P2-30).
+/// skeleton is entirely ASCII but differs from the token — medium).
 /// </summary>
 public static class HomoglyphDiffAnalyzer
 {
@@ -20,7 +20,7 @@ public static class HomoglyphDiffAnalyzer
         var newLine = 0;
         var inHunk = false;
 
-        // EnumerateLines avoids the Split('\n') array + per-line string (P2-27); content lines
+        // EnumerateLines avoids the Split('\n') array + per-line string; content lines
         // are materialized only when they need Preprocess/ScanLine.
         foreach (var raw in diff.AsSpan().EnumerateLines())
         {

@@ -772,6 +772,38 @@ public class SqliteFindingStoreTests : IDisposable
         Assert.Equal(["k1"], last.FindingKeys);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Prune_retains_unconfirmed_resolve_evidence_until_explicit_disposition(bool fake)
+    {
+        IFindingStore store = fake ? new FakeFindingStore() : _Store;
+        var ct = TestContext.Current.CancellationToken;
+        var now = DateTimeOffset.UtcNow;
+        var uncertain = Run("uncertain", now.AddDays(-40), success: false, "intent-key");
+        var ordinary = Run("ordinary", now.AddDays(-39), success: false, "ordinary-key");
+        var latest = Run("latest", now, success: true, "latest-key");
+        await store.SaveRunAsync(uncertain, ct);
+        await store.SaveRunAsync(ordinary, ct);
+        await store.SaveRunAsync(latest, ct);
+        var intent = new ResolveAction(0, uncertain.Id, 7, TriageVerdict.Actionable,
+            ResolutionOutcome.PushUnconfirmed, "commit-sha", false, now.AddDays(-40));
+        await store.SaveResolveActionsAsync(Key, uncertain.Id, [intent], ct);
+
+        Assert.Equal(1, await store.PruneAsync(now.AddDays(-30), 1, ct));
+        Assert.NotNull(await store.GetRunAsync(uncertain.Id, ct));
+        Assert.Null(await store.GetRunAsync(ordinary.Id, ct));
+        var retained = Assert.Single(await store.GetResolveActionsAsync(Key, [], ct));
+        Assert.Equal(ResolutionOutcome.PushUnconfirmed, retained.Outcome);
+        Assert.Equal("commit-sha", retained.CommitSha);
+        Assert.Equal(0, await store.PruneAsync(now.AddDays(-30), 1, ct));
+
+        await store.SaveResolveActionsAsync(Key, uncertain.Id, [intent with { Outcome = ResolutionOutcome.PushFailed }], ct);
+        Assert.Equal(1, await store.PruneAsync(now.AddDays(-30), 1, ct));
+        Assert.Null(await store.GetRunAsync(uncertain.Id, ct));
+        Assert.Empty(await store.GetResolveActionsAsync(Key, [], ct));
+    }
+
     [Fact]
     public async Task Legacy_row_without_watermark_returns_null_watermark()
     {
@@ -1035,6 +1067,107 @@ public class SqliteFindingStoreTests : IDisposable
         Assert.Equal(secondRun, Assert.Single(pendingReplies).RunId);
         await Assert.ThrowsAsync<InvalidOperationException>(() => reopened.SaveResolvePushIntentAsync(
             Key, secondIntent with { PinnedHeadSha = "changed" }, CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Confirmed_push_supersedes_deferred_actions_without_using_the_mutable_reply_path(bool sqlite)
+    {
+        IFindingStore store = sqlite ? _Store : new FakeFindingStore();
+        var ct = TestContext.Current.CancellationToken;
+        var created = DateTimeOffset.UtcNow;
+        var previousRun = Guid.NewGuid();
+        await store.SaveResolveActionsAsync(Key, previousRun,
+            [new ResolveAction(0, previousRun, 42, TriageVerdict.Actionable, ResolutionOutcome.Deferred,
+                null, false, created.AddMinutes(-1), "Stale deferred reply")], ct);
+        var otherPr = Key with { PrId = Key.PrId + 1 };
+        await store.SaveResolveActionsAsync(otherPr, previousRun,
+            [new ResolveAction(0, previousRun, 42, TriageVerdict.Actionable, ResolutionOutcome.Deferred,
+                null, false, created.AddMinutes(-1))], ct);
+        var run = Guid.NewGuid();
+        var action = new ResolvePushIntentAction(42, TriageVerdict.Actionable, ResolutionOutcome.Fixed,
+            "commit", "fix(resolve): update", "Captured fixed reply");
+        await store.SaveResolvePushIntentAsync(Key, new ResolvePushIntent(run, "head", "feature",
+            ["commit"], [action, action with { ThreadId = 43 }], "Captured summary", true,
+            created, null, new HashSet<int>(), false), ct);
+        Assert.Equal(ResolutionOutcome.Deferred, Assert.Single(await store.GetResolveActionsAsync(Key, [], ct)).Outcome);
+
+        await store.ConfirmResolvePushIntentAsync(Key, run, created.AddMinutes(1), ct);
+        await store.ConfirmResolvePushIntentAsync(Key, run, created.AddMinutes(2), ct);
+        if (sqlite) store = new SqliteFindingStore(_ConnectionString);
+
+        var projected = await store.GetResolveActionsAsync(Key, [], ct);
+        Assert.Equal(2, projected.Count);
+        Assert.All(projected, item =>
+        {
+            Assert.Equal(run, item.RunId);
+            Assert.Equal(ResolutionOutcome.Fixed, item.Outcome);
+            Assert.Equal("commit", item.CommitSha);
+            Assert.Equal(created, item.CreatedAt);
+            Assert.Equal(action.ReplyText, item.ReplyText);
+            Assert.True(item.ReplyPosted);
+        });
+        Assert.Equal(ResolutionOutcome.Deferred, Assert.Single(await store.GetResolveActionsAsync(otherPr, [], ct)).Outcome);
+        var intent = Assert.IsType<ResolvePushIntent>(await store.GetResolvePushIntentAsync(Key, run, ct));
+        Assert.Equal(created.AddMinutes(1), intent.ConfirmedAt);
+        Assert.Empty(intent.RepliedThreadIds);
+        Assert.False(intent.SummaryPosted);
+        Assert.Equal(action, intent.Actions[0]);
+    }
+
+    [Fact]
+    public async Task Confirmation_and_action_projection_roll_back_together_on_write_failure()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var run = Guid.NewGuid();
+        await _Store.SaveResolvePushIntentAsync(Key, new ResolvePushIntent(run, "head", "feature", ["commit"],
+            [new ResolvePushIntentAction(42, TriageVerdict.Actionable, ResolutionOutcome.Fixed,
+                "commit", "fix(resolve): update", "Captured reply")], "Captured summary", true,
+            DateTimeOffset.UtcNow, null, new HashSet<int>(), false), ct);
+        await using (var connection = new SqliteConnection(_ConnectionString))
+        {
+            await connection.OpenAsync(ct);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "CREATE TRIGGER FailResolveProjection BEFORE INSERT ON ResolveActions BEGIN SELECT RAISE(ABORT,'projection unavailable'); END;";
+            await command.ExecuteNonQueryAsync(ct);
+        }
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => _Store.ConfirmResolvePushIntentAsync(Key, run, DateTimeOffset.UtcNow, ct));
+
+        var reopened = new SqliteFindingStore(_ConnectionString);
+        Assert.Null((await reopened.GetResolvePushIntentAsync(Key, run, ct))!.ConfirmedAt);
+        Assert.Empty(await reopened.GetResolveActionsAsync(Key, [], ct));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Late_confirmation_does_not_replace_a_newer_request_or_extend_its_watermark(bool sqlite)
+    {
+        IFindingStore store = sqlite ? _Store : new FakeFindingStore();
+        var ct = TestContext.Current.CancellationToken;
+        var created = DateTimeOffset.UtcNow;
+        var run = Guid.NewGuid();
+        await store.SaveResolvePushIntentAsync(Key, new ResolvePushIntent(run, "head", "feature", ["commit"],
+            [new ResolvePushIntentAction(42, TriageVerdict.Actionable, ResolutionOutcome.Fixed,
+                "commit", "fix(resolve): update", "Captured reply")], "Captured summary", true,
+            created, null, new HashSet<int>(), false), ct);
+        await store.ConfirmResolvePushIntentAsync(Key, run, created.AddMinutes(1), ct);
+        var newerRun = Guid.NewGuid();
+        await store.SaveResolveActionsAsync(Key, newerRun,
+            [new ResolveAction(0, newerRun, 42, TriageVerdict.Question, ResolutionOutcome.Question,
+                null, false, created.AddMinutes(2), "Newer reply")], ct);
+
+        await store.ConfirmResolvePushIntentAsync(Key, run, created.AddDays(1), ct);
+        if (sqlite) store = new SqliteFindingStore(_ConnectionString);
+
+        var newer = Assert.Single(await store.GetResolveActionsAsync(Key, [], ct));
+        Assert.Equal(newerRun, newer.RunId);
+        Assert.Equal(ResolutionOutcome.Question, newer.Outcome);
+        Assert.Equal(created.AddMinutes(2), newer.CreatedAt);
+        Assert.Equal("Newer reply", newer.ReplyText);
+        Assert.False(newer.ReplyPosted);
     }
 
     [Fact]

@@ -28,6 +28,7 @@ public sealed class ReplyCommentsStage(
                 setFixedStatus, logger, ct).ConfigureAwait(false);
         var currentIntent = await store.GetResolvePushIntentAsync(ctx.Pr, ctx.RunId, ct).ConfigureAwait(false);
         var unresolved = await store.GetResolveActionsAsync(ctx.Pr, [], ct).ConfigureAwait(false);
+        unresolved = unresolved.Where(a => a.Outcome != ResolutionOutcome.PushUnconfirmed).ToArray();
         var actions = unresolved.Where(a => !a.ReplyPosted).OrderBy(a => a.RunId == ctx.RunId ? 1 : 0).ThenBy(a => a.Id).ToArray();
         logger?.LogDebug("reply processing: storedActions={StoredActionCount}, pendingReplies={PendingReplyCount}, currentApplied={AppliedResolutionCount}",
             unresolved.Count, actions.Length, resolve.AppliedResolutions.Count);
@@ -49,18 +50,26 @@ public sealed class ReplyCommentsStage(
                 && thread.LastNonSystemComment is {IsBot: true} last
                 && string.Equals(last.Text, body, StringComparison.Ordinal))
             {
+                await MarkRepliedAsync(action.Id).ConfigureAwait(false);
                 if (MayMarkFixed(threads, action))
+                {
+                    PublishGuardChecks.ThrowIfClaimLost(ctx, $"before resolve status on thread {action.ThreadId}");
                     await source.SetThreadStatusAsync(ctx.Pr, action.ThreadId, ReviewThreadStatus.Fixed, ct).ConfigureAwait(false);
+                }
                 ResolveTelemetry.ResolveRepliesDeduped.Add(1, new TagList {{"outcome", action.Outcome.ToString().ToLowerInvariant()}});
-                await store.MarkResolveActionRepliedAsync(action.Id, ct).ConfigureAwait(false);
                 logger?.LogDebug("reply deduplicated: outcome={Outcome}, markFixed={MarkFixed}", action.Outcome, MayMarkFixed(threads, action));
                 continue;
             }
 
+            PublishGuardChecks.ThrowIfClaimLost(ctx, $"at resolve reply on thread {action.ThreadId}");
             await source.ReplyToThreadAsync(ctx.Pr, action.ThreadId, body, ct).ConfigureAwait(false);
+            // A confirmed reply survives lease cancellation even if its optional status write is fenced out.
+            await MarkRepliedAsync(action.Id).ConfigureAwait(false);
             if (MayMarkFixed(threads, action))
+            {
+                PublishGuardChecks.ThrowIfClaimLost(ctx, $"before resolve status on thread {action.ThreadId}");
                 await source.SetThreadStatusAsync(ctx.Pr, action.ThreadId, ReviewThreadStatus.Fixed, ct).ConfigureAwait(false);
-            await store.MarkResolveActionRepliedAsync(action.Id, ct).ConfigureAwait(false);
+            }
             logger?.LogDebug("reply posted: outcome={Outcome}, markFixed={MarkFixed}", action.Outcome, MayMarkFixed(threads, action));
             ResolveTelemetry.ResolveRepliesPosted.Add(1, new TagList {{"outcome", action.Outcome.ToString().ToLowerInvariant()}});
             replies++;
@@ -75,7 +84,7 @@ public sealed class ReplyCommentsStage(
             if (summaryThreadId is null)
             {
                 PublishGuardChecks.ThrowIfClaimLost(ctx, "before resolve summary");
-                var summary = FormatSummary(ctx, current, _Templates);
+                var summary = FormatSummary(ctx, current, resolve.AppliedResolutions, _Templates);
                 summaryThreadId = await source.PostGeneralCommentAsync(
                     ctx.Pr, summary, summaryKey, ct).ConfigureAwait(false);
                 logger?.LogDebug("resolve summary posted: currentActions={CurrentActionCount}", current.Length);
@@ -90,6 +99,12 @@ public sealed class ReplyCommentsStage(
         }
 
         logger?.LogInformation("resolve replies posted: {Count}", replies);
+    }
+
+    private async Task MarkRepliedAsync(int id)
+    {
+        using var audit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await store.MarkResolveActionRepliedAsync(id, audit.Token).ConfigureAwait(false);
     }
 
     /// <summary>Fixed-status writes close the thread for every participant — allowed only on
@@ -121,14 +136,14 @@ public sealed class ReplyCommentsStage(
     }
 
     internal static string FormatSummary(ReviewContext ctx, IReadOnlyList<ResolveAction> actions,
-        ITextTemplateRenderer renderer)
+        IReadOnlyList<AppliedResolution> applied, ITextTemplateRenderer renderer)
     {
         var resolve = ctx.RequireResolveState();
         var commits = actions.Where(a => a.CommitSha is not null)
             .GroupBy(a => a.CommitSha!, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal)
             .Select(group =>
             {
-                var subject = resolve.AppliedResolutions.FirstOrDefault(item => item.CommitSha == group.Key)?.CommitSubject;
+                var subject = applied.FirstOrDefault(item => item.CommitSha == group.Key)?.CommitSubject;
                 return new
                 {
                     ShortSha = group.Key[..Math.Min(7, group.Key.Length)],

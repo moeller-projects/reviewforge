@@ -11,7 +11,8 @@ src/
   ReviewForge.Core/           pure domain + pipeline + agent loop (no IO adapters)
     Domain/                   models, ReviewGate, RunClassifier, ThreadTriage, FailureBackoff
     Analysis/                 DedupeKey (shift-proof), DiffIndex, AnchorResolver, DiffBlockSplit,
-                              homoglyph analyzer, LineEditEngine, PathSafety
+                              homoglyph analyzer, PathSafety
+    Shared/Editing/           LineEditEngine, HashLineEditor (hash-anchored edits for fix passes)
     Reasoning/                NativeReviewAgent, RepoReadTools, prompt preparation, RuleBook
     Templates/                shared embedded Scriban prompts and PR comments, ITextTemplateRenderer
     AutoFix/                  fixer registry + deterministic fixers, fix-pass prompt, applied-fix rows
@@ -24,7 +25,7 @@ src/
                               scheduler), Codex/ (OAuth file, streaming client), Chat/ (OpenAI/Codex
                               clients + LLM governor), Persistence/ (SQLite via EF Core), Filesystem/
   ReviewForge.Service/        ASP.NET host: Endpoints, Queue/ (RunTracker, InFlightClaims),
-                              Security/ (API-key filter), Logging/ (per-run JSONL), hosted workers
+                              Security/ (API keys, dashboard sessions), Dashboard/ + Components/ (Blazor UI), hosted workers
                               (ReviewWorker, DiscoverySweepWorker, CheckoutEvictionWorker,
                               ShellReaperService), Pipelines/ (AgentFactory, ReviewPipelineBuilder,
                               StageCatalog), OpenTelemetry
@@ -145,6 +146,7 @@ JSON-RPC message is a POST, so the submit budget would strangle a session). Tool
 `enqueue_review_draft(org, project, repositoryId, prId)` → the same submission result for a read-only draft with verification (requires `VerifyFindings:Enabled=true`),
 `get_review_findings(runId)` → validated findings (including unverified findings), stable `findingId` values, and `verification` / `verificationExplanation` metadata (`null` when unavailable for legacy runs),
 `publish_review_findings(runId, findingIds?)` → explicit publication result; omit `findingIds` to publish all eligible findings. Unverified findings require a current-head human approval; publish-all skips them until approved,
+`enqueue_resolution(org, project, repositoryId, prId)` → the same submission result for an opt-in resolution run (requires `Resolve:Enabled=true`),
 `get_review_status(runId)` → the run status or null, and `list_open_prs(project?, repositoryId?,
 maxResults=100)` → open PRs in the org with title/author/draft/branch fields (bounded — when
 `truncated` is true, narrow the filters), so an agent can call `enqueue_review` or
@@ -211,6 +213,17 @@ Commits are pushed only while the PR claim is held and the remote branch still m
 reviewed head. The bot replies with per-thread outcomes; human threads remain open unless
 `Resolve:SetFixedStatus=true`.
 Resolve stages likewise follow their injected list order; fractional stage numbering is retired.
+
+Before a resolve push, commit-bearing actions are persisted as `PushUnconfirmed`. A confirmed
+push replaces that intent with its outcome. An ambiguous transport/cancellation failure leaves
+the intent intact: no success reply is posted, the affected comments are not recollected, and
+further resolve pushes for that PR fail closed until an operator establishes the remote outcome.
+These action rows and their runs are exempt from retention while unconfirmed. Stop writers and
+preserve/export the evidence before an operator-reviewed disposition; do not delete the intent
+or retry the push to find out what happened. Automatic immutable-intent reconciliation is not
+implemented here. Older binaries cannot read the new outcome, so mixed-version writers and a
+blind binary rollback are unsupported. If ownership is lost after a confirmed reply, its optional
+bot-thread status update may remain unapplied; the reply itself is still recorded.
 
 `VerifyCommand` is configured by the operator but executes against PR-controlled checkout
 content with the service account's host permissions and inherited environment. It is not
@@ -329,8 +342,11 @@ Runtime and EF tooling share configuration and database-path resolution. See
   store row (`Completed`/`Failed`); reclaimed rows are counted by
   `reviewforge.queue.reclaimed_total`. Recovery re-executes the request from the beginning; it
   does not resume a persisted stage. Live stage progress and skipped attempts are transient.
-  Stale persisted run shells can be reaped as failures.
-- `Review:Sharding` was removed (unused); large diffs use the `MaxDiffChars` truncation path.
+  Stale persisted run shells can be reaped as failures. Lease rejection, exceptions or expiry
+  permanently block the attempt's subsequent writes, including while renewal is blocked. Calls
+  already sent can still complete; confirmed outcomes are recorded with independent bounded
+  persistence. Once the execution marker and terminal result are committed, late lease loss or
+  finalizer errors cannot downgrade that result; warnings expose the late failure instead.
 - `Reasoning:FollowUpModel` — optional cheaper/faster model for the Fast tier: follow-up
   reviews route to it; full reviews keep `Reasoning:Model`. Must carry
   the same provider routing prefix (`openai-codex:…` with `openai-codex:…`); mismatches fail
@@ -357,12 +373,13 @@ Runtime and EF tooling share configuration and database-path resolution. See
   published inline/general findings, including draft publication. Stored findings and API
   responses retain suggestions; actual auto-fix suggestion blocks and commit replies are unchanged.
 - `Host:StaleShellMinutes` — 10 by default. At startup, in-flight run shells
-  (persisted by begin-run, never finalized — a crash between stages 9 and 13) older than
+  (persisted by begin-run, never finalized — a crash between begin-run and persist-run) older than
   this are reaped and finalized as failures so a crashed head can be re-reviewed after a
   bounded window.
 - `Persistence:Retention:Days` / `MinRunsPerPr` — 30 / 5. Old store runs are pruned at the
   discovery-sweep tail (at most hourly); the latest completed run and the last
-  `MinRunsPerPr` runs of a PR are always kept.
+  `MinRunsPerPr` runs of a PR are always kept. Runs carrying `PushUnconfirmed` resolve actions
+  are also kept until the uncertainty is explicitly dispositioned.
 - `Git:MaxConcurrency` — dedicated LibGit2Sharp operation scheduler bound
   (unset defaults to `processorCount/2` clamped to 2–4).
 - `Git:TargetedFetchEnabled` — default true; targeted/partial fetches into the
@@ -373,12 +390,9 @@ Runtime and EF tooling share configuration and database-path resolution. See
 - `Review:GrepMaxMs` / `Review:GrepMaxLines` — aggregate wall-clock (default 10 s) and
   line (default 200k) budgets for one agent Grep call; the call aborts with a truncation
   marker when either is hit.
-  Legacy `RepoReadTools:GrepMaxMs` / `GrepMaxLines` keys are ignored and trigger a
-  one-release startup warning; migrate them to the `Review` keys.
 - `Review:Enrichment:SymbolUsageEnabled` — enables symbol-usage context enrichment
-  (default false); move the former `Enrichment:SymbolUsageEnabled` key here.
+  (default false).
   `VerifyFindings` remains a separate option.
-- Legacy `Review:Sharding` keys are ignored and trigger a one-release startup warning.
 - Diff budgets: `Review:MaxDiffChars` (200k) / `MaxDiffCharsPerFile` (40k) and
   `MaxDiffBytes` (4 MiB) / `MaxDiffBytesPerFile` (256 KiB); oversized diffs are truncated
   with a marker. `Review:DiffExcludeGlobs` replaces the default exclusion set
@@ -602,9 +616,10 @@ Signals and where they land:
 - **Metrics** — `Meter` `ReviewForge`: run lifecycle (`reviewforge.reviews.*`), stage
   latency (`reviewforge.stage.duration_ms`), queue gauges/rejections, claims, LLM tokens,
   agent iterations / `task_done` misses, findings accepted/rejected/posted, ADO latency /
-  failures, discovery sweeps, enrichment failures, checkout evictions.
+  failures, discovery sweeps, enrichment failures, checkout acquisition latency/reuse/failures,
+  and checkout evictions.
 - **Logs** — structured, with per-run scope properties `RunId`/`PrId`/`Org`/`Project`/
-  `RepositoryId`/`HeadSha`/`Stage` (OBS-2); the OTLP log exporter is env-driven like the
+  `RepositoryId`/`HeadSha`/`Stage`; the OTLP log exporter is env-driven like the
   other signals (`OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` or the common endpoint).
   Per-run correlation: filter console/OTLP output by the `RunId` log scope.
 
@@ -664,6 +679,9 @@ same change.
 
 - Agent filesystem is read-only, rooted at the checkout, escape-proof, deny-regex for
   `.git`, `.env*`, `*.pem`, `*.key`, `secrets`. No shell tool exists.
-- ADO writes happen only in stages 8–10. PAT is never logged.
+- Azure DevOps writes happen in `triage-threads` and `publish-findings` (review pipeline),
+  `resolve-commit-push` and `reply-comments` (resolve
+  pipeline), and outside pipelines in explicit draft publication and pushed-fix recovery.
+  The PAT is never logged.
 - Codex auth file is rewritten atomically (temp + move) on token rotation.
 - No engine fallback: a failed stage fails the run (exit/visible in status), never silently.
