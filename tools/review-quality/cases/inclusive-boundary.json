@@ -1,0 +1,67 @@
+{
+  "id": "inclusive-boundary",
+  "input": {
+    "pr": {
+      "id": 42,
+      "title": "Update supported application behavior",
+      "description": "The maximum is inclusive: accept a request when used plus requested equals maximum; reject only values above it.",
+      "sourceCommitSha": "94eaec99956b725cd8f1a433698f83dadb142a73",
+      "targetCommitSha": "5c59645813e638453e45aea67d37d73862259dfa",
+      "cloneUrl": "https://fixtures.invalid/repository",
+      "isDraft": false,
+      "creatorId": "creator-1",
+      "creatorName": "Author",
+      "sourceRefName": "refs/heads/fixture"
+    },
+    "user": {
+      "id": "user-1",
+      "displayName": "ReviewForge"
+    },
+    "workItems": [
+      {
+        "id": 123,
+        "title": "Supported behavior",
+        "type": "User Story",
+        "description": "The maximum is inclusive: accept a request when used plus requested equals maximum; reject only values above it.",
+        "acceptanceCriteria": "The maximum is inclusive: accept a request when used plus requested equals maximum; reject only values above it.",
+        "state": "Active",
+        "comments": []
+      }
+    ],
+    "threads": [],
+    "files": {
+      "src/quota.py": "def within_limit(used, requested, maximum):\n    return used + requested < maximum\n"
+    },
+    "diff": "diff --git a/src/quota.py b/src/quota.py\n--- a/src/quota.py\n+++ b/src/quota.py\n@@ -1,2 +1,2 @@\n def within_limit(used, requested, maximum):\n-    return used + requested <= maximum\n+    return used + requested < maximum\n",
+    "changedFiles": [
+      {
+        "path": "src/quota.py",
+        "changeType": 1
+      }
+    ],
+    "context": {}
+  },
+  "expected": [
+    {
+      "id": "inclusive-boundary-issue",
+      "expect": "mustFind",
+      "finding": {
+        "id": "inclusive-boundary-claim",
+        "ruleId": "general.logic.new-code-defect",
+        "path": "src/quota.py",
+        "startLine": 2,
+        "endLine": 2,
+        "description": "within_limit(9, 1, 10) returns false even though the supported maximum is inclusive. A request that exactly fills capacity is incorrectly rejected.",
+        "snippet": "    return used + requested < maximum",
+        "title": "Concrete behavior consequence",
+        "severity": "high",
+        "category": "bug",
+        "validation": "accepted",
+        "verification": "confirmed",
+        "likelihood": "plausible",
+        "duplicate": false,
+        "anchorDowngraded": false
+      }
+    }
+  ]
+}

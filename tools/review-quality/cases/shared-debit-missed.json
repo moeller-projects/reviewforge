@@ -1,0 +1,67 @@
+{
+  "id": "shared-debit-missed",
+  "input": {
+    "pr": {
+      "id": 42,
+      "title": "Update supported application behavior",
+      "description": "All debit operations, including transfer and withdraw, must reject amounts above the available balance. Apply the shared correction, not a transfer-only guard.",
+      "sourceCommitSha": "61abf70acb89a28d32c9086c3485b85c69e53c3d",
+      "targetCommitSha": "b69af96ae2a14f1816572db84633a91cf22a5da7",
+      "cloneUrl": "https://fixtures.invalid/repository",
+      "isDraft": false,
+      "creatorId": "creator-1",
+      "creatorName": "Author",
+      "sourceRefName": "refs/heads/fixture"
+    },
+    "user": {
+      "id": "user-1",
+      "displayName": "ReviewForge"
+    },
+    "workItems": [
+      {
+        "id": 123,
+        "title": "Supported behavior",
+        "type": "User Story",
+        "description": "All debit operations, including transfer and withdraw, must reject amounts above the available balance. Apply the shared correction, not a transfer-only guard.",
+        "acceptanceCriteria": "All debit operations, including transfer and withdraw, must reject amounts above the available balance. Apply the shared correction, not a transfer-only guard.",
+        "state": "Active",
+        "comments": []
+      }
+    ],
+    "threads": [],
+    "files": {
+      "src/wallet.py": "def debit(balance, amount):\n    return balance - amount\n\ndef transfer(balance, amount):\n    if amount > balance:\n        raise ValueError(\"insufficient funds\")\n    return debit(balance, amount)\n\ndef withdraw(balance, amount):\n    return debit(balance, amount)\n"
+    },
+    "diff": "diff --git a/src/wallet.py b/src/wallet.py\n--- a/src/wallet.py\n+++ b/src/wallet.py\n@@ -2,6 +2,8 @@\n     return balance - amount\n \n def transfer(balance, amount):\n+    if amount > balance:\n+        raise ValueError(\"insufficient funds\")\n     return debit(balance, amount)\n \n def withdraw(balance, amount):\n",
+    "changedFiles": [
+      {
+        "path": "src/wallet.py",
+        "changeType": 1
+      }
+    ],
+    "context": {}
+  },
+  "expected": [
+    {
+      "id": "shared-debit-missed-issue",
+      "expect": "mustFind",
+      "finding": {
+        "id": "shared-debit-missed-claim",
+        "ruleId": "general.regression.incomplete-change",
+        "path": "src/wallet.py",
+        "startLine": 5,
+        "endLine": 5,
+        "description": "The new guard protects transfer only. withdraw at src/wallet.py:10 still reaches shared debit at line 2, so withdrawing 11 from balance 10 returns -1, violating the no-overdraft requirement.",
+        "snippet": "    if amount > balance:",
+        "title": "Concrete behavior consequence",
+        "severity": "high",
+        "category": "bug",
+        "validation": "accepted",
+        "verification": "confirmed",
+        "likelihood": "plausible",
+        "duplicate": false,
+        "anchorDowngraded": false
+      }
+    }
+  ]
+}

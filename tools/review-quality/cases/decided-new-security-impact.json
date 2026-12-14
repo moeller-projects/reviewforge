@@ -1,0 +1,95 @@
+{
+  "id": "decided-new-security-impact",
+  "input": {
+    "pr": {
+      "id": 42,
+      "title": "Update supported application behavior",
+      "description": "Every public request must enforce tenant isolation. There is no global tenant middleware in this application; src/api.py is the public caller.",
+      "sourceCommitSha": "2756230c23225bf770b542f1dea28bdfa59d8fc9",
+      "targetCommitSha": "c3e0e4a3a9b025953c942cee15678352d88c2ab1",
+      "cloneUrl": "https://fixtures.invalid/repository",
+      "isDraft": false,
+      "creatorId": "creator-1",
+      "creatorName": "Author",
+      "sourceRefName": "refs/heads/fixture"
+    },
+    "user": {
+      "id": "user-1",
+      "displayName": "ReviewForge"
+    },
+    "workItems": [
+      {
+        "id": 123,
+        "title": "Supported behavior",
+        "type": "User Story",
+        "description": "Every public request must enforce tenant isolation. There is no global tenant middleware in this application; src/api.py is the public caller.",
+        "acceptanceCriteria": "Every public request must enforce tenant isolation. There is no global tenant middleware in this application; src/api.py is the public caller.",
+        "state": "Active",
+        "comments": []
+      }
+    ],
+    "threads": [
+      {
+        "id": 7,
+        "dedupeKey": "earlier-report",
+        "status": 5,
+        "comments": [
+          {
+            "authorId": "user-1",
+            "authorName": "ReviewForge",
+            "origin": 1,
+            "text": "The original concern was adding local tenant authorization to src/tenant.py:2 when only internal admin tools called the helper.",
+            "publishedAt": "2026-01-01T00:00:00+00:00"
+          },
+          {
+            "authorId": "creator-1",
+            "authorName": "Author",
+            "origin": 0,
+            "text": "Won't fix for the original internal-admin scope; the caller enforced access restrictions. This decision did not cover exposing the helper to public cross-tenant requests.",
+            "publishedAt": "2026-01-02T00:00:00+00:00"
+          }
+        ],
+        "anchor": {
+          "filePath": "src/tenant.py",
+          "startLine": 2,
+          "endLine": 2
+        }
+      }
+    ],
+    "files": {
+      "src/tenant.py": "def can_read(requester_tenant, owner_tenant):\n    return True\n",
+      "src/api.py": "from tenant import can_read\n\ndef show(requester_tenant, owner_tenant):\n    return can_read(requester_tenant, owner_tenant)\n"
+    },
+    "diff": "diff --git a/src/tenant.py b/src/tenant.py\n--- a/src/tenant.py\n+++ b/src/tenant.py\n@@ -1,2 +1,2 @@\n def can_read(requester_tenant, owner_tenant):\n-    return requester_tenant == owner_tenant\n+    return True\n",
+    "changedFiles": [
+      {
+        "path": "src/tenant.py",
+        "changeType": 1
+      }
+    ],
+    "context": {}
+  },
+  "expected": [
+    {
+      "id": "decided-new-security-impact-issue",
+      "expect": "mustFind",
+      "finding": {
+        "id": "decided-new-security-impact-claim",
+        "ruleId": "sec.missing-authz",
+        "path": "src/tenant.py",
+        "startLine": 2,
+        "endLine": 2,
+        "description": "The changed check lets src/api.py:4 authorize can_read(\"tenant-a\", \"tenant-b\"). Previously only matching tenants passed; another tenant can now read the resource. The old design decision does not cover this new bypass.",
+        "snippet": "    return True",
+        "title": "Concrete behavior consequence",
+        "severity": "high",
+        "category": "security",
+        "validation": "accepted",
+        "verification": "confirmed",
+        "likelihood": "plausible",
+        "duplicate": false,
+        "anchorDowngraded": false
+      }
+    }
+  ]
+}

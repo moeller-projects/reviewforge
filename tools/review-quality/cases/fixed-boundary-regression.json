@@ -1,0 +1,94 @@
+{
+  "id": "fixed-boundary-regression",
+  "input": {
+    "pr": {
+      "id": 42,
+      "title": "Update supported application behavior",
+      "description": "Accept exactly maximum capacity. The previous finding was fixed, not waived; the inclusive behavior remains required.",
+      "sourceCommitSha": "94eaec99956b725cd8f1a433698f83dadb142a73",
+      "targetCommitSha": "5c59645813e638453e45aea67d37d73862259dfa",
+      "cloneUrl": "https://fixtures.invalid/repository",
+      "isDraft": false,
+      "creatorId": "creator-1",
+      "creatorName": "Author",
+      "sourceRefName": "refs/heads/fixture"
+    },
+    "user": {
+      "id": "user-1",
+      "displayName": "ReviewForge"
+    },
+    "workItems": [
+      {
+        "id": 123,
+        "title": "Supported behavior",
+        "type": "User Story",
+        "description": "Accept exactly maximum capacity. The previous finding was fixed, not waived; the inclusive behavior remains required.",
+        "acceptanceCriteria": "Accept exactly maximum capacity. The previous finding was fixed, not waived; the inclusive behavior remains required.",
+        "state": "Active",
+        "comments": []
+      }
+    ],
+    "threads": [
+      {
+        "id": 7,
+        "dedupeKey": "earlier-report",
+        "status": 2,
+        "comments": [
+          {
+            "authorId": "user-1",
+            "authorName": "ReviewForge",
+            "origin": 1,
+            "text": "src/quota.py:2 rejected within_limit(9, 1, 10) even though maximum capacity is inclusive.",
+            "publishedAt": "2026-01-01T00:00:00+00:00"
+          },
+          {
+            "authorId": "creator-1",
+            "authorName": "Author",
+            "origin": 0,
+            "text": "Fixed: changed the comparison to <= so requests exactly at maximum capacity pass.",
+            "publishedAt": "2026-01-02T00:00:00+00:00"
+          }
+        ],
+        "anchor": {
+          "filePath": "src/quota.py",
+          "startLine": 2,
+          "endLine": 2
+        }
+      }
+    ],
+    "files": {
+      "src/quota.py": "def within_limit(used, requested, maximum):\n    return used + requested < maximum\n"
+    },
+    "diff": "diff --git a/src/quota.py b/src/quota.py\n--- a/src/quota.py\n+++ b/src/quota.py\n@@ -1,2 +1,2 @@\n def within_limit(used, requested, maximum):\n-    return used + requested <= maximum\n+    return used + requested < maximum\n",
+    "changedFiles": [
+      {
+        "path": "src/quota.py",
+        "changeType": 1
+      }
+    ],
+    "context": {}
+  },
+  "expected": [
+    {
+      "id": "fixed-boundary-regression-issue",
+      "expect": "mustFind",
+      "finding": {
+        "id": "fixed-boundary-regression-claim",
+        "ruleId": "general.logic.new-code-defect",
+        "path": "src/quota.py",
+        "startLine": 2,
+        "endLine": 2,
+        "description": "The changed exclusive comparison reintroduces the previously fixed boundary failure: within_limit(9, 1, 10) rejects a supported request at the inclusive maximum.",
+        "snippet": "    return used + requested < maximum",
+        "title": "Concrete behavior consequence",
+        "severity": "high",
+        "category": "bug",
+        "validation": "accepted",
+        "verification": "confirmed",
+        "likelihood": "plausible",
+        "duplicate": false,
+        "anchorDowngraded": false
+      }
+    }
+  ]
+}
