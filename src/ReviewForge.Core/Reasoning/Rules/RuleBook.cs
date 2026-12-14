@@ -1,8 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.Reflection;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using ReviewForge.Core.Domain;
@@ -35,18 +33,27 @@ public sealed class RuleBook
     public bool TryGetRule(string id, out Rule rule) => Rules.TryGetValue(id, out rule!);
 
     /// <summary>
-    /// Rulebook identity used for provenance and prompt memoization: pack id/title/version
-    /// and each rule's id/title/enabled flag. Bump pack versions when changing descriptions,
-    /// categories or severities; full definitions are retrieved through GetRulebook, not
-    /// appended to the system prompt.
+    /// Rulebook identity used for provenance and prompt memoization. Includes full pack,
+    /// activation and rule definitions, independent of list order. Descriptions, categories
+    /// and severities change identity even without a pack-version bump. Definitions remain
+    /// available through GetRulebook, not appended to the system prompt.
     /// </summary>
     private static string ComputeVersionHash(IEnumerable<RulePack> packs)
     {
-        var canonical = string.Join('|', packs.OrderBy(p => p.Id, StringComparer.Ordinal)
-            .SelectMany(p => new[] {p.Id, p.Title, p.Version.ToString(CultureInfo.InvariantCulture)}
-                .Concat(p.Rules.OrderBy(r => r.Id, StringComparer.Ordinal)
-                    .SelectMany(r => new[] {r.Id, r.Title, r.Enabled ? "1" : "0"}))));
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)))[..12];
+        var canonical = JsonSerializer.SerializeToUtf8Bytes(packs.OrderBy(p => p.Id, StringComparer.Ordinal)
+            .Select(p => new
+            {
+                p.Id, p.Title, p.Version,
+                Activation = new
+                {
+                    p.Activation.Always,
+                    Extensions = p.Activation.Extensions.Order(StringComparer.Ordinal).ToArray(),
+                    PathPatterns = p.Activation.PathPatterns.Order(StringComparer.Ordinal).ToArray(),
+                    RootFiles = p.Activation.RootFiles.Order(StringComparer.Ordinal).ToArray(),
+                },
+                Rules = p.Rules.OrderBy(r => r.Id, StringComparer.Ordinal).ToArray(),
+            }).ToArray());
+        return Convert.ToHexString(SHA256.HashData(canonical))[..12];
     }
 }
 
