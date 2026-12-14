@@ -56,12 +56,13 @@ public sealed class ExecutionReclaimTests
                 Assert.Empty(await queue.GetPendingAsync([key], ct));
                 Assert.Equal(success ? RunState.Completed : RunState.Failed, tracker.Get(request.RunId)!.State);
                 Assert.Equal(0, builder.BuildCalls);
-                Assert.False(claims.IsHeldBy(key, request.RunId));
-                Assert.Equal(competingClaim, claims.IsHeldBy(key, holder));
                 Assert.Equal(System.Text.Json.JsonSerializer.Serialize(run),
                     System.Text.Json.JsonSerializer.Serialize(await store.GetRunAsync(request.RunId, ct)));
             }
             finally { await worker.StopAsync(ct); }
+            // Queue acknowledgement precedes finally cleanup; StopAsync is the release barrier.
+            Assert.False(claims.IsHeldBy(key, request.RunId));
+            Assert.Equal(competingClaim, claims.IsHeldBy(key, holder));
         }
         finally
         {
