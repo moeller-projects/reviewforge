@@ -319,7 +319,7 @@ public sealed class ResolveStageBoundaryTests : IDisposable
         Assert.Equal(intent.SummaryText, Assert.Single(source.GeneralComments));
         Assert.Equal(ResolutionOutcome.Fixed, Assert.Single(store.ResolveActions).Outcome);
         Assert.True(store.ResolveActions[0].ReplyPosted);
-        Assert.Empty(source.StatusChanges.Where(change => change.Item1 == 1));
+        Assert.DoesNotContain(source.StatusChanges, change => change.Item1 == 1);
         if (completedRun)
             await store.SaveRunAsync(new ReviewRun(ctx.RunId, Key, "head-sha", ReviewKind.Full,
                 ctx.StartedAt, DateTimeOffset.UtcNow, true, [], humanAt, "Resolve"), CancellationToken.None);
