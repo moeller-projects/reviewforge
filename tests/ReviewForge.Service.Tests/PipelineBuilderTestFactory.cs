@@ -12,14 +12,15 @@ internal static class PipelineBuilderTestFactory
 {
     public static IPipelineBuilder Create(
         FakePullRequestSource source,
-        FakeFindingStore store,
+        IFindingStore store,
         IGitOps git,
         IChatClientFactory chatClientFactory,
         string workDir,
         ReviewOptions? review = null,
         ResolveOptions? resolve = null,
         AutoFixOptions? autoFix = null,
-        IEnumerable<IFindingFixer>? findingFixers = null)
+        IEnumerable<IFindingFixer>? findingFixers = null,
+        VerifyFindingsOptions? verifyFindings = null)
     {
         var reviewOptions = Options.Create(review ?? new ReviewOptions());
         var resolveValue = resolve ?? new ResolveOptions();
@@ -27,7 +28,7 @@ internal static class PipelineBuilderTestFactory
         resolveValue.CommitAuthorEmail ??= "bot@example.test";
         var resolveOptions = Options.Create(resolveValue);
         var autoFixOptions = autoFix ?? new AutoFixOptions();
-        var verifyOptions = Options.Create(new VerifyFindingsOptions());
+        var verifyOptions = Options.Create(verifyFindings ?? new VerifyFindingsOptions());
         var workspaceOptions = Options.Create(new WorkspaceOptions {WorkDir = workDir});
         var checkoutPool = new RepoCheckoutPool(git, new FakeWorkspaceFs(), workDir);
         var loggerFactory = NullLoggerFactory.Instance;
