@@ -1,5 +1,4 @@
 using Microsoft.Extensions.Logging.Abstractions;
-using ReviewForge.Core.AutoFix;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Pipeline.Stages;
@@ -196,40 +195,6 @@ public sealed class ExternalWriteBoundaryTests
         Assert.Single(source.GeneralComments);
         Assert.Single(source.StatusChanges);
         Assert.Empty(source.Votes);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Confirmed_pushed_fix_announcement_has_bounded_independent_bookkeeping(bool general)
-    {
-        var source = new FakePullRequestSource();
-        var store = new FakeFindingStore();
-        var ctx = Context(source);
-        var priorRunId = Guid.NewGuid();
-        store.SeedPushedFixes(ctx.Pr, priorRunId,
-            [new(0, priorRunId, "key", "abcdef123", "fix: repair", 7, false, false, false, default)]);
-        await store.ConfirmPushedFixesAsync(ctx.Pr, priorRunId, TestContext.Current.CancellationToken);
-        if (!general) source.Threads.Add(new(7, "key", ReviewThreadStatus.Active, []));
-        using var execution = new CancellationTokenSource();
-        var owned = true;
-        ctx.PublishGuard = () => owned;
-        void Lose() { owned = false; execution.Cancel(); }
-        source.AfterReply = (_, _) => Lose();
-        source.AfterPost = Lose;
-        var marked = false;
-        store.BeforeMarkPushedFixReplied = token =>
-        {
-            marked = true;
-            Assert.True(token.CanBeCanceled);
-            Assert.NotEqual(execution.Token, token);
-        };
-        await new PushedFixRecovery(new FakeGitOps(), store, null).RecoverAndReplyAsync(
-            ctx, source, NullLogger.Instance, execution.Token);
-        Assert.True(marked);
-        Assert.True(Assert.Single(store.PushedFixes).ReplyPosted);
-        Assert.Equal(general ? 0 : 1, source.Replies.Count);
-        Assert.Equal(general ? 1 : 0, source.GeneralComments.Count);
     }
 
     [Fact]

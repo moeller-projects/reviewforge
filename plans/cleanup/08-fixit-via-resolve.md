@@ -146,44 +146,33 @@ This is a required, independently reviewable prerequisite, not a second output m
 
 ---
 
-## 08b — Finish retirement by removing drained legacy recovery
+## 08b — Finish retirement by removing legacy recovery
 
-### Gate before starting
+### Accepted deployment baseline
 
-08a and 08r must be deployed and verified first. Stop every old writer and quiesce workers/submissions
-before the final drain check and schema migration; a query while old binaries still write is not a gate.
-Back up the database, export any required audit history, and enumerate pending records across ALL stored
-PRs, including closed PRs and those outside current discovery filters.
-
-```sql
-SELECT COUNT(*) FROM PushedFixes WHERE ReplyPosted = 0 OR Pushed = 0;   -- must be 0
-```
-
-A discovery cycle alone does not guarantee zero: unconfirmed commits that are no longer reachable and
-missing/inaccessible threads can remain forever. Recover reachable outcomes; for every other record,
-obtain an explicit operator-approved, evidence-backed disposition and retain that audit before using
-an approved abandonment/cleanup operation. Never mark a record pushed/replied merely to pass this query.
-If any unresolved row remains, 08b is blocked. With a fresh empty database record that fact instead of
-inventing a drain. Keep resolve-owned push intents/actions intact.
+The deployment baseline is a fresh, empty database in every target environment. This supersedes the
+legacy-record drain/export gate: no target database may reuse old `PushedFixes` rows, and `DropPushedFixes`
+intentionally removes the retired table. If any target environment may reuse an old database, stop and
+re-evaluate compatibility before deployment. Keep resolve-owned push intents/actions and independent
+`RunExecutions` completion markers intact.
 
 ### Delete the legacy recovery surface
 
-- [ ] `Core/AutoFix/PushedFixPublisher.cs`, `Core/AutoFix/PushedFixRecovery.cs`,
-      `Service/Discovery/PushedFixRecoveryService.cs` and only their DI/discovery/dashboard wiring.
-      Preserve the resolve-owned recovery from 08r and its independent reporting.
-- [ ] Legacy `PushedFix` domain/entity types, `SqliteFindingStore.PushedFixes.cs`, DbSet and pending-PR
-      enumeration added for the drain. Remove the corresponding `IFindingStore` members and fake state.
-- [ ] Any old committed-fix formatting or `AppliedFix` metadata now used only by deleted recovery.
-      Do not remove resolve's `AppliedResolution`, commit builder, identity or push-intent state.
-- [ ] `RepoCheckoutPool.AcquirePrivateAsync` comments: private writable checkouts serve resolve;
-      review acquisition remains pooled until the separate measured plan 10b.
+- [x] Removed `Core/AutoFix/PushedFixPublisher.cs`, `Core/AutoFix/PushedFixRecovery.cs`,
+      `Service/Discovery/PushedFixRecoveryService.cs` and their DI/discovery/dashboard wiring.
+      Preserved resolve-owned recovery from 08r and its independent reporting.
+- [x] Removed legacy `PushedFix` domain/entity types, `SqliteFindingStore.PushedFixes.cs`, DbSet,
+      pending-PR enumeration, `IFindingStore` members and fake state.
+- [x] Removed committed-fix reply formatting and templates used only by deleted recovery. Kept
+      `AppliedFix` suggestion metadata and all resolve-owned edit, commit, identity and intent state.
+- [x] `RepoCheckoutPool.AcquirePrivateAsync` documents Resolve-only private checkouts; review
+      acquisition remains pooled until the separate measured plan 10b.
 
-### Keep, then check
+### Historical command-key filters
 
-- [ ] `AppliedFix.CommandKeyPrefix` (`"thread-"`) filters in `SqliteFindingStore` (≈ 65, 138, 236, 246–259),
-      `FindingDecisionService` (≈ 30) and `PriorReviewContextBuilder` (≈ 32). They hide commanded-fix audit rows.
-      No new commanded rows are written after 08a. Remove the filters only when
-      `SELECT COUNT(*) FROM Findings WHERE DedupeKey LIKE 'thread-%'` returns 0. That may be immediately on a fresh database.
+- [x] Removed `AppliedFix.CommandKeyPrefix` (`"thread-"`) filters from the store, dashboard decision
+      projection, prior-review context and test fakes. The accepted fresh-database baseline means no
+      historical command-audit rows need special filtering.
 
 ### Migration
 
@@ -194,27 +183,27 @@ dotnet ef migrations add DropPushedFixes \
   --output-dir Persistence/Migrations -- --contentRoot "$SERVICE_ROOT" --environment Production
 ```
 
-`PushedFixes` is an EF entity, so removing it from `FindingStoreDbContext` makes EF generate the `DropTable`.
-Inspect the generated file, and make sure `has-pending-model-changes` is clean. Update the schema
-inventory in `docs/database-migrations.md`; never drop the new resolve-owned intent records.
+Removing `PushedFixes` from `FindingStoreDbContext` generated the `DropTable` migration.
+The migration is reviewed; tests verify the old table is removed while Resolve records and `RunExecutions`
+remain. The schema inventory in `docs/database-migrations.md` records that this is a destructive,
+fresh-database-only deployment.
 
 ### Tests (08b)
 
-- [ ] Retire `PushedFixRecoveryTests` / `PushedFixRecoveryServiceTests` only after their live recovery
-      invariants are covered by 08r. Commanded/CommitOnHead/LoopGuard tests were retired in 08a.
-- [ ] Keep real homoglyph service integration plus test-fixer pipeline cases and deterministic
-      `AutoFixPublishTests`. Review writes stay suggestion-only and honor existing author/rule gates.
-- [ ] Add fresh/populated upgrade tests: the legacy table disappears only after the drain, resolve
-      intents/actions and `RunExecutions` survive, and repeated startup works.
-- [ ] Update architecture stage/port assertions and historical-prefix filters only when safe.
+- [x] Retired `PushedFixRecoveryTests` / `PushedFixRecoveryServiceTests`; 08r retains the live Resolve
+      recovery invariants. Kept deterministic suggestion and homoglyph coverage.
+- [x] Review writes remain suggestion-only and honor existing author/rule gates.
+- [x] Added fresh-start and populated-upgrade coverage: `PushedFixes` is dropped, Resolve intents/actions
+      and `RunExecutions` survive, and repeated startup works.
+- [x] Updated architecture assertions and removed historical-prefix filters.
 
 ### Docs (08b)
 
-- [ ] Remove the remaining legacy-recovery/table references from README, AGENTS and dashboard docs.
-      Keep migration history and command-retirement notes accurate rather than demanding zero mentions.
-- [ ] State the surviving rule: deterministic fixes are authorized suggestion blocks; `/fixit` is
+- [x] Removed live legacy-recovery references from README, AGENTS and dashboard docs; kept migration
+      history and command-retirement notes accurate.
+- [x] Documented the surviving rule: deterministic fixes are authorized suggestion blocks; `/fixit` is
       ignored; `/resolve` alone edits/commits under the existing guards with durable resolve recovery.
-- [ ] Check that the 08a identity/config migration and bot permission instructions remain complete.
+- [x] Preserved the 08a identity/config migration and bot permission instructions.
 
 ## Verification
 
@@ -238,11 +227,10 @@ Only with separate sandbox/provider-write authorization:
 
 - `/fixit` is inert regardless of resolve configuration. Explain the breaking command removal and
   commit-identity move in release/deployment notes; do not silently alias it to a committing command.
-- Dropping `PushedFixes` loses its audit rows; export required history and back up first. A successful
-  drain cannot be inferred merely from elapsed time or current active PR inventory.
-- 08r adds a forward persistence migration. Keep unknown pushes recoverable during rollouts and stop
-  old/new writers from overlapping. Production rollback uses a consistent backup and compatible
-  binary per `docs/database-migrations.md`, not a destructive down migration.
+- Dropping `PushedFixes` is destructive. It is authorized only because every deployment target is
+  confirmed to start with a fresh database; any reused database blocks deployment pending a new decision.
+- 08r's Resolve intent migration and records remain intact. Production rollback uses a consistent
+  backup and compatible binary per `docs/database-migrations.md`, not a destructive down migration.
 
 ## PR descriptions
 
@@ -254,5 +242,5 @@ Only with separate sandbox/provider-write authorization:
 > Confirmed recovery completes replies without rerunning edits or retrying pushes. List actual
 > crash/transport/claim-loss evidence; do not claim unperformed sandbox verification.
 
-> **08b.** Removes only drained legacy review-push recovery and `PushedFixes`, after the documented
-> quiescence/export/disposition gate. Resolve intent, actions and recovery remain intact.
+> **08b.** Removes legacy review-push recovery and `PushedFixes` under the confirmed fresh-empty-database
+> baseline for every target environment. Resolve intent, actions, recovery and execution markers remain intact.

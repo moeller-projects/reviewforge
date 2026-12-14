@@ -29,12 +29,12 @@ public sealed partial class SqliteFindingStore
                 SELECT r.Id RunId, lower(replace(json_extract(o.value,'$.id'),'-','')) FindingId,
                     (SELECT f.Id FROM Findings f WHERE f.RunId=r.Id
                         AND f.DedupeKey=json_extract(o.value,'$.dedupeKey')
-                        AND substr(f.DedupeKey,1,7)!='thread-' AND f.FindingJson IS NOT NULL ORDER BY f.Id LIMIT 1) RowId,
+                        AND f.FindingJson IS NOT NULL ORDER BY f.Id LIMIT 1) RowId,
                     json_extract(o.value,'$.validation')=1 AND json_extract(o.value,'$.verification')!=2 Eligible
                 FROM scoped r, json_each(r.FindingObservationsJson) o
                 UNION ALL
                 SELECT r.Id, f.DedupeKey, f.Id, 1 FROM scoped r JOIN Findings f ON f.RunId=r.Id
-                WHERE r.FindingObservationsJson IS NULL AND f.FindingJson IS NOT NULL AND substr(f.DedupeKey,1,7)!='thread-'
+                WHERE r.FindingObservationsJson IS NULL AND f.FindingJson IS NOT NULL
             ), decision_counts AS (
                 SELECT c.RunId,
                     SUM(CASE WHEN d.State IS NULL OR d.State='Pending' THEN 1 ELSE 0 END) Pending,

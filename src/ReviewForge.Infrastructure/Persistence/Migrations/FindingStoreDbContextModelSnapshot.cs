@@ -15,7 +15,7 @@ partial class FindingStoreDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261210171416_ResolvePushIntents";
+    public override string LastMigrationId => "20261210203428_DropPushedFixes";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -75,64 +75,6 @@ partial class FindingStoreDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("RunId");
 
                 b.ToTable("Findings");
-            });
-
-        modelBuilder.Entity("ReviewForge.Infrastructure.Persistence.PushedFixEntity", b =>
-            {
-                b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("INTEGER");
-
-                b.Property<bool>("AiDrafted")
-                    .HasColumnType("INTEGER");
-
-                b.Property<string>("CommitSha")
-                    .IsRequired()
-                    .HasColumnType("TEXT");
-
-                b.Property<string>("CommitSubject")
-                    .IsRequired()
-                    .HasColumnType("TEXT");
-
-                b.Property<DateTimeOffset>("CreatedAt")
-                    .HasColumnType("TEXT");
-
-                b.Property<string>("DedupeKey")
-                    .IsRequired()
-                    .HasColumnType("TEXT");
-
-                b.Property<string>("Org")
-                    .IsRequired()
-                    .HasColumnType("TEXT");
-
-                b.Property<int>("PrId")
-                    .HasColumnType("INTEGER");
-
-                b.Property<string>("Project")
-                    .IsRequired()
-                    .HasColumnType("TEXT");
-
-                b.Property<bool>("Pushed")
-                    .HasColumnType("INTEGER");
-
-                b.Property<bool>("ReplyPosted")
-                    .HasColumnType("INTEGER");
-
-                b.Property<string>("RepositoryId")
-                    .IsRequired()
-                    .HasColumnType("TEXT");
-
-                b.Property<Guid>("RunId")
-                    .HasColumnType("TEXT");
-
-                b.Property<int?>("ThreadId")
-                    .HasColumnType("INTEGER");
-
-                b.HasKey("Id");
-
-                b.HasIndex("Org", "Project", "RepositoryId", "PrId");
-
-                b.ToTable("PushedFixes");
             });
 
         modelBuilder.Entity("ReviewForge.Infrastructure.Persistence.ResolveActionEntity", b =>

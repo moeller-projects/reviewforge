@@ -92,7 +92,7 @@ public sealed class RunHistoryStoreTests : IDisposable
         var accepted = new FindingObservation(Guid.NewGuid(), "accepted", "{}", false, FindingValidationStatus.Accepted, "", "", FindingVerificationStatus.Confirmed, "", "");
         var rejected = accepted with { Id = Guid.NewGuid(), DedupeKey = "rejected", Verification = FindingVerificationStatus.Rejected };
         var posted = accepted with { Id = Guid.NewGuid(), DedupeKey = "posted", NewlyPosted = true };
-        var draft = Run(0) with { Pipeline = "ReviewDraft", FindingObservations = [accepted, rejected, posted], Findings = [Row("accepted"), Row("rejected"), Row("posted") with { Published = true }, Row("carried"), Row("thread-1")] };
+        var draft = Run(0) with { Pipeline = "ReviewDraft", FindingObservations = [accepted, rejected, posted], Findings = [Row("accepted"), Row("rejected"), Row("posted") with { Published = true }, Row("carried")] };
         await store.SaveRunAsync(draft, ct);
         for (var i = 1; i <= 110; i++) await store.SaveRunAsync(Run(i), ct);
         var summary = Assert.Single((await history.GetRunHistoryAsync(0, 1, null, true, ct)).Items);
@@ -115,13 +115,13 @@ public sealed class RunHistoryStoreTests : IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         var store = Store(sqlite);
-        var a = Run(1) with { Pipeline = "ReviewDraft", Findings = [Row("full"), Row("identity") with { FindingJson = null }, Row("thread-12")] };
+        var a = Run(1) with { Pipeline = "ReviewDraft", Findings = [Row("full"), Row("identity") with { FindingJson = null }, Row("another-full")] };
         var b = Run(1) with { Pipeline = "Resolve", HeadSha = "" };
         await store.SaveRunAsync(a, ct);
         await store.SaveRunAsync(b, ct);
         var rows = (await ((IRunHistoryStore)store).GetRunHistoryAsync(0, 100, null, false, ct)).Items;
         Assert.Equal(new[] { a.Id, b.Id }.OrderByDescending(id => id.ToString("D"), StringComparer.Ordinal), rows.Select(r => r.RunId));
-        Assert.Equal(1, rows.Single(r => r.RunId == a.Id).PendingDecisions);
+        Assert.Equal(2, rows.Single(r => r.RunId == a.Id).PendingDecisions);
         Assert.Null(rows.Single(r => r.RunId == b.Id).HeadSha);
     }
 

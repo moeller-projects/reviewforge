@@ -31,10 +31,9 @@ Comments use LF line endings. Prompt templates use explicit `nl` values where th
 builder used platform newlines; `-}}` consumes source whitespace after those values.
 Do not trim an entire prompt or comment unless its caller already did so.
 
-The bot preamble and committed-fix sentence also support bot identification and retry
-reconciliation. Preserve the committed-fix sentence byte-for-byte when changing layouts.
-Preamble changes require backward-compatible recognition in `AdoCommentBotClassifier`;
-it recognizes both the compact preamble and the original quoted-content warning.
+The bot preamble supports bot identification. Preamble changes require backward-compatible
+recognition in `AdoCommentBotClassifier`; it recognizes both the compact preamble and the
+original quoted-content warning.
 
 `Review:PromptOverridePath` still loads literal Markdown, never Scriban source. Fix and
 resolve-triage system prompts remain embedded-only in runtime wiring. Tool descriptions,

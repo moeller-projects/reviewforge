@@ -94,37 +94,10 @@ public sealed class ResolvePushIntentEntity
     public bool SummaryPosted { get; set; }
 }
 
-/// <summary>Legacy review-side pushed-fix record retained until its data drain is approved.
-/// Discovery recovers remote outcomes and missing replies without retrying pushes. Rows are
-/// pruned with their run row.</summary>
-public sealed class PushedFixEntity
-{
-    public int Id { get; set; }
-    public Guid RunId { get; set; }
-    public required string Org { get; set; }
-    public required string Project { get; set; }
-    public required string RepositoryId { get; set; }
-    public int PrId { get; set; }
-    public required string DedupeKey { get; set; } // finding key or "thread-{id}"
-    public required string CommitSha { get; set; }
-    public required string CommitSubject { get; set; }
-    public int? ThreadId { get; set; } // resolved live thread when known
-
-    /// <summary>False while the row is a pre-push intent; true once the push succeeded.</summary>
-    public bool Pushed { get; set; }
-
-    /// <summary>AI-authored change — reconciliation replies must carry the AI-generated label.</summary>
-    public bool AiDrafted { get; set; }
-
-    public bool ReplyPosted { get; set; }
-    public DateTimeOffset CreatedAt { get; set; }
-}
-
 public sealed class FindingStoreDbContext(DbContextOptions<FindingStoreDbContext> options) : DbContext(options)
 {
     public DbSet<RunEntity> Runs => Set<RunEntity>();
     public DbSet<FindingEntity> Findings => Set<FindingEntity>();
-    public DbSet<PushedFixEntity> PushedFixes => Set<PushedFixEntity>();
     public DbSet<ResolveActionEntity> ResolveActions => Set<ResolveActionEntity>();
     public DbSet<ResolvePushIntentEntity> ResolvePushIntents => Set<ResolvePushIntentEntity>();
 
@@ -152,12 +125,6 @@ public sealed class FindingStoreDbContext(DbContextOptions<FindingStoreDbContext
         {
             e.HasKey(f => f.Id);
             e.HasIndex(f => f.DedupeKey);
-        });
-
-        modelBuilder.Entity<PushedFixEntity>(e =>
-        {
-            e.HasKey(p => p.Id);
-            e.HasIndex(p => new {p.Org, p.Project, p.RepositoryId, p.PrId});
         });
 
         modelBuilder.Entity<ResolvePushIntentEntity>(e =>

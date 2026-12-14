@@ -50,7 +50,6 @@ public sealed record StoredFinding(
     int? Line,
     int? ThreadId,
     // Serialized AppliedFix for fixes applied this run; null for plain findings.
-    // Commanded fixes ("thread-{id}" keys) are audit-only rows.
     string? AppliedFixJson = null,
     string? FindingJson = null,
     bool Published = false,

@@ -52,7 +52,6 @@ public sealed class ResolvePushDiscoveryRecoveryTests
                 tracker, queue, claims, store, TimeProvider.System, discovery).GetAsync(0, 10, null, false,
                 TestContext.Current.CancellationToken);
             var recoveryRow = Assert.Single(Assert.IsType<DiscoverySweepSummary>(worklist.Discovery).Recoveries);
-            Assert.Equal("Resolve", recoveryRow.Kind);
             Assert.Equal(1, worklist.Discovery!.Confirmed);
             Assert.Equal(2, worklist.Discovery.Posted);
         }

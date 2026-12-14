@@ -39,18 +39,16 @@ public sealed class PriorReviewContextBuilderTests
     }
 
     [Fact]
-    public void Excludes_audit_rows_and_limits_entries()
+    public void Limits_entries()
     {
         var findings = Enumerable.Range(0, PriorReviewContextBuilder.MaxEntries + 5)
             .Select(i => Finding($"k{i}", $"rule-{i:D2}", "src/A.cs", i + 1, null))
-            .Append(Finding(AppliedFix.CommandKeyPrefix + "42", "thread-command", "src/A.cs", 1, null))
             .ToArray();
         var prior = new PriorRun(Key, "sha", DateTimeOffset.UtcNow, findings.Select(f => f.DedupeKey).ToArray(), findings);
 
         var result = PriorReviewContextBuilder.Build(prior, []);
 
         Assert.NotNull(result);
-        Assert.DoesNotContain("thread-command", result);
         Assert.Equal(PriorReviewContextBuilder.MaxEntries,
             result.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length - 1);
     }

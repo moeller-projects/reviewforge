@@ -29,7 +29,6 @@ public static class PriorReviewContextBuilder
 
         var liveThreads = threads.ToDictionary(thread => thread.Id);
         var rows = findings
-            .Where(finding => !finding.DedupeKey.StartsWith(AppliedFix.CommandKeyPrefix, StringComparison.Ordinal))
             .OrderBy(finding => finding.FilePath ?? string.Empty, StringComparer.Ordinal)
             .ThenBy(finding => finding.Line ?? 0)
             .ThenBy(finding => finding.RuleId, StringComparer.Ordinal)

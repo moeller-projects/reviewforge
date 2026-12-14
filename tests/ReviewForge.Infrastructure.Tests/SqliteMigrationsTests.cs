@@ -28,6 +28,22 @@ public sealed class SqliteMigrationsTests : IDisposable
     }
 
     [Fact]
+    public async Task Initializer_drops_legacy_pushed_fixes_but_keeps_resolve_and_execution_tables()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await InitializeAsync(ct);
+        await using var db = Context();
+        Assert.False(await TableExistsAsync(db, "PushedFixes", ct));
+        Assert.True(await TableExistsAsync(db, "ResolveActions", ct));
+        Assert.True(await TableExistsAsync(db, "ResolvePushIntents", ct));
+        Assert.True(await TableExistsAsync(db, "RunExecutions", ct));
+
+        await InitializeAsync(ct);
+        Assert.False(await TableExistsAsync(db, "PushedFixes", ct));
+        Assert.True(await TableExistsAsync(db, "ResolvePushIntents", ct));
+    }
+
+    [Fact]
     public async Task Initializer_applies_all_migrations_and_repeat_preserves_history_and_queue()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -66,13 +82,48 @@ public sealed class SqliteMigrationsTests : IDisposable
             .UseSqlite(ConnectionString).ReplaceService<IMigrationsAssembly, FutureMigrationsAssembly>().Options);
         Execute("CREATE TABLE MigrationProbe (Value TEXT); INSERT INTO MigrationProbe VALUES ('preserve')");
         await Assert.ThrowsAsync<SqliteException>(() => db.Database.MigrateAsync(ct));
-        Assert.Equal(2, (await db.Database.GetAppliedMigrationsAsync(ct)).Count());
+        Assert.Equal(3, (await db.Database.GetAppliedMigrationsAsync(ct)).Count());
         Execute("DROP TABLE MigrationProbe");
 
         await db.Database.MigrateAsync(ct);
         await db.Database.MigrateAsync(ct);
 
-        Assert.Equal(3, (await db.Database.GetAppliedMigrationsAsync(ct)).Count());
+        Assert.Equal(4, (await db.Database.GetAppliedMigrationsAsync(ct)).Count());
+    }
+
+    [Fact]
+    public async Task Drop_legacy_table_preserves_resolve_records_and_run_execution_markers()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var db = Context();
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync("20261210171416_ResolvePushIntents", ct);
+        var runId = Guid.NewGuid().ToString("D");
+        Execute($"""
+            INSERT INTO PushedFixes (RunId, Org, Project, RepositoryId, PrId, DedupeKey, CommitSha, CommitSubject,
+                ThreadId, Pushed, AiDrafted, ReplyPosted, CreatedAt)
+            VALUES ('{runId}', 'o', 'p', 'r', 1, 'key', 'sha', 'subject', NULL, 0, 0, 0, '2026-01-01T00:00:00+00:00');
+            INSERT INTO ResolveActions (RunId, Org, Project, RepositoryId, PrId, ThreadId, Verdict, Outcome,
+                CommitSha, ReplyPosted, CreatedAt, ReplyText)
+            VALUES ('{runId}', 'o', 'p', 'r', 1, 42, 'Actionable', 'Fixed', 'sha', 0, '2026-01-01T00:00:00+00:00', 'reply');
+            INSERT INTO ResolvePushIntents (RunId, Org, Project, RepositoryId, PrId, PinnedHeadSha, BranchName,
+                CommitShasJson, ActionsJson, SummaryText, CloseSummary, CreatedAt, ConfirmedAt,
+                RepliedThreadIdsJson, ActionCount, ReplyCount, SummaryPosted)
+            VALUES ('{runId}', 'o', 'p', 'r', 1, 'head', 'branch', '[]', '[]', 'summary', 0,
+                '2026-01-01T00:00:00+00:00', NULL, '[]', 0, 0, 0);
+            INSERT INTO RunExecutions (RunId, CompletedTicks) VALUES ('{runId}', 123);
+            """);
+
+        await migrator.MigrateAsync(null, ct);
+
+        Assert.False(await TableExistsAsync(db, "PushedFixes", ct));
+        Assert.Equal(1, await db.ResolveActions.CountAsync(ct));
+        Assert.Equal(1, await db.ResolvePushIntents.CountAsync(ct));
+        await db.Database.OpenConnectionAsync(ct);
+        await using var command = db.Database.GetDbConnection().CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM RunExecutions WHERE RunId=$runId AND CompletedTicks=123";
+        command.Parameters.Add(new SqliteParameter("$runId", runId));
+        Assert.Equal(1L, await command.ExecuteScalarAsync(ct));
     }
 
     [Fact]
@@ -113,7 +164,19 @@ public sealed class SqliteMigrationsTests : IDisposable
         await db.GetService<IMigrator>().MigrateAsync("0", TestContext.Current.CancellationToken);
         Assert.Empty(await db.Database.GetAppliedMigrationsAsync(TestContext.Current.CancellationToken));
         await InitializeAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(2, (await db.Database.GetAppliedMigrationsAsync(TestContext.Current.CancellationToken)).Count());
+        Assert.Equal(3, (await db.Database.GetAppliedMigrationsAsync(TestContext.Current.CancellationToken)).Count());
+    }
+
+    private static async Task<bool> TableExistsAsync(FindingStoreDbContext db, string name, CancellationToken ct)
+    {
+        await db.Database.OpenConnectionAsync(ct);
+        await using var command = db.Database.GetDbConnection().CreateCommand();
+        command.CommandText = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=$name)";
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = "$name";
+        parameter.Value = name;
+        command.Parameters.Add(parameter);
+        return Convert.ToInt64(await command.ExecuteScalarAsync(ct)) != 0;
     }
 
     private void Execute(string sql)
@@ -132,7 +195,8 @@ public sealed class SqliteMigrationsTests : IDisposable
         {
             ["20261205202635_InitialSqliteSchema"] = typeof(InitialSqliteSchema).GetTypeInfo(),
             ["20261210171416_ResolvePushIntents"] = typeof(_20261210171416_ResolvePushIntents).GetTypeInfo(),
-            ["20261210171417_Probe"] = typeof(ProbeMigration).GetTypeInfo(),
+            ["20261210203428_DropPushedFixes"] = typeof(_20261210203428_DropPushedFixes).GetTypeInfo(),
+            ["20261210203429_Probe"] = typeof(ProbeMigration).GetTypeInfo(),
         };
         public ModelSnapshot ModelSnapshot { get; } = new FutureSnapshot();
         public Assembly Assembly => typeof(ProbeMigration).Assembly;
@@ -148,10 +212,10 @@ public sealed class SqliteMigrationsTests : IDisposable
 
     private sealed class FutureSnapshot : FindingStoreDbContextModelSnapshot
     {
-        public override string LastMigrationId => "20261210171417_Probe";
+        public override string LastMigrationId => "20261210203429_Probe";
     }
 
-    [Migration("20261210171417_Probe")]
+    [Migration("20261210203429_Probe")]
     public sealed class ProbeMigration : Migration
     {
         protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("CREATE TABLE MigrationProbe (Value TEXT)");

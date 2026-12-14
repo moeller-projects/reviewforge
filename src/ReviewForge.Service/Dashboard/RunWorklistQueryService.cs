@@ -10,10 +10,7 @@ public sealed record RunWorklistResponse(IReadOnlyList<RunWorklistItem> Items, b
     public DiscoverySweepSummary? Discovery { get; init; }
 }
 
-public sealed record DiscoveryRecoveryRow(PrKey Pr, string Status, int Posted, int Observed, int Confirmed, int Unresolved)
-{
-    public string Kind { get; init; } = "legacy";
-}
+public sealed record DiscoveryRecoveryRow(PrKey Pr, string Status, int Posted, int Observed, int Confirmed, int Unresolved);
 
 /// <summary>Recovery totals cover the entire latest sweep; detail rows are bounded independently of run paging.</summary>
 public sealed record DiscoverySweepSummary(DateTimeOffset CompletedAt, int Enqueued, int Skipped,
@@ -138,14 +135,10 @@ public sealed class RunWorklistQueryService(DashboardInventoryCache inventory, R
     {
         if (discovery?.LatestCompletedSweep is not { } snapshot) return null;
         var report = snapshot.Report;
-        var recoveries = report.Recoveries.Select(r => new DiscoveryRecoveryRow(r.Pr, r.Status,
-                r.Outcome.PostedReplies, r.Outcome.ObservedReplies, r.Outcome.ConfirmedIntents, r.Outcome.Unresolved)
-            { Kind = "legacy" })
-            .Concat(report.ResolvePushRecoveries.Select(r => new DiscoveryRecoveryRow(r.Pr, r.Status,
-                r.Outcome.PostedReplies, r.Outcome.ObservedReplies, r.Outcome.ConfirmedIntents, r.Outcome.Unresolved)
-            { Kind = "Resolve" }))
+        var recoveries = report.ResolvePushRecoveries.Select(r => new DiscoveryRecoveryRow(r.Pr, r.Status,
+                r.Outcome.PostedReplies, r.Outcome.ObservedReplies, r.Outcome.ConfirmedIntents, r.Outcome.Unresolved))
             .OrderBy(r => r.Pr.Org, StringComparer.Ordinal).ThenBy(r => r.Pr.Project, StringComparer.Ordinal)
-            .ThenBy(r => r.Pr.RepositoryId, StringComparer.Ordinal).ThenBy(r => r.Pr.PrId).ThenBy(r => r.Kind, StringComparer.Ordinal)
+            .ThenBy(r => r.Pr.RepositoryId, StringComparer.Ordinal).ThenBy(r => r.Pr.PrId)
             .ToArray();
         return new(snapshot.CompletedAt, report.Enqueued.Count, report.Skipped.Count,
             recoveries.Sum(r => r.Posted), recoveries.Sum(r => r.Observed),

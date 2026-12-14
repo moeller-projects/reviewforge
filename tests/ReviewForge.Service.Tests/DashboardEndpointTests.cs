@@ -64,7 +64,7 @@ public sealed class DashboardEndpointTests
         var store = factory.Services.GetRequiredService<IFindingStore>();
         var start = DateTimeOffset.UtcNow.AddMinutes(-5);
         await store.SaveRunAsync(new(id, pr, "head-sha", ReviewKind.Full, start, start.AddMinutes(1), true,
-            [new("carried", "rule", "high", "title", null, null, null), new("thread-42", "audit", "high", "audit", null, null, null)]), ct);
+            [new("carried", "rule", "high", "title", null, null, null), new("another", "rule", "high", "another", null, null, null)]), ct);
         var tracker = factory.Services.GetRequiredService<RunTracker>();
         tracker.Register(new(id, pr, start, HeadSha: "head-sha"));
         tracker.Set(id, pr, RunState.Failed, "secret-exception-token");
@@ -72,7 +72,7 @@ public sealed class DashboardEndpointTests
         using var json = JsonDocument.Parse(body);
         var row = Assert.Single(json.RootElement.GetProperty("rows").EnumerateArray());
         Assert.False(row.GetProperty("currentHeadReviewed").GetBoolean());
-        Assert.Equal(1, row.GetProperty("latestAttempt").GetProperty("reviewFindings").GetInt32());
+        Assert.Equal(2, row.GetProperty("latestAttempt").GetProperty("reviewFindings").GetInt32());
         Assert.Equal(id, row.GetProperty("latestAttempt").GetProperty("runId").GetGuid());
         Assert.DoesNotContain("secret-exception-token", body);
         Assert.Equal(1, json.RootElement.GetProperty("summary").GetProperty("needsAttention").GetInt32());

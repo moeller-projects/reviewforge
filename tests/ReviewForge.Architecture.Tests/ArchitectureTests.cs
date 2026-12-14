@@ -143,7 +143,7 @@ public sealed class ArchitectureTests
         var approvedValueTypes = new HashSet<string>(StringComparer.Ordinal)
         {
             "ChatTier", "DiffBudget", "EnqueueTrigger",
-            "PushedFix", "ReviewRequest", "QueueRunSnapshot", "QueueLease", "ClaimedReviewRequest", "EnqueueResult", "ProcessRunResult",
+            "ReviewRequest", "QueueRunSnapshot", "QueueLease", "ClaimedReviewRequest", "EnqueueResult", "ProcessRunResult",
             // Bounded scalar projections returned by the global history port (no adapter entities).
             "RunHistoryItem", "RunHistoryPage", "ModelProfilePage",
         };

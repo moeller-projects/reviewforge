@@ -26,8 +26,7 @@ public sealed partial class FindingDecisionService(IFindingStore store, IFinding
     /// runs with no capture use full accepted-row dedupe keys. An empty capture is authoritative.</summary>
     public static IReadOnlyList<ResolvedDecisionFinding> ResolveFindings(ReviewRun run)
     {
-        var rows = run.Findings.Where(f => f.FindingJson is not null &&
-            !f.DedupeKey.StartsWith(AppliedFix.CommandKeyPrefix, StringComparison.Ordinal)).ToArray();
+        var rows = run.Findings.Where(f => f.FindingJson is not null).ToArray();
         if (run.FindingObservations is null)
             return rows.Select(f => new ResolvedDecisionFinding(f.DedupeKey, null, f)).ToArray();
         return run.FindingObservations.Select(o => new ResolvedDecisionFinding(o.Id.ToString("N"), o,
