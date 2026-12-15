@@ -1,9 +1,25 @@
-# Technician review dashboard
+# Review dashboard
 
-The technician dashboard is part of the Service host, not the Aspire telemetry dashboard.
-Use it to start draft or normal reviews, inspect runs, record draft-finding decisions, and
-explicitly post eligible approved findings. Draft is the default mode; normal reviews can
-publish automatically. Opening or refreshing the dashboard never enqueues reviews.
+For reviewers starting runs, deciding on draft findings, and publishing approved findings.
+Operators also need the HTTPS, session-security, and restart sections. This dashboard is
+part of the Service host and is separate from the Aspire telemetry dashboard.
+
+Draft is the default mode and posts nothing automatically. Normal reviews can publish
+findings, suggestions, and votes. Opening or refreshing the dashboard never enqueues work.
+
+## Choose a task
+
+| Task | Section |
+|---|---|
+| Start a review, decide, or publish | [Start, inspect, and decide](#start-inspect-and-decide) |
+| Find previous runs or understand status | [Run worklist](#reading-the-run-worklist) |
+| Read timings and estimate token costs | [Summary and execution](#summary-and-execution) |
+| Configure HTTPS, cookies, or clients | [HTTPS and deployment](#https-and-deployment) |
+| Integrate browser/API actions | [API and antiforgery](#api-and-antiforgery-reference) |
+| Investigate recovery or release gaps | [Restart and release limitations](#restart-and-release-limitations) |
+
+Use [review behavior](reviews.md) for verification/duplicate semantics and
+[operations](operations.md) for deployment, discovery, and telemetry.
 
 ## Discovery recovery results
 
@@ -161,11 +177,13 @@ is an alternative **only** for these API endpoints:
 | `POST /reviews/{runId}/decisions` | Save a revision-scoped decision using its expected version. |
 | `POST /reviews/{runId}/decisions/batch` | Save 1–500 explicit unique findings with per-item versions and outcomes under one PR claim. |
 | `GET /reviews/{runId}/decisions/history?findingId=…` | Latest 100 immutable decisions for one run-local finding, loaded on demand. |
+| `POST /reviews/{runId}/compare` | Refresh comparison for eligible unpublished draft findings with `{headSha}`; no approval or PR-host writes. |
 | `POST /reviews/{runId}/publish` | Explicit nonempty selected approved findings and expected approval versions. |
 | `POST /reviews/{runId}/reconcile` | Explicitly inspect existing threads and repair publication audit; never posts findings. |
-| `POST /reviews` | Normal (ordinary) review, which may publish and apply configured authorized fixes; `forceReview` defaults to false. |
+| `POST /reviews` | Normal review, which may publish findings, deterministic suggestions, and a vote; never edits code. `forceReview` defaults to false. |
 
-Reads use the status rate-limit policy; submissions, decisions, and publication use the submission policy.
+Reads use the status rate-limit policy; submissions, decisions, comparison, publication, and
+reconciliation use the submission policy.
 Every cookie-authenticated POST also requires a valid antiforgery token.
 
 The same-origin browser adapter obtains a request token from authenticated
@@ -202,7 +220,7 @@ when available), 429 rate limited, and 503 queue full/unavailable. An accepted r
 subsequently skip, including when the PR is a draft. Rerun availability is advisory;
 the submission-time claim check is authoritative under races.
 
-The opt-in OpenAPI endpoint described in the [README](../README.md#configuration) includes
+The opt-in [OpenAPI endpoint](api.md#openapi-and-scalar) includes
 the optional submission flag and dashboard response schema; this reference additionally
 documents the browser cookie/antiforgery boundary.
 
@@ -212,8 +230,9 @@ documents the browser cookie/antiforgery boundary.
    including draft PRs and already-reviewed heads, then select a PR. An active PR claim prevents a second run.
 2. Choose between the equally visible **Draft review** (default) and **Normal review** modes, then
    choose **Enqueue draft review** or **Enqueue normal review**. Draft requires verification and posts
-   nothing automatically. Normal requires confirmation because it can publish findings and apply
-   configured, author-authorized fixes. Normal enqueue does not force a rerun: draft PRs skip and an
+   nothing automatically. Normal requires confirmation because it can publish findings,
+   deterministic suggestions, and a vote. It never applies code changes. Normal enqueue does not
+   force a rerun: draft PRs skip and an
    already-reviewed head may skip. Accepted submission opens `/dashboard/runs/{runId}`; it does not
    mean analysis has completed. **Same-head rerun** is a separate, explicitly confirmed force action.
 3. Inspect the **Findings** board and open a card for modal details. **Execution** shows recorded
@@ -253,9 +272,7 @@ actual bot comment is observed; an update does not increment the newly-created-t
 ### Review workspace
 
 The compact run header shows the PR, run kind/state, repository, reviewed head and update time.
-Run details inherit the application background, accent and semantic success/warning/error colors.
-Flat surfaces, local IBM Plex fonts and bounded prose keep the board and evidence readable.
-**Run info** exposes full identifiers, observed-head metadata and **Refresh** in a bounded panel. Source/head warnings share one
+**Run info** exposes full identifiers, observed-head metadata and **Refresh**. Source/head warnings share one
 notice with expandable details; a changed head blocks posting, while an unknown head still requires the server check.
 Human-decision counts are separate from run completion, and unavailable observation counts stay unavailable.
 
@@ -358,10 +375,12 @@ not a confidence score, and an unverified finding must not be displayed as confi
 reviews can retain findings when verification fails or context is insufficient. Drafts complete when the model explicitly returns
 `insufficient-context`: the finding remains visible and decidable, and can be published after
 human approval. The verifier's explanation is retained alongside the reason
-code and shown on the finding card. Strict drafts still fail on preflight context/budget limits,
-missing verdicts, malformed output or provider errors. `Unverified` reasons distinguish
-`context-unavailable`, `prompt-budget`, and model `insufficient-context`. A failed draft remains
-read-only and cannot be made publishable by a human approval.
+code and shown on the finding card. Strict drafts still fail on unavailable preflight evidence,
+missing verdicts, malformed output, or provider errors. Current preflight reasons include
+`context-unavailable` and `rule-unavailable`; model abstention uses `insufficient-context`.
+Older stored evidence can contain the retired `prompt-budget` reason; current verification
+has no starting-prompt character budget. A failed draft remains read-only and cannot be
+made publishable by human approval.
 
 **Excluded approved findings** and the publication confirmation explain omissions: already posted,
 unknown publication outcome, technical ineligibility or an unsaved decision draft. Only an eligible,
@@ -542,12 +561,15 @@ Persisted run shells are not stage checkpoints; stale shells
 can be reaped as failures. Persisted results and queue rows support status read-through;
 captured journals support investigation. Neither is a checkpoint for resuming execution.
 
-Resolve pushes with an unknown remote outcome retain `PushUnconfirmed` action evidence and fail
-closed rather than retrying. The intent's run/action rows are not aged out by retention until
-explicit disposition. This is not automatic remote-evidence reconciliation; operator review is
-required. After a confirmed reply, lease loss can leave an optional bot-thread status update
-unapplied without reposting the reply. Existing unkeyed review summaries can still duplicate on
-replay; write fencing does not provide blanket exactly-once publication.
+Current Resolve pushes persist immutable run-scoped intents before the external write.
+Unconfirmed or unreplied intents block further Resolve work and are protected from retention.
+Discovery can confirm remote ancestry and reconcile captured replies/summary without edits or
+another push. Unreachable commits remain unresolved for operator disposition; absence is not
+proof of a rejected push. Legacy `PushUnconfirmed` action evidence lacks those immutable intents
+and remains fail-closed. Follow the [uncertain-push runbook](resolution.md#recover-an-uncertain-push).
+After a confirmed reply, lease loss can leave an optional bot-thread status update unapplied
+without reposting the reply. Existing unkeyed review summaries can still duplicate on replay;
+write fencing does not provide blanket exactly-once publication.
 
 Before production release, obtain both Ubuntu and Windows CI coverage evidence, exercise
 real Azure DevOps paging/partial failures and representative organization scale, and validate
@@ -567,13 +589,17 @@ value, not subscription charges.
 
 ## Retired session-transcript data
 
+This disposal runbook is for operators holding an old database or backup. It does not remove
+the [fresh-database deployment requirement](database-migrations.md#fresh-database-deployment)
+or make an unsupported old schema adoptable. New deployments create no transcript tables.
+
 The `/reviews/{runId}/transcript` and `/reviews/{runId}/transcript/download` routes were removed;
 they are now ordinary missing routes. Retained transcript content is not dropped by service
 startup: the schema-creation and access code is gone, but old `SessionTranscripts` and
 `SessionTranscriptMessages` tables remain until an operator removes them. Their data no longer
 receives application cleanup.
 
-Operator runbook — requires explicit operator approval and a consistent backup first.
+Operator runbook: requires explicit operator approval and a consistent backup first.
 Complete any required export before deploying this release: the new binary removes both
 export/read routes. If already deployed, stop here and agree an approved recovery/export
 procedure before disposing of any retained data.

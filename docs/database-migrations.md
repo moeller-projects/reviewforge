@@ -1,5 +1,10 @@
 # SQLite migrations
 
+For operators deploying a database and contributors changing its schema. Operators should
+start with [fresh-database deployment](#fresh-database-deployment); contributors should use
+[add a schema change](#add-a-schema-change). Do not execute migration or disposal commands
+against a deployed database without an approved backup and maintenance procedure.
+
 ReviewForge awaits pending EF Core migrations through `PersistenceStartupTask`, after
 workspace preparation and before workers and HTTP traffic start. The host registers its
 shutdown handlers first, so startup cancellation reaches the migration. Store and queue
@@ -27,8 +32,8 @@ schema files live under
   `SessionTranscriptMessages` tables. New executions have no transcript storage.
 
 `InitialSqliteSchema.sql` creates the original fresh schema. **Add a new migration for every later
-schema change. Do not edit an applied migration or its SQL resource.** The 08b cleanup adds
-`DropPushedFixes`, which deletes the retired table and its rows; this migration is approved only
+schema change. Do not edit an applied migration or its SQL resource.**
+`DropPushedFixes` deletes the retired table and its rows; this migration is approved only
 for a deployment baseline where every target environment starts with a fresh database. If any
 target may reuse a database containing legacy rows, stop and re-evaluate before deployment.
 
@@ -45,9 +50,19 @@ migrations or manually insert migration-history rows.
 
 ## Add a schema change
 
-Use the .NET 11 SDK and matching `dotnet-ef` 11.0.0 tooling. The Service's private
-`Microsoft.EntityFrameworkCore.Design` dependency and design-time factory let tooling work
-without starting the host or requiring ADO/model credentials.
+Use the SDK selected by [global.json](../global.json). EF runtime/design packages are pinned
+to 11.0.1 in [Directory.Packages.props](../Directory.Packages.props); use matching `dotnet-ef`
+tooling. There is no checked-in local tool manifest. If the global tool is not installed:
+
+```bash
+dotnet tool install --global dotnet-ef --version 11.0.1
+```
+
+If already installed at another version, use
+`dotnet tool update --global dotnet-ef --version 11.0.1` instead. Review global-tool changes
+if other repositories share that installation. The Service already has a private
+`Microsoft.EntityFrameworkCore.Design` dependency and a design-time factory; tooling does
+not start the host or require ADO/model credentials.
 
 Runtime and tooling share TOML/environment/argument loading and resolve relative SQLite
 paths against the explicit application content root. Tooling requires an **absolute**
@@ -56,6 +71,9 @@ Use the same environment
 as the service (`--environment Production`, for example) when selecting environment TOML.
 Absolute SQLite file URIs and in-memory sources are preserved. Relative disk file URIs are rejected;
 use a filesystem path instead so runtime and tooling cannot resolve different databases.
+Unlike runtime workspace preparation, EF tooling does not create missing database directories.
+For the unmodified shipped path, that parent is `src/ReviewForge.Service/work`; create the
+parent of the actual configured path before applying migrations.
 
 From the repository root (Bash; set the equivalent absolute path in other shells):
 
@@ -72,7 +90,8 @@ dotnet ef migrations has-pending-model-changes \
   --startup-project src/ReviewForge.Service \
   -- --contentRoot "$SERVICE_ROOT" --environment Production
 
-# Apply the configured database's pending migrations without starting the service.
+# Apply only after confirming the database path, backup, and maintenance window.
+# Ensure the selected database's parent directory exists; tooling does not prepare the workspace.
 dotnet ef database update \
   --project src/ReviewForge.Infrastructure \
   --startup-project src/ReviewForge.Service \

@@ -1,9 +1,25 @@
 # Configuration reference
 
+For operators configuring a deployment and contributors changing option contracts.
+Use [local setup](../README.md#run-it) for a first launch,
+[operations](operations.md) for deployment/storage, and [resolution](resolution.md) before
+allowing code edits. This page lists supported settings and migrations from retired names.
+
 Keep `src/ReviewForge.Service/config.toml` small: required connection/model settings,
 deployment choices, and intentional deviations from defaults. Omitted settings remain
 supported through TOML, environment variables, and command-line arguments. Code defaults
 in the linked options classes are authoritative; deleting a TOML entry does not remove a limit.
+
+## Find a setting
+
+- [Sources and overrides](#sources-and-overrides): precedence, restart, and authorization arrays.
+- [Model specifications](#model-specifications): Full/Fast routing and effort inheritance.
+- [Provider and capacity](#provider-and-capacity): worker, Git, and provider concurrency.
+- [Storage and checkout lifecycle](#storage-and-checkout-lifecycle): paths, eviction, and retention.
+- [Review](#review): reasoning, diff, and search controls.
+- [Optional features](#optional-features): Resolve, suggestions, verification, and API docs.
+- [Discovery, API, and historical cleanup](#discovery-api-and-historical-cleanup).
+- [Retired production settings](#retired-production-settings).
 
 ## Sources and overrides
 
@@ -59,8 +75,8 @@ ReasoningEffort = "Low"
 - Request options, not separate transports, carry reasoning effort. Different effort
   alone does not require a separate client when the Fast model is omitted.
 - Full reviews and Resolve triage use Full; follow-up reviews, verification, finding
-  comparison, and edit passes use Fast according to their existing routing. This change does not
-  reclassify runs or move pipeline stages between tiers.
+  comparison, and edit passes use Fast. Model configuration does not reclassify runs or move
+  stages between tiers.
 
 Environment equivalents:
 
@@ -135,9 +151,11 @@ Sources: [ChatProviderOptions](../src/ReviewForge.Infrastructure/Chat/ChatProvid
 | `Persistence.Retention` | `MinRunsPerPr` | 5 |
 
 Relative database paths are anchored to the content root. Do not remove explicit production
-paths just to shorten a file. Retention preserves incomplete push intents; it is not an
-unconditional deletion deadline. The queue is durable SQLite, not selectable between
-memory and disk. Run only one Service instance per database.
+paths just to shorten a file. Retention runs at the discovery-sweep tail, at most hourly;
+it preserves the latest completed run, the configured minimum per PR, and incomplete push
+intents, including confirmed pushes with pending announcements. It is not an unconditional
+deletion deadline. The queue is durable SQLite, not selectable between memory and disk.
+Run only one Service instance per database. See [storage and restart behavior](operations.md).
 
 Sources: [WorkspaceOptions](../src/ReviewForge.Service/Configuration/WorkspaceOptions.cs),
 [CheckoutEvictionOptions](../src/ReviewForge.Core/Workspaces/CheckoutEvictionOptions.cs),
@@ -174,7 +192,11 @@ Source: [ReviewOptions](../src/ReviewForge.Service/Reviews/ReviewOptions.cs).
 Resolve requires allowed creators and commit identity when enabled. An empty commenter
 list restricts requests to the PR creator; it does not authorize everyone. Verification
 commands are argv arrays, not shell strings, and execute with service-account privileges;
-see [the Resolve instructions](../README.md#autonomous-comment-resolution).
+see [Resolve rollout and recovery](resolution.md). `SetFixedStatus=true` applies only to
+eligible bot-owned finding threads; it never authorizes closing human-authored threads.
+`RequireCommand` filters new requests; previously deferred active threads may be collected
+without a new command. `DiscoveryEnabled` controls automatic discovery/deferred retries,
+not manual resolution submission.
 
 AutoFix requires allowed authors and eligible registered rules. `Enabled=true` with
 `AllowedRuleIds=[]` and `AllowAllRules=false` selects none. It publishes suggestions only;
@@ -229,8 +251,9 @@ Sources: [ResolveOptions](../src/ReviewForge.Service/Resolutions/ResolveOptions.
 
 The shipped discovery schedule is explicitly 15 minutes with a non-authorizing placeholder
 creator. Production must supply the intended allowlist. Do not turn on `AllowAllCreators`
-to bypass a configuration migration. Optional feature allowlists authorize different
-operations and intentionally remain separate.
+to bypass a configuration migration. To disable scheduled sweeps, remove/unset the interval
+from every effective source; omitting it in a higher-priority file alone leaves the base
+value in place. Optional-feature allowlists authorize different operations and remain separate.
 
 `Ado.OrgUrl` and `Ado.Project` remain required. ADO PAT, API keys, and OpenAI credentials
 come from `REVIEWFORGE_ADO_PAT`, `REVIEWFORGE_API_KEYS`, and `OPENAI_API_KEY`; do not move
