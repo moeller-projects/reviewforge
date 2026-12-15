@@ -149,6 +149,7 @@ public sealed class DraftReviewService(
                 await store.SaveFindingComparisonsAsync(run.Id, run.HeadSha, assessments, ct).ConfigureAwait(false);
             return new(true, null, assessments.Count);
         }
+        catch (ComparisonPromptTooLargeException) when (!ct.IsCancellationRequested) { return new(false, "comparison-context-too-large"); }
         catch (Exception) when (!ct.IsCancellationRequested) { return new(false, "comparison-unavailable"); }
         finally
         {

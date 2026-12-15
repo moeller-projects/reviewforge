@@ -263,9 +263,11 @@ public sealed class CompareFindingsStageTests
         using var ctx = Context(Finding("a"), Finding("b") with { Description = new string('x', 100_000) });
         var chat = new ScriptedChatClient(Verdict("a"));
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var error = await Assert.ThrowsAsync<ComparisonPromptTooLargeException>(() =>
             Stage(new() { Threads = [Thread()] }, chat).ExecuteAsync(ctx, TestContext.Current.CancellationToken));
 
+        Assert.Contains("64000-character limit", error.Message);
+        Assert.Contains("no discussions were omitted", error.Message);
         Assert.Equal(1, chat.Calls);
         Assert.All(ctx.Validation.AcceptedFindings, f => Assert.Null(f.Comparison));
         Assert.All(ctx.SnapshotFindingObservations(), o => Assert.Null(o.Comparison));

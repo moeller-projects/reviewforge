@@ -193,6 +193,16 @@ Rename existing `Review:MaxContextTokens` overrides to `Review:CompactionTokenTh
 and `Review:MaxDiffCharsPerFile`: prompts retain the collected diff without a second truncation.
 The `MaxDiffBytes` collection limits remain active.
 
+Discussion comparison has no finding-count cap and sends one finding with all eligible discussions
+per request. Its fixed 64000-character input guard includes instructions; it never trims discussions
+to fit. Oversized evidence fails the stage with the actual/allowed size and draft comparison or
+selected publication returns `comparison-context-too-large`, not a transient provider error.
+Inspect the oversized finding/discussion context; supporting it requires a separately reviewed
+comparison input strategy, not deleting discussion evidence. Retrying the same oversized evidence
+cannot succeed. Results are applied only after every
+finding succeeds. Response validation retains the 16000-character response and 2000-character
+rationale limits, strict schema, finding-key and thread-reference checks.
+
 Sources: [ResolveOptions](../src/ReviewForge.Service/Resolutions/ResolveOptions.cs),
 [AutoFixOptions](../src/ReviewForge.Core/AutoFix/AutoFixOptions.cs),
 [VerifyFindingsOptions](../src/ReviewForge.Core/Pipeline/VerifyFindingsOptions.cs),

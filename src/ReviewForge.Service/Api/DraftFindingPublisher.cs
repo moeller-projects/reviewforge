@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
+using ReviewForge.Core.Reasoning;
 
 namespace ReviewForge.Service;
 
@@ -95,6 +96,10 @@ internal sealed class DraftFindingPublisher(
                 if (comparedFindings.Count > 0)
                     await store.SaveFindingComparisonsAsync(run.Id, run.HeadSha,
                         comparedFindings.ToDictionary(f => f.Key, f => f.Value.Comparison!, StringComparer.Ordinal), ct).ConfigureAwait(false);
+            }
+            catch (ComparisonPromptTooLargeException) when (!throwOnFailure && !ct.IsCancellationRequested)
+            {
+                return new(false, "comparison-context-too-large", outcomes);
             }
             catch (Exception) when (!throwOnFailure && !ct.IsCancellationRequested)
             {

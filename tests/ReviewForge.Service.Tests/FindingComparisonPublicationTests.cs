@@ -149,6 +149,32 @@ public sealed class FindingComparisonPublicationTests
         Assert.Empty(_Source.PostedFindings);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Oversized_discussions_report_a_specific_failure_without_publication_or_partial_saves(bool publish)
+    {
+        var (run, id) = await Draft();
+        Discussion();
+        _Source.Threads[0] = _Source.Threads[0] with
+        {
+            Comments = [new("human", "Reviewer", false, new string('x', 100_000), DateTimeOffset.UtcNow)],
+        };
+
+        var code = publish
+            ? (await _Drafts.PublishSelectedAsync(run.Id, new(run.HeadSha, [new(id, 1)]), TestContext.Current.CancellationToken)).ErrorCode
+            : (await _Drafts.CompareAsync(run.Id, new(run.HeadSha), TestContext.Current.CancellationToken)).ErrorCode;
+
+        Assert.Equal("comparison-context-too-large", code);
+        Assert.Equal(0, _Chat.Calls);
+        Assert.False(_Store.Runs[0].Findings[0].PublicationAttempted);
+        Assert.Null(_Store.Runs[0].FindingObservations![0].Comparison);
+        Assert.Empty(_Source.Replies);
+        Assert.Empty(_Source.PostedFindings);
+        Discussion(); Verdict("NoMatch");
+        Assert.True((await _Drafts.CompareAsync(run.Id, new(run.HeadSha), TestContext.Current.CancellationToken)).Accepted);
+    }
+
     [Fact]
     public async Task Explicit_comparison_does_not_rewrite_ambiguous_publication_intents()
     {

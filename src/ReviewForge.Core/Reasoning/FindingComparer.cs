@@ -82,7 +82,7 @@ public sealed class FindingComparer(IChatClientFactory chatFactory, ITextTemplat
     private static void EnsurePromptBudget(string text, string instructions)
     {
         if ((long)text.Length + instructions.Length > MaxPromptChars)
-            throw new InvalidOperationException("Comparison exceeds the prompt budget; discussions cannot be omitted.");
+            throw new ComparisonPromptTooLargeException((long)text.Length + instructions.Length, MaxPromptChars);
     }
 
     private static FindingComparison Parse(string text, string key, HashSet<int> allowedIds, string head)
