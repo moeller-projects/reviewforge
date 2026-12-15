@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Branch | `cleanup/04-upstream-responses` (standalone off `main`; must not block other cleanup) |
+| Branch | `feat/04-upstream-responses-client` (standalone off `main`; must not block other cleanup) |
 | Commit | `refactor(infra): use Microsoft.Extensions.AI.OpenAI Responses client` |
 | Risk | medium: swaps the component that talks to the model |
 | Size | ≈ −2,850 src, ≈ −1,500 test lines, +1 package |
@@ -12,6 +12,37 @@
 Delete the copy of Microsoft's OpenAI Responses `IChatClient` adapter in `src/ReviewForge.Infrastructure/Chat/`
 and use the official `Microsoft.Extensions.AI.OpenAI` package instead. Behaviour, as observed through
 `ChatClientFactory`, must not change.
+
+## Implementation status — local verification passed; live smoke checks outstanding
+
+- Branch `feat/04-upstream-responses-client`, based on `84ceb33f`, in the existing harness-owned
+  worktree. The requested shorter branch name already existed and was left untouched.
+- Selected `Microsoft.Extensions.AI.OpenAI` **11.1.0**. Its cached NuGet manifest identifies source
+  commit `ec513f282588f3913b27da41b51bca01c333b3a7` in `dotnet/extensions`; the `net11.0` dependency
+  group requires `Microsoft.Extensions.AI.Abstractions >= 11.1.0` and `OpenAI >= 2.15.0`.
+  Existing central pins already satisfy both; the replacement requires no existing dependency bump.
+  Separately, the user approved OpenTelemetry Hosting/OTLP 1.22.0 and Scalar.AspNetCore 3.5.0
+  upgrades in this branch; these are isolated in their own commit.
+- Both factory paths now use upstream `GetResponsesClient().AsIChatClient()`. Custom transport,
+  SDK retry disabling, local-history enforcement, Codex SSE aggregation and the governor remain.
+- Removed the nine vendored source files, their eight dedicated test files and the two local
+  continuation-token tests. Retained every factory test, including background streaming resume,
+  plus the Codex streaming, governor and finding-comparison acceptance suites.
+- Factory assertions now cover cached/reasoning token subcounts, raw option preservation,
+  remote-history rejection on both entry points, model/effort selection and local tool-call replay.
+  Tests were edited before production code; no executed red/green cycle is claimed.
+- After explicit authorization, regenerated the five affected lockfiles with `dotnet restore
+  ReviewForge.slnx --force-evaluate`; the manually seeded package byte hash was not the NuGet lock
+  content hash. Subsequent `dotnet restore ReviewForge.slnx --locked-mode` passed. That regeneration
+  changed no dependency versions; the separately approved upgrades were verified again before publication.
+- Release solution build with `--no-restore -warnaserror` passed without warnings. Core,
+  Infrastructure, Service and Architecture suites passed with coverage enabled; production line
+  coverage was 95.61%, 98.77% and 97.59%, respectively. The 95% threshold is unchanged.
+- Dashboard JavaScript tests (Node 24.21.0) and review-quality Python unit tests passed.
+  The initial tool-replay assertion failed on equivalent pretty-printed JSON; it now checks parsed
+  argument values and the full Infrastructure suite passes. No production change was needed.
+- Independent static review found no concrete defects. Live-provider/sandbox review and resolve
+  smoke calls remain unauthorized and unrun; deployment adoption remains gated on those checks.
 
 ## Why
 
@@ -27,9 +58,9 @@ and use the official `Microsoft.Extensions.AI.OpenAI` package instead. Behaviour
 
 ## Preconditions
 
-- [ ] Re-read `Directory.Packages.props` at implementation time. The inspected baseline uses
+- [x] Re-read `Directory.Packages.props` at implementation time. The inspected baseline uses
       `Microsoft.Extensions.AI` 11.1.0 and `OpenAI` 2.15.0, not M.E.AI 11.0.1.
-- [ ] Record the exact upstream package version and its NuGet dependency constraints. Confirm a
+- [x] Record the exact upstream package version and its NuGet dependency constraints. Confirm a
       compatible package graph; bump OpenAI only if required and prove the same behavioural contract.
       General upstream docs do not establish parity for the selected binary version.
 - [ ] Timebox the compatibility investigation to half a day. Without authorized factory tests and
@@ -100,30 +131,30 @@ If `AsIChatClient` needs the model id (some versions take `string? defaultModelI
 
 `src/ReviewForge.Infrastructure/Chat/`:
 
-- [ ] `ResponsesChatClientAdapter.cs`
-- [ ] `ResponsesRequestMapper.cs`
-- [ ] `ResponsesResponseMapper.cs`
-- [ ] `ResponsesStreamingMapper.cs`
-- [ ] `ResponsesClientContinuationToken.cs`
-- [ ] `OpenAIClientExtensions.cs`
-- [ ] `OpenAIJsonContext.cs`
-- [ ] `OpenAIRequestPolicies.cs`
-- [ ] `RequestOptionsExtensions.cs`
+- [x] `ResponsesChatClientAdapter.cs`
+- [x] `ResponsesRequestMapper.cs`
+- [x] `ResponsesResponseMapper.cs`
+- [x] `ResponsesStreamingMapper.cs`
+- [x] `ResponsesClientContinuationToken.cs`
+- [x] `OpenAIClientExtensions.cs`
+- [x] `OpenAIJsonContext.cs`
+- [x] `OpenAIRequestPolicies.cs`
+- [x] `RequestOptionsExtensions.cs`
 
 Keep `ChatClientFactory.cs`, `ChatProviderOptions.cs`, the Codex files and every `DelegatingChatClient`
 (retry, governor, task-done guard).
 
 `tests/ReviewForge.Infrastructure.Tests/` (they test the vendored mappers directly):
 
-- [ ] `OpenAIAdapterHelperTests.cs` (247)
-- [ ] `OpenAIJsonContextCoverageTests.cs` (64)
-- [ ] `ResponsesInputVariantsTests.cs` (171)
-- [ ] `ResponsesOutputMappingTests.cs` (168)
-- [ ] `ResponsesOutputVariantsTests.cs` (174)
-- [ ] `ResponsesRequestMappingTests.cs` (218)
-- [ ] `ResponsesStreamingVariantsTests.cs` (279)
-- [ ] `ResponsesToolMappingTests.cs` (201)
-- [ ] In `ChatProviderOptionsCoverageTests.cs`, delete only the two continuation-token tests and their
+- [x] `OpenAIAdapterHelperTests.cs` (247)
+- [x] `OpenAIJsonContextCoverageTests.cs` (64)
+- [x] `ResponsesInputVariantsTests.cs` (171)
+- [x] `ResponsesOutputMappingTests.cs` (168)
+- [x] `ResponsesOutputVariantsTests.cs` (174)
+- [x] `ResponsesRequestMappingTests.cs` (218)
+- [x] `ResponsesStreamingVariantsTests.cs` (279)
+- [x] `ResponsesToolMappingTests.cs` (201)
+- [x] In `ChatProviderOptionsCoverageTests.cs`, delete only the two continuation-token tests and their
       `SerializedContinuationToken` helper/usings. Keep provider parsing and model-validation tests.
       Search the entire test tree for deleted adapter types, not only the listed mapper files.
 
@@ -143,14 +174,14 @@ property ReviewForge depends on:
 | `Responses_streaming_maps_text_and_completed_function_calls` | tool calls round-trip with local history |
 | `Responses_background_response_can_resume_streaming` | Unused production capability; version-dependent (see below) |
 
-- [ ] `Responses_background_response_can_resume_streaming`: ReviewForge never sets
+- [x] `Responses_background_response_can_resume_streaming`: ReviewForge never sets
       `AllowBackgroundResponses` or uses continuation tokens. If the test fails against upstream, delete it and
       say so in the PR description. If it passes, keep it.
-- [ ] Usage: `NativeReviewAgent` (lines ≈ 399 and 434) reads `UsageDetails.CachedInputTokenCount`. Add an assertion
+- [x] Usage: `NativeReviewAgent` (lines ≈ 399 and 434) reads `UsageDetails.CachedInputTokenCount`. Add an assertion
       to the Codex usage test that `CachedInputTokenCount` is populated from
       `usage.input_tokens_details.cached_tokens`. If upstream doesn't populate it, map it in a small
       `DelegatingChatClient` from the raw response rather than re-vendoring.
-- [ ] `CodexStreamingChatClientTests` (turning a non-streaming call into one SSE stream) must pass unchanged.
+- [x] `CodexStreamingChatClientTests` (turning a non-streaming call into one SSE stream) must pass unchanged.
 
 ### 5. Smoke test against the real providers
 
@@ -173,13 +204,13 @@ git grep -n "Licensed to the .NET Foundation" -- src   # → nothing
 
 ## Acceptance criteria
 
-- [ ] All production-contract cases in `ChatClientFactoryTests`, `CodexStreamingChatClientTests`,
+- [x] All production-contract cases in `ChatClientFactoryTests`, `CodexStreamingChatClientTests`,
       `LlmGovernorTests` and `FindingComparisonTransportTests` pass. In the factory suite only the unused
       background-response case may be deleted; direct tests of removed vendor internals are retired
       as listed in step 3.
 - [ ] Smoke reviews succeed with the same token-usage visibility as before.
-- [ ] `packages.lock.json` files are updated and CI's `--locked-mode` restore passes.
-- [ ] The Infrastructure coverage gate still passes at **95%** (decision 2026-12-10). Removing about 2.8k well-covered lines
+- [x] `packages.lock.json` files are updated and CI's `--locked-mode` restore passes.
+- [x] The Infrastructure coverage gate still passes at **95%** (decision 2026-12-10). Removing about 2.8k well-covered lines
       raises the weight of the uncovered remainder. If it dips, add meaningful tests in this PR, for example for
       `CodexAuthHandler` / `CodexStreamingChatClient` edge cases. Never add assertion-free tests.
 

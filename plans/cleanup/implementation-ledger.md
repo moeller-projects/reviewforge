@@ -34,7 +34,7 @@ no fresh merged-tree test result is implied.
 | 01 | Documentation slice is on `cleanup/docs` (`51b4245d`); PR #109 is open, not merged. Aspire configuration/startup validation remains gated. |
 | 02 | Warning/audit cleanup and ledger follow-ups are on `cleanup/config-warnings` through `f5296a69`; PR #110 is open, not merged. This branch is separate from the queue stack. |
 | 03 | Implementation is unblocked by the accepted fresh-empty-database baseline for every target. `cleanup/03-profiling` exists; implementation remains pending. No reused-database compatibility is claimed. |
-| 04 | Provider/package/wire parity and live provider evidence remain gated. |
+| 04 | Implemented on `feat/04-upstream-responses-client` from `84ceb33f`, using upstream 11.1.0 with existing OpenAI 2.15.0. Authorized locked restore, Release build and all local test/coverage suites passed. Live-provider smoke evidence remains gated; see the Plan 04 execution snapshot below. |
 | 05 | SQLite-only production queue committed as `cbf0d74c`; PR #111 is open, not merged. Tests/build with coverage passed. Live worker-crash recovery and the 10-minute lease window were not operationally tested. |
 | 06 | Implemented on `cleanup/ttl-free-claims` (`584f439c`); PR #112 is open, not merged. Live queue timing and external dashboard/alert inventory remain unverified. |
 | 07 | Implemented on `cleanup/07-fixers` (`abb7ea0b`); PR #113 is open, not merged. Production allowlist overrides remain unverified before rollout. |
@@ -103,6 +103,79 @@ The following records the original implementation session, not current PR/merge 
 - Plan 08r verification: Release build passed with warnings as errors (0 warnings/errors); the full Release suite passed with Core 95.46%, Infrastructure 96.26%, and Service 97.48% line coverage, plus Architecture tests. No Aspire, live-provider, operational-data, or deployment checks were run.
 - `git diff --check` and source audits for retired claim-heartbeat APIs, production queue registrations, and ownership-sensitive claim checks were run after the final edits.
 - Never report Aspire startup, provider parity, live queue timing, deployment, external dashboard/alert inventory, or production-drain evidence as verified unless separately authorized and performed. External dashboards/alerts and the 10-minute lease window were not inspected operationally.
+
+## Plan 04 execution snapshot
+
+- User requested implementation and a new feature branch. Reused the clean, existing linked worktree;
+  its git directory differs from the common directory and it is not a submodule. Workspace is
+  harness-owned; creation time unknown; base `84ceb33f` (`main` and the starting docs branch).
+  `feat/upstream-responses-client` already existed, so created `feat/04-upstream-responses-client`
+  instead and removed the automatically inherited local upstream. No existing branch was changed.
+- Upstream `Microsoft.Extensions.AI.OpenAI` 11.1.0's cached manifest targets net11.0 and requires
+  AI.Abstractions >= 11.1.0 / OpenAI >= 2.15.0, matching existing pins. Inspected its exact published
+  source commit `ec513f282588f3913b27da41b51bca01c333b3a7` for raw options, SSE, cached-token
+  mapping, local reasoning IDs and local-history behavior. This is static compatibility evidence,
+  not proof of the restored binary or either live provider.
+- Added factory-level assertions before switching both provider paths to upstream `AsIChatClient()`.
+  Removed nine vendor source files, eight dedicated test files and local continuation-token tests.
+  Every factory test remains, including the version-dependent background-resume case. Codex SSE,
+  governor and finding-comparison test files and production wrappers are unchanged.
+- Updated all five affected package locks using cached NuGet manifest/hash metadata. Ruling:
+  without restore authorization, record these as unvalidated lock edits rather than claiming a
+  generated/locked restore — CI must confirm the complete graph before adoption.
+- Initial implementation had no authorization for restore/build/tests, so its baseline and TDD
+  red/green cycle were not run. The user subsequently authorized restore, build and all tests;
+  the verification below supersedes that initial verification gap. No live provider calls,
+  standalone service/Aspire startup, sandbox PR writes, push, commit or deployment was performed.
+  No coverage gate was weakened.
+- Static evidence: removed-type/license-header `git grep` over `src`/`tests` returned no matches.
+  `git -c core.whitespace=cr-at-eol diff --check` passed; existing lockfiles are tracked as CRLF
+  without text normalization, so the CR-at-EOL-aware check preserves their established format.
+- Final independent static review (round 1): comment, no concrete code defects found against
+  `84ceb33f`. Covered both factory paths, vendor deletions, factory assertions, all five lockfiles
+  and production callers. Confirmed source-level parity and no dangling references; did not run
+  restore/build/tests or providers. Subsequent local verification is recorded below; deployment
+  adoption remains gated on separately authorized provider/resolve smoke evidence.
+
+### Plan 04 authorized local verification
+
+- Initial locked restore failed with NU1403 because the manually seeded `.nupkg.sha512` byte hash
+  differs from NuGet's lock content hash. `dotnet restore ReviewForge.slnx --force-evaluate` corrected
+  only the new package's hash in the five affected locks; dependency versions stayed unchanged.
+  Subsequent `dotnet restore ReviewForge.slnx --locked-mode` passed.
+- `dotnet build ReviewForge.slnx --no-restore --configuration Release -warnaserror` passed without
+  warnings/errors, including after the test-only assertion correction below.
+- Each Core/Infrastructure/Service/Architecture project passed `dotnet test tests/<project>
+  --no-build --no-restore --configuration Release -p:CollectCoverage=true
+  -p:CoverletOutputFormat=cobertura`. Core line coverage: 95.61%; Infrastructure: 98.77%;
+  Service: 97.59%; Architecture exempt. Every retained factory/background, Codex streaming,
+  governor and finding-comparison contract case passed.
+- First Infrastructure run exposed an overstrict new assertion: replayed function arguments were
+  pretty-printed JSON with the same values. The test now parses arguments and asserts function
+  identity, argument value and correlated tool result. The subsequent full suite and 95% gate
+  passed; no production behavior was changed to satisfy the test.
+- With fnm Node 24.21.0, `node --test tests/ReviewForge.Service.Tests/dashboard-*.test.mjs` passed.
+  Python 3.9.13 `python -m unittest discover -s tools/review-quality -p 'test_*.py'` passed.
+- Logs are outside the repository in `/tmp/plan04-{restore,restore-refresh,build,core,infrastructure,
+  service,architecture,dashboard,python}.log`. These are Windows-local results, not Ubuntu CI or
+  live-provider evidence. No external model calls or sandbox writes were authorized or run.
+
+### Plan 04 publication preparation
+
+- Merged `origin/main` into the feature branch by fast-forward from `84ceb33f` to `7bbdf0ae`.
+  The incoming changes were documentation-only; the uncommitted implementation diff was preserved
+  byte-for-byte, with no conflicts or stash needed.
+- Before publication, detected separately introduced OpenTelemetry Hosting/OTLP 1.22.0 and
+  Scalar.AspNetCore 3.5.0 upgrades. The user explicitly approved including them as a separate
+  dependency commit; the upstream adapter still uses AI 11.1.0 and OpenAI 2.15.0.
+- Reverified the combined tree: locked restore and Release solution build with warnings as errors
+  passed; Core, Infrastructure and Architecture passed in the full-solution run. That command hit
+  the execution timeout before Service completed, so reran the full Service project separately
+  with a longer timeout: passed. Coverage remained Core 95.61%, Infrastructure 98.77% and Service
+  97.59%; Architecture exempt. Dashboard Node 24 and Python review-quality suites passed too.
+- Publication-run logs: `/tmp/plan04-publish-{restore,build,tests,service,dashboard,python}.log`.
+  Live-provider/Resolve smoke checks and Ubuntu CI remain unverified. Keep the harness-owned
+  worktree for review feedback; no cleanup or deployment is authorized.
 
 ## Documentation/configuration execution snapshot (Plans 01/02)
 
