@@ -146,6 +146,8 @@ public sealed class ArchitectureTests
             "ReviewRequest", "QueueRunSnapshot", "QueueLease", "ClaimedReviewRequest", "EnqueueResult", "ProcessRunResult",
             // Bounded scalar projections returned by the global history port (no adapter entities).
             "RunHistoryItem", "RunHistoryPage", "ModelProfilePage",
+            // Repository discovery and read-only snapshot metadata, never SDK entities or filesystem owners.
+            "OrganizationRepository", "OrganizationRepositoryInventory", "ExternalRepositoryInfo",
         };
 
         var unexpected = types
