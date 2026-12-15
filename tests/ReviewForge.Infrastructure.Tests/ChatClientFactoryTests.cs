@@ -35,6 +35,154 @@ public class ChatClientFactoryTests
         Assert.False(factory.IsTransientFailure(new InvalidOperationException()));
     }
 
+    [Theory]
+    [InlineData(ChatTier.Full, ReasoningEffort.High)]
+    [InlineData(ChatTier.Fast, ReasoningEffort.Low)]
+    public void Grouped_tier_efforts_override_request_effort(ChatTier tier, ReasoningEffort expected)
+    {
+        using var factory = new ChatClientFactory(new ChatProviderOptions
+        {
+            Provider = ChatProviderKind.OpenAiCodex,
+            Models = new()
+            {
+                Full = new() { Model = "openai-codex:full", ReasoningEffort = ReasoningEffort.High },
+                Fast = new() { Model = "openai-codex:fast", ReasoningEffort = ReasoningEffort.Low },
+            },
+        });
+        IChatClientFactory port = factory;
+
+        var options = port.CreateChatOptions(tier, ReasoningEffort.Medium);
+
+        Assert.Equal(tier == ChatTier.Full ? "full" : "fast", options.ModelId);
+        Assert.Equal(expected, options.Reasoning!.Effort);
+        Assert.Equal(expected, port.CreateChatOptions(tier).Reasoning!.Effort);
+        Assert.NotSame(factory.Create(ChatTier.Full), factory.Create(ChatTier.Fast));
+    }
+
+    [Theory]
+    [InlineData(null, ReasoningEffort.High)]
+    [InlineData(ReasoningEffort.None, ReasoningEffort.None)]
+    public void Fast_effort_inherits_independently_without_creating_another_transport(
+        ReasoningEffort? fastEffort, ReasoningEffort expected)
+    {
+        using var factory = new ChatClientFactory(new ChatProviderOptions
+        {
+            Provider = ChatProviderKind.OpenAiCodex,
+            Models = new()
+            {
+                Full = new() { Model = "openai-codex:full", ReasoningEffort = ReasoningEffort.High },
+                Fast = new() { ReasoningEffort = fastEffort },
+            },
+        });
+
+        Assert.Equal("full", factory.CreateChatOptions(ChatTier.Fast).ModelId);
+        Assert.Equal(expected, factory.CreateChatOptions(ChatTier.Fast).Reasoning!.Effort);
+        Assert.Same(factory.Create(ChatTier.Full), factory.Create(ChatTier.Fast));
+    }
+
+    [Fact]
+    public void Fast_model_inherits_full_effort()
+    {
+        using var factory = new ChatClientFactory(new ChatProviderOptions
+        {
+            Provider = ChatProviderKind.OpenAi,
+            Models = new()
+            {
+                Full = new() { Model = "full", ReasoningEffort = ReasoningEffort.High },
+                Fast = new() { Model = "fast" },
+            },
+        });
+
+        Assert.Equal("fast", factory.CreateChatOptions(ChatTier.Fast).ModelId);
+        Assert.Equal(ReasoningEffort.High, factory.CreateChatOptions(ChatTier.Fast).Reasoning!.Effort);
+    }
+
+    [Theory]
+    [InlineData(ChatTier.Full)]
+    [InlineData(ChatTier.Fast)]
+    public void Unconfigured_effort_preserves_provider_default_or_legacy_request(ChatTier tier)
+    {
+        using var factory = new ChatClientFactory(new ChatProviderOptions
+        {
+            Provider = ChatProviderKind.OpenAi, Model = "full",
+        });
+
+        Assert.Null(factory.CreateChatOptions(tier).Reasoning);
+        Assert.Equal(ReasoningEffort.Low,
+            factory.CreateChatOptions(tier, ReasoningEffort.Low).Reasoning!.Effort);
+        Assert.Equal(ReasoningEffort.None,
+            factory.CreateChatOptions(tier, ReasoningEffort.None).Reasoning!.Effort);
+    }
+
+    [Fact]
+    public void Configured_legacy_effort_is_used_only_when_no_tier_or_request_effort_exists()
+    {
+        using var factory = new ChatClientFactory(new ChatProviderOptions
+        {
+            Provider = ChatProviderKind.OpenAi, Model = "full",
+            LegacyReasoningEffort = ReasoningEffort.Low,
+        });
+
+        Assert.Equal(ReasoningEffort.Low, factory.CreateChatOptions(ChatTier.Full).Reasoning!.Effort);
+        Assert.Equal(ReasoningEffort.Low, factory.CreateChatOptions(ChatTier.Fast).Reasoning!.Effort);
+        Assert.Equal(ReasoningEffort.High,
+            factory.CreateChatOptions(ChatTier.Fast, ReasoningEffort.High).Reasoning!.Effort);
+    }
+
+    [Theory]
+    [InlineData("Full")]
+    [InlineData("Fast")]
+    [InlineData("Legacy")]
+    public void Undefined_efforts_fail_direct_options_validation(string tier)
+    {
+        var options = new ChatProviderOptions
+        {
+            Provider = ChatProviderKind.OpenAi, Model = "full", MaxConcurrentRequests = 1,
+            LegacyReasoningEffort = tier == "Legacy" ? (ReasoningEffort)999 : null,
+            Models = new()
+            {
+                Full = new() { ReasoningEffort = tier == "Full" ? (ReasoningEffort)999 : null },
+                Fast = new() { ReasoningEffort = tier == "Fast" ? (ReasoningEffort)999 : null },
+            },
+        };
+        var results = new List<ValidationResult>();
+
+        Assert.False(Validator.TryValidateObject(options, new ValidationContext(options), results, true));
+        Assert.Contains(results, result => result.ErrorMessage!.Contains("ReasoningEffort"));
+    }
+
+    [Fact]
+    public void Grouped_options_still_require_a_full_model_for_direct_callers()
+    {
+        var options = new ChatProviderOptions
+        {
+            Provider = ChatProviderKind.OpenAi, MaxConcurrentRequests = 1,
+            Models = new() { Fast = new() { Model = "fast" } },
+        };
+        var results = new List<ValidationResult>();
+
+        Assert.False(Validator.TryValidateObject(options, new ValidationContext(options), results, true));
+        Assert.Contains(results, result => result.MemberNames.Contains(nameof(ChatProviderOptions.Model)));
+    }
+
+    [Fact]
+    public void Grouped_prefix_mismatch_fails_data_annotation_validation()
+    {
+        var options = new ChatProviderOptions
+        {
+            Provider = ChatProviderKind.OpenAi, MaxConcurrentRequests = 1,
+            Models = new()
+            {
+                Full = new() { Model = "openai:full" },
+                Fast = new() { Model = "openai-codex:fast" },
+            },
+        };
+        var results = new List<ValidationResult>();
+
+        Assert.False(Validator.TryValidateObject(options, new ValidationContext(options), results, true));
+        Assert.Contains(results, result => result.ErrorMessage!.Contains("prefix"));
+    }
+
     [Fact]
     public void ModelName_uses_resolved_model()
     {

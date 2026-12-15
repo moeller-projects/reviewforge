@@ -4,8 +4,8 @@ namespace ReviewForge.Core.Ports;
 
 /// <summary>Model quality tier. <see cref="Full"/> is the strong review model;
 /// <see cref="Fast"/> is the cheaper/faster tier for follow-up reviews and fix passes.
-/// Factories alias <see cref="Fast"/> to <see cref="Full"/> when no fast model is
-/// configured — identical behavior, zero config.</summary>
+/// Factories share the <see cref="Full"/> transport when no fast model is configured;
+/// request options may still use tier-specific reasoning effort.</summary>
 public enum ChatTier
 {
     Full,
@@ -21,7 +21,8 @@ public interface IChatClientFactory
     /// <summary>Model id for <paramref name="tier"/> (without any provider routing prefix).</summary>
     string ModelName(ChatTier tier);
 
-    /// <summary>Creates request options with the model selected for <paramref name="tier"/>.
+    /// <summary>Creates request options with the model and configured reasoning effort for
+    /// <paramref name="tier"/>; <paramref name="reasoningEffort"/> is a legacy fallback.
     /// Callers can add request-specific instructions, tools, and other options.</summary>
     ChatOptions CreateChatOptions(ChatTier tier, ReasoningEffort? reasoningEffort = null)
         => new()
