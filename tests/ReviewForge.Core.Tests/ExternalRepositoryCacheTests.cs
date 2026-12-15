@@ -24,7 +24,7 @@ public sealed class ExternalRepositoryCacheTests : IDisposable
         var cache = Cache();
         Assert.Empty(cache.List("org", "current"));
         Assert.Null(cache.Acquire("org", "current", "repo"));
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         var info = Assert.Single(cache.List("ORG", "CURRENT"));
         Assert.Equal("repo", info.Id);
         Assert.Equal("ready", info.State);
@@ -47,7 +47,7 @@ public sealed class ExternalRepositoryCacheTests : IDisposable
         var id = Guid.NewGuid();
         Inventory(Repo with { Id = id.ToString(), Name = "Current" }, Repo with { Id = "sibling", Name = "Current", Project = "other-project" });
         var cache = Cache();
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         Assert.Single(cache.List("org", id.ToString("B")));
         Assert.Null(cache.Acquire("org", id.ToString("B"), id.ToString()));
         Assert.Single(cache.List("org", "current", "project"));
@@ -63,10 +63,10 @@ public sealed class ExternalRepositoryCacheTests : IDisposable
         Directory.CreateDirectory(abandoned);
         Inventory(Repo);
         var cache = Cache();
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         Assert.False(Directory.Exists(abandoned));
         using var active = cache.Acquire("org", "current", "repo")!;
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         Assert.True(Directory.Exists(active.Root));
     }
 
@@ -75,12 +75,12 @@ public sealed class ExternalRepositoryCacheTests : IDisposable
     {
         Inventory(Repo);
         var cache = Cache();
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         var old = cache.Acquire("org", "current", "repo")!;
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         Assert.Single(_Git.Checkouts);
         Inventory(Repo with { HeadSha = "head2", DefaultBranch = "refs/heads/trunk" });
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         using var latest = cache.Acquire("org", "current", "repo")!;
         Assert.Equal("head2", latest.Info.CommitSha);
         Assert.Equal("refs/heads/trunk", latest.Info.DefaultBranch);
@@ -97,11 +97,11 @@ public sealed class ExternalRepositoryCacheTests : IDisposable
     {
         Inventory(Repo);
         var cache = Cache();
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         _Clock.Advance(TimeSpan.FromDays(10));
         Inventory(Repo with { HeadSha = "head2" });
         _Git.BeforeClone = _ => throw new IOException("sensitive failure");
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         using (var stale = cache.Acquire("org", "current", "repo")!)
         {
             Assert.Equal("stale", stale.Info.State);
@@ -110,7 +110,7 @@ public sealed class ExternalRepositoryCacheTests : IDisposable
             Assert.DoesNotContain("sensitive", stale.Info.Error);
         }
         _Git.BeforeClone = null;
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         Assert.Equal("ready", Assert.Single(cache.List("org", "current")).State);
         Assert.Single(Directory.GetDirectories(Path.Combine(_Root, "snapshots"), "*", SearchOption.TopDirectoryOnly));
     }
@@ -120,13 +120,13 @@ public sealed class ExternalRepositoryCacheTests : IDisposable
     {
         Inventory(Repo);
         var cache = Cache();
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _Git.BeforeClone = async ct => { entered.TrySetResult(); await release.Task.WaitAsync(ct); };
         Inventory(Repo with { Id = "first", HeadSha = "new" }, Repo with { AccessDenied = true });
-        var refresh = cache.RefreshAsync(default);
-        await entered.Task;
+        var refresh = cache.RefreshAsync(TestContext.Current.CancellationToken);
+        await entered.Task.WaitAsync(TestContext.Current.CancellationToken);
         try { Assert.Null(cache.Acquire("org", "current", "repo")); }
         finally { release.SetResult(); await refresh; }
     }
@@ -137,7 +137,7 @@ public sealed class ExternalRepositoryCacheTests : IDisposable
         var projectId = Guid.NewGuid();
         Inventory(Repo with { ProjectId = projectId.ToString() });
         var cache = Cache();
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         Assert.Empty(cache.List("org", "Contracts", projectId.ToString("B")));
         Assert.Null(cache.Acquire("org", "Contracts", "repo", projectId.ToString()));
     }
@@ -147,18 +147,18 @@ public sealed class ExternalRepositoryCacheTests : IDisposable
     {
         Inventory(Repo, Repo with { Id = "other", Project = "other-project" });
         var cache = Cache();
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         _Source.Inventory = new([], false, AuthoritativeProjects: new HashSet<string> { "project" });
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         Assert.Null(cache.Acquire("org", "current", "repo"));
         Assert.Equal("stale", Assert.Single(cache.List("org", "current")).State);
         _Source.Inventory = new([], false, DeniedProjects: new HashSet<string> { "OTHER-PROJECT" });
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         Assert.Null(cache.Acquire("org", "current", "other"));
         Inventory(Repo);
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         _Source.Inventory = new([], false, AccessDenied: true);
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         Assert.Null(cache.Acquire("org", "current", "repo"));
     }
 
@@ -181,7 +181,7 @@ public sealed class ExternalRepositoryCacheTests : IDisposable
         Inventory(Repo, Repo with { Id = "empty", HeadSha = null }, Repo with { Id = "no-default", DefaultBranch = null });
         _Git.BeforeClone = _ => throw new IOException();
         var cache = Cache();
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         Assert.All(cache.List("org", "current"), info => Assert.Equal("unavailable", info.State));
         Assert.Null(cache.Acquire("org", "current", "repo"));
         Assert.Null(cache.Acquire("org", "current", "empty"));
@@ -192,16 +192,16 @@ public sealed class ExternalRepositoryCacheTests : IDisposable
     {
         Inventory(Repo);
         var cache = Cache();
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         _Source.Inventory = new([], false);
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         Assert.Equal("stale", Assert.Single(cache.List("org", "current")).State);
         _Source.ThrowOnGetRepositories = new IOException("secret");
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         Assert.Equal("stale", Assert.Single(cache.List("org", "current")).State);
         _Source.ThrowOnGetRepositories = null;
         Inventory();
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         Assert.Empty(cache.List("org", "current"));
         Assert.Null(cache.Acquire("org", "current", "repo"));
     }
@@ -211,18 +211,18 @@ public sealed class ExternalRepositoryCacheTests : IDisposable
     {
         Inventory(Repo);
         var cache = Cache();
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         Inventory(Repo with { Error = "head failed" });
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         Assert.Equal("stale", Assert.Single(cache.List("org", "current")).State);
         Inventory(Repo with { AccessDenied = true });
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         Assert.Equal("unavailable", Assert.Single(cache.List("org", "current")).State);
         Assert.Null(cache.Acquire("org", "current", "repo"));
         Inventory(Repo);
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         Inventory(Repo with { HeadSha = null });
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         Assert.Null(cache.Acquire("org", "current", "repo"));
     }
 
@@ -234,8 +234,8 @@ public sealed class ExternalRepositoryCacheTests : IDisposable
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _Git.BeforeClone = async ct => { entered.TrySetResult(); await release.Task.WaitAsync(ct); };
-        var refresh = cache.RefreshAsync(default);
-        await entered.Task;
+        var refresh = cache.RefreshAsync(TestContext.Current.CancellationToken);
+        await entered.Task.WaitAsync(TestContext.Current.CancellationToken);
         Assert.Equal("syncing", Assert.Single(cache.List("org", "current")).State);
         Assert.Null(cache.Acquire("org", "current", "repo"));
         release.SetResult();
@@ -248,10 +248,10 @@ public sealed class ExternalRepositoryCacheTests : IDisposable
     {
         Inventory(Repo);
         var cache = Cache();
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         Inventory(Repo with { HeadSha = "head2" });
         _Git.BeforeClone = _ => throw new OperationCanceledException();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cache.RefreshAsync(default));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cache.RefreshAsync(TestContext.Current.CancellationToken));
         using var lease = cache.Acquire("org", "current", "repo");
         Assert.Equal("head1", lease!.Info.CommitSha);
         using var cancelled = new CancellationTokenSource();
@@ -264,10 +264,10 @@ public sealed class ExternalRepositoryCacheTests : IDisposable
     {
         Inventory(Repo);
         var cache = Cache();
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         _Fs.ThrowOnDeleteDirectory = new IOException();
         Inventory(Repo with { HeadSha = "head2" });
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         Assert.Equal("head2", Assert.Single(cache.List("org", "current")).CommitSha);
     }
 

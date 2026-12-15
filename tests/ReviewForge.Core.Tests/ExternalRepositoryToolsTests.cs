@@ -24,7 +24,7 @@ public sealed class ExternalRepositoryToolsTests : IDisposable
         var tools = new ExternalRepositoryTools(cache, _Pr, new AgentOptions { ReadMaxLines = 1 });
         Assert.Contains("unavailable", tools.ReadFile("missing", "a.cs"));
         Assert.Contains("refused", tools.ReadFile("current", "a.cs"));
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         using (var snapshot = cache.Acquire("org", "current", "other")!)
         {
             File.WriteAllText(Path.Combine(snapshot.Root, "a.cs"), "first\nsecond\n");
@@ -39,12 +39,12 @@ public sealed class ExternalRepositoryToolsTests : IDisposable
         Assert.DoesNotContain("2: second", tools.ReadFile("other", "a.cs"));
         Assert.Contains("access denied", tools.ReadFile("other", "../escape"));
         Assert.DoesNotContain("SECRET", tools.ReadFile("other", ".env"));
-        Assert.Contains("a.cs:1", tools.Grep("other", "first"));
-        Assert.DoesNotContain("SECRET", tools.Grep("other", "SECRET"));
-        Assert.Contains("unavailable", tools.Grep("missing", "."));
-        Assert.Contains("refused", tools.Grep("CURRENT", "."));
+        Assert.Contains("a.cs:1", tools.Grep("other", "first", cancellationToken: TestContext.Current.CancellationToken));
+        Assert.DoesNotContain("SECRET", tools.Grep("other", "SECRET", cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Contains("unavailable", tools.Grep("missing", ".", cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Contains("refused", tools.Grep("CURRENT", ".", cancellationToken: TestContext.Current.CancellationToken));
         source.ThrowOnGetRepositories = new IOException();
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         Assert.Contains("stale", tools.ReadFile("other", "a.cs"));
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();

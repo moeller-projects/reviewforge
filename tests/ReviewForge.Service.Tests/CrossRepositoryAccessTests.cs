@@ -60,8 +60,8 @@ public sealed class CrossRepositoryAccessTests : IDisposable
         var git = new FakeGitOps { BeforeClone = async ct => { entered.TrySetResult(); await release.Task.WaitAsync(ct); } };
         var cache = new ExternalRepositoryCache(source, git, new FakeWorkspaceFs(), _Root, clock: clock);
         using var worker = new ExternalRepositorySyncWorker(cache, clock, NullLogger<ExternalRepositorySyncWorker>.Instance);
-        await worker.StartAsync(default);
-        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await worker.StartAsync(TestContext.Current.CancellationToken);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         Assert.Equal("syncing", Assert.Single(cache.List("org", "current")).State);
         release.SetResult();
         await WaitUntilAsync(() => source.Fetches >= 1 && cache.List("org", "current").Single().State == "ready");
@@ -69,7 +69,7 @@ public sealed class CrossRepositoryAccessTests : IDisposable
         Assert.Equal(1, source.Fetches);
         clock.Advance(TimeSpan.FromMinutes(1));
         await WaitUntilAsync(() => source.Fetches >= 2);
-        await worker.StopAsync(default);
+        await worker.StopAsync(TestContext.Current.CancellationToken);
         Assert.True(worker.ExecuteTask!.IsCompletedSuccessfully);
     }
 
@@ -80,12 +80,12 @@ public sealed class CrossRepositoryAccessTests : IDisposable
         var clock = new FakeTimeProvider();
         var cache = new ExternalRepositoryCache(source, new FakeGitOps(), new FakeWorkspaceFs(), _Root);
         using var worker = new ExternalRepositorySyncWorker(cache, clock, NullLogger<ExternalRepositorySyncWorker>.Instance);
-        await worker.StartAsync(default);
+        await worker.StartAsync(TestContext.Current.CancellationToken);
         await WaitUntilAsync(() => source.Fetches == 1);
         source.ThrowOnGetRepositories = null;
         clock.Advance(TimeSpan.FromHours(1));
         await WaitUntilAsync(() => source.Fetches >= 2);
-        await worker.StopAsync(default);
+        await worker.StopAsync(TestContext.Current.CancellationToken);
         Assert.True(worker.ExecuteTask!.IsCompletedSuccessfully);
     }
 
@@ -95,19 +95,20 @@ public sealed class CrossRepositoryAccessTests : IDisposable
         var source = new FakeOrganizationRepositorySource { Inventory = new([
             new("org", "project", "other", "Other", "https://example/other", "refs/heads/main", "head")], true) };
         var cache = new ExternalRepositoryCache(source, new FakeGitOps(), new FakeWorkspaceFs(), _Root);
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         var chat = new ScriptedChatClient(ScriptedChatClient.Text("done"), ScriptedChatClient.Text("done"));
         var factory = new AgentFactory(new FakeChatClientFactory(chat), Options.Create(new ReviewOptions()), NullLoggerFactory.Instance, cache);
         await factory.Create(new PrKey("org", "project", "other", 1)).RunAsync(
-            new("review", new(), new(), _Root, ToolProfile.Review), default);
+            new("review", new(), new(), _Root, ToolProfile.Review), TestContext.Current.CancellationToken);
         Assert.Contains(chat.ReceivedOptions[0]!.Tools!.OfType<AIFunction>(), t => t.Name == "external_repo_list");
-        await factory.Create().RunAsync(new("review", new(), new(), _Root, ToolProfile.Review), default);
+        await factory.Create().RunAsync(new("review", new(), new(), _Root, ToolProfile.Review), TestContext.Current.CancellationToken);
         Assert.DoesNotContain(chat.ReceivedOptions[1]!.Tools!.OfType<AIFunction>(), t => t.Name.StartsWith("external_repo_", StringComparison.Ordinal));
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
         while (!condition()) await Task.Delay(1, timeout.Token);
     }
 

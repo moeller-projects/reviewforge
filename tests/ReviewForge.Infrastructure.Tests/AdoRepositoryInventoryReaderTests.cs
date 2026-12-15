@@ -422,12 +422,12 @@ public sealed class AdoRepositoryInventoryReaderTests
     public async Task Listing_denials_are_reported_without_treating_transient_failures_as_denials(int status)
     {
         var denied = new HttpRequestException("secret", null, (HttpStatusCode)status);
-        var org = await Reader(projects: (_, _, _) => throw denied).ReadAsync(default);
+        var org = await Reader(projects: (_, _, _) => throw denied).ReadAsync(TestContext.Current.CancellationToken);
         Assert.True(org.AccessDenied);
-        var project = await Reader(repositories: (_, _) => throw denied).ReadAsync(default);
+        var project = await Reader(repositories: (_, _) => throw denied).ReadAsync(TestContext.Current.CancellationToken);
         Assert.Single(project.DeniedProjects!);
         Assert.False(project.AccessDenied);
-        var transient = await Reader(repositories: (_, _) => throw new IOException()).ReadAsync(default);
+        var transient = await Reader(repositories: (_, _) => throw new IOException()).ReadAsync(TestContext.Current.CancellationToken);
         Assert.Empty(transient.DeniedProjects!);
     }
 

@@ -25,7 +25,7 @@ public sealed class ExternalRepositoryAgentTests : IDisposable
         var source = new FakeOrganizationRepositorySource { Inventory = new([
             new("org", "project", "other", "Other", "https://example/other", "refs/heads/main", "external-head")], true) };
         var cache = new ExternalRepositoryCache(source, new FakeGitOps(), new FakeWorkspaceFs(), Path.Combine(_Root, "cache"));
-        await cache.RefreshAsync(default);
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
         using (var snapshot = cache.Acquire("org", "current", "other")!)
             File.WriteAllText(Path.Combine(snapshot.Root, "code.cs"), "external context");
         var chat = new ScriptedChatClient(
