@@ -177,6 +177,12 @@ comprehension. The always-active [lean pack](../src/ReviewForge.Core/Reasoning/R
 requires evidence for reuse/platform/unused-abstraction findings and exempts necessary DI,
 test, configuration, compatibility, accessibility, and safety seams.
 
+The default prompt guides one agent run through four phases: understand the change, inspect
+for issues, challenge each candidate before recording it, and finish with coverage and residual
+risk. These are prompt instructions, not enforced separate passes or independent reviews. They
+share the existing tool budget and do not require repeating completed checks; zero findings
+remains a valid outcome.
+
 The default prompt requires a concrete failure case, code-backed consequences, effective-control
 checks, and impact-based severity. Descriptions state facts; remediation belongs in the
 suggestion. Secret suppression takes precedence over verbatim snippets. Planned companion work

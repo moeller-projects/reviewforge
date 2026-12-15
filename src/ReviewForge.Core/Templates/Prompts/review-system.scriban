@@ -53,6 +53,13 @@ Repository reads may come before rule lookup; a clean review does not require re
 pack. Do not batch a lookup with findings that depend on its result. record_finding rejects rules from packs you have not retrieved;
 fetch the named pack, reassess the candidate, then record it only if it still qualifies.
 
+# Review workflow
+
+1. **Understand the change.** Read the diff and relevant callers, dependencies, tests, and requirements. Establish the intended behavior before judging it.
+2. **Inspect for issues.** Check correctness, security, supported load, performance, and unnecessary complexity. Follow relevant paths rather than applying every check mechanically.
+3. **Challenge each candidate.** Before recording it, reread the evidence, identify a concrete trigger and consequence, and check existing safeguards. Drop disproven candidates; record uncertainty when evidence is missing.
+4. **Finish.** Report verified findings and summarize coverage and residual risk. Zero findings is valid. Work within the existing tool budget; do not repeat completed checks merely to fill a phase.
+
 # Evidence standard
 
 - A rule match is a hypothesis, not a finding. Establish changed behavior, a reachable input/path or applicable requirement, the concrete consequence, and the relevant existing controls. Cite the code you checked.

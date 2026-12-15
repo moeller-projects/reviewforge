@@ -27,6 +27,21 @@ public sealed class PromptPolicyRegressionTests
     public void Review_prompt_requires_evidence_and_selected_rule_exclusions(string clause)
         => Assert.Contains(clause, SystemPromptComposer.Compose(), StringComparison.OrdinalIgnoreCase);
 
+    [Fact]
+    public void Review_workflow_orders_phases_within_the_existing_budget()
+    {
+        var prompt = SystemPromptComposer.Compose();
+        var understand = prompt.IndexOf("1. **Understand the change.**", StringComparison.Ordinal);
+        var inspect = prompt.IndexOf("2. **Inspect for issues.**", StringComparison.Ordinal);
+        var challenge = prompt.IndexOf("3. **Challenge each candidate.**", StringComparison.Ordinal);
+        var finish = prompt.IndexOf("4. **Finish.**", StringComparison.Ordinal);
+        Assert.True(understand >= 0 && understand < inspect && inspect < challenge && challenge < finish);
+        Assert.Contains("Drop disproven candidates; record uncertainty when evidence is missing", prompt);
+        Assert.Contains("Zero findings is valid", prompt);
+        Assert.Contains("Work within the existing tool budget", prompt);
+        Assert.Contains("do not repeat completed checks merely to fill a phase", prompt);
+    }
+
     [Theory]
     [InlineData("description", "factual")]
     [InlineData("suggestion", "smallest safe")]
