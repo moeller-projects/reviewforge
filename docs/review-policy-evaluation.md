@@ -1,9 +1,14 @@
 # Review-policy evaluation
 
-Use this guide to validate the evidence-first rule policy without mistaking fewer comments
-for a better reviewer. It separates deterministic regression evidence from model judgment.
+For maintainers evaluating review quality or changing prompts and rule packs. Use the
+synthetic corpus and evaluation workflow to check false negatives as well as over-reporting.
+Deterministic regression evidence establishes control flow, not live-model judgment.
+See [review behavior](reviews.md) for the runtime contract.
 
 ## What is verified locally
+
+The repository's regression tests cover the contracts below. This inventory is not a new
+passing test result; record execution and coverage evidence separately.
 
 - Embedded review/fix instructions and tool parameter descriptions express the same evidence,
   scope, secret-suppression and proportionality policy.
@@ -14,7 +19,8 @@ for a better reviewer. It separates deterministic regression evidence from model
   not satisfy the guard. Rejection does not redetect or reopen known findings. Scripted
   tests cover reading first, lookup recovery and existing publication/follow-up behavior.
 - The verifier uses explicit supported/disproved/insufficient-context outcomes and a trusted
-  submission manifest. Missing/budget-dropped context never becomes a claim-only request.
+  submission manifest. Missing or unusable context is skipped instead of becoming a claim-only
+  request. There is no starting-prompt character budget.
 - Original observations, accepted payloads, strict-draft error gates, approval-gated abstentions, public status/reasons,
   SQLite roundtrips and the suggested-fix publication toggle have regression coverage.
 
@@ -70,14 +76,14 @@ checks provenance/sample/adjudication gates, reports failures and handles zero/m
 
 Default scripted-reference runs establish instrument/pipeline behavior only. Real provider use
 requires an explicit live invocation and separate authorization; no live-model improvement follows
-from passing deterministic tests. The retained candidate changes are now implemented for evaluation:
+from passing deterministic tests. The candidate changes are implemented for evaluation:
 comparison includes explicit won't-fix/by-design decisions without hiding new impact; comments show
 action labels and metadata footers; review prompts require a concrete case and stated workload;
 verification receives the original operator rule snapshot; resolve prompts inspect shared causes
 without expanding edit authority. Measured improvement plus regression cases remain merge-readiness
 evidence, not a prerequisite to writing these candidates. See the [execution ledger](../plans/review-quality-loop-progress.md).
 
-`RuleBook.VersionHash` now includes full rule and activation definitions using canonical JSON, so
+`RuleBook.VersionHash` includes full rule and activation definitions using canonical JSON, so
 changing exclusions, categories or severities changes provenance without depending on a version bump.
 Pack-version discipline still applies to human-visible manifests. Historical title-only hashes and
 new full-definition hashes must not be treated as the same provenance algorithm.

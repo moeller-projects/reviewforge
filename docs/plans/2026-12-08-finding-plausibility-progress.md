@@ -1,5 +1,10 @@
 # Finding likelihood execution ledger
 
+For maintainers tracing likelihood-policy decisions. This is an implementation record, not
+an operator runbook or current test report. The informational design supersedes the routing
+implementation preserved below. Use [review behavior](../reviews.md#likelihood) for the
+supported contract; verify the current checkout separately.
+
 ## Current scope: informational MVP
 
 The confirmed refactoring supersedes the routing implementation recorded below.

@@ -1,6 +1,15 @@
-# Configuration simplification: research and refactoring plan
+# Configuration simplification: historical plan
 
-Status: approved for implementation, with grouped model specifications and independent tier effort added by the user. Follow-up feedback explicitly removes all legacy model/effort aliases and request-effort fallbacks; grouped Full/Fast paths are the only supported model configuration. This supersedes compatibility assumptions in the original baseline below. See [the execution ledger](configuration-simplification-progress.md) for implementation status and rulings.
+For maintainers tracing configuration decisions. Implementation is recorded in the
+[execution ledger](configuration-simplification-progress.md). This plan preserves the original
+research and proposed rollout; it is not a current deployment recipe. Examples below contain
+budget and iteration settings subsequently removed or renamed. Use the
+[current configuration reference](../configuration.md) for supported names and defaults.
+
+The approved scope added grouped model specifications and independent tier effort, then
+removed all legacy model/effort aliases and request-effort fallbacks. Grouped Full/Fast paths
+are the only supported model configuration; this supersedes compatibility assumptions in
+the original baseline below.
 
 ## Decision and scope
 

@@ -1,5 +1,10 @@
 # Configuration simplification execution ledger
 
+Historical implementation evidence for maintainers. Workspace paths, authorization decisions,
+and verification results below belong to that work, not the current session or checkout.
+Later changes removed or renamed some verifier budgets and iteration settings. Use the
+[current configuration reference](../configuration.md) for deployment.
+
 ## Scope and workspace
 
 - Plan: [configuration-simplification.md](configuration-simplification.md).

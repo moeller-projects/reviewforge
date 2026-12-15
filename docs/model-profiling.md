@@ -1,10 +1,22 @@
 # Model-call profiling (legacy)
 
-New runs record neither detailed call profiling nor a conversation transcript.
-The model-calls API and additive metadata tables remain for historical reads and legacy recovery;
-runs without a stored metadata profile report profiling unavailable rather than a fabricated
-zero-call summary. Operational telemetry and stage diagnostics remain separate. The description
-below records the legacy capture/storage contract and does not enable new profiling capture.
+For operators reading retained model metadata and maintainers preserving compatibility.
+New runs record neither detailed call profiling nor conversation transcripts. The legacy API
+and metadata tables remain readable; a missing profile means unavailable, not zero calls.
+For current stage diagnostics and costs, use [dashboard Execution](dashboard.md#summary-and-execution).
+
+## Current compatibility contract
+
+- `GET /reviews/{runId}/model-calls` provides authenticated, terminal-only historical reads.
+- Only legacy cleanup options remain; no setting enables new profiling capture.
+- New execution completion uses independent `IRunExecutionStore` / `RunExecutions` markers
+  plus a terminal durable run. Legacy finalized-profile markers remain recognized for recovery.
+  Diagnostic absence, expiry, or write failure must not control new-run completion.
+- The capture, lifecycle, removed UI, and matrix below describe retired behavior. Their
+  instrumentation and test names are historical evidence, not current implementation guidance.
+
+Sources: [worker](../src/ReviewForge.Service/Reviews/ReviewWorker.cs) and
+[execution store](../src/ReviewForge.Infrastructure/Persistence/SqliteFindingStore.Execution.cs).
 
 ## Dashboard token-cost calculator
 
@@ -14,7 +26,7 @@ are persisted with runs, and no new usage/model metadata is captured. These appr
 API-equivalent values are separate from legacy provider-reported monetary fields below and do
 not restore detailed profiling. See [calculator assumptions](dashboard.md#aggregate-token-cost-estimates).
 
-## Capture and privacy
+## Historical capture and privacy
 
 Before transcript replacement, Review, ReviewDraft and Resolve executions collected bounded metadata in a per-run Core collector. Execution-context-local immutable scopes carry the collector, stable stage name and agent profile. Shared transports hold no current-run fields. The physical-call wrapper sits inside the process-wide governor and below application retries, task-done guards and function invocation. Synthetic task-done responses do not count.
 
@@ -37,6 +49,10 @@ Every registered function is delegated without changing its declaration, argumen
 Governor wait is measured separately on application attempts, including cancelled/timed-out admission; no provider row is created before admission. Provider latency excludes this wait. Failed attempts finish before backoff, whose actual elapsed time is measured separately, including cancelled backoff. Logical duration includes its attempts and waits; attempt duration excludes backoff; physical-call and tool durations remain separate. Intervals can overlap and must not be added into wall-clock execution time. Retry count, jitter, maximum attempts and the no-retry-after-first-stream-update rule are unchanged. Early stream disposal remains interrupted; exceptions/cancellation keep their original propagation. Token usage belongs only to physical provider rows, never copied onto logical, attempt or tool rows.
 
 ## Storage and lifecycle
+
+This section records the retired capture lifecycle. In particular, its profile-dependent
+finalization rules do not apply to current executions; preserve the independent-marker
+contract above.
 
 `IModelProfileStore` is the Core IO boundary. SQLite creates additive `ModelProfiles` summary rows, `ModelCalls` provider rows and `ExecutionActivities` logical/attempt/tool rows. Both detail tables have unique generated IDs and indexed `(RunId, Sequence)` paging. One shared sequence cursor pages across both tables, returning provider rows in `calls` and non-provider rows in `activities`; `nextSequence` is the last emitted sequence across both. Schema-1 T10 rows remain readable without backfilling missing correlations or activity aggregates. Existing run, finding, decision, publication and stage-diagnostic tables are not repurposed. Legacy runs are not backfilled.
 
@@ -89,7 +105,13 @@ On record buttons, Up/Down and Home/End navigate; Tab/Enter provide native alter
 
 ## Coverage matrix
 
-This is an instrumentation inventory, not a claim of live-provider or browser verification. `ExecutionProfilingTests.Registered_tool_matrix_preserves_behavior_and_correlates_every_dispatch` exercises the registered-function seam with scripted provider calls in both API modes. Existing stage tests additionally exercise Resolve triage and edit callers. Host tests cover authenticated terminal reads for all three run kinds. The former review-side `/fixit` caller is retired; any historical profile rows remain historical only.
+This is the historical instrumentation inventory, not the current tool-registration or test
+matrix. The correlation-matrix test named in the original implementation was replaced;
+current `ExecutionProfilingTests.Registered_tools_keep_read_write_and_task_done_behavior`
+checks delegated tool behavior without capturing profiles. Current verification has read-only
+repository tools, unlike the retired verifier row below; see
+[VerificationAgentTests](../tests/ReviewForge.Core.Tests/VerificationAgentTests.cs).
+The retired review-side `/fixit` caller does not run; its retained rows are historical only.
 
 | Run kind | Stage / profile | Caller mode | Logical / application attempt / provider | Registered dispatches | Evidence / disposition |
 | --- | --- | --- | --- | --- | --- |
@@ -103,8 +125,16 @@ This is an instrumentation inventory, not a claim of live-provider or browser ve
 | All | Gates, deterministic fixers, planning, persistence, push/replies | No model API | Not applicable | None | Do not fabricate model/tool records for ordinary pipeline operations |
 | All provider paths | SDK-internal transport retries | Hidden | Unavailable | Not applicable | Always `sdk-internal-unavailable`; never inferred from timing |
 
-`ExecutionProfilingTests` additionally covers fail/retry/succeed, exhaustion, cancellation before retry and during backoff, synchronous creation failure, no retry after an observed update, early disposal, shared-cap summaries, concurrent functions/passes, missing parents, unknown names and content/error sentinels. `tests/ReviewForge.Infrastructure.Tests/GovernorProfileTests.cs` separates admission from provider timing. `ModelProfileStoreTests` covers mixed paging/expiry, interrupted tools beyond the cap and additive T10 fixtures; `ModelProfileEndpointTests` and `ModelCallTableTests` cover basic terminal activity reads and retained count presentation. Real sandbox regression tests still run through the unchanged delegates.
+The original implementation recorded correlation, retry, timing, shared-cap, and privacy
+checks. Those claims do not establish current instrumentation coverage: profile capture and
+the model-call table UI have since been removed. In particular, `ModelCallTableTests` is no
+longer present, and current governor tests verify admission/disposal rather than profile timing.
 
 ## Verification limits
 
-Disposable SQLite fixtures cover additive upgrades, restart, duplicate finalization, paging and expiry without touching a user database. Collector/provider contract tests cover concurrent scopes, cancellation, privacy, cumulative streaming usage and actual OpenAI/Codex adapter boundaries. A collector-only measurement is recorded in the task verification logs; it is not a provider-latency or whole-service performance claim. App/browser startup is not authorized for this implementation; desktop/tablet/phone rendering, real focus and theme contrast remain release-verification work.
+Historical test results are evidence for their recorded revision only. Current compatibility
+can be inspected in [ModelProfileStoreTests](../tests/ReviewForge.Infrastructure.Tests/ModelProfileStoreTests.cs),
+[endpoint tests](../tests/ReviewForge.Service.Tests/ModelProfileEndpointTests.cs), and the independent
+execution-marker tests. No live-provider performance or deployed-browser verification follows
+from this document. The [dashboard release checks](dashboard.md#restart-and-release-limitations)
+remain separate.
