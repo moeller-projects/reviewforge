@@ -156,7 +156,7 @@ public sealed class FindingComparisonPublicationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Oversized_discussions_report_a_specific_failure_without_publication_or_partial_saves(bool publish)
+    public async Task Large_discussions_are_compared_intact_during_refresh_and_selected_publication(bool publish)
     {
         var (run, id) = await Draft();
         Discussion();
@@ -165,18 +165,19 @@ public sealed class FindingComparisonPublicationTests
             Comments = [new("human", "Reviewer", false, new string('x', 100_000), DateTimeOffset.UtcNow)],
         };
 
-        var code = publish
-            ? (await _Drafts.PublishSelectedAsync(run.Id, new(run.HeadSha, [new(id, 1)]), TestContext.Current.CancellationToken)).ErrorCode
-            : (await _Drafts.CompareAsync(run.Id, new(run.HeadSha), TestContext.Current.CancellationToken)).ErrorCode;
+        Verdict("Duplicate");
+        var accepted = publish
+            ? (await _Drafts.PublishSelectedAsync(run.Id, new(run.HeadSha, [new(id, 1)]), TestContext.Current.CancellationToken)).Accepted
+            : (await _Drafts.CompareAsync(run.Id, new(run.HeadSha), TestContext.Current.CancellationToken)).Accepted;
 
-        Assert.Equal("comparison-context-too-large", code);
-        Assert.Equal(0, _Chat.Calls);
+        Assert.True(accepted);
+        Assert.Equal(1, _Chat.Calls);
+        var prompt = JsonSerializer.Deserialize<JsonElement>(_Chat.Received[0].Last().Text!);
+        Assert.Equal(new string('x', 100_000), prompt.GetProperty("discussions")[0].GetProperty("comments")[0].GetProperty("text").GetString());
         Assert.False(_Store.Runs[0].Findings[0].PublicationAttempted);
-        Assert.Null(_Store.Runs[0].FindingObservations![0].Comparison);
+        Assert.Equal(FindingComparisonStatus.Duplicate, _Store.Runs[0].FindingObservations![0].Comparison!.Status);
         Assert.Empty(_Source.Replies);
         Assert.Empty(_Source.PostedFindings);
-        Discussion(); Verdict("NoMatch");
-        Assert.True((await _Drafts.CompareAsync(run.Id, new(run.HeadSha), TestContext.Current.CancellationToken)).Accepted);
     }
 
     [Theory]

@@ -85,8 +85,9 @@ known-key rows; drafts retain them for fresh publication-time assessment. A late
 when the covering discussion closes. Matching bot threads are protected from triage closure, and comparison
 never advances the processed-comment watermark. Retired `/fixit` comments never trigger a review or advance the watermark.
 
-Comparison is bounded to 100 findings, 64,000 characters per prompt and 120 seconds overall. Oversized input,
-invalid responses and provider failures stop the run or publication visibly rather than omitting discussions
+Comparison has no finding-count or prompt-character cap and retains a 120-second overall timeout.
+All eligible discussions are sent intact for each finding; provider context-window limits still apply.
+Invalid responses and provider failures stop the run or publication visibly rather than omitting discussions
 or silently posting unchecked findings. Completed drafts also offer **Compare with current threads**:
 it refreshes comparison metadata for eligible unpublished findings without approval or PR-host writes.
 Unknown publication intents must be reconciled first. Publication always repeats the check; there are no duplicate overrides.

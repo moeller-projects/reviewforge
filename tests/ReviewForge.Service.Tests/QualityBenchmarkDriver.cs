@@ -347,7 +347,7 @@ internal static class QualityBenchmarkDriver
             review.MaxDiffBytes, review.MaxDiffBytesPerFile, review.DiffExcludeGlobs, review.TrivialDiffSkipEnabled,
             review.GrepMaxMs, review.GrepMaxLines, readMaxLines = RepoReadTools.DefaultMaxLines,
             contextReadChars = ContextStore.MaxReadChars, verification,
-            comparison = new { maxPromptChars = 64000, maxResponseChars = 16000, timeoutSeconds = 120,
+            comparison = new { maxResponseChars = 16000, timeoutSeconds = 120,
                 responseContract = "key:string,status:NoMatch|Uncertain|Duplicate,threadIds:integer[],reason:string;required;no-extra-properties" },
             timeoutSeconds = TimeoutSeconds,
         }, Json));

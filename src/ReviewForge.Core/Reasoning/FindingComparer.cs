@@ -10,7 +10,6 @@ namespace ReviewForge.Core.Reasoning;
 /// <summary>Tool-free discussion comparison. Returns updated copies only after every assessment succeeds.</summary>
 public sealed class FindingComparer(IChatClientFactory chatFactory, ITextTemplateRenderer renderer)
 {
-    private const int MaxPromptChars = 64_000;
     private const int MaxResponseChars = 16_000;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -49,7 +48,6 @@ public sealed class FindingComparer(IChatClientFactory chatFactory, ITextTemplat
         {
             var instructions = renderer.Render("Prompts/compare-findings");
             var discussionData = JsonSerializer.SerializeToElement(discussions.Select(t => new { t.Id, Status = t.Status.ToString(), t.Anchor, t.Comments }), JsonOptions);
-            EnsurePromptBudget(discussionData.GetRawText(), instructions);
             // Factory clients are shared and owned by the factory, not this comparison.
             var client = chatFactory.Create(ChatTier.Fast);
             var options = chatFactory.CreateChatOptions(ChatTier.Fast);
@@ -67,7 +65,6 @@ public sealed class FindingComparer(IChatClientFactory chatFactory, ITextTemplat
                     finding = new { finding.RuleId, finding.Title, finding.Severity, finding.Category, finding.Description, finding.Anchor, finding.Snippet, finding.Suggestion },
                     discussions = discussionData,
                 }, JsonOptions);
-                EnsurePromptBudget(prompt, instructions);
                 var response = await client.GetResponseAsync([new ChatMessage(ChatRole.User, prompt)], options, timeout.Token)
                     .WaitAsync(timeout.Token).ConfigureAwait(false);
                 usageRecorded?.Invoke(TokenUsageDiagnostic.From(response.Usage));
@@ -77,12 +74,6 @@ public sealed class FindingComparer(IChatClientFactory chatFactory, ITextTemplat
         }
         timeout.Token.ThrowIfCancellationRequested();
         return candidates.Select(f => f with { Comparison = results[f.DedupeKey!] }).ToArray();
-    }
-
-    private static void EnsurePromptBudget(string text, string instructions)
-    {
-        if ((long)text.Length + instructions.Length > MaxPromptChars)
-            throw new ComparisonPromptTooLargeException((long)text.Length + instructions.Length, MaxPromptChars);
     }
 
     private static FindingComparison Parse(string text, string key, HashSet<int> allowedIds, string head)

@@ -257,20 +257,36 @@ public sealed class CompareFindingsStageTests
         Assert.All(ctx.Validation.AcceptedFindings, f => Assert.Null(f.Comparison));
     }
 
-    [Fact]
-    public async Task Prompts_are_built_on_demand_and_late_size_failure_applies_no_results()
+    [Theory]
+    [InlineData("finding")]
+    [InlineData("discussions")]
+    [InlineData("instructions")]
+    public async Task Large_prompts_reach_the_model_without_truncating_any_input(string largePart)
     {
-        using var ctx = Context(Finding("a"), Finding("b") with { Description = new string('x', 100_000) });
-        var chat = new ScriptedChatClient(Verdict("a"));
+        var large = new string('x', 100_000);
+        var finding = Finding("b") with { Description = largePart == "finding" ? large : "Missing null guard" };
+        var thread = Thread() with
+        {
+            Comments = [new("human", "Reviewer", false, largePart == "discussions" ? large : "Existing discussion", DateTimeOffset.UtcNow)],
+        };
+        using var ctx = Context(Finding("a"), finding);
+        var chat = new ScriptedChatClient(Verdict("a"), Verdict("b"));
+        ITextTemplateRenderer renderer = largePart == "instructions"
+            ? new ScribanTextTemplateRenderer(_ => large)
+            : ScribanTextTemplateRenderer.Default;
+        var stage = new CompareFindingsStage(new FakePullRequestSource { Threads = [thread] }, new FakeChatClientFactory(chat), renderer);
 
-        var error = await Assert.ThrowsAsync<ComparisonPromptTooLargeException>(() =>
-            Stage(new() { Threads = [Thread()] }, chat).ExecuteAsync(ctx, TestContext.Current.CancellationToken));
+        await stage.ExecuteAsync(ctx, TestContext.Current.CancellationToken);
 
-        Assert.Contains("64000-character limit", error.Message);
-        Assert.Contains("no discussions were omitted", error.Message);
-        Assert.Equal(1, chat.Calls);
-        Assert.All(ctx.Validation.AcceptedFindings, f => Assert.Null(f.Comparison));
-        Assert.All(ctx.SnapshotFindingObservations(), o => Assert.Null(o.Comparison));
+        Assert.Equal(2, chat.Calls);
+        var text = chat.Received[1].Last().Text!;
+        Assert.True(text.Length + chat.ReceivedOptions[1]!.Instructions!.Length > 64_000);
+        var prompt = JsonSerializer.Deserialize<JsonElement>(text);
+        Assert.Equal(finding.Description, prompt.GetProperty("finding").GetProperty("description").GetString());
+        Assert.Equal(thread.Comments[0].Text, prompt.GetProperty("discussions")[0].GetProperty("comments")[0].GetProperty("text").GetString());
+        if (largePart == "instructions") Assert.Equal(large, chat.ReceivedOptions[1]!.Instructions);
+        Assert.All(ctx.Validation.AcceptedFindings, f => Assert.Equal(FindingComparisonStatus.Duplicate, f.Comparison!.Status));
+        Assert.All(ctx.SnapshotFindingObservations(), o => Assert.Equal(FindingComparisonStatus.Duplicate, o.Comparison!.Status));
     }
 
     [Theory]
@@ -312,8 +328,6 @@ public sealed class CompareFindingsStageTests
     [Theory]
     [InlineData("key")]
     [InlineData("duplicate-key")]
-    [InlineData("prompt")]
-    [InlineData("candidate-prompt")]
     [InlineData("response")]
     [InlineData("reason")]
     [InlineData("cancelled")]
@@ -321,10 +335,8 @@ public sealed class CompareFindingsStageTests
     {
         var findings = scenario == "duplicate-key" ? new[] { Finding(), Finding() } : new[] { Finding() };
         if (scenario == "key") findings[0].DedupeKey = null;
-        if (scenario == "candidate-prompt") findings[0] = findings[0] with { Description = new string('x', 100_000) };
         using var ctx = Context(findings);
         var source = new FakePullRequestSource { Threads = [Thread()] };
-        if (scenario == "prompt") source.Threads[0] = Thread() with { Comments = [new("h", "Human", false, new string('x', 100_000), DateTimeOffset.UtcNow)] };
         var response = scenario == "reason" ? JsonSerializer.Serialize(new { key = "new-key", status = "NoMatch", threadIds = Array.Empty<int>(), reason = new string('x', 2001) }) : new string('x', 20_000);
         var chat = new ScriptedChatClient(ScriptedChatClient.Text(response));
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
