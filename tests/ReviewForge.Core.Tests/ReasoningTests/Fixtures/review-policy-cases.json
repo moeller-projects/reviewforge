@@ -118,5 +118,13 @@
     "harmfulCode": "app.MapPost(\"/admin/users/{id}/role\", SetRole).AllowAnonymous();",
     "harmfulContext": "The supplied routing/middleware path permits an unauthenticated caller to change another user's role.",
     "sources": ["https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html", "https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html"]
+  },
+  {
+    "id": "lean-reuse-versus-required-contract", "pack": "lean", "ruleId": "lean.reuse-existing",
+    "benignCode": "string EncodeProtocol(string value) => value;",
+    "benignContext": "The existing display helper trims whitespace, but the protocol explicitly requires preserving it. The helper is not equivalent for this caller.",
+    "harmfulCode": "string NormalizeName(string value) => value.ToLowerInvariant();",
+    "harmfulContext": "The existing shared helper at Helpers.cs:1 is value.Trim().ToLowerInvariant(), and this caller must use the same canonical-name contract. Input ' Ada ' now retains whitespace instead of producing 'ada'.",
+    "sources": ["https://learn.microsoft.com/en-us/dotnet/api/system.string.trim", "https://learn.microsoft.com/en-us/dotnet/api/system.string.tolowerinvariant"]
   }
 ]

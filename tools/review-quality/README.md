@@ -212,8 +212,11 @@ justify case independence. Data readiness is not proof of improvement or merge a
 scripted-reference matrix remains instrument evidence only.
 
 Candidate comparison, formatting, evidence/workload, verifier-rule-context and resolve-root-cause
-changes are implemented in the uncommitted working tree, so they can be evaluated against a prepared
-current checkout. Writing candidates is not blocked on the experiment they are needed to run.
+changes are implemented and can be evaluated against a prepared current checkout. The additive
+`lean` pack is always active; no repository marker is required. For a lean experiment, freeze
+identical source inputs for both arms; only the candidate build should contain the new pack.
+The scripted draft test covers default availability, not empirical review quality. Writing
+candidates is not blocked on the experiment they are needed to run.
 A demonstrated improvement and regression checks against cases they could break remain merge-readiness
 evidence; passing scripted tests is not a model-quality result. Rule evidence guards, publication
 policy, sandbox limits and the new-evidence exception for decisions remain intact. No LLM judge,

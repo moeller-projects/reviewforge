@@ -78,6 +78,52 @@ public sealed class QualityBenchmarkTests
         Assert.Empty(result.Findings);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(".reviewforge-lean")]
+    [InlineData("docs/.reviewforge-lean")]
+    [InlineData(".reviewforge-lean.example")]
+    public async Task Lean_findings_are_available_without_repository_opt_in_in_the_real_draft_pipeline(string? marker)
+    {
+        using var fixture = new Fixture();
+        var snapshot = fixture.Snapshot() with
+        {
+            Pr = fixture.Snapshot().Pr with { Description = "Reuse the existing name normalizer, including its whitespace handling." },
+            WorkItems = [],
+            Context = [],
+            Files = new()
+            {
+                ["Example.cs"] = "return value.ToLowerInvariant();\n",
+                ["Helpers.cs"] = "static string Normalize(string value) => value.Trim().ToLowerInvariant();\n",
+            },
+            Diff = "diff --git a/Example.cs b/Example.cs\n--- a/Example.cs\n+++ b/Example.cs\n@@ -1 +1 @@\n-return Normalize(value);\n+return value.ToLowerInvariant();\n",
+        };
+        if (marker is not null) snapshot.Files[marker] = "";
+        var reference = new QualityBenchmarkDriver.ReferenceEntry("reuse", "mustFind", false,
+            new("reuse", "lean.reuse-existing", "Example.cs", 1, 1,
+                "Input ' Ada ' now retains whitespace, unlike Normalize at Helpers.cs:1, so names no longer use the required canonical form.",
+                "return value.ToLowerInvariant();", Severity: "low", Category: "style"));
+        var source = new FakePullRequestSource();
+        var git = new FakeGitOps();
+
+        var result = await QualityBenchmarkDriver.RunAsync(await fixture.Request(snapshot, [reference]), source, git);
+
+        Assert.Equal("completed", result.Outcome);
+        var finding = Assert.Single(result.Findings);
+        Assert.Equal(reference.Finding.RuleId, finding.RuleId);
+        Assert.Equal("accepted", finding.Validation);
+        Assert.Equal("confirmed", finding.Verification);
+        var expected = new ReviewForge.Core.Reasoning.Rules.RuleBookComposer().Compose(["Example.cs"], []);
+        Assert.Equal(expected.VersionHash, result.RulebookHash);
+        Assert.Empty(source.PostedFindings);
+        Assert.Empty(source.GeneralComments);
+        Assert.Empty(source.Replies);
+        Assert.Empty(source.StatusChanges);
+        Assert.Empty(source.Votes);
+        Assert.Empty(git.Commits);
+        Assert.Empty(git.PushAttempts);
+    }
+
     [Fact]
     public async Task Frozen_corpus_runs_through_the_real_draft_pipeline_without_external_writes()
     {
