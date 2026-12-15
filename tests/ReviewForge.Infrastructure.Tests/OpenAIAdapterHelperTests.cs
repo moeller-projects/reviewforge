@@ -132,7 +132,7 @@ public sealed class OpenAIAdapterHelperTests
             var order = new List<int>();
             using var handler = new PolicyResponseHandler();
             using var factory = new ChatClientFactory(
-                new ChatProviderOptions { Provider = ChatProviderKind.OpenAi, Model = "gpt-test" },
+                new ChatProviderOptions { Provider = ChatProviderKind.OpenAi, Models = new() { Full = new() { Model = "gpt-test" } } },
                 handler);
             var client = factory.Create(ChatTier.Full);
             var policies = Assert.IsType<OpenAIRequestPolicies>(

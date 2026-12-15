@@ -32,7 +32,7 @@ public class OptionsValidationTests
         ("Ado:OrgUrl", "https://dev.azure.com/your-org"),
         ("Ado:Project", "Your.Project"),
         ("Reasoning:Provider", "openai"),
-        ("Reasoning:Model", "gpt-5"),
+        ("Reasoning:Models:Full:Model", "gpt-5"),
         ("Workspace:WorkDir", Path.Combine(Path.GetTempPath(), "reviewforge-optval-" + Guid.NewGuid().ToString("N"))),
     ];
 
@@ -69,7 +69,11 @@ public class OptionsValidationTests
         var defaults = new VerifyFindingsOptions();
         var configuration = new ConfigurationBuilder().SetBasePath(AppContext.BaseDirectory)
             .AddTomlFile("config.toml", optional: false).Build();
-        var shipped = configuration.GetSection(VerifyFindingsOptions.SectionName).Get<VerifyFindingsOptions>()!;
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddReviewForge(configuration);
+        using var provider = services.BuildServiceProvider();
+        var shipped = provider.GetRequiredService<IOptions<VerifyFindingsOptions>>().Value;
 
         Assert.Equal(25, defaults.MaxIterations);
         Assert.Equal(1_000_000, defaults.MaxTokens);
@@ -253,38 +257,237 @@ public class OptionsValidationTests
 
 
     [Fact]
+    public void Grouped_toml_models_bind_and_environment_overrides()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"reviewforge-models-{Guid.NewGuid():N}.toml");
+        var prefix = $"RF_MODEL_TEST_{Guid.NewGuid():N}_";
+        var modelKey = prefix + "Reasoning__Models__Full__Model";
+        var effortKey = prefix + "Reasoning__Models__Fast__ReasoningEffort";
+        File.WriteAllText(path, """
+            [Reasoning.Models.Full]
+            Model = 'toml-full'
+            ReasoningEffort = 'High'
+            [Reasoning.Models.Fast]
+            ReasoningEffort = 'Low'
+            """);
+        Environment.SetEnvironmentVariable(modelKey, "env-full");
+        Environment.SetEnvironmentVariable(effortKey, "None");
+        try
+        {
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(
+                    ValidConfig().ToDictionary(c => c.Item1, c => (string?)c.Item2))
+                .AddTomlFile(path, optional: false).AddEnvironmentVariables(prefix).Build();
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddReviewForge(configuration);
+            using var provider = services.BuildServiceProvider();
+            var factory = provider.GetRequiredService<IChatClientFactory>();
+
+            Assert.Equal("env-full", factory.CreateChatOptions(ChatTier.Full).ModelId);
+            Assert.Equal("env-full", factory.CreateChatOptions(ChatTier.Fast).ModelId);
+            Assert.Equal(Microsoft.Extensions.AI.ReasoningEffort.High,
+                factory.CreateChatOptions(ChatTier.Full).Reasoning!.Effort);
+            Assert.Equal(Microsoft.Extensions.AI.ReasoningEffort.None,
+                factory.CreateChatOptions(ChatTier.Fast).Reasoning!.Effort);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(modelKey, null);
+            Environment.SetEnvironmentVariable(effortKey, null);
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Legacy_flat_model_cannot_satisfy_required_full_model()
+    {
+        using var provider = Build([.. ValidConfig().Where(c => c.Item1 != "Reasoning:Models:Full:Model"),
+            ("Reasoning:Model", "legacy")]);
+
+        Assert.Throws<OptionsValidationException>(
+            () => provider.GetRequiredService<IOptions<ChatProviderOptions>>().Value);
+    }
+
+    [Theory]
+    [InlineData("High")]
+    [InlineData("bogus")]
+    public void Legacy_review_effort_does_not_default_canonical_tiers(string legacyEffort)
+    {
+        using var provider = Build([.. With(ValidConfig(),
+            ("Reasoning:Models:Full:Model", "full"), ("Review:ReasoningEffort", legacyEffort))]);
+        var factory = provider.GetRequiredService<IChatClientFactory>();
+
+        Assert.Null(factory.CreateChatOptions(ChatTier.Full).Reasoning);
+        Assert.Null(factory.CreateChatOptions(ChatTier.Fast).Reasoning);
+    }
+
+    [Fact]
+    public void Legacy_model_keys_in_a_later_provider_do_not_override_canonical_models()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(
+                With(ValidConfig(), ("Reasoning:Models:Full:Model", "full"), ("Reasoning:Models:Fast:Model", "fast"))
+                    .ToDictionary(c => c.Item1, c => (string?)c.Item2))
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Reasoning:Model"] = "legacy-full",
+                ["Reasoning:FollowUpModel"] = "legacy-fast",
+                ["Reasoning:LegacyReasoningEffort"] = "High",
+            }).Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddReviewForge(configuration);
+        using var provider = services.BuildServiceProvider();
+        var factory = provider.GetRequiredService<IChatClientFactory>();
+
+        Assert.Equal("full", factory.CreateChatOptions(ChatTier.Full).ModelId);
+        Assert.Equal("fast", factory.CreateChatOptions(ChatTier.Fast).ModelId);
+        Assert.Null(factory.CreateChatOptions(ChatTier.Full).Reasoning);
+        Assert.Null(factory.CreateChatOptions(ChatTier.Fast).Reasoning);
+    }
+
+    [Fact]
+    public void Grouped_models_bind_hierarchical_keys()
+    {
+        using var provider = Build([.. With(ValidConfig(),
+            ("Reasoning:Models:Full:Model", "openai:full"),
+            ("Reasoning:Models:Fast:Model", "openai:fast"),
+            ("Reasoning:Models:Full:ReasoningEffort", "Low"))]);
+        var options = provider.GetRequiredService<IOptions<ChatProviderOptions>>().Value;
+        var factory = provider.GetRequiredService<IChatClientFactory>();
+
+        Assert.Equal("openai:full", options.Models.Full.Model);
+        Assert.Equal("openai:fast", options.Models.Fast.Model);
+        Assert.Equal("full", factory.CreateChatOptions(ChatTier.Full).ModelId);
+        Assert.Equal("fast", factory.CreateChatOptions(ChatTier.Fast).ModelId);
+        Assert.Equal(Microsoft.Extensions.AI.ReasoningEffort.Low,
+            factory.CreateChatOptions(ChatTier.Fast).Reasoning!.Effort);
+    }
+
+    [Fact]
+    public void Grouped_effort_overrides_legacy_review_effort()
+    {
+        using var provider = Build([.. With(ValidConfig(),
+            ("Reasoning:Models:Full:ReasoningEffort", "High"),
+            ("Reasoning:Models:Fast:ReasoningEffort", "None"),
+            ("Review:ReasoningEffort", "Low"))]);
+        var factory = provider.GetRequiredService<IChatClientFactory>();
+
+        Assert.Equal(Microsoft.Extensions.AI.ReasoningEffort.High,
+            factory.CreateChatOptions(ChatTier.Full).Reasoning!.Effort);
+        Assert.Equal(Microsoft.Extensions.AI.ReasoningEffort.None,
+            factory.CreateChatOptions(ChatTier.Fast).Reasoning!.Effort);
+    }
+
+    [Theory]
+    [InlineData("Full", "bogus")]
+    [InlineData("Fast", "999")]
+    [InlineData("Full", "999")]
+    [InlineData("Fast", "bogus")]
+    [InlineData("Full", "")]
+    [InlineData("Fast", " ")]
+    public void Invalid_grouped_effort_fails_binding_or_validation(string tier, string effort)
+    {
+        using var provider = Build([.. With(ValidConfig(),
+            ($"Reasoning:Models:{tier}:ReasoningEffort", effort))]);
+
+        var exception = Record.Exception(() => provider.GetRequiredService<IOptions<ChatProviderOptions>>().Value);
+
+        Assert.NotNull(exception);
+        Assert.True(exception is OptionsValidationException or InvalidOperationException);
+        Assert.Contains("ReasoningEffort", exception.Message);
+    }
+
+    [Fact]
+    public void Grouped_models_bind_when_configuration_is_a_section_without_provider_metadata()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(
+            With(ValidConfig(), ("Reasoning:Models:Full:Model", "canonical"))
+                .ToDictionary(c => $"Scope:{c.Item1}", c => (string?)c.Item2)).Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddReviewForge(configuration.GetSection("Scope"));
+        using var provider = services.BuildServiceProvider();
+
+        Assert.Equal("canonical", provider.GetRequiredService<IOptions<ChatProviderOptions>>().Value.Models.Full.Model);
+    }
+
+    [Fact]
+    public void Grouped_full_model_satisfies_required_validation()
+    {
+        using var provider = Build([.. With(ValidConfig(), ("Reasoning:Models:Full:Model", "full"))]);
+        var factory = provider.GetRequiredService<IChatClientFactory>();
+
+        Assert.Equal("full", factory.CreateChatOptions(ChatTier.Full).ModelId);
+        Assert.Equal("full", factory.CreateChatOptions(ChatTier.Fast).ModelId);
+        Assert.Null(factory.CreateChatOptions(ChatTier.Full).Reasoning);
+        Assert.Null(factory.CreateChatOptions(ChatTier.Fast).Reasoning);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    public void Blank_grouped_full_model_is_rejected(string model)
+    {
+        using var provider = Build([.. With(ValidConfig(), ("Reasoning:Models:Full:Model", model))]);
+
+        Assert.Throws<OptionsValidationException>(
+            () => provider.GetRequiredService<IOptions<ChatProviderOptions>>().Value);
+    }
+
+    [Fact]
+    public void Grouped_configuration_requires_a_full_model()
+    {
+        using var provider = Build([.. ValidConfig().Where(c => c.Item1 != "Reasoning:Models:Full:Model"),
+            ("Reasoning:Models:Fast:Model", "fast")]);
+
+        var exception = Assert.Throws<OptionsValidationException>(
+            () => provider.GetRequiredService<IOptions<ChatProviderOptions>>().Value);
+
+        Assert.Contains("Model", exception.Message);
+    }
+
+    [Fact]
+    public void Grouped_prefix_mismatch_fails_options_validation()
+    {
+        using var provider = Build([.. With(ValidConfig(),
+            ("Reasoning:Models:Full:Model", "openai:full"),
+            ("Reasoning:Models:Fast:Model", "openai-codex:fast"))]);
+
+        Assert.Throws<OptionsValidationException>(
+            () => provider.GetRequiredService<IOptions<ChatProviderOptions>>().Value);
+    }
+
+    [Fact]
     public void Followup_model_with_mismatched_provider_prefix_is_rejected()
     {
         using var provider = Build([.. With(ValidConfig(),
-            ("Reasoning:Model", "openai-codex:gpt-5.6-luna"),
-            ("Reasoning:FollowUpModel", "openai:gpt-5-mini"))]);
+            ("Reasoning:Models:Full:Model", "openai-codex:gpt-5.6-luna"),
+            ("Reasoning:Models:Fast:Model", "openai:gpt-5-mini"))]);
 
         var ex = Assert.Throws<OptionsValidationException>(
             () => provider.GetRequiredService<IOptions<ChatProviderOptions>>().Value);
 
-        Assert.Contains("FollowUpModel", ex.Message);
+        Assert.Contains("Models:Fast:Model", ex.Message);
     }
 
     [Fact]
     public void Followup_model_with_matching_prefix_validates()
     {
         using var provider = Build([.. With(ValidConfig(),
-            ("Reasoning:Model", "openai-codex:gpt-5.6-luna"),
-            ("Reasoning:FollowUpModel", "openai-codex:gpt-5.6-luna-mini"))]);
+            ("Reasoning:Models:Full:Model", "openai-codex:gpt-5.6-luna"),
+            ("Reasoning:Models:Fast:Model", "openai-codex:gpt-5.6-luna-mini"))]);
 
         Assert.Equal("openai-codex:gpt-5.6-luna-mini",
-            provider.GetRequiredService<IOptions<ChatProviderOptions>>().Value.FollowUpModel);
+            provider.GetRequiredService<IOptions<ChatProviderOptions>>().Value.Models.Fast.Model);
     }
 
     [Fact]
     public void Absent_followup_model_validates()
     {
-        // Regression: the prefix cross-check used to NRE when FollowUpModel was absent —
-        // the unset case is the byte-identical default and must pass validation cleanly.
         using var provider = Build(ValidConfig());
 
         var options = provider.GetRequiredService<IOptions<ChatProviderOptions>>().Value;
-        Assert.Null(options.FollowUpModel);
+        Assert.Null(options.Models.Fast.Model);
     }
 
     [Fact]

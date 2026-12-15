@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Microsoft.Extensions.AI;
 
 namespace ReviewForge.Infrastructure.Chat;
 
@@ -35,15 +36,7 @@ public sealed class ChatProviderOptions : IValidatableObject
     [Required]
     public required ChatProviderKind Provider { get; init; }
 
-    [Required] public required string Model { get; init; }
-
-    /// <summary>
-    /// Optional cheaper/faster model for the Fast tier (follow-up reviews and fix
-    /// passes). Must carry the same provider routing prefix as <see cref="Model"/>.
-    /// Null (default) aliases the Fast tier to <see cref="Model"/> — byte-identical
-    /// behavior, zero config.
-    /// </summary>
-    public string? FollowUpModel { get; init; }
+    public ChatModelsOptions Models { get; init; } = new();
 
     /// <summary>OAuth credential file for openai-codex; defaults to ~/.codex/auth.json.</summary>
     public string? CredentialPath { get; init; }
@@ -72,18 +65,29 @@ public sealed class ChatProviderOptions : IValidatableObject
                 [nameof(Provider)]);
         }
 
-        if (string.IsNullOrWhiteSpace(Model))
+        foreach (var (name, effort) in new[]
+                 {
+                     ("Models:Full:ReasoningEffort", Models.Full.ReasoningEffort),
+                     ("Models:Fast:ReasoningEffort", Models.Fast.ReasoningEffort),
+                 })
         {
-            yield break; // [Required] reports a missing Model cleanly; nothing to cross-check
+            if (effort is { } value && !Enum.IsDefined(value))
+                yield return new ValidationResult($"{name} must be a defined reasoning effort", [name]);
         }
 
-        if (!string.IsNullOrWhiteSpace(FollowUpModel)
-            && !string.Equals(ProviderPrefix(FollowUpModel), ProviderPrefix(Model), StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(Models.Full.Model))
+        {
+            yield return new ValidationResult("Reasoning:Models:Full:Model is required", ["Models:Full:Model"]);
+            yield break;
+        }
+
+        if (!string.IsNullOrWhiteSpace(Models.Fast.Model)
+            && !string.Equals(ProviderPrefix(Models.Fast.Model), ProviderPrefix(Models.Full.Model), StringComparison.Ordinal))
         {
             yield return new ValidationResult(
-                "FollowUpModel must use the same provider routing prefix as Model " +
-                $"(got '{FollowUpModel}' vs '{Model}')",
-                [nameof(FollowUpModel)]);
+                "Models:Fast:Model must use the same provider routing prefix as Models:Full:Model " +
+                $"(got '{Models.Fast.Model}' vs '{Models.Full.Model}')",
+                ["Models:Fast:Model"]);
         }
     }
 
@@ -91,4 +95,16 @@ public sealed class ChatProviderOptions : IValidatableObject
     /// the transport, so a cross-prefix pair would silently hit the wrong endpoint.</summary>
     private static string ProviderPrefix(string model)
         => model.Split(':', 2) is [var prefix, _] ? prefix : string.Empty;
+}
+
+public sealed class ChatModelsOptions
+{
+    public ChatModelOptions Full { get; init; } = new();
+    public ChatModelOptions Fast { get; init; } = new();
+}
+
+public sealed class ChatModelOptions
+{
+    public string? Model { get; init; }
+    public ReasoningEffort? ReasoningEffort { get; init; }
 }

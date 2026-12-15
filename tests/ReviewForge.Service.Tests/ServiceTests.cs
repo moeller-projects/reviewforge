@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using ReviewForge.Infrastructure.Chat;
 using ReviewForge.Core.AutoFix;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
@@ -40,7 +41,8 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
         _Environment.Set("Ado__OrgUrl", "https://dev.azure.com/test");
         _Environment.Set("Ado__Project", "test");
         _Environment.Set("Reasoning__Provider", "openai");
-        _Environment.Set("Reasoning__Model", "test-model");
+        _Environment.Set("Reasoning__Models__Full__Model", "test-model");
+        _Environment.Set("Reasoning__Models__Fast__Model", "test-model");
         _Environment.Set("Workspace__WorkDir", WorkDir);
         _Environment.Set("Host__WorkerCount", "2");
         _Environment.Set("Persistence__StoreConnectionString", $"Data Source={Path.Combine(WorkDir, "test.db")};Pooling=False");
@@ -809,7 +811,7 @@ public class DiWiringTests
             ["Ado:OrgUrl"] = "https://dev.azure.com/test",
             ["Ado:Project"] = "test",
             ["Reasoning:Provider"] = "openai",
-            ["Reasoning:Model"] = "m",
+            ["Reasoning:Models:Full:Model"] = "m",
             ["Workspace:WorkDir"] = Path.Combine(Path.GetTempPath(), "rf-di-" + Guid.NewGuid().ToString("N")),
             ["Persistence:StoreConnectionString"] = $"Data Source={Path.Combine(Path.GetTempPath(), "rf-di-" + Guid.NewGuid().ToString("N") + ".db")}",
         };
@@ -942,12 +944,12 @@ public class DiWiringTests
             services.AddLogging();
             services.AddReviewForge(BuildConfig(new Dictionary<string, string?>
             {
-                ["Review:ReasoningEffort"] = "High",
+                ["Reasoning:Models:Full:ReasoningEffort"] = "High",
             }));
             using var provider = services.BuildServiceProvider();
 
-            var options = provider.GetRequiredService<IOptions<ReviewOptions>>().Value;
-            Assert.Equal(ReasoningEffort.High, options.ReasoningEffort);
+            var options = provider.GetRequiredService<IOptions<ChatProviderOptions>>().Value;
+            Assert.Equal(ReasoningEffort.High, options.Models.Full.ReasoningEffort);
         });
     }
 
@@ -961,8 +963,8 @@ public class DiWiringTests
             services.AddReviewForge(BuildConfig());
             using var provider = services.BuildServiceProvider();
 
-            var options = provider.GetRequiredService<IOptions<ReviewOptions>>().Value;
-            Assert.Null(options.ReasoningEffort);
+            var options = provider.GetRequiredService<IOptions<ChatProviderOptions>>().Value;
+            Assert.Null(options.Models.Full.ReasoningEffort);
         });
     }
 
@@ -1121,7 +1123,7 @@ public class ApiDocsEnabledTests : IAsyncLifetime
                 ["Ado:OrgUrl"] = "https://dev.azure.com/test",
                 ["Ado:Project"] = "test",
                 ["Reasoning:Provider"] = "openai",
-                ["Reasoning:Model"] = "test-model",
+                ["Reasoning:Models:Full:Model"] = "test-model",
                 ["Host:WorkerCount"] = "0",
             })
             .Build();

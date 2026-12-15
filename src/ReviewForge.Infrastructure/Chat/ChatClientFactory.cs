@@ -14,8 +14,8 @@ namespace ReviewForge.Infrastructure.Chat;
 /// Builds the model client for the configured provider. No engine fallback — config errors throw.
 /// Clients are cached per <see cref="ChatTier"/> process-wide: each run sharing this factory must
 /// not open a fresh transport (socket exhaustion), and the Codex credential is read from disk
-/// once per created client. When <c>FollowUpModel</c> is unset the Fast tier aliases the Full
-/// tier — one client, identical behavior.
+/// once per created client. When the Fast model is unset it aliases the Full transport;
+/// request options still select each tier's reasoning effort independently.
 /// </summary>
 public sealed class ChatClientFactory : IChatClientFactory, IDisposable
 {
@@ -38,17 +38,26 @@ public sealed class ChatClientFactory : IChatClientFactory, IDisposable
     private readonly LlmGovernor? _Governor;
 
     public string ModelName(ChatTier tier)
-        // Whitespace FollowUpModel counts as UNSET here and in Create(Fast): a blank value
-        // must alias the Full tier (blank ModelId would go out on the Full client otherwise).
-        => ResolveModelName(tier == ChatTier.Fast && !string.IsNullOrWhiteSpace(_Options.FollowUpModel)
-            ? _Options.FollowUpModel!
-            : _Options.Model);
+        => ResolveModelName(tier == ChatTier.Fast && !string.IsNullOrWhiteSpace(_Options.Models.Fast.Model)
+            ? _Options.Models.Fast.Model
+            : _Options.Models.Full.Model!);
+
+    public ChatOptions CreateChatOptions(ChatTier tier)
+    {
+        var effort = (tier == ChatTier.Fast ? _Options.Models.Fast.ReasoningEffort : null)
+                     ?? _Options.Models.Full.ReasoningEffort;
+        return new ChatOptions
+        {
+            ModelId = ModelName(tier),
+            Reasoning = effort is { } value ? new ReasoningOptions { Effort = value } : null,
+        };
+    }
 
     public IChatClient Create(ChatTier tier)
     {
-        if (tier == ChatTier.Fast && string.IsNullOrWhiteSpace(_Options.FollowUpModel))
+        if (tier == ChatTier.Fast && string.IsNullOrWhiteSpace(_Options.Models.Fast.Model))
         {
-            return Create(ChatTier.Full); // Fast aliases Full: identical behavior, zero config
+            return Create(ChatTier.Full); // Effort belongs to request options, not the shared transport.
         }
 
         return _Clients.GetOrAdd(tier, static (_, self) => new Lazy<IChatClient>(self.BuildClient, true), this).Value;

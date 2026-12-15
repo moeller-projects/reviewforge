@@ -1,7 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Reasoning;
-using ReasoningEffort = Microsoft.Extensions.AI.ReasoningEffort;
 
 namespace ReviewForge.Service;
 
@@ -34,9 +33,6 @@ public sealed class ReviewOptions
                || value.Equals(nameof(ReviewerVote.NoResponse), StringComparison.OrdinalIgnoreCase)
                || value.Equals(nameof(ReviewerVote.Approved), StringComparison.OrdinalIgnoreCase)
                || value.Equals(nameof(ReviewerVote.ApprovedWithSuggestions), StringComparison.OrdinalIgnoreCase));
-
-    /// <summary>Provider reasoning effort; unset keeps the provider default.</summary>
-    public ReasoningEffort? ReasoningEffort { get; init; }
 
     /// <summary>Enables argument-length debug breadcrumbs; the logging category must also be Debug.</summary>
     public bool AgentDebugLogging { get; init; }

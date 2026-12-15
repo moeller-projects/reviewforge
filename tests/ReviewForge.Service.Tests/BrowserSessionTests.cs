@@ -43,6 +43,18 @@ public class BrowserSessionTests
             ["__RequestVerificationToken"] = token, ["apiKey"] = key,
         }), Ct);
 
+    [Fact]
+    public void Test_host_pins_both_model_tiers_against_external_configuration()
+    {
+        using var environment = new EnvironmentVariableScope();
+        environment.Set("Reasoning__Models__Fast__Model", "openai:external-model");
+        using var factory = new ReviewForgeFactory().WithoutWorkers();
+        var configuration = factory.Services.GetRequiredService<IConfiguration>();
+
+        Assert.Equal("test-model", configuration["Reasoning:Models:Full:Model"]);
+        Assert.Equal("test-model", configuration["Reasoning:Models:Fast:Model"]);
+    }
+
     [Theory]
     [InlineData("Production")]
     [InlineData("Staging")]

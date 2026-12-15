@@ -26,18 +26,18 @@ public static partial class ServiceCollectionExtensions
             .ValidateOnStart();
 
         var reasoningValues = configuration.GetSection(ChatProviderOptions.SectionName)
-            .AsEnumerable()
+            .AsEnumerable(makePathsRelative: true)
             .Where(entry => entry.Value is not null)
-            .ToDictionary(entry => entry.Key, entry => (string?) entry.Value, StringComparer.OrdinalIgnoreCase);
+            .ToDictionary(entry => $"{ChatProviderOptions.SectionName}:{entry.Key}", entry => entry.Value, StringComparer.OrdinalIgnoreCase);
         var configuredProvider = configuration[$"{ChatProviderOptions.SectionName}:Provider"];
         if (configuredProvider is not null)
         {
             ChatProviderKindExtensions.TryParseConfigurationValue(configuredProvider, out var providerKind);
             reasoningValues[$"{ChatProviderOptions.SectionName}:Provider"] = providerKind.ToString();
         }
-        var normalizedReasoningConfiguration = new ConfigurationBuilder()
-            .AddInMemoryCollection(reasoningValues)
-            .Build();
+        var normalizedReasoningConfiguration = NormalizeEnumConfiguration<Microsoft.Extensions.AI.ReasoningEffort>(
+            new ConfigurationBuilder().AddInMemoryCollection(reasoningValues).Build(),
+            ChatProviderOptions.SectionName, "Models:Full:ReasoningEffort", "Models:Fast:ReasoningEffort");
 
         services.AddOptions<ChatProviderOptions>()
             .Bind(normalizedReasoningConfiguration.GetSection(ChatProviderOptions.SectionName))

@@ -316,20 +316,28 @@ are configured, because the docs describe the `/reviews*` surface:
 
 ## Configuration
 
-`src/ReviewForge.Service/config.toml` — typed options with DataAnnotations validation,
-fail-fast at startup. `config.{Environment}.toml` can override environment-specific
-settings and reloads on change. Environment variables and command-line arguments take
-precedence. This is a breaking migration from `ReviewForge:*` / `ReviewForge__*`; update
-deployed configuration to the `Review`, `Workspace`, `Persistence`, `Git`, and `Host` sections.
+`src/ReviewForge.Service/config.toml` contains required settings and intentional overrides;
+omitted values use typed code defaults. All supported advanced settings remain overridable.
+See [the configuration reference](docs/configuration.md) for defaults, environment keys,
+model tiers, and retired-setting migration.
+
+`config.{Environment}.toml` overlays the base file, then environment variables and CLI
+arguments take precedence. Environment-specific files are gitignored. Restart the service
+after application option changes: provider reload-on-change does not refresh options
+captured by singletons. Model settings use the grouped paths below; flat model/effort
+keys and the older `ReviewForge:*` / `ReviewForge__*` prefix are unsupported.
 
 SQLite schema upgrades use EF Core migrations, explicitly awaited before workers and HTTP
 traffic start. The next deployment requires a fresh database; legacy adoption is not supported.
 Runtime and EF tooling share configuration and database-path resolution. See
 [SQLite migrations](docs/database-migrations.md) for tooling, backups and lock recovery.
 
-- `Review:ReasoningEffort` — reasoning effort for the review agent (`None`, `Low`,
-  `Medium`, `High`, `ExtraHigh`). Omit it (or leave unset) to keep the provider default. The
-  Codex endpoint may ignore or restrict effort per model — verify against the deployed model.
+- `Reasoning:Models:Full` / `Reasoning:Models:Fast` — model specifications with independent
+  `Model` and `ReasoningEffort` settings. Fast inherits omitted values from Full; configure
+  only Fast's effort to use the same model with less reasoning. Flat `Reasoning:Model`,
+  `Reasoning:FollowUpModel`, and `Review:ReasoningEffort` are removed, not aliases.
+  See [model specifications](docs/configuration.md#model-specifications) for migration
+  and environment examples. Provider/model effort support must be checked separately.
 - `Persistence:JournalMode` — `Wal` (default) or `Delete`. WAL lets readers proceed
   during writes and tolerates a power loss losing only the last transaction — safe for this
   dedupe/audit store. WAL requires POSIX advisory locks: keep `Persistence:StoreConnectionString` on a
@@ -347,12 +355,10 @@ Runtime and EF tooling share configuration and database-path resolution. See
   already sent can still complete; confirmed outcomes are recorded with independent bounded
   persistence. Once the execution marker and terminal result are committed, late lease loss or
   finalizer errors cannot downgrade that result; warnings expose the late failure instead.
-- `Reasoning:FollowUpModel` — optional cheaper/faster model for the Fast tier: follow-up
-  reviews route to it; full reviews keep `Reasoning:Model`. Must carry
-  the same provider routing prefix (`openai-codex:…` with `openai-codex:…`); mismatches fail
-  startup validation. Unset (default) aliases the Fast tier to the full model — identical
-  behavior, zero config. Token metrics carry a `model` tag, so per-tier cost splits out
-  without new series.
+- Model tiers — full reviews and Resolve triage use Full; follow-up reviews, verification,
+  comparison, and edit passes use Fast. Both models must carry the same routing prefix
+  when a Fast model is configured. Token metrics carry a `model` tag. Use
+  `Reasoning:Models:Fast:Model` for the optional Fast model.
 - `Review:TrivialDiffSkipEnabled` — default true. Iterations whose post-exclusion diff
   adds zero reviewable lines (lockfile-only churn, deletions-only) with no open threads get
   a clean vote without an LLM call; counted by `reviewforge.reviews.trivial_total`. The
@@ -382,8 +388,8 @@ Runtime and EF tooling share configuration and database-path resolution. See
   are also kept until the uncertainty is explicitly dispositioned.
 - `Git:MaxConcurrency` — dedicated LibGit2Sharp operation scheduler bound
   (unset defaults to `processorCount/2` clamped to 2–4).
-- `Git:TargetedFetchEnabled` — default true; targeted/partial fetches into the
-  shared mirror so prepare-repository skips full origin fetches.
+- `Git:TargetedFetchEnabled` — false when omitted; the shipped config explicitly enables
+  targeted/partial fetches into the shared mirror so prepare-repository skips full origin fetches.
 - `Host:OtlpEnabled` — opt-in switch enabling OTLP export without an env endpoint;
   the standard `OTEL_EXPORTER_OTLP_*` variables alone also turn export on (per-signal
   variants included). Never hardcode an endpoint in configuration.

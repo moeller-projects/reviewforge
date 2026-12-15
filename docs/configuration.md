@@ -1,0 +1,239 @@
+# Configuration reference
+
+Keep `src/ReviewForge.Service/config.toml` small: required connection/model settings,
+deployment choices, and intentional deviations from defaults. Omitted settings remain
+supported through TOML, environment variables, and command-line arguments. Code defaults
+in the linked options classes are authoritative; deleting a TOML entry does not remove a limit.
+
+## Sources and overrides
+
+The service adds these sources in increasing priority after the host's default sources:
+
+1. `config.toml` in the content root.
+2. `config.{Environment}.toml` in the content root.
+3. Environment variables.
+4. Command-line arguments.
+
+For example, `Review__MaxIterations=40` overrides `Review.MaxIterations` from TOML.
+Environment variable names use `__` for each hierarchy separator. CLI keys use `:`,
+for example `--Review:MaxIterations 40`. Use `DOTNET_ENVIRONMENT=Production` when starting
+the service to select a private `config.Production.toml`; avoid conflicting host environment
+settings. Environment-specific files are gitignored. They overlay the base file, not replace it.
+
+Treat application option changes as requiring a service restart. TOML reload-on-change
+is enabled at the provider, but options are commonly captured through `IOptions<T>` or
+singletons; the normalized reasoning configuration is a snapshot. Logging follows its
+own framework reload behavior.
+
+Arrays use indexed configuration keys. A higher-priority `Resolve__AllowedCommenters__0`
+does not necessarily clear indices 1–3 from a lower-priority file. Keep authorization
+arrays in one authoritative source where possible, and inspect/test the complete merged
+list before changing who can trigger actions. Do not dump effective configuration: it
+may include secrets from environment providers.
+
+## Model specifications
+
+Use one provider and independently configured Full and Fast specifications:
+
+```toml
+[Reasoning]
+Provider = "openai-codex"
+
+[Reasoning.Models.Full]
+Model = "openai-codex:your-review-model"
+ReasoningEffort = "High"
+
+[Reasoning.Models.Fast]
+Model = "openai-codex:your-fast-model"
+ReasoningEffort = "Low"
+```
+
+- Full supplies the required default model.
+- Fast inherits its omitted model and effort independently from Full. To use the same
+  model with less reasoning, configure only Fast's `ReasoningEffort`.
+- Both tiers use the provider under `Reasoning`. When a distinct Fast model is provided,
+  it must use the same routing prefix as Full. No alternative-provider fallback exists.
+- Effort values are `None`, `Low`, `Medium`, `High`, and `ExtraHigh`. Omit effort to keep
+  the inherited setting or, if none is configured, the provider default. `None` is an
+  explicit setting, not inheritance. Providers/models may restrict effort support.
+- Request options, not separate transports, carry reasoning effort. Different effort
+  alone does not require a separate client when the Fast model is omitted.
+- Full reviews and Resolve triage use Full; follow-up reviews, verification, finding
+  comparison, and edit passes use Fast according to their existing routing. This change does not
+  reclassify runs or move pipeline stages between tiers.
+
+Environment equivalents:
+
+```text
+Reasoning__Models__Full__Model=openai-codex:your-review-model
+Reasoning__Models__Full__ReasoningEffort=High
+Reasoning__Models__Fast__ReasoningEffort=Low
+```
+
+### Migrate old model settings
+
+Only the grouped model specifications are supported. Move old TOML and environment
+settings to these paths before upgrading:
+
+| Removed key | Replacement |
+|---|---|
+| `Reasoning:Model` | `Reasoning:Models:Full:Model` |
+| `Reasoning:FollowUpModel` | `Reasoning:Models:Fast:Model` |
+| `Review:ReasoningEffort` | `Reasoning:Models:Full:ReasoningEffort` |
+
+There are no compatibility aliases or legacy/request effort fallbacks. Old flat model
+settings cannot satisfy the required Full model; old effort settings have no effect.
+Fast inherits effort from Full unless its own effort is set. Tier configuration is
+centralized in the chat factory, so callers such as finding comparison also receive it.
+
+For environment variables, replace `:` with `__` in the replacement paths. Check every
+configuration source: an old environment key no longer overrides a grouped file value.
+
+## Advanced settings
+
+The following supported settings need not appear in the small config. TimeSpan values
+use .NET duration strings, for example `"00:00:00.500"` or `"3.00:00:00"`.
+
+### Provider and capacity
+
+| Section | Key | Omitted default / meaning |
+|---|---|---|
+| `Reasoning` | `CredentialPath` | `~/.codex/auth.json` for Codex OAuth; directory must permit atomic refresh writes |
+| `Reasoning` | `MaxConcurrentRequests` | `Host.WorkerCount * 2`, shared across model tiers |
+| `Reasoning` | `GovernorAcquireTimeoutSeconds` | 300; timeout visibly fails the run |
+| `Host` | `WorkerCount` | CPU count / 2, clamped to 2–8 |
+| `Host` | `StaleShellMinutes` | 10; startup recovery age |
+| `Host` | `OtlpEnabled` | false; OTEL exporter endpoint environment variables can also enable export |
+| `Git` | `MaxConcurrency` | CPU count / 2, clamped to 2–4 |
+| `Git` | `TargetedFetchEnabled` | false in code; shipped config explicitly enables it |
+| `Ado.Retry` | `MaxAttempts` | 5 |
+| `Ado.Retry` | `BaseDelay` | 500 ms |
+| `Ado.Retry` | `MaxDelay` | 30 seconds |
+
+The shipped file pins worker and Git concurrency to 4. Remove those pins only if automatic
+CPU-based sizing is intentional. A separately specified request cap remains independent
+of the worker count.
+
+Sources: [ChatProviderOptions](../src/ReviewForge.Infrastructure/Chat/ChatProviderOptions.cs),
+[option registration](../src/ReviewForge.Service/Hosting/ServiceCollectionExtensions.Options.cs),
+[retry policy](../src/ReviewForge.Infrastructure/Ado/TransientRetryPolicy.cs).
+
+### Storage and checkout lifecycle
+
+| Section | Key | Omitted default |
+|---|---|---|
+| `Workspace` | `WorkDir` | OS temp directory + `reviewforge`; shipped file uses `./work` |
+| `Workspace.Checkout` | `Enabled` | true |
+| `Workspace.Checkout` | `MaxAge` | 3 days |
+| `Workspace.Checkout` | `PrivateMaxAgeMinutes` | 60 |
+| `Workspace.Checkout` | `MaxCheckoutsPerRepo` | 10 |
+| `Workspace.Checkout` | `SweepInterval` | 1 hour |
+| `Workspace.Checkout` | `MaxTotalBytes` | 20 GiB; 0 disables only this disk budget |
+| `Persistence` | `StoreConnectionString` | `Data Source=reviewforge.db`; shipped file explicitly uses `./work/reviewforge.db` |
+| `Persistence` | `JournalMode` | `Wal`; `Delete` is supported for unsuitable filesystems |
+| `Persistence.Retention` | `Days` | 30 |
+| `Persistence.Retention` | `MinRunsPerPr` | 5 |
+
+Relative database paths are anchored to the content root. Do not remove explicit production
+paths just to shorten a file. Retention preserves incomplete push intents; it is not an
+unconditional deletion deadline. The queue is durable SQLite, not selectable between
+memory and disk. Run only one Service instance per database.
+
+Sources: [WorkspaceOptions](../src/ReviewForge.Service/Configuration/WorkspaceOptions.cs),
+[CheckoutEvictionOptions](../src/ReviewForge.Core/Workspaces/CheckoutEvictionOptions.cs),
+[PersistenceOptions](../src/ReviewForge.Service/Configuration/PersistenceOptions.cs).
+
+### Review
+
+| Key under `Review` | Omitted default / meaning |
+|---|---|
+| `MaxContextTokens` | 150000; history-compaction trigger, not aggregate spending cap |
+| `MaxIterations` | 30; function-invocation iteration ceiling |
+| `MaxDiffChars` / `MaxDiffCharsPerFile` | 200000 / 40000; prompt truncation budgets |
+| `MaxDiffBytes` / `MaxDiffBytesPerFile` | 4194304 / 262144; diff collection budgets |
+| `GrepMaxMs` / `GrepMaxLines` | 10000 / 200000 per Grep call |
+| `CleanRunVote` | `NoResponse`; also `Approved`, `ApprovedWithSuggestions`, `None` |
+| `IncludeSuggestedFix` | true; false hides suggested-fix prose, not actual deterministic suggestion blocks |
+| `TrivialDiffSkipEnabled` | true |
+| `AgentDebugLogging` | false; breadcrumbs also require the reasoning logging category at Debug |
+| `PromptOverridePath` | unset; literal Markdown override for the review prompt only |
+| `RuleSetsPath` | unset; rule-pack JSON override directory |
+| `DiffExcludeGlobs` | unset; explicit values replace the default exclusion set |
+| `Enrichment.SymbolUsageEnabled` | false |
+
+Source: [ReviewOptions](../src/ReviewForge.Service/Reviews/ReviewOptions.cs).
+
+### Optional features
+
+| Section | Supported keys and omitted defaults |
+|---|---|
+| `Resolve` | `Enabled=false`, `AllowedAuthors=[]`, `AllowedCommenters=[]`, `CommitAuthorName`/`CommitAuthorEmail` unset, `MaxThreadsPerRun=10`, `MaxWritableFiles=8`, `FixPassMaxIterations=8`, `CommitGranularity=PerThread`, `SetFixedStatus=false`, `VerifyCommand` unset, `VerifyTimeoutSeconds=600`, `DiscoveryEnabled=false`, `RequireCommand=false`, `TriageBatchSize=20` |
+| `AutoFix` | `Enabled=false`, `AllowedAuthors=[]`, `AllowedRuleIds=[]`, `AllowAllRules=false`, `MaxFixesPerRun=3` |
+| `VerifyFindings` | `Enabled=false`, `MaxFindings=20`, `ContextLines=20`, `MaxIterations=25`, `MaxToolCalls=12`, `MaxTokens=1000000`, `TimeoutSeconds=600`, `MaxPromptChars=100000` |
+| `ApiDocs` | `Enabled=false`, `Title="reviewforge API"`, `Version="v1"` |
+
+Resolve requires allowed creators and commit identity when enabled. An empty commenter
+list restricts requests to the PR creator; it does not authorize everyone. Verification
+commands are argv arrays, not shell strings, and execute with service-account privileges;
+see [the Resolve instructions](../README.md#autonomous-comment-resolution).
+
+AutoFix requires allowed authors and eligible registered rules. `Enabled=true` with
+`AllowedRuleIds=[]` and `AllowAllRules=false` selects none. It publishes suggestions only;
+Resolve is the sole code-edit/commit/push path.
+
+**Verifier limitation:** `MaxToolCalls` is currently validated but does not enforce an
+aggregate tool-call cap. `MaxTokens` currently controls compaction, not aggregate input/output
+spending. Do not rely on either as a billing/security guarantee. Iteration and timeout
+controls remain active. Correcting this contract is a separate behavior change.
+
+The minimal shipped config removes the disabled verifier's previous latent overrides:
+context lines 15, timeout 60 seconds, and prompt size 24000 characters. Enabling verification
+now uses the code defaults above unless explicitly overridden.
+
+Sources: [ResolveOptions](../src/ReviewForge.Service/Resolutions/ResolveOptions.cs),
+[AutoFixOptions](../src/ReviewForge.Core/AutoFix/AutoFixOptions.cs),
+[VerifyFindingsOptions](../src/ReviewForge.Core/Pipeline/VerifyFindingsOptions.cs),
+[NativeReviewAgent](../src/ReviewForge.Core/Reasoning/NativeReviewAgent.cs).
+
+### Discovery, API, and historical cleanup
+
+| Section | Supported keys and omitted defaults |
+|---|---|
+| `Discovery` | `TargetBranches=["main","develop"]`, `Creators=[]`, `AllowAllCreators=false`, `SweepInterval` unset (background discovery disabled), `MaxEnqueuesPerSweep=20`, `MaxDegreeOfParallelism=4`, `WarmupConcurrency=2`, `WarmupEnabled=false`, `WarmupMaxPerSweep=5`, `FailureBackoffBase="00:30:00"`, `FailureBackoffMax="08:00:00"` |
+| `Api` | `AllowUnauthenticatedForDevelopment=false`, `SubmitPermitLimit=10`, `SubmitWindowSeconds=60`, `StatusPermitLimit=600`, `StatusWindowSeconds=60` |
+| `ModelProfiling` | `CleanupBatchSize=10`, `CleanupIntervalMinutes=60`; historical cleanup only, no new-run transcripts |
+
+The shipped discovery schedule is explicitly 15 minutes with a non-authorizing placeholder
+creator. Production must supply the intended allowlist. Do not turn on `AllowAllCreators`
+to bypass a configuration migration. Optional feature allowlists authorize different
+operations and intentionally remain separate.
+
+`Ado.OrgUrl` and `Ado.Project` remain required. ADO PAT, API keys, and OpenAI credentials
+come from `REVIEWFORGE_ADO_PAT`, `REVIEWFORGE_API_KEYS`, and `OPENAI_API_KEY`; do not move
+secrets into TOML. `Api.Keys` cannot supply runtime keys. Keep development authentication
+bypass off in production.
+
+Sources: [DiscoveryOptions](../src/ReviewForge.Service/Discovery/DiscoveryOptions.cs),
+[ApiKeyOptions](../src/ReviewForge.Service/Security/ApiKeyOptions.cs),
+[ModelProfilingOptions](../src/ReviewForge.Service/Hosting/ModelProfilingOptions.cs).
+
+## Retired production settings
+
+Remove these entries; their presence does not restore the retired behavior:
+
+| Old key | Migration |
+|---|---|
+| `SessionTranscripts.*` | Remove; no new execution transcript recording |
+| `Persistence.QueueMode` | Remove; queue is durable SQLite |
+| `Review.SkillDirectories` | Remove; no equivalent skill-directory loading setting |
+| `AutoFix.PublishMode`, `CommitGranularity`, `EnableThreadFixCommands`, `FixPassMaxIterations` | Remove; pushed review fixes and `/fixit` are retired |
+| `AutoFix.CommitAuthorName`, `AutoFix.CommitAuthorEmail` | Put the intended identity explicitly under `Resolve` |
+
+The removed model/effort names also require migration as listed above. Unknown obsolete
+keys are not automatically diagnosed by this cleanup; use this migration
+list and startup validation. No fallback engine or provider is introduced.
+
+Before deploying a newer binary, resolve the existing fresh-database migration constraint
+in [database migrations](database-migrations.md). Never delete a production database as
+an incidental configuration cleanup. Keep the previous binary and its matching private
+configuration for rollback; database migrations can prevent a simple binary rollback.

@@ -36,7 +36,6 @@ public sealed record AgentOptions
     /// <summary>Aggregate line budget for one Grep tool call.</summary>
     public int GrepMaxLines { get; init; } = RepoReadTools.DefaultGrepMaxLines;
 
-    public ReasoningEffort? Effort { get; init; }
     public bool DebugLogging { get; init; }
 }
 
@@ -142,7 +141,7 @@ public sealed class NativeReviewAgent(
         }
 
         var tracked = CreatePipeline(request, usage, effectiveTier, maxIterations);
-        var chatOptions = chatClientFactory.CreateChatOptions(effectiveTier, _Options.Effort);
+        var chatOptions = chatClientFactory.CreateChatOptions(effectiveTier);
         chatOptions.Instructions = instructions;
         chatOptions.Tools = tools;
         return tracked.AsAIAgent(new ChatClientAgentOptions

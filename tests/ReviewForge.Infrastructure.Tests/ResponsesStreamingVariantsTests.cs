@@ -91,7 +91,7 @@ public sealed class ResponsesStreamingVariantsTests
     }
 
     private static ChatClientFactory CreateFactory(HttpMessageHandler handler)
-        => new(new ChatProviderOptions { Provider = ChatProviderKind.OpenAi, Model = "gpt-rich" }, handler);
+        => new(new ChatProviderOptions { Provider = ChatProviderKind.OpenAi, Models = new() { Full = new() { Model = "gpt-rich" } } }, handler);
 
     private const string StatusAndContentEvents = """
         event: response.queued
