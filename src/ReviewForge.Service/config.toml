@@ -1,56 +1,22 @@
+# Omitted settings use code defaults; advanced options: docs/configuration.md.
+# Environment overrides use double underscores, e.g. Review__MaxIterations=40.
 Urls = "https://localhost:9090"
 
 [Ado]
 OrgUrl = "https://dev.azure.com/your-org"
 Project = "Your.Project"
 
-[Ado.Retry]
-MaxAttempts = 5
-BaseDelay = "00:00:00.500"
-MaxDelay = "00:00:30"
-
 [Reasoning]
 Provider = "openai-codex"
+
+[Reasoning.Models.Full]
 Model = "openai-codex:gpt-5.6-luna"
-GovernorAcquireTimeoutSeconds = 300
-MaxConcurrentRequests = 8
 
 [Workspace]
 WorkDir = "./work"
 
-[Workspace.Checkout]
-Enabled = true
-MaxAge = "3.00:00:00"
-PrivateMaxAgeMinutes = 60
-MaxCheckoutsPerRepo = 10
-SweepInterval = "01:00:00"
-MaxTotalBytes = 21474836480
-
 [Persistence]
 StoreConnectionString = "Data Source=./work/reviewforge.db"
-JournalMode = "Wal"
-
-[Persistence.Retention]
-Days = 30
-MinRunsPerPr = 5
-
-[Review]
-MaxContextTokens = 150000
-MaxIterations = 30
-CleanRunVote = "NoResponse"
-IncludeSuggestedFix = true
-MaxDiffChars = 200000
-MaxDiffCharsPerFile = 40000
-MaxDiffBytes = 4194304
-MaxDiffBytesPerFile = 262144
-AgentDebugLogging = false
-TrivialDiffSkipEnabled = true
-GrepMaxMs = 10000
-GrepMaxLines = 200000
-
-[Review.Enrichment]
-SymbolUsageEnabled = false
-
 
 [Git]
 MaxConcurrency = 4
@@ -58,66 +24,10 @@ TargetedFetchEnabled = true
 
 [Host]
 WorkerCount = 4
-StaleShellMinutes = 10
-OtlpEnabled = false
-
-[Api]
-AllowUnauthenticatedForDevelopment = false
-SubmitPermitLimit = 10
-SubmitWindowSeconds = 60
-StatusPermitLimit = 600
-StatusWindowSeconds = 60
-
-[ApiDocs]
-Enabled = false
-Title = "reviewforge API"
-Version = "v1"
-
-[Resolve]
-Enabled = false
-AllowedAuthors = []
-AllowedCommenters = []
-MaxThreadsPerRun = 10
-MaxWritableFiles = 8
-FixPassMaxIterations = 8
-CommitGranularity = "PerThread"
-CommitAuthorName = "Review[bot]"
-CommitAuthorEmail = "review-bot@email.de"
-SetFixedStatus = false
-VerifyTimeoutSeconds = 600
-DiscoveryEnabled = false
-RequireCommand = false
-TriageBatchSize = 20
-
-[AutoFix]
-Enabled = false
-AllowedAuthors = []
-AllowedRuleIds = []
-AllowAllRules = false
-MaxFixesPerRun = 3
-
-[VerifyFindings]
-Enabled = false
-MaxFindings = 20
-ContextLines = 15
-MaxIterations = 25
-MaxToolCalls = 12
-MaxTokens = 1000000
-TimeoutSeconds = 60
-MaxPromptChars = 24000
 
 [Discovery]
-TargetBranches = ["main", "develop"]
 Creators = ["00000000-0000-0000-0000-000000000000"]
-AllowAllCreators = false
 SweepInterval = "00:15:00"
-MaxEnqueuesPerSweep = 20
-MaxDegreeOfParallelism = 4
-WarmupConcurrency = 2
-WarmupEnabled = false
-WarmupMaxPerSweep = 5
-FailureBackoffBase = "00:30:00"
-FailureBackoffMax = "08:00:00"
 
 [Logging.LogLevel]
 Default = "Information"
