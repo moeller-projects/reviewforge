@@ -125,7 +125,7 @@ with their existing implementations.
 - Options are typed records/classes with DataAnnotations, validated fail-fast at startup.
   Config sections: `Ado`, `Api`, `ApiDocs`, `AutoFix`, `Discovery`, `Git`, `Host`, `ModelProfiling`,
   `Persistence`, `Reasoning`, `Resolve`, `Review` (incl. `Review:Enrichment`), `VerifyFindings`, `Workspace`.
-  Environment overrides use double underscore, e.g. `Review__MaxIterations=50`.
+  Environment overrides use double underscore, e.g. `Review__MaxToolRounds=50`.
   Keep TOML examples minimal; supported advanced overrides and defaults are documented in
   `docs/configuration.md`. Model specs use `Reasoning:Models:Full` / `Fast` with independent
   `Model` and `ReasoningEffort`; Fast inherits omitted values from Full. Do not retain

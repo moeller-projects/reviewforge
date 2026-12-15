@@ -1,5 +1,5 @@
 # Omitted settings use code defaults; advanced options: docs/configuration.md.
-# Environment overrides use double underscores, e.g. Review__MaxIterations=40.
+# Environment overrides use double underscores, e.g. Review__MaxToolRounds=40.
 Urls = "https://localhost:9090"
 
 [Ado]

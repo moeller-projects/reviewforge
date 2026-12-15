@@ -14,9 +14,9 @@ The service adds these sources in increasing priority after the host's default s
 3. Environment variables.
 4. Command-line arguments.
 
-For example, `Review__MaxIterations=40` overrides `Review.MaxIterations` from TOML.
+For example, `Review__MaxToolRounds=40` overrides `Review.MaxToolRounds` from TOML.
 Environment variable names use `__` for each hierarchy separator. CLI keys use `:`,
-for example `--Review:MaxIterations 40`. Use `DOTNET_ENVIRONMENT=Production` when starting
+for example `--Review:MaxToolRounds 40`. Use `DOTNET_ENVIRONMENT=Production` when starting
 the service to select a private `config.Production.toml`; avoid conflicting host environment
 settings. Environment-specific files are gitignored. They overlay the base file, not replace it.
 
@@ -148,7 +148,7 @@ Sources: [WorkspaceOptions](../src/ReviewForge.Service/Configuration/WorkspaceOp
 | Key under `Review` | Omitted default / meaning |
 |---|---|
 | `CompactionTokenThreshold` | 150000; history-compaction trigger, not a hard context or aggregate spending cap |
-| `MaxIterations` | 30; function-invocation iteration ceiling |
+| `MaxToolRounds` | 30; tool-call rounds per agent invocation, excluding retries and the final response request |
 | `MaxDiffBytes` / `MaxDiffBytesPerFile` | 4194304 / 262144; diff collection budgets |
 | `GrepMaxMs` / `GrepMaxLines` | 10000 / 200000 per Grep call |
 | `CleanRunVote` | `NoResponse`; also `Approved`, `ApprovedWithSuggestions`, `None` |
@@ -166,9 +166,9 @@ Source: [ReviewOptions](../src/ReviewForge.Service/Reviews/ReviewOptions.cs).
 
 | Section | Supported keys and omitted defaults |
 |---|---|
-| `Resolve` | `Enabled=false`, `AllowedAuthors=[]`, `AllowedCommenters=[]`, `CommitAuthorName`/`CommitAuthorEmail` unset, `MaxThreadsPerRun=10`, `MaxWritableFiles=8`, `FixPassMaxIterations=8`, `CommitGranularity=PerThread`, `SetFixedStatus=false`, `VerifyCommand` unset, `VerifyTimeoutSeconds=600`, `DiscoveryEnabled=false`, `RequireCommand=false`, `TriageBatchSize=20` |
+| `Resolve` | `Enabled=false`, `AllowedAuthors=[]`, `AllowedCommenters=[]`, `CommitAuthorName`/`CommitAuthorEmail` unset, `MaxThreadsPerRun=10`, `MaxWritableFiles=8`, `FixPassMaxToolRounds=8`, `CommitGranularity=PerThread`, `SetFixedStatus=false`, `VerifyCommand` unset, `VerifyTimeoutSeconds=600`, `DiscoveryEnabled=false`, `RequireCommand=false`, `TriageBatchSize=20` |
 | `AutoFix` | `Enabled=false`, `AllowedAuthors=[]`, `AllowedRuleIds=[]`, `AllowAllRules=false`, `MaxFixesPerRun=3` |
-| `VerifyFindings` | `Enabled=false`, `ContextLines=20`, `MaxIterations=25`, `TimeoutSeconds=600` |
+| `VerifyFindings` | `Enabled=false`, `ContextLines=20`, `MaxToolRounds=25`, `TimeoutSeconds=600` |
 | `ApiDocs` | `Enabled=false`, `Title="reviewforge API"`, `Version="v1"` |
 
 Resolve requires allowed creators and commit identity when enabled. An empty commenter
@@ -181,7 +181,7 @@ AutoFix requires allowed authors and eligible registered rules. `Enabled=true` w
 Resolve is the sole code-edit/commit/push path.
 
 Verification has no separate aggregate tool-call, token or starting-prompt character budget.
-Context compaction uses `Review:CompactionTokenThreshold`; iteration and timeout controls remain active.
+Context compaction uses `Review:CompactionTokenThreshold`; tool-round and timeout controls remain active.
 The removed `VerifyFindings:MaxToolCalls`, `MaxTokens` and `MaxPromptChars` keys have no effect
 and should be deleted from local configuration and environment overrides.
 
@@ -192,6 +192,14 @@ Rename existing `Review:MaxContextTokens` overrides to `Review:CompactionTokenTh
 (including environment variables). The old key is no longer bound. Remove `Review:MaxDiffChars`
 and `Review:MaxDiffCharsPerFile`: prompts retain the collected diff without a second truncation.
 The `MaxDiffBytes` collection limits remain active.
+
+Rename `Review:MaxIterations` and `VerifyFindings:MaxIterations` overrides to `MaxToolRounds`
+in their respective sections, and `Resolve:FixPassMaxIterations` to `Resolve:FixPassMaxToolRounds`.
+The old names are no longer bound. Each tool round can contain multiple tool calls. The SDK can
+send an additional final-response request after the round allowance is exhausted. Transient
+transport retries have their own maximum of three attempts per request; they do not consume tool
+rounds. Verifier format repair starts a fresh invocation with a fresh round allowance, but shares
+the stage timeout. These settings are loop protections, not aggregate request or spending caps.
 
 Discussion comparison has no finding-count cap and sends one finding with all eligible discussions
 per request. Its fixed 64000-character input guard includes instructions; it never trims discussions

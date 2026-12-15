@@ -18,8 +18,8 @@ public sealed class ReviewOptions
     /// <summary>History token threshold that triggers compaction, not a hard context or spending cap.</summary>
     public int CompactionTokenThreshold { get; init; } = 150_000;
 
-    /// <summary>Review-agent iteration cap.</summary>
-    public int MaxIterations { get; init; } = 30;
+    /// <summary>Maximum tool-call rounds per agent invocation, excluding retries and the final response request.</summary>
+    public int MaxToolRounds { get; init; } = 30;
 
     /// <summary>Reviewer vote on clean runs: NoResponse | Approved | ApprovedWithSuggestions | None.</summary>
     public string CleanRunVote { get; init; } = "NoResponse";

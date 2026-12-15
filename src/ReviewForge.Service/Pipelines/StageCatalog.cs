@@ -160,7 +160,7 @@ public sealed class StageCatalog
                 _ResolveOptions.MaxThreadsPerRun, _ResolveOptions.MaxWritableFiles,
                 _LoggerFactory.CreateLogger<PlanFixesStage>()),
             StageId.ApplyFixes => new ApplyFixesStage(
-                build.Agent, _ResolveOptions.FixPassMaxIterations,
+                build.Agent, _ResolveOptions.FixPassMaxToolRounds,
                 _LoggerFactory.CreateLogger<ApplyFixesStage>()),
             StageId.VerifyBuild => new VerifyBuildStage(
                 _ProcessRunner,

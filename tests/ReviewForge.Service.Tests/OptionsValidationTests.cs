@@ -75,8 +75,8 @@ public class OptionsValidationTests
         using var provider = services.BuildServiceProvider();
         var shipped = provider.GetRequiredService<IOptions<VerifyFindingsOptions>>().Value;
 
-        Assert.Equal(25, defaults.MaxIterations);
-        Assert.Equal(defaults.MaxIterations, shipped.MaxIterations);
+        Assert.Equal(25, defaults.MaxToolRounds);
+        Assert.Equal(defaults.MaxToolRounds, shipped.MaxToolRounds);
     }
 
     [Fact]

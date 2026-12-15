@@ -50,7 +50,7 @@ failed stage fails the run.
 | 3  | prepare-repository | clone/reuse checkout, checkout head, unified diff → DiffIndex                                                                                                                                                                               |
 | 4  | classify-run       | re-fetches threads (new comments?), full vs follow-up, pending human replies                                                                                                                                                                |
 | 5  | enrich-context     | optional code-review-graph payload into the context store (fail-safe)                                                                                                                                                                       |
-| 6  | execute-reasoning  | agent loop: repo read tools + record_finding/record_uncertainty/task_done, sliding-window compaction, iteration cap, findings streamed to per-run `findings/{runId}.jsonl` files                                                            |
+| 6  | execute-reasoning  | agent loop: repo read tools + record_finding/record_uncertainty/task_done, sliding-window compaction, tool-round cap, findings streamed to per-run `findings/{runId}.jsonl` files                                                            |
 | 7  | validate-findings  | re-anchors via snippet (AnchorResolver); rejects missing anchors and findings outside changed lines; weak snippets are downgraded to general comments                                                                                       |
 | 8  | compare-findings   | bounded fast-tier comparison against fresh Active/Pending discussions from any reviewer; clear duplicates stay visible but receive no repeated finding comment or automatic fix |
 | 9  | auto-fix-findings  | prepares bounded deterministic suggestions for allowlisted authors and rules (off by default); never edits or pushes                                                                                                                     |
@@ -250,7 +250,7 @@ set. Enable writes only after reviewing triage and evidence-downgrade metrics.
   "CommitAuthorEmail": "review-bot@email.de",
   "MaxThreadsPerRun": 10,
   "MaxWritableFiles": 8,
-  "FixPassMaxIterations": 8,
+  "FixPassMaxToolRounds": 8,
   "CommitGranularity": "PerThread",
   "SetFixedStatus": false,
   "VerifyCommand": null,
@@ -459,7 +459,7 @@ For confirmed issues, an explicit rejected suggestion removes only that field fr
 persistence/publication. Missing or unknown suggestion verdicts, and issue abstention, retain
 the original suggestion. The verifier never invents replacement text or changes severity.
 Ordinary provider failures retain existing fail-open behavior; strict drafts fail visibly.
-Verification retains iteration and wall-clock controls, but has no separate aggregate tool-call,
+Verification retains tool-round and wall-clock controls, but has no separate aggregate tool-call,
 token or starting-prompt character budget. Context compaction uses `Review:CompactionTokenThreshold`.
 One malformed JSON response may be repaired by a separate format-repair run within the stage timeout.
 The shared agent retry layer owns transient retries.
@@ -472,7 +472,7 @@ Stage diagnostics expose per-stage outcomes, timings and provider-reported token
 "VerifyFindings": {
   "Enabled": false,       // master switch; false = byte-identical pipeline
   "ContextLines": 15,     // starting file context quoted around each anchor
-  "MaxIterations": 25,    // chat invocations, including transient retries and format repair
+  "MaxToolRounds": 25,    // per invocation; excludes transport retries and the final request
   "TimeoutSeconds": 600  // shared by the entire verification stage
 }
 ```

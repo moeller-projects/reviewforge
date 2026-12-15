@@ -22,7 +22,7 @@ public sealed class ConfigFileTests
 
         var review = provider.GetRequiredService<IOptions<ReviewOptions>>().Value;
         Assert.Equal(150_000, review.CompactionTokenThreshold);
-        Assert.Equal(30, review.MaxIterations);
+        Assert.Equal(30, review.MaxToolRounds);
         Assert.Equal(4 * 1024 * 1024, review.MaxDiffBytes);
         Assert.Equal(256 * 1024, review.MaxDiffBytesPerFile);
         Assert.Equal(10_000, review.GrepMaxMs);
@@ -35,7 +35,7 @@ public sealed class ConfigFileTests
         Assert.False(verification.Enabled);
         Assert.Equal(20, verification.ContextLines);
         Assert.Equal(600, verification.TimeoutSeconds);
-        Assert.Equal(25, verification.MaxIterations);
+        Assert.Equal(25, verification.MaxToolRounds);
         Assert.False(provider.GetRequiredService<IOptions<ResolveOptions>>().Value.Enabled);
         Assert.False(provider.GetRequiredService<IOptions<AutoFixOptions>>().Value.Enabled);
         Assert.False(provider.GetRequiredService<IOptions<ApiDocsOptions>>().Value.Enabled);
@@ -61,19 +61,19 @@ public sealed class ConfigFileTests
             var file = Path.Combine(directory, "override.toml");
             File.WriteAllText(file, """
                 [Review]
-                MaxIterations = 41
+                MaxToolRounds = 41
                 CompactionTokenThreshold = 123456
                 [VerifyFindings]
-                MaxIterations = 12
+                MaxToolRounds = 12
                 """);
             using var environment = new EnvironmentVariableScope();
-            environment.Set("REVIEWFORGE_CONFIG_TEST_Review__MaxIterations", "42");
+            environment.Set("REVIEWFORGE_CONFIG_TEST_Review__MaxToolRounds", "42");
             environment.Set("REVIEWFORGE_CONFIG_TEST_Review__GrepMaxLines", "12345");
-            environment.Set("REVIEWFORGE_CONFIG_TEST_VerifyFindings__MaxIterations", "15");
+            environment.Set("REVIEWFORGE_CONFIG_TEST_VerifyFindings__MaxToolRounds", "15");
             var configuration = ShippedConfiguration()
                 .AddTomlFile(file, optional: false)
                 .AddEnvironmentVariables("REVIEWFORGE_CONFIG_TEST_")
-                .AddCommandLine(["--Review:MaxIterations", "43"])
+                .AddCommandLine(["--Review:MaxToolRounds", "43"])
                 .Build();
             var services = new ServiceCollection();
             services.AddLogging();
@@ -81,10 +81,10 @@ public sealed class ConfigFileTests
             using var provider = services.BuildServiceProvider();
 
             var review = provider.GetRequiredService<IOptions<ReviewOptions>>().Value;
-            Assert.Equal(43, review.MaxIterations);
+            Assert.Equal(43, review.MaxToolRounds);
             Assert.Equal(123456, review.CompactionTokenThreshold);
             Assert.Equal(12345, review.GrepMaxLines);
-            Assert.Equal(15, provider.GetRequiredService<IOptions<VerifyFindingsOptions>>().Value.MaxIterations);
+            Assert.Equal(15, provider.GetRequiredService<IOptions<VerifyFindingsOptions>>().Value.MaxToolRounds);
         }
         finally
         {

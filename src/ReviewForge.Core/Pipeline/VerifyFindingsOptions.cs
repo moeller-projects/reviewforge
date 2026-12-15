@@ -16,10 +16,10 @@ public sealed class VerifyFindingsOptions
     [Range(3, 60)]
     public int ContextLines { get; init; } = 20;
 
-    /// <summary>Maximum chat-client invocations, including tool turns, transient retries and format repair.
-    /// Codex's bounded credential-refresh resend after HTTP 401 is not a model generation.</summary>
+    /// <summary>Maximum tool-call rounds per agent invocation, excluding retries and the final response request.
+    /// Format repair starts a fresh invocation with its own allowance within the stage timeout.</summary>
     [Range(1, 30)]
-    public int MaxIterations { get; init; } = 25;
+    public int MaxToolRounds { get; init; } = 25;
 
     /// <summary>Wall-clock cap for the entire agent session, including format repair.</summary>
     [Range(10, 3000)]
