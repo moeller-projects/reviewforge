@@ -12,8 +12,18 @@ namespace ReviewForge.Service;
 
 public static partial class ServiceCollectionExtensions
 {
-    private static IServiceCollection AddReviewForgeAdapters(this IServiceCollection services)
+    private static IServiceCollection AddReviewForgeAdapters(this IServiceCollection services, IConfiguration configuration)
     {
+        if (configuration.GetValue<bool>($"{AgentTraceOptions.SectionName}:Enabled"))
+        {
+            services.AddSingleton(sp =>
+            {
+                var options = sp.GetRequiredService<IOptions<AgentTraceOptions>>().Value;
+                return new FileAgentTraceWriter(options.Directory!, options.MaxPassBytes, options.MaxTotalBytes,
+                    options.RetentionDays, sp.GetRequiredService<TimeProvider>());
+            });
+            services.AddSingleton<IAgentTraceWriter>(sp => sp.GetRequiredService<FileAgentTraceWriter>());
+        }
         services.AddSingleton<IPersistenceInitializer>(sp =>
         {
             var opts = sp.GetRequiredService<IOptions<PersistenceOptions>>().Value;

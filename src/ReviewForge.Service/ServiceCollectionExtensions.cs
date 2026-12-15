@@ -6,7 +6,7 @@ public static partial class ServiceCollectionExtensions
     public static IServiceCollection AddReviewForge(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddReviewForgeOptions(configuration);
-        services.AddReviewForgeAdapters();
+        services.AddReviewForgeAdapters(configuration);
         services.AddReviewForgePipeline(configuration);
         services.AddReviewForgeSecurity(configuration);
         services.AddReviewForgeMcp();

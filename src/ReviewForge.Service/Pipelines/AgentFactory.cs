@@ -7,7 +7,8 @@ namespace ReviewForge.Service;
 public sealed class AgentFactory(
     IChatClientFactory chatClientFactory,
     IOptions<ReviewOptions> options,
-    ILoggerFactory loggerFactory)
+    ILoggerFactory loggerFactory,
+    IAgentTraceWriter? traceWriter = null)
 {
     public NativeReviewAgent Create()
     {
@@ -21,6 +22,6 @@ public sealed class AgentFactory(
             DebugLogging = review.AgentDebugLogging,
             GrepMaxMs = review.GrepMaxMs,
             GrepMaxLines = review.GrepMaxLines,
-        }, loggerFactory.CreateLogger<NativeReviewAgent>());
+        }, loggerFactory.CreateLogger<NativeReviewAgent>(), traceWriter);
     }
 }
