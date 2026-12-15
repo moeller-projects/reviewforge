@@ -1,8 +1,11 @@
 # Model-call profiling (legacy)
 
 For operators reading retained model metadata and maintainers preserving compatibility.
-New runs record neither detailed call profiling nor conversation transcripts. The legacy API
-and metadata tables remain readable; a missing profile means unavailable, not zero calls.
+New runs do not record detailed call profiles or database/API conversation transcripts.
+Separately opt-in [local agent traces](operations.md#local-agent-traces) export private,
+bounded session-history JSON/Markdown files and do not restore this legacy profiler.
+The legacy API and metadata tables remain readable; a missing profile means unavailable,
+not zero calls.
 For current stage diagnostics and costs, use [dashboard Execution](dashboard.md#summary-and-execution).
 
 ## Current compatibility contract
@@ -88,12 +91,14 @@ observed zero-call result. Historical states remain not-yet-available, skipped-n
 legacy-unavailable, expired, truncated, incomplete and observed-empty. Active reads never query
 detail storage. Historical metadata retains its original content-free schema, nullable
 usage/coverage and terminal-only access. Existing profiles remain readable, including expired and
-incomplete ones; new executions have no conversation transcript and no restored detailed profile.
+incomplete ones; new executions have no database/API conversation transcript or restored detailed profile.
+Optional local agent traces are independent and are never served through these routes.
 
 ### Historical post-run explorer (removed)
 
 The following describes the retired UI, not an available dashboard action. Use the legacy API for
-historical metadata; new runs have no conversation transcript to view.
+historical metadata; new runs have no conversation transcript to view in the dashboard.
+Optional local agent traces have no dashboard viewer or download endpoint.
 
 In the former **Execution** explorer, loading model calls opened a chronological timeline or a semantic table ordered chronologically or by observed duration. Type, outcome, model, tool, stage and duration filters, plus safe-metadata text search, apply **only to the current loaded page**. The browser requests at most 50 mixed provider/logical/attempt/tool records using the existing shared sequence cursor. Next/previous navigation replaces that page; it does not accumulate all details. The backend's shared 10,000-record cap and 1–100 endpoint page limit are unchanged. No filter claims server-wide or unloaded-page coverage.
 

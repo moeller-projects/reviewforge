@@ -29,7 +29,8 @@ schema files live under
 - Operational SQL remains in use for queue claims, conditional updates, JSON and ranked queries.
   Changing the schema mechanism does not replace those operations with tracked entities.
 - Migrations do not create or delete retired `SessionTranscripts` or
-  `SessionTranscriptMessages` tables. New executions have no transcript storage.
+  `SessionTranscriptMessages` tables. New executions have no database transcript storage;
+  opt-in local `AgentTrace` files do not change the schema.
 
 `InitialSqliteSchema.sql` creates the original fresh schema. **Add a new migration for every later
 schema change. Do not edit an applied migration or its SQL resource.**
