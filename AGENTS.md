@@ -126,6 +126,10 @@ with their existing implementations.
   Config sections: `Ado`, `Api`, `ApiDocs`, `AutoFix`, `Discovery`, `Git`, `Host`, `ModelProfiling`,
   `Persistence`, `Reasoning`, `Resolve`, `Review` (incl. `Review:Enrichment`), `VerifyFindings`, `Workspace`.
   Environment overrides use double underscore, e.g. `Review__MaxIterations=50`.
+  Keep TOML examples minimal; supported advanced overrides and defaults are documented in
+  `docs/configuration.md`. Model specs use `Reasoning:Models:Full` / `Fast` with independent
+  `Model` and `ReasoningEffort`; Fast inherits omitted values from Full. Legacy model keys
+  remain compatible across provider precedence.
 - Tests: xUnit, no mocking framework — hand-written fakes live in `ReviewForge.Testing`.
   Service tests run the real host in-process via `WebApplicationFactory<Program>` with
   fakes swapped in DI. `ScriptedChatClient` scripts the agent loop's tool calls.
