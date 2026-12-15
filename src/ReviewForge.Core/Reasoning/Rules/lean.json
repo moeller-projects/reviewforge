@@ -1,0 +1,37 @@
+{
+  "id": "lean",
+  "title": "Lean code rules",
+  "version": 1,
+  "activation": {
+    "always": true,
+    "extensions": [],
+    "pathPatterns": [],
+    "rootFiles": []
+  },
+  "rules": [
+    {
+      "id": "lean.reuse-existing",
+      "title": "Re-implements an existing repository helper",
+      "description": "Code added or changed in this diff duplicates an existing repository helper. Inspect the helper and affected callers; cite the helper as file:line and show a concrete behavioral divergence or an evidenced maintenance obligation that must now be implemented in both places. Recommend reuse only when the helper preserves this caller's required behavior. Do not record when the existing helper does not fit the caller, the duplication is intentional for different contracts, or the claim is merely fewer lines.",
+      "category": "style",
+      "defaultSeverity": "low",
+      "enabled": true
+    },
+    {
+      "id": "lean.platform-instead-of-custom",
+      "title": "Custom code duplicates an available platform facility",
+      "description": "Code added or changed in this diff hand-builds behavior already provided by the standard library, framework, an existing house component or an already-installed package. Name the available facility and changed lines it replaces; establish equivalent behavior for the supported callers, including accessibility, validation, error handling and lifetime or cancellation guarantees. Show the concrete defect or maintenance obligation avoided, not just a shorter implementation. Never suggest adding a new package or removing required behavior. Do not record when the custom code supplies a requirement the existing facility cannot meet.",
+      "category": "style",
+      "defaultSeverity": "low",
+      "enabled": true
+    },
+    {
+      "id": "lean.speculative-generality",
+      "title": "Unneeded abstraction or option adds a concrete maintenance burden",
+      "description": "This diff adds an abstraction, forwarding wrapper or option with no supported use and a demonstrated avoidable maintenance obligation. Use repo_grep and read callers, registrations, configuration bindings and repository conventions; cite file:line and the smallest safe deletion or inlining. A single implementation or an unset default alone does not prove something is unused. Do not record DI and test seams used by convention, public or external extension points, generated code, required deployment configuration or compatibility behavior. If external use or requirements cannot be established, record uncertainty rather than asserting the code is unnecessary.",
+      "category": "style",
+      "defaultSeverity": "low",
+      "enabled": true
+    }
+  ]
+}

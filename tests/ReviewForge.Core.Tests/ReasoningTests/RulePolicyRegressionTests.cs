@@ -64,6 +64,9 @@ public sealed class RulePolicyRegressionTests
     [InlineData("pipe.failure-masked", "always() alone")]
     [InlineData("sec.missing-authz", "global")]
     [InlineData("sec.insecure-config", "cookie purpose")]
+    [InlineData("lean.reuse-existing", "does not fit")]
+    [InlineData("lean.platform-instead-of-custom", "equivalent behavior")]
+    [InlineData("lean.speculative-generality", "DI and test seams")]
     public void Full_rule_descriptions_include_the_audited_counterexample(string ruleId, string qualifier)
     {
         var book = AllPacks();
