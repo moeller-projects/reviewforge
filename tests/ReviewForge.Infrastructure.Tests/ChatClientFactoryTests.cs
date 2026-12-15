@@ -3,6 +3,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
+using OpenAI.Responses;
 using ReviewForge.Core.Ports;
 using ReviewForge.Infrastructure.Chat;
 using ReviewForge.Infrastructure.Codex;
@@ -501,7 +502,7 @@ public class ChatClientFactoryTests
                 refresh_token = "private-refresh", account_id = "private-account" } }));
             var handler = new StreamingResponseHandler("""
                 event: response.completed
-                data: {"type":"response.completed","sequence_number":0,"response":{"id":"resp_1","object":"response","created_at":1760000000,"status":"completed","model":"gpt-5","output":[],"usage":{"input_tokens":8,"output_tokens":4,"total_tokens":12}}}
+                data: {"type":"response.completed","sequence_number":0,"response":{"id":"resp_1","object":"response","created_at":1760000000,"status":"completed","model":"gpt-5","output":[],"usage":{"input_tokens":8,"input_tokens_details":{"cached_tokens":3},"output_tokens":4,"output_tokens_details":{"reasoning_tokens":2},"total_tokens":12}}}
 
                 """);
             using var factory = new ChatClientFactory(new ChatProviderOptions {
@@ -510,6 +511,10 @@ public class ChatClientFactoryTests
                 new ChatOptions { ModelId = "gpt-5" }, TestContext.Current.CancellationToken);
             Assert.Equal(8, response.Usage!.InputTokenCount);
             Assert.Equal(4, response.Usage.OutputTokenCount);
+            Assert.Equal(12, response.Usage.TotalTokenCount);
+            Assert.Equal(3, response.Usage.CachedInputTokenCount);
+            Assert.Equal(2, response.Usage.ReasoningTokenCount);
+            Assert.Null(response.ConversationId);
         }
         finally { Directory.Delete(directory, true); }
     }
@@ -574,17 +579,24 @@ public class ChatClientFactoryTests
             using var factory = new ChatClientFactory(new ChatProviderOptions
             {
                 Provider = ChatProviderKind.OpenAiCodex,
-                Models = new() { Full = new() { Model = "openai-codex:gpt-5.6-luna" } },
+                Models = new() { Full = new() { Model = "openai-codex:gpt-5.6-luna", ReasoningEffort = ReasoningEffort.High } },
                 CredentialPath = credentialPath,
             }, handler);
 
+            var options = factory.CreateChatOptions(ChatTier.Full);
+            options.RawRepresentationFactory = _ => new CreateResponseOptions
+            {
+                StoredOutputEnabled = true, StreamingEnabled = false,
+            };
             var exception = await Assert.ThrowsAsync<ClientResultException>(() =>
-                factory.Create(ChatTier.Full).GetResponseAsync([new ChatMessage(ChatRole.User, "review")], new ChatOptions {ModelId = factory.ModelName(ChatTier.Full)}, TestContext.Current.CancellationToken));
+                factory.Create(ChatTier.Full).GetResponseAsync([new ChatMessage(ChatRole.User, "review")], options, TestContext.Current.CancellationToken));
 
             Assert.Equal((int) HttpStatusCode.BadRequest, exception.Status);
             using var body = JsonDocument.Parse(Assert.Single(handler.RequestBodies));
             Assert.False(body.RootElement.GetProperty("store").GetBoolean());
             Assert.True(body.RootElement.GetProperty("stream").GetBoolean());
+            Assert.Equal("gpt-5.6-luna", body.RootElement.GetProperty("model").GetString());
+            Assert.Equal("high", body.RootElement.GetProperty("reasoning").GetProperty("effort").GetString());
         }
         finally
         {
@@ -626,6 +638,73 @@ public class ChatClientFactoryTests
                 Assert.False(result.AdditionalProperties?.ContainsKey("reviewforge.profile.outcome") ?? false);
             }
 
+        }
+        finally { Environment.SetEnvironmentVariable("OPENAI_API_KEY", previous); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Responses_factory_preserves_raw_options_and_rejects_remote_history(bool streaming)
+    {
+        var previous = Environment.GetEnvironmentVariable("OPENAI_API_KEY");
+        Environment.SetEnvironmentVariable("OPENAI_API_KEY", "test-key");
+        try
+        {
+            using var handler = new CaptureRequestHandler(HttpStatusCode.BadRequest);
+            using var factory = new ChatClientFactory(new ChatProviderOptions
+            {
+                Provider = ChatProviderKind.OpenAi,
+                Models = new() { Full = new() { Model = "gpt-5" } },
+            }, handler);
+            var client = factory.Create(ChatTier.Full);
+            async Task SendAsync(ChatOptions options)
+            {
+                if (streaming)
+                {
+                    await foreach (var _ in client.GetStreamingResponseAsync(
+                                       [new(ChatRole.User, "continue")], options, TestContext.Current.CancellationToken)) { }
+                }
+                else
+                {
+                    await client.GetResponseAsync([new(ChatRole.User, "continue")], options,
+                        TestContext.Current.CancellationToken);
+                }
+            }
+
+            foreach (var id in new[] { "conv_session", "resp_previous" })
+                await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(new() { ConversationId = id }));
+            foreach (var raw in new CreateResponseOptions[]
+                     {
+                         new() { PreviousResponseId = "resp_previous" },
+                         new() { ConversationOptions = new("conv_session") },
+                     })
+                await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(new() { RawRepresentationFactory = _ => raw }));
+            Assert.Empty(handler.RequestBodies);
+
+            IChatClient? rawOwner = null;
+            await Assert.ThrowsAsync<ClientResultException>(() => SendAsync(new()
+            {
+                ModelId = "chat-model",
+                Instructions = "chat instructions",
+                RawRepresentationFactory = owner =>
+                {
+                    rawOwner = owner;
+                    return new CreateResponseOptions
+                    {
+                        Model = "raw-model", Instructions = "raw instructions", StoredOutputEnabled = true,
+                    };
+                },
+            }));
+
+            Assert.NotNull(rawOwner!.GetService<ResponsesClient>());
+            using var body = JsonDocument.Parse(Assert.Single(handler.RequestBodies));
+            Assert.Equal("raw-model", body.RootElement.GetProperty("model").GetString());
+            Assert.Equal($"raw instructions{Environment.NewLine}chat instructions",
+                body.RootElement.GetProperty("instructions").GetString());
+            Assert.False(body.RootElement.GetProperty("store").GetBoolean());
+            Assert.False(body.RootElement.TryGetProperty("previous_response_id", out _));
+            Assert.False(body.RootElement.TryGetProperty("conversation", out _));
         }
         finally { Environment.SetEnvironmentVariable("OPENAI_API_KEY", previous); }
     }
@@ -778,6 +857,25 @@ public class ChatClientFactoryTests
             Assert.Equal(2, Assert.Single(updates.SelectMany(u => u.Contents).OfType<UsageContent>()).Details.InputTokenCount);
             using var body = JsonDocument.Parse(handler.RequestBody!);
             Assert.Equal("echo", body.RootElement.GetProperty("tools")[0].GetProperty("name").GetString());
+
+            var response = updates.ToChatResponse();
+            Assert.Null(response.ConversationId);
+            var history = response.Messages.Append(new ChatMessage(ChatRole.Tool,
+                [new FunctionResultContent(call.CallId, "ok")]));
+            await foreach (var _ in factory.Create(ChatTier.Full).GetStreamingResponseAsync(
+                               history, options, TestContext.Current.CancellationToken)) { }
+            using var nextBody = JsonDocument.Parse(handler.RequestBody!);
+            var input = nextBody.RootElement.GetProperty("input").EnumerateArray().ToArray();
+            var replayedCall = Assert.Single(input, item => item.GetProperty("type").GetString() == "function_call" &&
+                item.GetProperty("call_id").GetString() == "call_1");
+            Assert.Equal("echo", replayedCall.GetProperty("name").GetString());
+            using var arguments = JsonDocument.Parse(replayedCall.GetProperty("arguments").GetString()!);
+            Assert.Equal("ok", arguments.RootElement.GetProperty("value").GetString());
+            Assert.Contains(input, item => item.GetProperty("type").GetString() == "function_call_output" &&
+                item.GetProperty("call_id").GetString() == "call_1" &&
+                item.GetProperty("output").GetString() == "ok");
+            Assert.False(nextBody.RootElement.GetProperty("store").GetBoolean());
+            Assert.False(nextBody.RootElement.TryGetProperty("previous_response_id", out _));
         }
         finally
         {
