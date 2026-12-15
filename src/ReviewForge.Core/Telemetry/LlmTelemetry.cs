@@ -23,7 +23,7 @@ public static class LlmTelemetry
         ReviewForgeTelemetry.Meter.CreateHistogram<int>("reviewforge.agent.iterations", "{iteration}"); // model turns per review
 
     public static readonly Counter<long> AgentTaskDoneMissing =
-        ReviewForgeTelemetry.Meter.CreateCounter<long>("reviewforge.agent.task_done_missing_total"); // hit iteration cap w/o task_done — tags: model
+        ReviewForgeTelemetry.Meter.CreateCounter<long>("reviewforge.agent.task_done_missing_total"); // hit tool-round cap w/o task_done — tags: model
 
     public static void RegisterGauges(Func<int> llmInflight)
     {

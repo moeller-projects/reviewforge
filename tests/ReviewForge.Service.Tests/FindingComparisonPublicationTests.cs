@@ -112,6 +112,8 @@ public sealed class FindingComparisonPublicationTests
     [InlineData("source-head", "head-changed")]
     [InlineData("changed-during-comparison", "head-changed")]
     [InlineData("provider", "comparison-unavailable")]
+    [InlineData("timeout", "comparison-timeout")]
+    [InlineData("deadline", "comparison-timeout")]
     [InlineData("storage", "comparison-unavailable")]
     [InlineData("ordinary", "run-not-publishable")]
     [InlineData("failed", "run-not-publishable")]
@@ -131,6 +133,8 @@ public sealed class FindingComparisonPublicationTests
             _Source.BeforeGetPullRequest = () => { if (++reads == 2) _Source.Pr = _Source.Pr with { SourceCommitSha = "changed" }; };
         }
         if (scenario == "provider") _Chat.ThrowOnResponse = new IOException("private provider details");
+        if (scenario == "timeout") _Chat.ThrowOnResponse = new TimeoutException("private timeout details");
+        if (scenario == "deadline") _Chat.ThrowOnResponse = new OperationCanceledException("private deadline details");
         if (scenario == "storage") _Store.ThrowOnComparisonSave = new IOException("private storage details");
         if (scenario == "ordinary") _Store.Runs[0] = run with { Pipeline = nameof(RunKind.Review) };
         if (scenario == "failed") _Store.Runs[0] = run with { Success = false };
@@ -145,6 +149,57 @@ public sealed class FindingComparisonPublicationTests
             new(scenario == "invalid-head" ? "" : scenario == "request-head" ? "wrong" : run.HeadSha), TestContext.Current.CancellationToken);
         Assert.False(result.Accepted);
         Assert.Equal(code, result.ErrorCode);
+        Assert.Empty(_Source.Replies);
+        Assert.Empty(_Source.PostedFindings);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Large_discussions_are_compared_intact_during_refresh_and_selected_publication(bool publish)
+    {
+        var (run, id) = await Draft();
+        Discussion();
+        _Source.Threads[0] = _Source.Threads[0] with
+        {
+            Comments = [new("human", "Reviewer", false, new string('x', 100_000), DateTimeOffset.UtcNow)],
+        };
+
+        Verdict("Duplicate");
+        var accepted = publish
+            ? (await _Drafts.PublishSelectedAsync(run.Id, new(run.HeadSha, [new(id, 1)]), TestContext.Current.CancellationToken)).Accepted
+            : (await _Drafts.CompareAsync(run.Id, new(run.HeadSha), TestContext.Current.CancellationToken)).Accepted;
+
+        Assert.True(accepted);
+        Assert.Equal(1, _Chat.Calls);
+        var prompt = JsonSerializer.Deserialize<JsonElement>(_Chat.Received[0].Last().Text!);
+        Assert.Equal(new string('x', 100_000), prompt.GetProperty("discussions")[0].GetProperty("comments")[0].GetProperty("text").GetString());
+        Assert.False(_Store.Runs[0].Findings[0].PublicationAttempted);
+        Assert.Equal(FindingComparisonStatus.Duplicate, _Store.Runs[0].FindingObservations![0].Comparison!.Status);
+        Assert.Empty(_Source.Replies);
+        Assert.Empty(_Source.PostedFindings);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Caller_cancellation_keeps_each_boundary_contract_and_internal_cancellation_reports_timeout(bool publish, bool callerCancelled)
+    {
+        var (run, id) = await Draft();
+        Discussion();
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        _Chat.ThrowOnResponse = new OperationCanceledException("private deadline details");
+        if (callerCancelled) _Chat.CancelOnResponseFailure = cancellation;
+
+        async Task<string?> Execute() => publish
+            ? (await _Drafts.PublishSelectedAsync(run.Id, new(run.HeadSha, [new(id, 1)]), cancellation.Token)).ErrorCode
+            : (await _Drafts.CompareAsync(run.Id, new(run.HeadSha), cancellation.Token)).ErrorCode;
+        if (callerCancelled && !publish) await Assert.ThrowsAnyAsync<OperationCanceledException>(Execute);
+        else Assert.Equal(callerCancelled ? "publication-failed" : "comparison-timeout", await Execute());
+
+        Assert.False(_Store.Runs[0].Findings[0].PublicationAttempted);
         Assert.Empty(_Source.Replies);
         Assert.Empty(_Source.PostedFindings);
     }
@@ -391,7 +446,7 @@ public sealed class FindingComparisonPublicationTests
         else _Chat.ThrowOnResponse = new TimeoutException("private provider failure");
         var result = await _Drafts.PublishSelectedAsync(run.Id, new(run.HeadSha, [new(id, 1)]), TestContext.Current.CancellationToken);
         Assert.False(result.Accepted);
-        Assert.Equal("comparison-unavailable", result.ErrorCode);
+        Assert.Equal(storage ? "comparison-unavailable" : "comparison-timeout", result.ErrorCode);
         Assert.Equal(PublishFindingStatus.NotAttempted, Assert.Single(result.Findings).Status);
         Assert.Empty(_Source.PostedFindings);
         Assert.False(_Store.Runs[0].Findings[0].PublicationAttempted);

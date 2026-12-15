@@ -15,8 +15,6 @@ namespace ReviewForge.Core.Pipeline.Stages;
 /// </summary>
 public sealed class ExecuteReasoningStage(
     NativeReviewAgent agent,
-    int maxDiffChars,
-    int maxDiffCharsPerFile,
     string? findingsDir = null,
     bool trivialDiffSkipEnabled = true,
     ILogger<ExecuteReasoningStage>? logger = null) : IReviewStage
@@ -123,8 +121,7 @@ public sealed class ExecuteReasoningStage(
         ctx.Reasoning = ctx.Reasoning with { RuleBook = ruleBook };
         var prompt = PromptBuilder.Build(new PromptInput(
             Pr: ctx.RequirePullRequest(), Kind: ctx.Classification.Kind, WorkItems: ctx.Fetch.WorkItems, ChangedFiles: ctx.Fetch.ChangedFiles,
-            PendingReplies: ctx.Classification.PendingReplies, DiffText: ctx.Repository.DiffText, Enrichment: null, ContextNames: ctx.Reasoning.ContextStore.Names,
-            MaxDiffChars: maxDiffChars, MaxDiffCharsPerFile: maxDiffCharsPerFile));
+            PendingReplies: ctx.Classification.PendingReplies, DiffText: ctx.Repository.DiffText, Enrichment: null, ContextNames: ctx.Reasoning.ContextStore.Names));
         logger?.LogDebug("calling reasoning agent for {Pr}: tier={Tier}, rootFileCount={RootFileCount}, contextCount={ContextCount}",
             ctx.Pr, ctx.Classification.Kind == ReviewKind.FollowUp ? ChatTier.Fast : ChatTier.Full, rootFiles.Length,
             ctx.Reasoning.ContextStore.Names.Count);

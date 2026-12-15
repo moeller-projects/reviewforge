@@ -96,9 +96,9 @@ internal sealed class DraftFindingPublisher(
                     await store.SaveFindingComparisonsAsync(run.Id, run.HeadSha,
                         comparedFindings.ToDictionary(f => f.Key, f => f.Value.Comparison!, StringComparer.Ordinal), ct).ConfigureAwait(false);
             }
-            catch (Exception) when (!throwOnFailure && !ct.IsCancellationRequested)
+            catch (Exception ex) when (!throwOnFailure && !ct.IsCancellationRequested)
             {
-                return new(false, "comparison-unavailable", outcomes);
+                return new(false, ex is TimeoutException or OperationCanceledException ? "comparison-timeout" : "comparison-unavailable", outcomes);
             }
             var botId = (await source.GetCurrentUserAsync(ct).ConfigureAwait(false)).Id;
             var completedKeys = new Dictionary<string, int?>(StringComparer.Ordinal);

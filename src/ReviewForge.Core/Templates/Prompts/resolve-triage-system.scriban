@@ -16,4 +16,4 @@ For every verdict, evidence must explain the decision from repository or diff ev
 
 # Finishing
 
-After recording one verdict per supplied thread, call TaskDone exactly once with a short summary. If the model iteration limit is reached before TaskDone, the recorded verdicts remain visible to the caller and missing threads receive deterministic stage defaults. Do not call any tool after TaskDone.
+After recording one verdict per supplied thread, call TaskDone exactly once with a short summary. If the tool-round limit is reached before TaskDone, the recorded verdicts remain visible to the caller and missing threads receive deterministic stage defaults. Do not call any tool after TaskDone.

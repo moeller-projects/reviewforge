@@ -50,7 +50,7 @@ failed stage fails the run.
 | 3  | prepare-repository | clone/reuse checkout, checkout head, unified diff → DiffIndex                                                                                                                                                                               |
 | 4  | classify-run       | re-fetches threads (new comments?), full vs follow-up, pending human replies                                                                                                                                                                |
 | 5  | enrich-context     | optional code-review-graph payload into the context store (fail-safe)                                                                                                                                                                       |
-| 6  | execute-reasoning  | agent loop: repo read tools + record_finding/record_uncertainty/task_done, sliding-window compaction, iteration cap, findings streamed to per-run `findings/{runId}.jsonl` files                                                            |
+| 6  | execute-reasoning  | agent loop: repo read tools + record_finding/record_uncertainty/task_done, sliding-window compaction, tool-round cap, findings streamed to per-run `findings/{runId}.jsonl` files                                                            |
 | 7  | validate-findings  | re-anchors via snippet (AnchorResolver); rejects missing anchors and findings outside changed lines; weak snippets are downgraded to general comments                                                                                       |
 | 8  | compare-findings   | bounded fast-tier comparison against fresh Active/Pending discussions from any reviewer; clear duplicates stay visible but receive no repeated finding comment or automatic fix |
 | 9  | auto-fix-findings  | prepares bounded deterministic suggestions for allowlisted authors and rules (off by default); never edits or pushes                                                                                                                     |
@@ -62,7 +62,7 @@ failed stage fails the run.
 `ReviewContext` stores stage outputs in typed groups: `Fetch`, `Repository`, `Classification`, `Reasoning`, `Validation`, `AutoFix`, `Triage`, and `Published`. Resolve runs additionally initialize `Resolve`; review runs leave it null. Repository preparation owns its overlapping thread-refresh and enrichment work, canceling and observing those tasks when the context is disposed.
 
 `enqueue_review_draft` runs through validation, required finding verification and discussion comparison, then persists only findings from that draft. It omits autofix, triage, and publication. Draft findings remain separate from ordinary review
-dedupe history. Verification must be enabled with `VerifyFindings:Enabled=true`; draft runs fail if the configured finding cap, prompt budget, unavailable evidence, verifier failure, abstention, or missing verdict prevents complete verification. Ordinary review retains the verifier's
+dedupe history. Verification must be enabled with `VerifyFindings:Enabled=true`; draft runs fail if unavailable evidence, verifier failure, or a missing verdict prevents complete verification. Ordinary review retains the verifier's
 fail-open behavior. Use `get_review_findings(runId)` to inspect results and `publish_review_findings(runId, findingIds?)` to explicitly post all or selected findings. Publication is rejected if the PR head differs from the reviewed head; retries
 reconcile findings already posted. Both MCP and dashboard publication repeat comparison against fresh discussions before the first write.
 
@@ -85,8 +85,9 @@ known-key rows; drafts retain them for fresh publication-time assessment. A late
 when the covering discussion closes. Matching bot threads are protected from triage closure, and comparison
 never advances the processed-comment watermark. Retired `/fixit` comments never trigger a review or advance the watermark.
 
-Comparison is bounded to 100 findings, 64,000 characters per prompt and 120 seconds overall. Oversized input,
-invalid responses and provider failures stop the run or publication visibly rather than omitting discussions
+Comparison has no finding-count or prompt-character cap and retains a 120-second overall timeout.
+All eligible discussions are sent intact for each finding; provider context-window limits still apply.
+Invalid responses and provider failures stop the run or publication visibly rather than omitting discussions
 or silently posting unchecked findings. Completed drafts also offer **Compare with current threads**:
 it refreshes comparison metadata for eligible unpublished findings without approval or PR-host writes.
 Unknown publication intents must be reconciled first. Publication always repeats the check; there are no duplicate overrides.
@@ -250,7 +251,7 @@ set. Enable writes only after reviewing triage and evidence-downgrade metrics.
   "CommitAuthorEmail": "review-bot@email.de",
   "MaxThreadsPerRun": 10,
   "MaxWritableFiles": 8,
-  "FixPassMaxIterations": 8,
+  "FixPassMaxToolRounds": 8,
   "CommitGranularity": "PerThread",
   "SetFixedStatus": false,
   "VerifyCommand": null,
@@ -399,9 +400,9 @@ Runtime and EF tooling share configuration and database-path resolution. See
 - `Review:Enrichment:SymbolUsageEnabled` — enables symbol-usage context enrichment
   (default false).
   `VerifyFindings` remains a separate option.
-- Diff budgets: `Review:MaxDiffChars` (200k) / `MaxDiffCharsPerFile` (40k) and
-  `MaxDiffBytes` (4 MiB) / `MaxDiffBytesPerFile` (256 KiB); oversized diffs are truncated
-  with a marker. `Review:DiffExcludeGlobs` replaces the default exclusion set
+- Diff collection budgets: `Review:MaxDiffBytes` (4 MiB) / `MaxDiffBytesPerFile`
+  (256 KiB); oversized diffs are truncated with a marker. Prompt building preserves the
+  collected diff without a second truncation. `Review:DiffExcludeGlobs` replaces the default exclusion set
   (lockfiles, generated code) when set.
 
 ## Auto-fix (off by default)
@@ -446,43 +447,34 @@ Issue outcomes are `confirmed`, `rejected`, or `insufficient-context`; uncertain
 confirmation nor disproof. Severity disagreement alone does not remove a valid defect.
 
 Only complete claim/suggestion/code sections are submitted. Missing or unusable slices record
-`Unverified` / `context-unavailable`; sections exceeding the context budget record `Unverified`
-/ `prompt-budget`. Model abstention records `Unverified` / `insufficient-context`, with the
+`Unverified` / `context-unavailable`. Model abstention records `Unverified` / `insufficient-context`, with the
 verifier's explanation stored separately. Original candidate observations remain intact.
 Ordinary reviews retain skipped/abstained findings. Drafts complete with model abstentions.
 Unverified findings can be published after explicit human approval for the reviewed head;
 approval does not change their verification status. Publish-all skips unapproved unverified
-findings. Rejected and failed verification outcomes remain blocked. Strict drafts still fail on preflight context/budget
-limits, missing verdicts, malformed output or provider errors.
+findings. Rejected and failed verification outcomes remain blocked. Strict drafts still fail on unavailable preflight context,
+missing verdicts, malformed output or provider errors.
 A preflight failure or an entirely skipped ordinary batch makes no verifier request.
 
 For confirmed issues, an explicit rejected suggestion removes only that field from accepted
 persistence/publication. Missing or unknown suggestion verdicts, and issue abstention, retain
 the original suggestion. The verifier never invents replacement text or changes severity.
 Ordinary provider failures retain existing fail-open behavior; strict drafts fail visibly.
-The entire agent session shares chat-invocation, tool-call, token and wall-clock budgets. One malformed
-JSON response may be repaired within the same session and budgets, not a second review run.
-Token limits use provider-reported usage when available and conservative UTF-8 byte estimates
-otherwise; a response exceeding reported usage limits fails before further tool dispatch.
-Each request reserves estimated input plus bounded output before dispatch; failed requests
-keep that reservation when consumption is unknown. SDK-hidden transient retries are disabled;
-the shared agent retry layer owns retries so they count against verification budgets.
+Verification retains tool-round and wall-clock controls, but has no separate aggregate tool-call,
+token or starting-prompt character budget. Context compaction uses `Review:CompactionTokenThreshold`.
+One malformed JSON response may be repaired by a separate format-repair run within the stage timeout.
+The shared agent retry layer owns transient retries.
 Codex's existing one-time credential refresh/resend after HTTP 401 is preserved: it can add
 an HTTP attempt inside one chat invocation, but does not repeat an authenticated generation.
-The configured character budget bounds starting finding context; fixed instructions and tool
-schemas are additional. Repository reads retain the existing line caps and secret/path guards.
+Repository reads retain the existing line caps and secret/path guards.
 Stage diagnostics expose per-stage outcomes, timings and provider-reported token usage.
 
 ```json
 "VerifyFindings": {
   "Enabled": false,       // master switch; false = byte-identical pipeline
-  "MaxFindings": 20,      // highest-severity first; the rest pass unverified
   "ContextLines": 15,     // starting file context quoted around each anchor
-  "MaxIterations": 25,    // chat invocations, including transient retries and format repair
-  "MaxToolCalls": 12,     // aggregate repository/context calls
-  "MaxTokens": 100000,    // aggregate input/output tokens or conservative estimates
-  "TimeoutSeconds": 60,   // shared by the entire verification session
-  "MaxPromptChars": 24000 // finding-context cap; complete sections only
+  "MaxToolRounds": 25,    // per invocation; excludes transport retries and the final request
+  "TimeoutSeconds": 600  // shared by the entire verification stage
 }
 ```
 

@@ -600,7 +600,7 @@ public partial class ReviewWorkerTests
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var workerTask = h.Worker.StartAsync(cts.Token);
-        for (var i = 0; i < 200 && h.Tracker.Get(runId)?.State != RunState.Skipped; i++)
+        for (var i = 0; i < 200 && (h.Tracker.Get(runId)?.State != RunState.Skipped || h.Claims.IsHeldBy(Key, runId)); i++)
             await Task.Delay(25, TestContext.Current.CancellationToken);
 
         Assert.Equal(RunState.Skipped, h.Tracker.Get(runId)?.State);

@@ -45,7 +45,7 @@ public sealed class VerifyFindingsStageTests : IDisposable
             ctx.Fetch = ctx.Fetch with { PullRequest = source.Pr, ChangedFileManifest = [new("src/A.cs", ChangedFileType.Edit)] };
             ctx.Repository = ctx.Repository with { DiffText = "diff --git a/src/A.cs b/src/A.cs\n--- a/src/A.cs\n+++ b/src/A.cs\n@@ -2 +2 @@\n-return 0;\n+var query = raw;\n" };
             ctx.Repository = ctx.Repository with { Diff = ReviewForge.Core.Analysis.DiffIndex.Parse(ctx.Repository.DiffText) };
-            await new ExecuteReasoningStage(agent, 24_000, 12_000, trivialDiffSkipEnabled: false).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+            await new ExecuteReasoningStage(agent, trivialDiffSkipEnabled: false).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
             var captured = Assert.IsType<RuleBook>(ctx.Reasoning.RuleBook);
             Assert.Equal(original, captured.Rules["general.other"].Description);
             ctx.Validation = ctx.Validation with { AcceptedFindings = ctx.RequireResult().Findings };
@@ -199,19 +199,19 @@ public sealed class VerifyFindingsStageTests : IDisposable
     }
 
     [Fact]
-    public async Task Grading_excludes_capped_deterministic_skipped_and_invented_keys()
+    public async Task Grading_excludes_deterministic_skipped_and_invented_keys()
     {
         using var ctx = Ctx(Finding("confirmed", "critical"), Finding("skipped", "high") with { Anchor = null },
-            Finding("capped", "low"), Finding("deterministic", rule: "homoglyph/test"));
-        var response = JsonSerializer.Serialize(new[] { "confirmed", "skipped", "capped", "deterministic", "invented" }
+            Finding("low-severity", "low"), Finding("deterministic", rule: "homoglyph/test"));
+        var response = JsonSerializer.Serialize(new[] { "confirmed", "skipped", "low-severity", "deterministic", "invented" }
             .Select(key => new { key, verdict = "confirmed", likelihood = "expected", trigger = "Caller.cs:1 input" }));
         await Stage(new ScriptedChatClient(ScriptedChatClient.Text(response)), new()
         {
-            Enabled = true, MaxFindings = 2,
+            Enabled = true,
         }).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
         foreach (var finding in ctx.Validation.AcceptedFindings)
         {
-            var expected = finding.DedupeKey == "confirmed" ? FindingLikelihood.Expected : FindingLikelihood.Unknown;
+            var expected = finding.DedupeKey is "confirmed" or "low-severity" ? FindingLikelihood.Expected : FindingLikelihood.Unknown;
             Assert.Equal(expected, finding.Likelihood);
             Assert.Equal(expected, ctx.SnapshotFindingObservations().Single(o => o.DedupeKey == finding.DedupeKey).Likelihood);
         }
@@ -465,13 +465,11 @@ public sealed class VerifyFindingsStageTests : IDisposable
         Assert.Equal(finding, Assert.Single(ctx.Validation.AcceptedFindings));
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Verifier_cannot_omit_suggestions_for_deterministic_or_unsubmitted_findings(bool promptOmitted)
+    [Fact]
+    public async Task Verifier_cannot_omit_suggestions_for_deterministic_or_unsubmitted_findings()
     {
         var first = Finding("first") with { Suggestion = "Use a parameterized query." };
-        var omitted = Finding("omitted") with { Suggestion = new string('x', 1_000) };
+        var omitted = Finding("omitted") with { Anchor = null, Suggestion = new string('x', 1_000) };
         var deterministic = Finding("deterministic", rule: "homoglyph/test") with { Suggestion = "Use Latin characters." };
         using var ctx = Ctx(first, omitted, deterministic);
         var chat = new ScriptedChatClient(ScriptedChatClient.Text(
@@ -479,7 +477,7 @@ public sealed class VerifyFindingsStageTests : IDisposable
 
         await Stage(chat, new VerifyFindingsOptions
         {
-            Enabled = true, MaxFindings = promptOmitted ? 20 : 1, MaxPromptChars = promptOmitted ? 600 : 24_000,
+            Enabled = true,
         }).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
 
         Assert.Equal([first, omitted, deterministic], ctx.Validation.AcceptedFindings);
@@ -539,22 +537,22 @@ public sealed class VerifyFindingsStageTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Complete_sections_that_exceed_budget_are_not_submitted(bool strict)
+    public async Task Large_complete_sections_are_submitted_without_a_character_cap(bool strict)
     {
         var finding = Finding("k1") with { Suggestion = "Original remedy." };
         using var ctx = Ctx(finding);
         ctx.RunKind = strict ? RunKind.ReviewDraft : RunKind.Review;
-        var chat = new ScriptedChatClient(ScriptedChatClient.Text("[]"));
+        var chat = new ScriptedChatClient(ScriptedChatClient.Text("""[{"key":"k1","verdict":"confirmed"}]"""));
+        var evidence = new string('x', 110_000);
         var stage = new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(chat)),
-            new() { Enabled = true, MaxPromptChars = 600 }, lineReader: _ => ["code", new string('x', 2_000)]);
+            new() { Enabled = true }, lineReader: _ => ["code", evidence]);
 
-        var error = await Record.ExceptionAsync(() => stage.ExecuteAsync(ctx, CancellationToken.None));
+        await stage.ExecuteAsync(ctx, CancellationToken.None);
 
-        if (strict) Assert.IsType<InvalidOperationException>(error);
-        else Assert.Null(error);
-        Assert.Equal(0, chat.Calls);
+        Assert.Equal(1, chat.Calls);
+        Assert.Contains(evidence, chat.Received[0][0].Text);
         Assert.Same(finding, Assert.Single(ctx.Validation.AcceptedFindings));
-        Assert.Equal("prompt-budget", Assert.Single(ctx.SnapshotFindingObservations()).VerificationReason);
+        Assert.Equal(FindingVerificationStatus.Confirmed, Assert.Single(ctx.SnapshotFindingObservations()).Verification);
     }
 
     [Theory]
@@ -713,15 +711,18 @@ public sealed class VerifyFindingsStageTests : IDisposable
     }
 
     [Fact]
-    public async Task Draft_rejects_findings_over_the_verification_cap()
+    public async Task Draft_verifies_all_findings_above_the_former_cap()
     {
-        var chat = new ScriptedChatClient();
-        var ctx = DraftCtx(Finding("k1"), Finding("k2"));
+        var findings = Enumerable.Range(1, 51).Select(i => Finding($"k{i}")).ToArray();
+        var response = JsonSerializer.Serialize(findings.Select(f => new { key = f.DedupeKey, verdict = "confirmed" }));
+        var chat = new ScriptedChatClient(ScriptedChatClient.Text(response));
+        using var ctx = DraftCtx(findings);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            Stage(chat, new VerifyFindingsOptions {Enabled = true, MaxFindings = 1})
-                .ExecuteAsync(ctx, CancellationToken.None));
-        Assert.Equal(0, chat.Calls);
+        await Stage(chat).ExecuteAsync(ctx, CancellationToken.None);
+
+        Assert.Equal(1, chat.Calls);
+        Assert.Equal(51, ctx.Validation.AcceptedFindings.Count);
+        Assert.All(ctx.SnapshotFindingObservations(), o => Assert.Equal(FindingVerificationStatus.Confirmed, o.Verification));
     }
 
     [Fact]
@@ -847,7 +848,7 @@ public sealed class VerifyFindingsStageTests : IDisposable
     }
 
     [Fact]
-    public async Task Cap_leaves_unverified_findings_kept_highest_severity_first()
+    public async Task All_findings_are_submitted_highest_severity_first()
     {
         var chat = new ScriptedChatClient(ScriptedChatClient.Text("[]"));
         var findings = Enumerable.Range(1, 5)
@@ -855,14 +856,15 @@ public sealed class VerifyFindingsStageTests : IDisposable
             .ToArray();
         var ctx = Ctx(findings);
 
-        await Stage(chat, new VerifyFindingsOptions {Enabled = true, MaxFindings = 2})
+        await Stage(chat, new VerifyFindingsOptions {Enabled = true})
             .ExecuteAsync(ctx, CancellationToken.None);
 
         Assert.Equal(5, ctx.Validation.AcceptedFindings.Count); // none verified → all kept
         var prompt = chat.Received[0].Last().Text;
         Assert.Contains("key: k1", prompt);
         Assert.Contains("key: k2", prompt);
-        Assert.DoesNotContain("key: k5", prompt); // beyond the cap
+        Assert.Contains("key: k5", prompt);
+        Assert.True(prompt!.IndexOf("key: k1", StringComparison.Ordinal) < prompt.IndexOf("key: k5", StringComparison.Ordinal));
     }
 
     [Fact]

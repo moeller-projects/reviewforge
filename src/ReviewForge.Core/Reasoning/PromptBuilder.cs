@@ -1,4 +1,3 @@
-using System.Text;
 using ReviewForge.Core.Analysis;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Templates;
@@ -14,15 +13,11 @@ public sealed record PromptInput(
     IReadOnlyList<PendingReply> PendingReplies,
     string DiffText,
     string? Enrichment,
-    IReadOnlyCollection<string> ContextNames,
-    int MaxDiffChars,
-    int MaxDiffCharsPerFile);
+    IReadOnlyCollection<string> ContextNames);
 
-/// <summary>Prepares bounded, sanitized review context for the user prompt template.</summary>
+/// <summary>Prepares sanitized review context for the user prompt template.</summary>
 public static class PromptBuilder
 {
-    /// <summary>Stable marker telling the agent to inspect content omitted by the diff budget.</summary>
-    internal static string DiffTruncationMarker { get; } = ScribanTextTemplateRenderer.Default.Render("Prompts/diff-truncation");
     /// <summary>Delimiter pair marking PR-author-controlled bytes in the prompt.</summary>
     internal const string UntrustedBegin = "<pr-supplied-data>";
     internal const string UntrustedEnd = "</pr-supplied-data>";
@@ -71,71 +66,8 @@ public static class PromptBuilder
             ContextNames = input.ContextNames.ToArray(),
             HasEnrichment = !string.IsNullOrWhiteSpace(input.Enrichment),
             Enrichment = StripDelimiters(input.Enrichment?.Trim()),
-            Diff = PromptText.Clean(ShrinkDiff(input.DiffText.Trim(), input.MaxDiffChars, input.MaxDiffCharsPerFile)),
+            Diff = PromptText.Clean(input.DiffText.Trim()),
         });
-
-    /// <summary>Caps diff text overall and per file, reserving room for the truncation marker.</summary>
-    internal static string ShrinkDiff(string diff, int maxTotal, int maxPerFile)
-    {
-        // Per-file content is bounded by the whole diff, so nothing can trip either cap
-        // only when both thresholds cover the entire diff.
-        if (diff.Length <= maxTotal && maxPerFile >= diff.Length)
-        {
-            return diff;
-        }
-
-        // Fixed LF keeps the emitted length equal to the accrued count on every platform.
-        const string nl = "\n";
-        var markerLength = DiffTruncationMarker.Length + nl.Length;
-        var result = new StringBuilder(maxTotal + 4096);
-        var currentFileLength = 0;
-        var markerWritten = false;
-        var written = 0;
-
-        foreach (var lineSpan in diff.AsSpan().EnumerateLines())
-        {
-            var fileHeader = lineSpan.StartsWith("diff --git ", StringComparison.Ordinal)
-                             || lineSpan.StartsWith("+++ b/", StringComparison.Ordinal)
-                             || lineSpan.StartsWith("+++ /dev/null", StringComparison.Ordinal);
-            if (fileHeader)
-            {
-                currentFileLength = 0;
-                markerWritten = false;
-            }
-
-            if (!fileHeader && currentFileLength >= maxPerFile)
-            {
-                // This file's body is over budget: keep the header, mark the cut, skip the rest.
-                if (!markerWritten && written + markerLength <= maxTotal)
-                {
-                    result.Append(DiffTruncationMarker).Append(nl);
-                    written += markerLength;
-                }
-
-                markerWritten = true;
-                continue;
-            }
-
-            // Reserve room for the truncation marker so the accumulator never exceeds maxTotal.
-            if (written + lineSpan.Length + nl.Length + markerLength > maxTotal)
-            {
-                if (!markerWritten && written + markerLength <= maxTotal)
-                {
-                    result.Append(DiffTruncationMarker).Append(nl);
-                }
-
-                break;
-            }
-
-            result.Append(lineSpan).Append(nl);
-            currentFileLength += lineSpan.Length + nl.Length;
-            written += lineSpan.Length + nl.Length;
-        }
-
-        // Drop the trailing newline so the closing fence lands on its own line.
-        var text = result.ToString();
-        return text.EndsWith(nl) ? text[..(text.Length - 1)] : text;
-    }
 
     private static string FormatWorkItemComment(WorkItemComment comment)
     {

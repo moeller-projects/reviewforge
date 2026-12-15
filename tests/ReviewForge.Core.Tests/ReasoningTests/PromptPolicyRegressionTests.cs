@@ -127,7 +127,7 @@ public sealed class PromptPolicyRegressionTests
         var input = new PromptInput(new(7, name, scope, "head", "base", "url", false,
                 "creator", "Author"), ReviewKind.Full,
             [new(42, "End-to-end integration", "User Story", null, criterion, "Active")],
-            ["src/A.cs"], [], "+++ b/src/A.cs\n" + diff, null, [], 2_000, 2_000);
+            ["src/A.cs"], [], "+++ b/src/A.cs\n" + diff, null, []);
         var prompt = PromptBuilder.Build(input);
 
         Assert.Contains("planned companion work", prompt);

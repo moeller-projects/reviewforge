@@ -14,9 +14,9 @@ The service adds these sources in increasing priority after the host's default s
 3. Environment variables.
 4. Command-line arguments.
 
-For example, `Review__MaxIterations=40` overrides `Review.MaxIterations` from TOML.
+For example, `Review__MaxToolRounds=40` overrides `Review.MaxToolRounds` from TOML.
 Environment variable names use `__` for each hierarchy separator. CLI keys use `:`,
-for example `--Review:MaxIterations 40`. Use `DOTNET_ENVIRONMENT=Production` when starting
+for example `--Review:MaxToolRounds 40`. Use `DOTNET_ENVIRONMENT=Production` when starting
 the service to select a private `config.Production.toml`; avoid conflicting host environment
 settings. Environment-specific files are gitignored. They overlay the base file, not replace it.
 
@@ -147,9 +147,8 @@ Sources: [WorkspaceOptions](../src/ReviewForge.Service/Configuration/WorkspaceOp
 
 | Key under `Review` | Omitted default / meaning |
 |---|---|
-| `MaxContextTokens` | 150000; history-compaction trigger, not aggregate spending cap |
-| `MaxIterations` | 30; function-invocation iteration ceiling |
-| `MaxDiffChars` / `MaxDiffCharsPerFile` | 200000 / 40000; prompt truncation budgets |
+| `CompactionTokenThreshold` | 150000; history-compaction trigger, not a hard context or aggregate spending cap |
+| `MaxToolRounds` | 30; tool-call rounds per agent invocation, excluding retries and the final response request |
 | `MaxDiffBytes` / `MaxDiffBytesPerFile` | 4194304 / 262144; diff collection budgets |
 | `GrepMaxMs` / `GrepMaxLines` | 10000 / 200000 per Grep call |
 | `CleanRunVote` | `NoResponse`; also `Approved`, `ApprovedWithSuggestions`, `None` |
@@ -167,9 +166,9 @@ Source: [ReviewOptions](../src/ReviewForge.Service/Reviews/ReviewOptions.cs).
 
 | Section | Supported keys and omitted defaults |
 |---|---|
-| `Resolve` | `Enabled=false`, `AllowedAuthors=[]`, `AllowedCommenters=[]`, `CommitAuthorName`/`CommitAuthorEmail` unset, `MaxThreadsPerRun=10`, `MaxWritableFiles=8`, `FixPassMaxIterations=8`, `CommitGranularity=PerThread`, `SetFixedStatus=false`, `VerifyCommand` unset, `VerifyTimeoutSeconds=600`, `DiscoveryEnabled=false`, `RequireCommand=false`, `TriageBatchSize=20` |
+| `Resolve` | `Enabled=false`, `AllowedAuthors=[]`, `AllowedCommenters=[]`, `CommitAuthorName`/`CommitAuthorEmail` unset, `MaxThreadsPerRun=10`, `MaxWritableFiles=8`, `FixPassMaxToolRounds=8`, `CommitGranularity=PerThread`, `SetFixedStatus=false`, `VerifyCommand` unset, `VerifyTimeoutSeconds=600`, `DiscoveryEnabled=false`, `RequireCommand=false`, `TriageBatchSize=20` |
 | `AutoFix` | `Enabled=false`, `AllowedAuthors=[]`, `AllowedRuleIds=[]`, `AllowAllRules=false`, `MaxFixesPerRun=3` |
-| `VerifyFindings` | `Enabled=false`, `MaxFindings=20`, `ContextLines=20`, `MaxIterations=25`, `MaxToolCalls=12`, `MaxTokens=1000000`, `TimeoutSeconds=600`, `MaxPromptChars=100000` |
+| `VerifyFindings` | `Enabled=false`, `ContextLines=20`, `MaxToolRounds=25`, `TimeoutSeconds=600` |
 | `ApiDocs` | `Enabled=false`, `Title="reviewforge API"`, `Version="v1"` |
 
 Resolve requires allowed creators and commit identity when enabled. An empty commenter
@@ -181,14 +180,39 @@ AutoFix requires allowed authors and eligible registered rules. `Enabled=true` w
 `AllowedRuleIds=[]` and `AllowAllRules=false` selects none. It publishes suggestions only;
 Resolve is the sole code-edit/commit/push path.
 
-**Verifier limitation:** `MaxToolCalls` is currently validated but does not enforce an
-aggregate tool-call cap. `MaxTokens` currently controls compaction, not aggregate input/output
-spending. Do not rely on either as a billing/security guarantee. Iteration and timeout
-controls remain active. Correcting this contract is a separate behavior change.
+Verification has no separate aggregate tool-call, token or starting-prompt character budget.
+Context compaction uses `Review:CompactionTokenThreshold`; tool-round and timeout controls remain active.
+The removed `VerifyFindings:MaxToolCalls`, `MaxTokens` and `MaxPromptChars` keys have no effect
+and should be deleted from local configuration and environment overrides.
 
-The minimal shipped config removes the disabled verifier's previous latent overrides:
-context lines 15, timeout 60 seconds, and prompt size 24000 characters. Enabling verification
-now uses the code defaults above unless explicitly overridden.
+All eligible findings are submitted for verification; there is no `VerifyFindings:MaxFindings` cap.
+Enabling verification uses the code defaults above unless explicitly overridden.
+
+Rename existing `Review:MaxContextTokens` overrides to `Review:CompactionTokenThreshold`
+(including environment variables). The old key is no longer bound. Remove `Review:MaxDiffChars`
+and `Review:MaxDiffCharsPerFile`: prompts retain the collected diff without a second truncation.
+The `MaxDiffBytes` collection limits remain active.
+
+Rename `Review:MaxIterations` and `VerifyFindings:MaxIterations` overrides to `MaxToolRounds`
+in their respective sections, and `Resolve:FixPassMaxIterations` to `Resolve:FixPassMaxToolRounds`.
+The old names are no longer bound. Each tool round can contain multiple tool calls. The SDK can
+send an additional final-response request after the round allowance is exhausted. Transient
+transport retries have their own maximum of three attempts per request; they do not consume tool
+rounds. Verifier format repair starts a fresh invocation with a fresh round allowance, but shares
+the stage timeout. These settings are loop protections, not aggregate request or spending caps.
+
+Discussion comparison has no finding-count or prompt-character cap and sends one finding with all
+eligible discussions intact per request. Provider context-window limits still apply; provider failures
+remain visible and never authorize unchecked publication. Results are applied only after every
+finding succeeds. Response validation retains the 16000-character response and 2000-character
+rationale limits, strict schema, finding-key and thread-reference checks.
+The comparison operation retains its shared 120-second deadline, including thread fetch and
+sequential model requests. Draft comparison and selected publication return `comparison-timeout`
+for internal cancellation or timeout, distinct from `comparison-unavailable` provider/storage
+failures. Standalone comparison propagates caller cancellation. Selected publication preserves
+structured prewrite failure outcomes and, after a write starts, unknown-publication reconciliation
+rules. Timeout errors never authorize publication without
+comparison or a blind retry of an ambiguous host write.
 
 Sources: [ResolveOptions](../src/ReviewForge.Service/Resolutions/ResolveOptions.cs),
 [AutoFixOptions](../src/ReviewForge.Core/AutoFix/AutoFixOptions.cs),

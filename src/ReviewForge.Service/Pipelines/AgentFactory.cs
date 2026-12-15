@@ -14,8 +14,8 @@ public sealed class AgentFactory(
         var review = options.Value;
         return new NativeReviewAgent(chatClientFactory, new AgentOptions
         {
-            MaxContextTokens = review.MaxContextTokens,
-            MaxIterations = review.MaxIterations,
+            CompactionTokenThreshold = review.CompactionTokenThreshold,
+            MaxToolRounds = review.MaxToolRounds,
             PromptOverridePath = review.PromptOverridePath,
             RuleSetsPath = review.RuleSetsPath,
             DebugLogging = review.AgentDebugLogging,

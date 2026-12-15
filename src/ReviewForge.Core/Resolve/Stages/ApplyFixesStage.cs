@@ -8,7 +8,7 @@ using ReviewForge.Core.Templates;
 
 namespace ReviewForge.Core.Resolve.Stages;
 
-public sealed class ApplyFixesStage(NativeReviewAgent agent, int maxIterations, ILogger<ApplyFixesStage>? logger = null) : IReviewStage
+public sealed class ApplyFixesStage(NativeReviewAgent agent, int maxToolRounds, ILogger<ApplyFixesStage>? logger = null) : IReviewStage
 {
     public string Name => "apply-fixes";
 
@@ -19,8 +19,8 @@ public sealed class ApplyFixesStage(NativeReviewAgent agent, int maxIterations, 
         var outcomes = new Dictionary<int, ResolutionOutcome>(resolve.ResolutionOutcomes);
         var details = new Dictionary<int, string>(resolve.ResolutionDetails);
         var editors = new Dictionary<int, HashLineEditor>();
-        logger?.LogDebug("applying fixes: plannedFixes={FixCount}, maxIterations={MaxIterations}",
-            resolve.ResolvePlan?.Fixes.Count ?? 0, maxIterations);
+        logger?.LogDebug("applying fixes: plannedFixes={FixCount}, maxToolRounds={MaxToolRounds}",
+            resolve.ResolvePlan?.Fixes.Count ?? 0, maxToolRounds);
         foreach (var fix in resolve.ResolvePlan?.Fixes ?? [])
         {
             ct.ThrowIfCancellationRequested();
@@ -32,7 +32,7 @@ public sealed class ApplyFixesStage(NativeReviewAgent agent, int maxIterations, 
                 ctx.Reasoning.ContextStore,
                 ctx.RequireRepoDir(),
                 fix.CandidateFiles.ToHashSet(RepoPath.PathComparer),
-                maxIterations,
+                maxToolRounds,
                 ct,
                 usage => ctx.RecordUsage("ApplyFixes", usage)).ConfigureAwait(false);
             var files = fix.CandidateFiles.Where(path => pass.Editor.GetSessionChange(path) is not null).ToArray();

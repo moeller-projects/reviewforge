@@ -199,7 +199,7 @@ public sealed class AgentSessionHistoryTests : IDisposable
     public async Task Native_agent_compacts_model_context_and_preserves_archival_history()
     {
         var script = new ScriptedChatClient(ScriptedChatClient.Text("new answer"));
-        var native = new NativeReviewAgent(new FakeChatClientFactory(script), new AgentOptions { MaxContextTokens = 1 });
+        var native = new NativeReviewAgent(new FakeChatClientFactory(script), new AgentOptions { CompactionTokenThreshold = 1 });
         var agent = Assert.IsType<ChatClientAgent>(native.CreateAgent(new AgentRunRequest(
             "current turn", new(), new(), _RepoDir, ToolProfile.Review)));
         var session = await agent.CreateSessionAsync(cancellationToken: TestContext.Current.CancellationToken);

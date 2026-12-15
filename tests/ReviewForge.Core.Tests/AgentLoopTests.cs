@@ -248,7 +248,7 @@ public class AgentLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Iteration_cap_without_task_done_flags_depth()
+    public async Task Tool_round_cap_without_task_done_flags_depth()
     {
         var noisy = Enumerable.Range(0, 10)
             .Select(_ => ScriptedChatClient.FunctionCalls(
@@ -256,7 +256,7 @@ public class AgentLoopTests : IDisposable
             .ToArray();
         var script = new ScriptedChatClient(noisy);
 
-        var agent = new NativeReviewAgent(new FakeChatClientFactory(script), new AgentOptions {MaxIterations = 2});
+        var agent = new NativeReviewAgent(new FakeChatClientFactory(script), new AgentOptions {MaxToolRounds = 2});
         var collector = new ReviewCollector();
         var result = await agent.RunAsync(new AgentRunRequest(
             "review this", collector, new ContextStore(), _RepoDir, ToolProfile.Review), CancellationToken.None);
@@ -322,7 +322,7 @@ public class AgentLoopTests : IDisposable
             CancellationToken.None));
         await Assert.ThrowsAsync<ArgumentException>(() => agent.RunAsync(
             new AgentRunRequest("triage", new ReviewCollector(), new ContextStore(), _RepoDir, ToolProfile.Triage,
-                AllowedThreadIds: new HashSet<long> {1}, MaxIterationsOverride: 1),
+                AllowedThreadIds: new HashSet<long> {1}, MaxToolRoundsOverride: 1),
             CancellationToken.None));
         await Assert.ThrowsAnyAsync<ArgumentException>(() => agent.RunAsync(
             new AgentRunRequest("review", new ReviewCollector(), new ContextStore(), _RepoDir, (ToolProfile)99),

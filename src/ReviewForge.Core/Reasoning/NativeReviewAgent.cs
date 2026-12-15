@@ -20,8 +20,8 @@ namespace ReviewForge.Core.Reasoning;
 /// <summary>Tuning knobs for the agent loop.</summary>
 public sealed record AgentOptions
 {
-    public int MaxContextTokens { get; init; } = 150_000;
-    public int MaxIterations { get; init; } = 30;
+    public int CompactionTokenThreshold { get; init; } = 150_000;
+    public int MaxToolRounds { get; init; } = 30;
     public int ReadMaxLines { get; init; } = RepoReadTools.DefaultMaxLines;
     public string? PromptOverridePath { get; init; }
     public string? RuleSetsPath { get; init; }
@@ -62,7 +62,7 @@ public sealed record AgentRunRequest(
     IReadOnlySet<string>? ResolvedKeys = null,
     IReadOnlySet<long>? AllowedThreadIds = null,
     IReadOnlySet<string>? WritablePaths = null,
-    int? MaxIterationsOverride = null,
+    int? MaxToolRoundsOverride = null,
     ChatTier Tier = ChatTier.Full,
     Action<TokenUsageDiagnostic>? UsageRecorded = null,
     VerifyFindingsOptions? VerificationOptions = null);
@@ -100,7 +100,7 @@ public sealed class NativeReviewAgent(
             _ => throw new ArgumentOutOfRangeException(nameof(request.Profile)),
         };
         var effectiveTier = EffectiveTier(request);
-        var maxIterations = request.VerificationOptions?.MaxIterations ?? request.MaxIterationsOverride ?? _Options.MaxIterations;
+        var maxToolRounds = request.VerificationOptions?.MaxToolRounds ?? request.MaxToolRoundsOverride ?? _Options.MaxToolRounds;
 
         if (request.Profile == ToolProfile.Fix)
         {
@@ -140,7 +140,7 @@ public sealed class NativeReviewAgent(
             }
         }
 
-        var tracked = CreatePipeline(request, usage, effectiveTier, maxIterations);
+        var tracked = CreatePipeline(request, usage, effectiveTier, maxToolRounds);
         var chatOptions = chatClientFactory.CreateChatOptions(effectiveTier);
         chatOptions.Instructions = instructions;
         chatOptions.Tools = tools;
@@ -162,18 +162,18 @@ public sealed class NativeReviewAgent(
         });
     }
 
-    private IChatClient CreatePipeline(AgentRunRequest request, TokenUsage usage, ChatTier tier, int maxIterations)
+    private IChatClient CreatePipeline(AgentRunRequest request, TokenUsage usage, ChatTier tier, int maxToolRounds)
     {
         IChatClient observed = new UsageObservationChatClient(chatClientFactory.Create(tier), usage);
         IChatClient guarded = new TaskDoneGuardChatClient(request.Collector, observed);
         IChatClient retrying = new RetryingChatClient(guarded, chatClientFactory.IsTransientFailure, _Logger);
         IChatClient invoking = new ChatClientBuilder(retrying)
-            .UseFunctionInvocation(configure: c => c.MaximumIterationsPerRequest = maxIterations)
+            .UseFunctionInvocation(configure: c => c.MaximumIterationsPerRequest = maxToolRounds)
             .UsePerServiceCallChatHistoryPersistence()
             // UseProvidedChatClientAsIs disables automatic context decorators. Compact
             // each loaded request inside history persistence, not the archival history.
             .UseAIContextProviders(new CompactionProvider(new SlidingWindowCompactionStrategy(
-                CompactionTriggers.TokensExceed(request.VerificationOptions?.MaxTokens ?? _Options.MaxContextTokens))))
+                CompactionTriggers.TokensExceed(_Options.CompactionTokenThreshold))))
             .Build();
         return new UsageTrackingChatClient(invoking, usage, _Logger, _Options.DebugLogging);
     }
@@ -206,7 +206,7 @@ public sealed class NativeReviewAgent(
         EmitTelemetry(request, usage);
         var result = request.Collector.ToResult(
             request.Profile == ToolProfile.Verification ? "read-only verification agent"
-            : request.Collector.Done ? "agentic tool loop" : "iteration cap reached — task_done missing",
+            : request.Collector.Done ? "agentic tool loop" : "tool-round cap reached — task_done missing",
             request.RuleBook?.VersionHash);
         return new AgentRunOutcome(result, editor, request.Collector.ThreadVerdicts,
             usage.InputTokens, usage.OutputTokens, verificationVerdicts);
@@ -267,11 +267,11 @@ public sealed class NativeReviewAgent(
 
     public async Task<FixPassResult> RunWithEditToolsAsync(
         string userPrompt, ReviewCollector collector, ContextStore contextStore, string repoDir,
-        IReadOnlySet<string> writablePaths, int maxIterations, CancellationToken ct,
+        IReadOnlySet<string> writablePaths, int maxToolRounds, CancellationToken ct,
         Action<TokenUsageDiagnostic>? usageRecorded = null)
     {
         var request = new AgentRunRequest(userPrompt, collector, contextStore, repoDir, ToolProfile.Fix,
-            WritablePaths: writablePaths, MaxIterationsOverride: maxIterations, UsageRecorded: usageRecorded);
+            WritablePaths: writablePaths, MaxToolRoundsOverride: maxToolRounds, UsageRecorded: usageRecorded);
         var outcome = await RunCoreAsync(request, ct).ConfigureAwait(false);
         return new FixPassResult(outcome.Result, outcome.Editor!,
             outcome.UsageInputTokens, outcome.UsageOutputTokens);
@@ -287,18 +287,17 @@ public sealed class NativeReviewAgent(
         switch (request.Profile)
         {
             case ToolProfile.Verification when request.VerificationOptions is null
-                                               || request.VerificationOptions.MaxIterations < 1 || request.VerificationOptions.MaxToolCalls < 1
-                                               || request.VerificationOptions.MaxTokens < 1:
-                throw new ArgumentException("Verification profile requires positive request, tool and token limits.", nameof(request));
+                                               || request.VerificationOptions.MaxToolRounds < 1:
+                throw new ArgumentException("Verification profile requires options with a positive tool-round limit.", nameof(request));
             case ToolProfile.Verification when request.AllowedThreadIds is not null || request.WritablePaths is not null
-                                                                                    || request.MaxIterationsOverride is not null || request.RuleBook is not null || request.ResolvedKeys is not null:
+                                                                                    || request.MaxToolRoundsOverride is not null || request.RuleBook is not null || request.ResolvedKeys is not null:
                 throw new ArgumentException("Verification profile cannot specify review, triage or fix-only fields.", nameof(request));
             case ToolProfile.Review when request.AllowedThreadIds is not null
-                                         || request.WritablePaths is not null || request.MaxIterationsOverride is not null:
+                                         || request.WritablePaths is not null || request.MaxToolRoundsOverride is not null:
                 throw new ArgumentException("Review profile cannot specify triage or fix-only fields.", nameof(request));
             case ToolProfile.Triage when request.AllowedThreadIds is null:
                 throw new ArgumentException("Triage profile requires AllowedThreadIds.", nameof(request));
-            case ToolProfile.Triage when request.WritablePaths is not null || request.MaxIterationsOverride is not null:
+            case ToolProfile.Triage when request.WritablePaths is not null || request.MaxToolRoundsOverride is not null:
                 throw new ArgumentException("Triage profile cannot specify fix-only fields.", nameof(request));
             case ToolProfile.Fix when request.WritablePaths is null:
                 throw new ArgumentException("Fix profile requires WritablePaths.", nameof(request));

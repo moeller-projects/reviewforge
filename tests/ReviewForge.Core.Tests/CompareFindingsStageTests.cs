@@ -219,6 +219,35 @@ public sealed class CompareFindingsStageTests
         Assert.Null(Assert.Single(ctx.SnapshotFindingObservations()).Comparison);
     }
 
+    [Theory]
+    [InlineData(2000, 16000, true)]
+    [InlineData(2001, 16000, false)]
+    [InlineData(2000, 16001, false)]
+    public async Task Response_size_and_rationale_boundaries_preserve_strict_validation(int reasonChars, int responseChars, bool valid)
+    {
+        var response = JsonSerializer.Serialize(new
+        {
+            key = "new-key", status = "NoMatch", threadIds = Array.Empty<int>(), reason = new string('x', reasonChars),
+        }).PadRight(responseChars);
+        using var ctx = Context(Finding());
+        var chat = new ScriptedChatClient(ScriptedChatClient.Text(response));
+        var stage = Stage(new() { Threads = [Thread()] }, chat);
+
+        if (valid)
+        {
+            await stage.ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+            Assert.Equal(new string('x', reasonChars), ctx.Validation.AcceptedFindings[0].Comparison!.Reason);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<FormatException>(() => stage.ExecuteAsync(ctx, TestContext.Current.CancellationToken));
+            Assert.Null(ctx.Validation.AcceptedFindings[0].Comparison);
+            Assert.Null(Assert.Single(ctx.SnapshotFindingObservations()).Comparison);
+        }
+        Assert.Null(Assert.Single(chat.ReceivedOptions)!.Tools);
+        Assert.NotNull(chat.ReceivedOptions[0]!.ResponseFormat);
+    }
+
     [Fact]
     public async Task Later_failure_does_not_apply_earlier_verdicts()
     {
@@ -226,6 +255,38 @@ public sealed class CompareFindingsStageTests
         var chat = new ScriptedChatClient(Verdict("a")) { ThrowOnResponse = new TimeoutException(), ThrowOnResponseAfterCalls = 1 };
         await Assert.ThrowsAsync<TimeoutException>(() => Stage(new() { Threads = [Thread()] }, chat).ExecuteAsync(ctx, TestContext.Current.CancellationToken));
         Assert.All(ctx.Validation.AcceptedFindings, f => Assert.Null(f.Comparison));
+    }
+
+    [Theory]
+    [InlineData("finding")]
+    [InlineData("discussions")]
+    [InlineData("instructions")]
+    public async Task Large_prompts_reach_the_model_without_truncating_any_input(string largePart)
+    {
+        var large = new string('x', 100_000);
+        var finding = Finding("b") with { Description = largePart == "finding" ? large : "Missing null guard" };
+        var thread = Thread() with
+        {
+            Comments = [new("human", "Reviewer", false, largePart == "discussions" ? large : "Existing discussion", DateTimeOffset.UtcNow)],
+        };
+        using var ctx = Context(Finding("a"), finding);
+        var chat = new ScriptedChatClient(Verdict("a"), Verdict("b"));
+        ITextTemplateRenderer renderer = largePart == "instructions"
+            ? new ScribanTextTemplateRenderer(_ => large)
+            : ScribanTextTemplateRenderer.Default;
+        var stage = new CompareFindingsStage(new FakePullRequestSource { Threads = [thread] }, new FakeChatClientFactory(chat), renderer);
+
+        await stage.ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, chat.Calls);
+        var text = chat.Received[1].Last().Text!;
+        Assert.True(text.Length + chat.ReceivedOptions[1]!.Instructions!.Length > 64_000);
+        var prompt = JsonSerializer.Deserialize<JsonElement>(text);
+        Assert.Equal(finding.Description, prompt.GetProperty("finding").GetProperty("description").GetString());
+        Assert.Equal(thread.Comments[0].Text, prompt.GetProperty("discussions")[0].GetProperty("comments")[0].GetProperty("text").GetString());
+        if (largePart == "instructions") Assert.Equal(large, chat.ReceivedOptions[1]!.Instructions);
+        Assert.All(ctx.Validation.AcceptedFindings, f => Assert.Equal(FindingComparisonStatus.Duplicate, f.Comparison!.Status));
+        Assert.All(ctx.SnapshotFindingObservations(), o => Assert.Equal(FindingComparisonStatus.Duplicate, o.Comparison!.Status));
     }
 
     [Theory]
@@ -248,23 +309,34 @@ public sealed class CompareFindingsStageTests
     }
 
     [Theory]
-    [InlineData("count")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task More_than_one_hundred_findings_are_compared_without_a_count_cap(bool hasDiscussions)
+    {
+        var findings = Enumerable.Range(0, 101).Select(i => Finding(i.ToString())).ToArray();
+        using var ctx = Context(findings);
+        var source = new FakePullRequestSource { Threads = hasDiscussions ? [Thread()] : [] };
+        var chat = new ScriptedChatClient(findings.Select(f => Verdict(f.DedupeKey!, "NoMatch", [])).ToArray());
+
+        await Stage(source, chat).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+
+        Assert.Equal(hasDiscussions ? findings.Length : 0, chat.Calls);
+        Assert.All(ctx.Validation.AcceptedFindings, f => Assert.Equal(FindingComparisonStatus.NoMatch, f.Comparison!.Status));
+        Assert.All(ctx.SnapshotFindingObservations(), o => Assert.Equal(FindingComparisonStatus.NoMatch, o.Comparison!.Status));
+    }
+
+    [Theory]
     [InlineData("key")]
     [InlineData("duplicate-key")]
-    [InlineData("prompt")]
-    [InlineData("candidate-prompt")]
     [InlineData("response")]
     [InlineData("reason")]
     [InlineData("cancelled")]
     public async Task Budgets_and_cancellation_stop_comparison(string scenario)
     {
-        var findings = scenario == "count" ? Enumerable.Range(0, 101).Select(i => Finding(i.ToString())).ToArray()
-            : scenario == "duplicate-key" ? new[] { Finding(), Finding() } : new[] { Finding() };
+        var findings = scenario == "duplicate-key" ? new[] { Finding(), Finding() } : new[] { Finding() };
         if (scenario == "key") findings[0].DedupeKey = null;
-        if (scenario == "candidate-prompt") findings[0] = findings[0] with { Description = new string('x', 100_000) };
         using var ctx = Context(findings);
         var source = new FakePullRequestSource { Threads = [Thread()] };
-        if (scenario == "prompt") source.Threads[0] = Thread() with { Comments = [new("h", "Human", false, new string('x', 100_000), DateTimeOffset.UtcNow)] };
         var response = scenario == "reason" ? JsonSerializer.Serialize(new { key = "new-key", status = "NoMatch", threadIds = Array.Empty<int>(), reason = new string('x', 2001) }) : new string('x', 20_000);
         var chat = new ScriptedChatClient(ScriptedChatClient.Text(response));
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);

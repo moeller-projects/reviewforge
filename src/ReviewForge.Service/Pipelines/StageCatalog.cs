@@ -120,8 +120,6 @@ public sealed class StageCatalog
                 _Enricher, _LoggerFactory.CreateLogger<EnrichContextStage>()),
             StageId.ExecuteReasoning => new ExecuteReasoningStage(
                 build.Agent,
-                _ReviewOptions.MaxDiffChars,
-                _ReviewOptions.MaxDiffCharsPerFile,
                 _FindingsDir,
                 trivialDiffSkipEnabled: _ReviewOptions.TrivialDiffSkipEnabled,
                 logger: _LoggerFactory.CreateLogger<ExecuteReasoningStage>()),
@@ -162,7 +160,7 @@ public sealed class StageCatalog
                 _ResolveOptions.MaxThreadsPerRun, _ResolveOptions.MaxWritableFiles,
                 _LoggerFactory.CreateLogger<PlanFixesStage>()),
             StageId.ApplyFixes => new ApplyFixesStage(
-                build.Agent, _ResolveOptions.FixPassMaxIterations,
+                build.Agent, _ResolveOptions.FixPassMaxToolRounds,
                 _LoggerFactory.CreateLogger<ApplyFixesStage>()),
             StageId.VerifyBuild => new VerifyBuildStage(
                 _ProcessRunner,

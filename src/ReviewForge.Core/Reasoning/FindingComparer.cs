@@ -10,8 +10,6 @@ namespace ReviewForge.Core.Reasoning;
 /// <summary>Tool-free discussion comparison. Returns updated copies only after every assessment succeeds.</summary>
 public sealed class FindingComparer(IChatClientFactory chatFactory, ITextTemplateRenderer renderer)
 {
-    private const int MaxCandidates = 100;
-    private const int MaxPromptChars = 64_000;
     private const int MaxResponseChars = 16_000;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -31,9 +29,9 @@ public sealed class FindingComparer(IChatClientFactory chatFactory, ITextTemplat
     {
         ct.ThrowIfCancellationRequested();
         if (candidates.Count == 0) return [];
-        if (candidates.Count > MaxCandidates || candidates.Any(f => string.IsNullOrWhiteSpace(f.DedupeKey)) ||
+        if (candidates.Any(f => string.IsNullOrWhiteSpace(f.DedupeKey)) ||
             candidates.Select(f => f.DedupeKey).Distinct(StringComparer.Ordinal).Count() != candidates.Count)
-            throw new InvalidOperationException("Comparison candidates exceed the budget or have invalid keys.");
+            throw new InvalidOperationException("Comparison candidates must have nonempty, unique keys.");
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(120));
@@ -50,18 +48,6 @@ public sealed class FindingComparer(IChatClientFactory chatFactory, ITextTemplat
         {
             var instructions = renderer.Render("Prompts/compare-findings");
             var discussionData = JsonSerializer.SerializeToElement(discussions.Select(t => new { t.Id, Status = t.Status.ToString(), t.Anchor, t.Comments }), JsonOptions);
-            EnsurePromptBudget(discussionData.GetRawText(), instructions);
-            var prompts = candidates.Select(f =>
-            {
-                var prompt = JsonSerializer.Serialize(new
-                {
-                    key = f.DedupeKey,
-                    finding = new { f.RuleId, f.Title, f.Severity, f.Category, f.Description, f.Anchor, f.Snippet, f.Suggestion },
-                    discussions = discussionData,
-                }, JsonOptions);
-                EnsurePromptBudget(prompt, instructions);
-                return prompt;
-            }).ToArray();
             // Factory clients are shared and owned by the factory, not this comparison.
             var client = chatFactory.Create(ChatTier.Fast);
             var options = chatFactory.CreateChatOptions(ChatTier.Fast);
@@ -72,7 +58,14 @@ public sealed class FindingComparer(IChatClientFactory chatFactory, ITextTemplat
             for (var i = 0; i < candidates.Count; i++)
             {
                 timeout.Token.ThrowIfCancellationRequested();
-                var response = await client.GetResponseAsync([new ChatMessage(ChatRole.User, prompts[i])], options, timeout.Token)
+                var finding = candidates[i];
+                var prompt = JsonSerializer.Serialize(new
+                {
+                    key = finding.DedupeKey,
+                    finding = new { finding.RuleId, finding.Title, finding.Severity, finding.Category, finding.Description, finding.Anchor, finding.Snippet, finding.Suggestion },
+                    discussions = discussionData,
+                }, JsonOptions);
+                var response = await client.GetResponseAsync([new ChatMessage(ChatRole.User, prompt)], options, timeout.Token)
                     .WaitAsync(timeout.Token).ConfigureAwait(false);
                 usageRecorded?.Invoke(TokenUsageDiagnostic.From(response.Usage));
                 var key = candidates[i].DedupeKey!;
@@ -81,12 +74,6 @@ public sealed class FindingComparer(IChatClientFactory chatFactory, ITextTemplat
         }
         timeout.Token.ThrowIfCancellationRequested();
         return candidates.Select(f => f with { Comparison = results[f.DedupeKey!] }).ToArray();
-    }
-
-    private static void EnsurePromptBudget(string text, string instructions)
-    {
-        if ((long)text.Length + instructions.Length > MaxPromptChars)
-            throw new InvalidOperationException("Comparison exceeds the prompt budget; discussions cannot be omitted.");
     }
 
     private static FindingComparison Parse(string text, string key, HashSet<int> allowedIds, string head)

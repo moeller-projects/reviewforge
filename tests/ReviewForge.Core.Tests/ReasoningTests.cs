@@ -386,7 +386,7 @@ public class PromptBuilderTests
         PendingReplies: [],
         DiffText: "+++ b/src/A.cs",
         Enrichment: null,
-        ContextNames: [], MaxDiffChars: 200_000, MaxDiffCharsPerFile: 40_000);
+        ContextNames: []);
 
     [Fact]
     public void Full_review_prompt_contains_pr_and_diff()
@@ -478,56 +478,17 @@ public class PromptBuilderTests
     {
         var input = BaseInput() with {DiffText = "+++ b/a.cs\n@@ -1,1 +1,1 @@\n+x\n"};
         var prompt = PromptBuilder.Build(input);
-        Assert.DoesNotContain(PromptBuilder.DiffTruncationMarker, prompt);
+        Assert.Contains(input.DiffText.Trim(), prompt);
     }
 
     [Fact]
-    public void Oversized_diff_is_truncated_with_marker()
+    public void Large_diff_is_included_without_a_second_truncation()
     {
-        var big = string.Join('\n', Enumerable.Range(0, 10_000).Select(i => $"+line {i}"));
-        var input = BaseInput() with {DiffText = big, MaxDiffChars = 5_000, MaxDiffCharsPerFile = 5_000};
+        var big = string.Join('\n', Enumerable.Range(0, 30_000).Select(i => $"+line {i}"));
+        var input = BaseInput() with {DiffText = big};
         var prompt = PromptBuilder.Build(input);
-        Assert.Contains(PromptBuilder.DiffTruncationMarker, prompt);
-        Assert.True(prompt.Length < big.Length);
-    }
-
-    [Fact]
-    public void Truncation_stays_within_the_total_budget()
-    {
-        var big = string.Join('\n', Enumerable.Range(0, 10_000).Select(i => $"+line {i}"));
-
-        var diff = PromptBuilder.ShrinkDiff(big, maxTotal: 1_000, maxPerFile: 1_000);
-
-        // The reserved marker and fixed '\n' accounting must never push the emitted diff
-        // past the advertised total budget.
-        Assert.True(diff.Length <= 1_000, $"diff length {diff.Length} exceeded the 1000-char budget");
-        Assert.Contains(PromptBuilder.DiffTruncationMarker, diff);
-    }
-
-    [Fact]
-    public void Per_file_cap_produces_per_file_marker()
-    {
-        var file = "+++ b/a.cs\n" + string.Join('\n', Enumerable.Range(0, 500).Select(i => $"+x{i}"));
-        var input = BaseInput() with {DiffText = file, MaxDiffChars = 1_000_000, MaxDiffCharsPerFile = 200};
-        var prompt = PromptBuilder.Build(input);
-        Assert.Contains("+++ b/a.cs", prompt);
-        Assert.Contains(PromptBuilder.DiffTruncationMarker, prompt);
-        Assert.DoesNotContain("x400", prompt);
-    }
-
-    [Fact]
-    public void ShrinkDiff_deleted_files_each_get_own_budget()
-    {
-        var deleted = (string name) =>
-            $"diff --git a/{name} b/{name}\n--- a/{name}\n+++ /dev/null\n@@ -1,100 +0,0 @@\n"
-            + string.Join('\n', Enumerable.Range(0, 100).Select(i => $"-line{i}"));
-        var diff = deleted("d1.cs") + "\n" + deleted("d2.cs") + "\n";
-
-        var shrunk = PromptBuilder.ShrinkDiff(diff, maxTotal: 100_000, maxPerFile: 200);
-
-        Assert.Contains("d1.cs", shrunk);
-        Assert.Contains("d2.cs", shrunk); // pre-fix, the second deleted file vanished entirely
-        Assert.Contains(PromptBuilder.DiffTruncationMarker, shrunk);
+        Assert.True(big.Length > 200_000);
+        Assert.Contains(big, prompt);
     }
 
     [Fact]

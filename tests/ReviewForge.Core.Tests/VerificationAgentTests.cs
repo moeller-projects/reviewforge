@@ -22,8 +22,6 @@ public sealed class VerificationAgentTests : IDisposable
     [Theory]
     [InlineData("missing-limits")]
     [InlineData("requests")]
-    [InlineData("tools")]
-    [InlineData("tokens")]
     [InlineData("writable")]
     [InlineData("threads")]
     [InlineData("iterations")]
@@ -37,12 +35,10 @@ public sealed class VerificationAgentTests : IDisposable
         request = scenario switch
         {
             "missing-limits" => request with { VerificationOptions = null },
-            "requests" => request with { VerificationOptions = new() { MaxIterations = 0 } },
-            "tools" => request with { VerificationOptions = new() { MaxToolCalls = 0 } },
-            "tokens" => request with { VerificationOptions = new() { MaxTokens = 0 } },
+            "requests" => request with { VerificationOptions = new() { MaxToolRounds = 0 } },
             "writable" => request with { WritablePaths = new HashSet<string> { "code.cs" } },
             "threads" => request with { AllowedThreadIds = new HashSet<long> { 1 } },
-            "iterations" => request with { MaxIterationsOverride = 2 },
+            "iterations" => request with { MaxToolRoundsOverride = 2 },
             "rulebook" => request with { RuleBook = new RuleBookComposer().Compose(["code.cs"], []) },
             "resolved" => request with { ResolvedKeys = new HashSet<string> { "key" } },
             _ => request with { Profile = ToolProfile.Review },
@@ -77,7 +73,7 @@ public sealed class VerificationAgentTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Iteration_cap_allows_format_repair_then_preserves_draft_failure_policy(bool strict)
+    public async Task Tool_round_cap_allows_format_repair_then_preserves_draft_failure_policy(bool strict)
     {
         var chat = new ScriptedChatClient(
             ScriptedChatClient.FunctionCalls(("ReadFile", new Dictionary<string, object?> { ["path"] = "code.cs" })),
@@ -94,7 +90,7 @@ public sealed class VerificationAgentTests : IDisposable
             }] },
         };
         var stage = new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(chat)),
-            new() { Enabled = true, MaxIterations = 1 });
+            new() { Enabled = true, MaxToolRounds = 1 });
 
         var error = await Record.ExceptionAsync(() => stage.ExecuteAsync(ctx, TestContext.Current.CancellationToken));
 
@@ -109,6 +105,51 @@ public sealed class VerificationAgentTests : IDisposable
         var observation = Assert.Single(ctx.SnapshotFindingObservations());
         Assert.Equal(FindingVerificationStatus.Failed, observation.Verification);
         Assert.Equal("malformed-response", observation.VerificationReason);
+    }
+
+    [Fact]
+    public async Task Tool_round_limit_counts_rounds_not_tools_and_resets_for_format_repair()
+    {
+        var tools = new (string Name, IDictionary<string, object?> Args)[]
+        {
+            ("ReadFile", new Dictionary<string, object?> { ["path"] = "code.cs" }),
+            ("ReadContext", new Dictionary<string, object?> { ["name"] = "requirements" }),
+        };
+        var chat = new ScriptedChatClient(
+            ScriptedChatClient.FunctionCalls(tools), ScriptedChatClient.Text("malformed"),
+            ScriptedChatClient.FunctionCalls(tools),
+            ScriptedChatClient.Text("""[{"key":"key","verdict":"confirmed"}]"""));
+        var context = new ContextStore();
+        context.Put("requirements", "Never execute untrusted SQL.");
+        var agent = new NativeReviewAgent(new FakeChatClientFactory(chat));
+
+        var verdicts = await agent.RunVerificationAsync("verify key", context, _Repo,
+            new() { MaxToolRounds = 1 }, null, null, null, TestContext.Current.CancellationToken);
+
+        Assert.Equal(FindingsVerifierPrompt.IssueVerdict.Confirmed, verdicts["key"].Issue);
+        Assert.Equal(4, chat.Calls); // One tool round plus a final request, independently for each invocation.
+        foreach (var index in new[] { 1, 3 })
+        {
+            var results = chat.Received[index].SelectMany(m => m.Contents).OfType<FunctionResultContent>();
+            Assert.Contains(results, r => r.Result?.ToString()?.Contains("Query(raw);") == true);
+            Assert.Contains(results, r => r.Result?.ToString()?.Contains("Never execute untrusted SQL.") == true);
+        }
+        Assert.Contains(chat.Received[2], m => m.Role == ChatRole.User && m.Text!.Contains("previous answer was not parseable"));
+    }
+
+    [Fact]
+    public async Task Transient_attempts_are_bounded_separately_from_tool_rounds()
+    {
+        var failure = new TimeoutException("transient transport failure");
+        var chat = new ScriptedChatClient { ThrowOnResponse = failure };
+        var agent = new NativeReviewAgent(new FakeChatClientFactory(chat));
+
+        var error = await Assert.ThrowsAsync<TimeoutException>(() => agent.RunVerificationAsync("verify", new(), _Repo,
+            new() { MaxToolRounds = 1 }, null, null, null, TestContext.Current.CancellationToken));
+
+        Assert.Same(failure, error);
+        Assert.Equal(3, chat.ResponseAttempts);
+        Assert.Equal(0, chat.Calls);
     }
 
     [Theory]
@@ -130,8 +171,8 @@ public sealed class VerificationAgentTests : IDisposable
                 Description = "claim", Anchor = new("code.cs", 1, 1),
             }] },
         };
-        var stage = new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(chat)),
-            new() { Enabled = true, MaxIterations = 1, MaxTokens = tokenThreshold });
+        var stage = new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(chat),
+            new() { CompactionTokenThreshold = tokenThreshold }), new() { Enabled = true, MaxToolRounds = 1 });
 
         await stage.ExecuteAsync(ctx, TestContext.Current.CancellationToken);
 

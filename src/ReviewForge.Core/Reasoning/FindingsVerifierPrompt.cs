@@ -5,7 +5,7 @@ using ReviewForge.Core.Templates;
 
 namespace ReviewForge.Core.Reasoning;
 
-/// <summary>Prepares bounded, untrusted starting evidence for the read-only verification agent.</summary>
+/// <summary>Prepares untrusted starting evidence for the read-only verification agent.</summary>
 public static class FindingsVerifierPrompt
 {
     public enum IssueVerdict { Confirmed, Rejected, InsufficientContext }
@@ -20,21 +20,20 @@ public static class FindingsVerifierPrompt
         + Environment.NewLine + ScribanTextTemplateRenderer.Default.Render("Prompts/verify-findings-likelihood");
 
     /// <summary>Includes each complete cleaned claim, suggestion and usable local slice or
-    /// skips it with a reason. Captured operator rule text is outside the untrusted boundary and
-    /// counts against the same budget. Submission identity comes from the manifest, never rendered text.</summary>
+    /// skips it with a reason. Captured operator rule text is outside the untrusted boundary.
+    /// Submission identity comes from the manifest, never rendered text.</summary>
     public static BuildResult Build(
         IReadOnlyList<RichFinding> candidates,
         Func<FindingAnchor, string?> slice,
-        int maxPromptChars,
         ITextTemplateRenderer? renderer = null,
         RuleBook? ruleBook = null)
     {
         renderer ??= ScribanTextTemplateRenderer.Default;
-        var sb = new StringBuilder(maxPromptChars);
+        var sb = new StringBuilder();
         var submitted = new HashSet<string?>(StringComparer.Ordinal);
         var skipped = new List<SkippedCandidate>();
         var header = renderer.Render("Prompts/verify-findings-header", new { Nl = Environment.NewLine });
-        if (header.Length <= maxPromptChars) sb.Append(header);
+        sb.Append(header);
         foreach (var finding in candidates)
         {
             Rule? rule = null;
@@ -68,12 +67,6 @@ public static class FindingsVerifierPrompt
                 Suggestion = PromptText.Clean(finding.Suggestion),
                 FileSlice = fileSlice,
             });
-
-            if (sb.Length + section.Length > maxPromptChars)
-            {
-                skipped.Add(new(finding.DedupeKey, "prompt-budget"));
-                continue;
-            }
 
             sb.Append(section);
             submitted.Add(finding.DedupeKey);

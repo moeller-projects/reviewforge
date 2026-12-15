@@ -149,7 +149,10 @@ public sealed class DraftReviewService(
                 await store.SaveFindingComparisonsAsync(run.Id, run.HeadSha, assessments, ct).ConfigureAwait(false);
             return new(true, null, assessments.Count);
         }
-        catch (Exception) when (!ct.IsCancellationRequested) { return new(false, "comparison-unavailable"); }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            return new(false, ex is TimeoutException or OperationCanceledException ? "comparison-timeout" : "comparison-unavailable");
+        }
         finally
         {
             claims.Release(pr, claimId);
