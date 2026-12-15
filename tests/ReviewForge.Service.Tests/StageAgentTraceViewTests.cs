@@ -27,7 +27,7 @@ public sealed class StageAgentTraceViewTests
         Assert.Equal("Forget trace folder", page.Find("[data-trace-forget]").TextContent);
         Assert.NotNull(page.Find("[data-trace-output]"));
         Assert.NotNull(page.Find("[data-trace-status][role='status']"));
-        var attach = Assert.Single(c.JSInterop.Invocations.Where(i => i.Identifier == "attach"));
+        var attach = Assert.Single(c.JSInterop.Invocations, i => i.Identifier == "attach");
         Assert.Equal(runId.ToString(), attach.Arguments[1]);
         Assert.Equal("ExecuteReasoning", attach.Arguments[2]);
         Assert.Equal("ReviewDraft", attach.Arguments[3]);
@@ -148,6 +148,6 @@ public sealed class StageAgentTraceViewTests
             .Add(x => x.Stage, "ExecuteReasoning").Add(x => x.RunKind, RunKind.Review));
         await page.InvokeAsync(() => page.Instance.DisposeAsync().AsTask());
         await page.InvokeAsync(() => page.Instance.DisposeAsync().AsTask());
-        Assert.Single(controller.Invocations.Where(i => i.Identifier == "dispose"));
+        Assert.Single(controller.Invocations, i => i.Identifier == "dispose");
     }
 }
