@@ -1,696 +1,211 @@
-# reviewforge (.NET)
+# ReviewForge
 
-Automated PR review as a service: fetches pull-request context from Azure DevOps, reviews
-the change with an agent (Microsoft Agent Framework), verifies linked work-item acceptance
-criteria, triages existing threads, posts findings, and sets the reviewer vote.
+ReviewForge reviews Azure DevOps pull requests with an agent, checks linked work-item
+acceptance criteria, and publishes findings and a reviewer vote. It runs as a .NET 11
+ASP.NET service with a review dashboard, REST API, CLI, and MCP tools.
+
+Normal reviews can post automatically but never edit code. Draft reviews let a human inspect
+and approve findings before publication. The separate, opt-in Resolve pipeline can edit,
+commit, and push changes in response to PR comments.
+
+## Start here
+
+| You want to… | Read |
+|---|---|
+| Try the service locally | [Run it](#run-it) |
+| Review and approve findings | [Dashboard workflow](docs/dashboard.md#start-inspect-and-decide) |
+| Connect a script, CLI, or agent-chat client | [API, CLI, and MCP](docs/api.md) |
+| Deploy or monitor it | [Operations](docs/operations.md) and [configuration](docs/configuration.md) |
+| Change the implementation | [Development](docs/development.md) and [AGENTS.md](AGENTS.md) |
+
+The [documentation index](docs/README.md) separates current guides from historical audits and plans.
+Run one Service instance per database. Read the [fresh-database deployment requirement](docs/database-migrations.md#fresh-database-deployment)
+before upgrading an existing deployment.
 
 ## Architecture
 
-```
-src/
-  ReviewForge.Core/           pure domain + pipeline + agent loop (no IO adapters)
-    Domain/                   models, ReviewGate, RunClassifier, ThreadTriage, FailureBackoff
-    Analysis/                 DedupeKey (shift-proof), DiffIndex, AnchorResolver, DiffBlockSplit,
-                              homoglyph analyzer, PathSafety
-    Shared/Editing/           LineEditEngine, HashLineEditor (hash-anchored edits for fix passes)
-    Reasoning/                NativeReviewAgent, RepoReadTools, prompt preparation, RuleBook
-    Templates/                shared embedded Scriban prompts and PR comments, ITextTemplateRenderer
-    AutoFix/                  fixer registry + deterministic fixers, fix-pass prompt, applied-fix rows
-    Workspaces/               RepoCheckoutPool facade with MirrorManager, CheckoutLeaseStore,
-                              CheckoutSizeCache, CheckoutEvictionPolicy, and eviction executor
-    Pipeline/                 ReviewPipeline + stages, CommentFormatter, telemetry
-    Ports/                    IPullRequestSource, IFindingStore, IGitOps, IChatClientFactory,
-                              IContextEnricher, IReviewQueue, IWorkspaceFs, IRunExecutionStore
-  ReviewForge.Infrastructure/ adapters: Ado/ (ADO SDK + retry policy), Git/ (LibGit2Sharp + operation
-                              scheduler), Codex/ (OAuth file, streaming client), Chat/ (OpenAI/Codex
-                              clients + LLM governor), Persistence/ (SQLite via EF Core), Filesystem/
-  ReviewForge.Service/        ASP.NET host: Endpoints, Queue/ (RunTracker, InFlightClaims),
-                              Security/ (API keys, dashboard sessions), Dashboard/ + Components/ (Blazor UI), hosted workers
-                              (ReviewWorker, DiscoverySweepWorker, CheckoutEvictionWorker,
-                              ShellReaperService), Pipelines/ (AgentFactory, ReviewPipelineBuilder,
-                              StageCatalog), OpenTelemetry
-  ReviewForge.AppHost/        Aspire orchestration for the dev loop (dashboard + OTLP injection)
-  ReviewForge.Cli/            thin client for the service (submit / status)
-tests/
-  ReviewForge.Testing/        shared fakes + ScriptedChatClient
-  ReviewForge.{Core,Infrastructure,Service}.Tests/
-  ReviewForge.Architecture.Tests/  assembly-boundary tests (deliberately no coverlet gate)
-```
+Core owns the domain, pipelines, agent loop, and ports. Infrastructure implements ADO, Git,
+chat, filesystem, and SQLite adapters. Service hosts API/MCP, workers, and the Blazor dashboard;
+AppHost supplies Aspire orchestration, and CLI is a thin HTTP client.
+See the [repository map and extension seams](docs/development.md).
 
 ## The review pipeline
 
-13 stages (plus optional finding verification) run in the injected list order; stage numbering is rebased to clean integers
-(fractional numbers retired). Every stage is a class in `Core/Pipeline/Stages/` and a
-failed stage fails the run.
-
-| #  | Stage              | What it does                                                                                                                                                                                                                                |
-|----|--------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| 1  | fetch-pr-context   | PR metadata, linked work items (acceptance criteria, bug repro/system info, all non-deleted comments with timestamps), changed files, threads, PAT identity, prior run                                                                                                        |
-| 2  | review-gate        | skips drafts and "same head, no new human comments" — graceful early exit                                                                                                                                                                   |
-| 3  | prepare-repository | clone/reuse checkout, checkout head, unified diff → DiffIndex                                                                                                                                                                               |
-| 4  | classify-run       | re-fetches threads (new comments?), full vs follow-up, pending human replies                                                                                                                                                                |
-| 5  | enrich-context     | optional code-review-graph payload into the context store (fail-safe)                                                                                                                                                                       |
-| 6  | execute-reasoning  | agent loop: repo read tools + record_finding/record_uncertainty/task_done, sliding-window compaction, tool-round cap, findings streamed to per-run `findings/{runId}.jsonl` files                                                            |
-| 7  | validate-findings  | re-anchors via snippet (AnchorResolver); rejects missing anchors and findings outside changed lines; weak snippets are downgraded to general comments                                                                                       |
-| 8  | compare-findings   | bounded fast-tier comparison against fresh Active/Pending discussions from any reviewer; clear duplicates stay visible but receive no repeated finding comment or automatic fix |
-| 9  | auto-fix-findings  | prepares bounded deterministic suggestions for allowlisted authors and rules (off by default); never edits or pushes                                                                                                                     |
-| 10 | begin-run          | persists the in-flight run shell (run row + finding keys, `Success=false`) so an interrupted run stays visible and later stages backfill durable rows; finalized by PersistRunStage or the startup ShellReaperService                       |
-| 11 | triage-threads     | answers/resolves/reopens threads per agent decision, auto-resolves vanished findings, flags unanswered threads                                                                                                                              |
-| 12 | publish-findings   | inline or general comments, summary comment with AC verdicts, reviewer vote **-5 (waiting for author)** when findings/AC-unmet/unanswered exist; clean runs get `Review:CleanRunVote` (default NoResponse)                                  |
-| 13 | persist-run        | finalizes the run row (Success, CompletedAt); skipped runs are never persisted                                                                                                                                                              |
-
-`ReviewContext` stores stage outputs in typed groups: `Fetch`, `Repository`, `Classification`, `Reasoning`, `Validation`, `AutoFix`, `Triage`, and `Published`. Resolve runs additionally initialize `Resolve`; review runs leave it null. Repository preparation owns its overlapping thread-refresh and enrichment work, canceling and observing those tasks when the context is disposed.
-
-`enqueue_review_draft` runs through validation, required finding verification and discussion comparison, then persists only findings from that draft. It omits autofix, triage, and publication. Draft findings remain separate from ordinary review
-dedupe history. Verification must be enabled with `VerifyFindings:Enabled=true`; draft runs fail if unavailable evidence, verifier failure, or a missing verdict prevents complete verification. Ordinary review retains the verifier's
-fail-open behavior. Use `get_review_findings(runId)` to inspect results and `publish_review_findings(runId, findingIds?)` to explicitly post all or selected findings. Publication is rejected if the PR head differs from the reviewed head; retries
-reconcile findings already posted. Both MCP and dashboard publication repeat comparison against fresh discussions before the first write.
+Normal reviews run 13 stages plus optional finding verification: fetch context, gate,
+prepare, classify, enrich, reason, validate, compare, prepare suggestions, persist a shell,
+triage, publish, and finalize. A failed stage fails the run. Gate-skipped attempts never mark
+a head reviewed. Draft reviews omit automatic publication and require verification.
+See the [stage table and run-kind comparison](docs/reviews.md).
 
 ### Duplicate discussion comparison
 
-`compare-findings` runs after finding verification when enabled, otherwise immediately after validation.
-It uses a direct fast-tier chat client without repository tools. A **Duplicate** means the same underlying
-defect is already discussed without materially new evidence or impact; similar wording or location alone
-is insufficient. Matching dedupe keys are correlation hints, not proof of coverage. **Uncertain** matches
-remain publishable. Fixed/Closed discussions cannot suppress findings.
-
-New information for an existing ReviewForge-owned open thread is posted as an update with its reviewed
-location; human threads are never update targets. Suggestion fixes use a fresh thread anchored at the fix
-range rather than inheriting an older thread's range. Publication retries reconcile the actual marked bot
-comment, not merely the existence of an older thread with the same key.
-
-Assessments retain matching thread IDs, a reason and check time in existing finding metadata, separately
-from verification and human approval. Ordinary-review duplicates remain observations rather than permanent
-known-key rows; drafts retain them for fresh publication-time assessment. A later check can clear suppression
-when the covering discussion closes. Matching bot threads are protected from triage closure, and comparison
-never advances the processed-comment watermark. Retired `/fixit` comments never trigger a review or advance the watermark.
-
-Comparison has no finding-count or prompt-character cap and retains a 120-second overall timeout.
-All eligible discussions are sent intact for each finding; provider context-window limits still apply.
-Invalid responses and provider failures stop the run or publication visibly rather than omitting discussions
-or silently posting unchecked findings. Completed drafts also offer **Compare with current threads**:
-it refreshes comparison metadata for eligible unpublished findings without approval or PR-host writes.
-Unknown publication intents must be reconciled first. Publication always repeats the check; there are no duplicate overrides.
+Fresh Active/Pending and Won't Fix/By Design discussions can cover an existing defect;
+materially new evidence or impact remains reportable. Clear duplicates stay visible without
+a repeated comment or fix. Publication rechecks comparison; approval does not override it.
+See [comparison behavior and limits](docs/reviews.md#duplicate-discussion-comparison).
 
 ## Run it
 
-```bash
-export REVIEWFORGE_ADO_PAT=...            # ADO personal access token (never in config files)
-# docker compose additionally requires ADO_ORG_URL and ADO_PROJECT (no internal defaults).
-export REVIEWFORGE_API_KEYS=...           # comma-separated API keys for review and resolution endpoints
-# provider openai-codex: ~/.codex/auth.json must exist (OAuth, auto-refresh + atomic persist).
-#   auth.json holds a long-lived refresh token; keep the directory owner-only:
-#     chmod 700 ~/.codex && chmod 600 ~/.codex/auth.json
-#   (the service tightens the file to 0600 on every persist and load, but the
-#   directory mode is yours to set). Production: prefer a dedicated service
-#   account over a developer's personal ~/.codex.
-# provider openai:       export OPENAI_API_KEY=...
+For local development, install the SDK selected by [global.json](global.json), currently
+.NET 11.0.100. Run the following from the repository root in Bash; use equivalent environment
+assignments in PowerShell. Replace placeholders before starting.
 
-dotnet dev-certs https --trust                       # local development certificate
-dotnet run --project src/ReviewForge.Service          # serves https://localhost:9090
+1. Configure the actual ADO connection and a model available to your account. The checked-in
+   organization/project/model are examples, not deployment settings:
 
-dotnet src/ReviewForge.Cli/bin/Debug/net11.0/reviewforge.dll submit \
-  --org my-org --project my-project --repo my-repo --pr 1234 --api-key ...
-dotnet src/ReviewForge.Cli/bin/Debug/net11.0/reviewforge.dll status --run-id <guid> --api-key ...
-```
+   ```bash
+   export Ado__OrgUrl="https://dev.azure.com/my-org"
+   export Ado__Project="my-project"
+   export Reasoning__Provider="openai-codex"
+   export Reasoning__Models__Full__Model="openai-codex:<available-model>"
+   ```
 
-Endpoints (API clients use `X-Api-Key`; keys are configured via the
-`REVIEWFORGE_API_KEYS` environment variable, comma- or semicolon-separated for rotation).
-A valid dashboard session is also accepted by the dashboard, history, run-status,
-run-details, decision-history, draft-capability, and model-call GET endpoints, and by
-review/draft submission, finding-decision (single/batch), publication, and reconciliation
-POST endpoints. Every session-authenticated POST requires antiforgery validation.
-Discovery, resolution submission, and MCP remain API-key-only. See
-[dashboard API and antiforgery reference](docs/dashboard.md#api-and-antiforgery-reference).
+2. Supply `REVIEWFORGE_ADO_PAT` and `REVIEWFORGE_API_KEYS` securely through the environment.
+   Never put secrets in TOML or commit them. For Codex, provision `~/.codex/auth.json`; its
+   directory must permit atomic refresh writes and should be owner-only. For OpenAI instead,
+   set `Reasoning__Provider=openai`, a matching Full model, and `OPENAI_API_KEY`.
 
-Endpoints:
-`POST /reviews` → 202 `{runId, statusUrl}`, 400 on validation errors, 401 without a valid
-key, 409 when a review for the same PR is already in flight (the conflicting run id is in
-the body), 429 over the submit limit (`Api:SubmitPermitLimit` per `Api:SubmitWindowSeconds`,
-default 10/60s), 503 when the bounded queue is full ·
-`GET /reviews/{runId}` (status: the bounded in-memory tracker first, then queued-row and
-store read-through; queued and finalized runs stay visible across host restarts) ·
-`POST /resolutions` (opt-in autonomous comment resolution) · `POST /reviews/discover` ·
-`GET /health` (store-backed, unauthenticated) · `GET /alive` (liveness, unauthenticated). Rate limiting runs before API-key auth (auth is
-an endpoint filter, the limiter is middleware), so rejected requests still consume rate
-budget. The limiter always partitions by remote IP — never by the presented `X-Api-Key`,
-which is unauthenticated input and would give each key guess a fresh permit budget. Deploying
-behind a reverse proxy without trusted forwarded-header processing makes every client share
-the proxy's single partition. This host does not configure forwarded-header trust; see the
-[dashboard HTTPS deployment limitations](docs/dashboard.md#https-and-deployment).
+3. Trust the development certificate and start the Service:
 
-The same submission/status logic is exposed as an MCP server (Streamable HTTP) at `/mcp` for
-agent-chat clients, with the same `X-Api-Key` auth and the status rate-limit policy (every
-JSON-RPC message is a POST, so the submit budget would strangle a session). Tools:
-`enqueue_review(org, project, repositoryId, prId)` → `{accepted, runId, statusUrl, error}`
-(conflicts and a full queue are reported, never retried internally),
-`enqueue_review_draft(org, project, repositoryId, prId)` → the same submission result for a read-only draft with verification (requires `VerifyFindings:Enabled=true`),
-`get_review_findings(runId)` → validated findings (including unverified findings), stable `findingId` values, and `verification` / `verificationExplanation` metadata (`null` when unavailable for legacy runs),
-`publish_review_findings(runId, findingIds?)` → explicit publication result; omit `findingIds` to publish all eligible findings. Unverified findings require a current-head human approval; publish-all skips them until approved,
-`enqueue_resolution(org, project, repositoryId, prId)` → the same submission result for an opt-in resolution run (requires `Resolve:Enabled=true`),
-`get_review_status(runId)` → the run status or null, and `list_open_prs(project?, repositoryId?,
-maxResults=100)` → open PRs in the org with title/author/draft/branch fields (bounded — when
-`truncated` is true, narrow the filters), so an agent can call `enqueue_review` or
-`enqueue_review_draft` per pick. Point an MCP client at `https://localhost:9090/mcp` with
-the `X-Api-Key` header set — or, for clients that cannot set headers, pass the key as the
-`api_key` query parameter (`/mcp` only; the header is preferred because query strings appear
-in request logs).
+   ```bash
+   dotnet dev-certs https --trust
+   dotnet run --project src/ReviewForge.Service
+   ```
+
+4. Open `https://localhost:9090/` and sign in with a configured API key. To inspect a draft
+   without automatic PR-host writes, enable `VerifyFindings__Enabled=true` before startup,
+   then choose **Draft review**. Normal review can publish comments and change votes.
+
+The shipped file schedules discovery every 15 minutes but uses a non-authorizing placeholder
+creator ID. Configure that policy deliberately. CLI request arguments do not replace the
+server's ADO connection. See [API/CLI/MCP usage](docs/api.md) for client commands,
+[configuration precedence](docs/configuration.md#sources-and-overrides) for private overrides,
+and [Docker setup](docs/operations.md#deployment-prerequisites) for container-specific variables
+and TLS requirements. Never disable certificate verification.
 
 ## PR review dashboard
 
-Open `https://localhost:9090/` and sign in with an environment-configured API key.
-The dashboard at `/dashboard` prioritizes runs needing attention, grouped by PR, observed
-revision chronology, and newest run. **New review** at `/dashboard/start` offers equally visible
-Draft (default) and Normal modes. Draft reviews require `VerifyFindings:Enabled=true`; manual
-drafts can inspect draft PRs and already-reviewed heads without changing automatic gates.
-Normal enqueue requires confirmation, can publish/apply configured authorized fixes, and keeps
-ordinary draft-PR and same-head gates. Neither enqueue action sets `forceReview`.
+Use **New review** to choose Draft (default) or Normal. Drafts require verification and do
+not publish automatically. On a completed draft, inspect evidence, approve/reject/defer,
+then separately confirm **Post approved to Azure DevOps**. Approval is not verification;
+unknown publication outcomes require reconciliation.
 
-At `/dashboard/runs/{runId}`, use the findings board and modal details to approve/reject/defer.
-Pending-column bulk approval/rejection freezes matching IDs and versions; rejection supports a
-shared reason. **Post approved to Azure DevOps** separately confirms all eligible approved findings
-in the run, ignoring board filters, and shows exclusions. Unknown outcomes require reconciliation,
-not blind retries. **Summary** provides a readable conclusion and captured provenance; **Execution**
-shows stage timing, tokens and a page-only token-cost calculator. Load OpenAI prices from models.dev,
-select a model to prefill rates, or enter rates manually. The selected model and catalog are remembered
-per browser across service restarts; no prices or estimates are stored with runs or affect execution.
-Mixed models/cache discounts are not accounted for; these are approximate API-equivalent values,
-not subscription charges. No transcripts or detailed call profiling are restored. Searchable scoped commands use Ctrl/Cmd+K; opt-in J/K, A/R/D and N shortcuts respect
-modals and typing (N opens New review, not publication).
-
-Deep investigation and confidence assessment are deferred. This is separate from the
-Aspire telemetry dashboard. Service, CLI, MCP and browser share the HTTPS origin;
-Compose requires runtime-mounted TLS material as described in the setup guide below.
-Sessions have a fixed eight-hour maximum and are invalidated on service restart; the
-dashboard currently supports a single service instance.
-
-See [dashboard operation, API, and deployment](docs/dashboard.md) for HTTPS setup,
-authentication/antiforgery boundaries, summary semantics, freshness, restart behavior,
-and outstanding release-validation requirements.
-
-`POST /reviews` additionally accepts optional `"forceReview": true` (default `false`).
-It bypasses only same-head suppression for an ordinary manual review; draft PRs still skip
-and all claim, authorization, and publication safeguards remain. Only the dashboard's
-separate, confirmed **Same-head rerun** action sets this flag; existing CLI/MCP/discovery
-defaults are unchanged. Draft and normal enqueue keep it false. The default read-only draft
-mode does not publish automatically.
+**Summary** shows conclusions and provenance; **Execution** shows stage timings and tokens,
+with an approximate token-cost calculator. No conversation transcripts are recorded.
+Sessions expire after at most eight hours and are invalidated on restart.
+See [dashboard workflows, authentication, and release limits](docs/dashboard.md).
 
 ## Autonomous comment resolution
 
-The separate resolve pipeline is disabled by default. Enable it with `Resolve:Enabled=true`
-and configure `Resolve:AllowedAuthors` with immutable ADO creator IDs for discovery and
-`/resolve` command runs; startup rejects an enabled pipeline with an empty author allowlist.
-With `Resolve:RequireCommand=true`, only active threads whose latest human comment is a
-creator-authored `/resolve` command are collected and triaged; the text after `/resolve`
-becomes the request. Plain comments do not trigger or enter those runs.
-An authenticated manual `POST /resolutions` bypasses the creator allowlist and comment
-watermark, but still rejects drafts, competes for the same PR claim, and respects
-`RequireCommand` filtering when enabled.
+Resolve is disabled by default and requires immutable creator authorization plus a commit
+identity. It triages comments read-only, edits only a bounded authorized writable set in a
+private checkout, and guards pushes with the PR claim and pinned head. Human-authored threads
+remain open; `SetFixedStatus` applies only to eligible bot-owned finding threads.
 
-Resolve runs collect human comments and triage them with a read-only agent pass. Only
-anchored, authorized, changed-file requests pass to a bounded edit pass in a private
-checkout. Optional `Resolve:VerifyCommand` runs on the host as argv (never through a shell).
-Commits are pushed only while the PR claim is held and the remote branch still matches the
-reviewed head. The bot replies with per-thread outcomes; human threads remain open unless
-`Resolve:SetFixedStatus=true`.
-Resolve stages likewise follow their injected list order; fractional stage numbering is retired.
-
-Before a resolve push, commit-bearing actions are persisted as `PushUnconfirmed`. A confirmed
-push replaces that intent with its outcome. An ambiguous transport/cancellation failure leaves
-the intent intact: no success reply is posted, the affected comments are not recollected, and
-further resolve pushes for that PR fail closed until an operator establishes the remote outcome.
-These action rows and their runs are exempt from retention while unconfirmed. Stop writers and
-preserve/export the evidence before an operator-reviewed disposition; do not delete the intent
-or retry the push to find out what happened. Automatic immutable-intent reconciliation is not
-implemented here. Older binaries cannot read the new outcome, so mixed-version writers and a
-blind binary rollback are unsupported. If ownership is lost after a confirmed reply, its optional
-bot-thread status update may remain unapplied; the reply itself is still recorded.
-
-`VerifyCommand` is configured by the operator but executes against PR-controlled checkout
-content with the service account's host permissions and inherited environment. It is not
-a sandbox: isolate the service identity and do not expose secrets to verification commands.
-
-| Stage | Behavior |
-|---|---|
-| gate | draft, author allowlist, watermark, and requested-head checks |
-| prepare / collect | acquire a private checkout and refresh eligible human comments |
-| triage / plan | read-only evidence review; enforce commenter, anchor, manifest, and run budgets |
-| apply / verify | edit only planned files; optionally run the configured argv command |
-| commit / push | commit by configured granularity; require claim, head pin, and fast-forward CAS |
-| reply / persist | persist outcomes before replies; deduplicate retries; keep human threads open by default |
-
-For a triage-only rollout, set `Resolve:MaxWritableFiles=0`; no fix can enter the writable
-set. Enable writes only after reviewing triage and evidence-downgrade metrics.
-
-```json
-"Resolve": {
-  "Enabled": false,
-  "AllowedAuthors": [],
-  "AllowedCommenters": [],
-  "CommitAuthorName": "Review[bot]",
-  "CommitAuthorEmail": "review-bot@email.de",
-  "MaxThreadsPerRun": 10,
-  "MaxWritableFiles": 8,
-  "FixPassMaxToolRounds": 8,
-  "CommitGranularity": "PerThread",
-  "SetFixedStatus": false,
-  "VerifyCommand": null,
-  "VerifyTimeoutSeconds": 600,
-  "DiscoveryEnabled": false,
-  "RequireCommand": false,
-  "TriageBatchSize": 20
-}
-```
-
-`Resolve:CommitAuthorName` and `Resolve:CommitAuthorEmail` are required when resolution is enabled.
-`AllowedCommenters` limits who may drive edits; empty means PR creator only. With
-`Resolve:RequireCommand=false`, other eligible human comments can still be triaged and
-answered. `/resolve` on an active PR thread queues an author-commanded resolve run.
-Discovery-triggered runs require `Resolve:DiscoveryEnabled=true` and comments newer than
-the last completed resolve watermark. With `Resolve:RequireCommand=true`, discovery enqueues
-only `/resolve` commands or deferred retries; deferred retries still require discovery to be
-enabled and clear the run watermark so the thread is collected again.
-Both resolution and review runs share the per-PR claim, so they cannot write concurrently.
+Immutable intents are persisted before pushes. Discovery can confirm remote ancestry and
+reconcile captured replies without rerunning edits or pushes; unresolved outcomes stay
+fail-closed. Host-run verification commands are not sandboxed. Read the
+[rollout and uncertain-push runbook](docs/resolution.md) before enabling writes.
 
 ## Dev loop: Aspire vs Docker Compose
 
-**Local dev — Aspire dashboard.** `aspire run` (or `dotnet run --project src/ReviewForge.AppHost`)
-starts the service with a live dashboard for traces, metrics, and logs. Set the three secret
-parameters first:
-
-```bash
-cd src/ReviewForge.AppHost
-dotnet user-secrets set "Parameters:ado-pat" "<ado-pat>"
-dotnet user-secrets set "Parameters:openai-api-key" "<openai-key>"
-dotnet user-secrets set "Parameters:api-key" "<reviewforge-api-key>"
-```
-
-The telemetry dashboard URL is printed on startup; the ReviewForge service uses
-`https://localhost:9090` directly (do not run another Service instance on that port).
-Trust the development certificate before starting Aspire. `WorkDir` is the system temp dir
-(`Path.GetTempPath()/reviewforge`). Aspire injects the
-`OTEL_EXPORTER_OTLP_*` variables automatically, so no OTLP endpoint is ever hardcoded.
-
-**Production — Docker Compose.** Configure the runtime PFX, public CA PEM and certificate
-password first; see [TLS setup](docs/dashboard.md#https-and-deployment). Then
-`docker compose up -d` serves HTTPS on port 9090 with no telemetry export by default.
-To add the standalone Aspire dashboard as an opt-in sink:
-
-```bash
-OTEL_EXPORTER_OTLP_ENDPOINT=http://dashboard:18889 docker compose --profile observability up -d
-# UI: http://localhost:18888 (localhost-bound; front with an authenticated proxy for remote access)
-```
-
-To ship telemetry to a real backend instead, set `OTEL_EXPORTER_OTLP_ENDPOINT` (+ `_HEADERS`)
-in the host environment and skip the profile. The dashboard profile is a documented option,
-not the default: its UI is unauthenticated unless fronted, and it ingests all telemetry
-including scoped log properties.
+Use [Aspire for local development](docs/development.md#aspire) and
+[Docker Compose for deployment](docs/operations.md#deployment-prerequisites). Both serve
+ReviewForge at `https://localhost:9090`; do not run them on that port simultaneously.
+The optional Aspire telemetry dashboard is separate from the PR review dashboard.
 
 ## API docs (opt-in)
 
-Off by default (the API schema must not be published unless explicitly enabled). Set
-`ApiDocs:Enabled=true` to expose — startup then warns unless `Api:Keys`/`REVIEWFORGE_API_KEYS`
-are configured, because the docs describe the `/reviews*` surface:
-
-- `GET /openapi/v1.json` — OpenAPI 3.x document (title/version/description from `ApiDocs:Title`/`ApiDocs:Version`).
-- `GET /scalar/v1` — Scalar reference UI.
+`ApiDocs:Enabled=true` exposes `/openapi/v1.json` and `/scalar/v1`; schema publication is
+off by default. Runtime API keys come only from `REVIEWFORGE_API_KEYS`.
+See [API, CLI, and MCP contracts](docs/api.md).
 
 ## Configuration
 
-`src/ReviewForge.Service/config.toml` contains required settings and intentional overrides;
-omitted values use typed code defaults. All supported advanced settings remain overridable.
-See [the configuration reference](docs/configuration.md) for defaults, environment keys,
-model tiers, and retired-setting migration.
+`src/ReviewForge.Service/config.toml` contains required settings and intentional overrides.
+Private `config.{Environment}.toml`, environment variables, then CLI arguments override it.
+Environment keys use `__`, for example `Review__MaxToolRounds=40`. Restart after application
+option changes; provider reload does not refresh captured singleton options.
 
-`config.{Environment}.toml` overlays the base file, then environment variables and CLI
-arguments take precedence. Environment-specific files are gitignored. Restart the service
-after application option changes: provider reload-on-change does not refresh options
-captured by singletons. Model settings use the grouped paths below; flat model/effort
-keys and the older `ReviewForge:*` / `ReviewForge__*` prefix are unsupported.
-
-SQLite schema upgrades use EF Core migrations, explicitly awaited before workers and HTTP
-traffic start. The next deployment requires a fresh database; legacy adoption is not supported.
-Runtime and EF tooling share configuration and database-path resolution. See
-[SQLite migrations](docs/database-migrations.md) for tooling, backups and lock recovery.
-
-- `Reasoning:Models:Full` / `Reasoning:Models:Fast` — model specifications with independent
-  `Model` and `ReasoningEffort` settings. Fast inherits omitted values from Full; configure
-  only Fast's effort to use the same model with less reasoning. Flat `Reasoning:Model`,
-  `Reasoning:FollowUpModel`, and `Review:ReasoningEffort` are removed, not aliases.
-  See [model specifications](docs/configuration.md#model-specifications) for migration
-  and environment examples. Provider/model effort support must be checked separately.
-- `Persistence:JournalMode` — `Wal` (default) or `Delete`. WAL lets readers proceed
-  during writes and tolerates a power loss losing only the last transaction — safe for this
-  dedupe/audit store. WAL requires POSIX advisory locks: keep `Persistence:StoreConnectionString` on a
-  local disk (the shipped container volume is fine); on network filesystems use `Delete`.
-- The ingest queue is durable SQLite rows on the store's database file. Queued runs survive
-  restarts and are re-claimed after the queue lease expires (10 min). Each dequeue gets a unique
-  attempt token, so a stale attempt cannot renew or acknowledge its successor's row. The
-  process-local PR claim has no TTL and is not distributed coordination: run exactly one Service
-  instance per database. `GET /reviews/{runId}` reads through the queue row (`Queued`) and the
-  store row (`Completed`/`Failed`); reclaimed rows are counted by
-  `reviewforge.queue.reclaimed_total`. Recovery re-executes the request from the beginning; it
-  does not resume a persisted stage. Live stage progress and skipped attempts are transient.
-  Stale persisted run shells can be reaped as failures. Lease rejection, exceptions or expiry
-  permanently block the attempt's subsequent writes, including while renewal is blocked. Calls
-  already sent can still complete; confirmed outcomes are recorded with independent bounded
-  persistence. Once the execution marker and terminal result are committed, late lease loss or
-  finalizer errors cannot downgrade that result; warnings expose the late failure instead.
-- Model tiers — full reviews and Resolve triage use Full; follow-up reviews, verification,
-  comparison, and edit passes use Fast. Both models must carry the same routing prefix
-  when a Fast model is configured. Token metrics carry a `model` tag. Use
-  `Reasoning:Models:Fast:Model` for the optional Fast model.
-- `Review:TrivialDiffSkipEnabled` — default true. Iterations whose post-exclusion diff
-  adds zero reviewable lines (lockfile-only churn, deletions-only) with no open threads get
-  a clean vote without an LLM call; counted by `reviewforge.reviews.trivial_total`. The
-  deterministic homoglyph analyzer still runs. Set false to restore the always-run behavior.
-- `Reasoning:MaxConcurrentRequests` / `Reasoning:GovernorAcquireTimeoutSeconds` — the
-  process-wide LLM governor bounds concurrent provider HTTP requests (across both model
-  tiers) so `WorkerCount × iterations` cannot burst the provider into 429s. Unset cap
-  defaults to `Host:WorkerCount × 2`; an acquisition timeout fails the run with a
-  visible `LlmGovernorTimeoutException` (counted by `reviewforge.llm.governor.timeout_total`).
-  Watch `reviewforge.llm.governor.wait_ms` before tightening the cap.
-- `Host:WorkerCount` — concurrent queue workers (validated 1–64; unset defaults to
-  `processorCount/2` clamped to 2–8).
-- `Review:CleanRunVote` — reviewer vote on clean runs (no findings, all AC met, no
-  unanswered threads): `NoResponse` (default) | `Approved` | `ApprovedWithSuggestions` |
-  `None` (leave the vote untouched).
-- `Review:IncludeSuggestedFix` — default true. Set false (environment:
-  `Review__IncludeSuggestedFix=false`) to omit the prose **Suggested fix** section from
-  published inline/general findings, including draft publication. Stored findings and API
-  responses retain suggestions; actual auto-fix suggestion blocks and commit replies are unchanged.
-- `Host:StaleShellMinutes` — 10 by default. At startup, in-flight run shells
-  (persisted by begin-run, never finalized — a crash between begin-run and persist-run) older than
-  this are reaped and finalized as failures so a crashed head can be re-reviewed after a
-  bounded window.
-- `Persistence:Retention:Days` / `MinRunsPerPr` — 30 / 5. Old store runs are pruned at the
-  discovery-sweep tail (at most hourly); the latest completed run and the last
-  `MinRunsPerPr` runs of a PR are always kept. Runs carrying `PushUnconfirmed` resolve actions
-  are also kept until the uncertainty is explicitly dispositioned.
-- `Git:MaxConcurrency` — dedicated LibGit2Sharp operation scheduler bound
-  (unset defaults to `processorCount/2` clamped to 2–4).
-- `Git:TargetedFetchEnabled` — false when omitted; the shipped config explicitly enables
-  targeted/partial fetches into the shared mirror so prepare-repository skips full origin fetches.
-- `Host:OtlpEnabled` — opt-in switch enabling OTLP export without an env endpoint;
-  the standard `OTEL_EXPORTER_OTLP_*` variables alone also turn export on (per-signal
-  variants included). Never hardcode an endpoint in configuration.
-- `Review:GrepMaxMs` / `Review:GrepMaxLines` — aggregate wall-clock (default 10 s) and
-  line (default 200k) budgets for one agent Grep call; the call aborts with a truncation
-  marker when either is hit.
-- `Review:Enrichment:SymbolUsageEnabled` — enables symbol-usage context enrichment
-  (default false).
-  `VerifyFindings` remains a separate option.
-- Diff collection budgets: `Review:MaxDiffBytes` (4 MiB) / `MaxDiffBytesPerFile`
-  (256 KiB); oversized diffs are truncated with a marker. Prompt building preserves the
-  collected diff without a second truncation. `Review:DiffExcludeGlobs` replaces the default exclusion set
-  (lockfiles, generated code) when set.
+Model settings use `Reasoning:Models:Full` and `Reasoning:Models:Fast`, with independent model
+and effort inheritance. Flat model/effort keys and the old `ReviewForge__*` prefix are unsupported.
+Use the [configuration reference](docs/configuration.md) for defaults and retired-key migration,
+[operations](docs/operations.md) for storage/restart semantics, and
+[SQLite migrations](docs/database-migrations.md) before deploying against any database.
 
 ## Auto-fix (off by default)
 
-The review pipeline is read-only. For allowlisted authors and rules, its deterministic
-homoglyph fixers can publish ADO suggestion blocks that the PR author applies. Review runs
-never edit a checkout, create commits, or push. Configure this feature with `AutoFix`
-(environment overrides use `AutoFix__…`):
-
-```json
-"AutoFix": {
-  "Enabled": false,
-  "AllowedAuthors": [],             // immutable creator ids only; empty means disabled
-  "AllowedRuleIds": [],             // intersected with the registered fixer set
-  "AllowAllRules": false,           // allow every registered fixer when true
-  "MaxFixesPerRun": 3
-}
-```
-
-`/fixit` is retired and ignored; it is not an alias for `/resolve`. The legacy pushed-fix recovery
-and table are removed. The `DropPushedFixes` migration discards any rows from that retired system;
-all deployment targets must start with a fresh database. If any target may reuse an old database,
-stop and re-evaluate the migration before deployment. Resolve pushes persist a run-scoped reply intent
-before pushing; discovery confirms remote ancestry and reconciles captured replies without rerunning
-edits or pushes. Unreachable commits remain unresolved for operator disposition. `/resolve` is the
-only feature that edits and commits code, and remains opt-in; see [Autonomous comment resolution](#autonomous-comment-resolution).
-
-Safety properties pinned by tests: deterministic suggestions require an allowlisted author
-and registered rule fixer; suggestions do not modify the checkout. Retired `/fixit` comments
-cannot trigger review or resolution work. Resolve changes remain bounded by the authorized
-writable set and guarded push path.
+`AutoFix` prepares deterministic ADO suggestion blocks for allowlisted authors and enabled
+registered fixers. The PR author applies them; review runs never edit or push. `/fixit` is
+retired and inert. See [suggestion eligibility](docs/reviews.md#deterministic-suggestions).
 
 ## Findings verification (challenge stage, off by default)
 
-`VerifyFindings` (env overrides use `VerifyFindings__…`) adds an adversarial stage between
-validation and auto-fix: an independent Fast-tier verification agent starts with each accepted
-finding, suggested fix and deterministic ±15-line anchor slice. It can read/search the checkout,
-inspect PR file diffs and references, and read staged context to investigate cross-file claims.
-Only read-only tools are registered: no shell, edits, finding recording or reviewer conversation
-reuse. The fixed verification instructions are not affected by `Review:PromptOverridePath`.
-Issue outcomes are `confirmed`, `rejected`, or `insufficient-context`; uncertainty is neither
-confirmation nor disproof. Severity disagreement alone does not remove a valid defect.
-
-Only complete claim/suggestion/code sections are submitted. Missing or unusable slices record
-`Unverified` / `context-unavailable`. Model abstention records `Unverified` / `insufficient-context`, with the
-verifier's explanation stored separately. Original candidate observations remain intact.
-Ordinary reviews retain skipped/abstained findings. Drafts complete with model abstentions.
-Unverified findings can be published after explicit human approval for the reviewed head;
-approval does not change their verification status. Publish-all skips unapproved unverified
-findings. Rejected and failed verification outcomes remain blocked. Strict drafts still fail on unavailable preflight context,
-missing verdicts, malformed output or provider errors.
-A preflight failure or an entirely skipped ordinary batch makes no verifier request.
-
-For confirmed issues, an explicit rejected suggestion removes only that field from accepted
-persistence/publication. Missing or unknown suggestion verdicts, and issue abstention, retain
-the original suggestion. The verifier never invents replacement text or changes severity.
-Ordinary provider failures retain existing fail-open behavior; strict drafts fail visibly.
-Verification retains tool-round and wall-clock controls, but has no separate aggregate tool-call,
-token or starting-prompt character budget. Context compaction uses `Review:CompactionTokenThreshold`.
-One malformed JSON response may be repaired by a separate format-repair run within the stage timeout.
-The shared agent retry layer owns transient retries.
-Codex's existing one-time credential refresh/resend after HTTP 401 is preserved: it can add
-an HTTP attempt inside one chat invocation, but does not repeat an authenticated generation.
-Repository reads retain the existing line caps and secret/path guards.
-Stage diagnostics expose per-stage outcomes, timings and provider-reported token usage.
-
-```json
-"VerifyFindings": {
-  "Enabled": false,       // master switch; false = byte-identical pipeline
-  "ContextLines": 15,     // starting file context quoted around each anchor
-  "MaxToolRounds": 25,    // per invocation; excludes transport retries and the final request
-  "TimeoutSeconds": 600  // shared by the entire verification stage
-}
-```
-
-The per-rule rejection counter (`reviewforge.findings.verifier_rejected_total`) records model
-rejection decisions, not a measured false-positive rate. Deterministic `homoglyph/*` findings
-and trivial-diff runs skip the verifier entirely.
+`VerifyFindings:Enabled=true` adds an independent read-only Fast-tier verifier after
+validation. It can confirm, reject, or abstain. Ordinary reviews fail open on verifier errors;
+strict drafts fail on unavailable preflight evidence or execution errors, but explicit model
+abstentions can complete with findings visibly unverified. Human approval can authorize an
+unverified draft finding for that head without changing its verification status.
+See [verification outcomes and limits](docs/reviews.md#finding-verification).
 
 ### Finding likelihood
 
-Whenever verification runs, the existing verifier call also assigns likelihood independently:
-
-- `Expected`: normal input on an existing call path reaches the wrong outcome.
-- `Plausible`: real but unusual input, timing or configuration can reach the wrong outcome.
-- `Theoretical`: the failure mechanism is understood, but no reachable triggering path has been established.
-- `Unknown`: no usable grade, including capped findings, deterministic rules, skipped or failed verification, and older stored findings.
-
 Likelihood is informational and independent of severity. It does not change publication,
-reviewer votes, thread triage, automatic-fix eligibility, or human decision defaults.
-Existing validity requirements remain intact: missing reachability evidence requires
-abstention, and effective controls can disprove a finding. Neither becomes a confirmed
-finding merely by assigning `Theoretical`. A retained finding can therefore be
-`Unverified / Theoretical` when only caller reachability is unproven. If the failure
-mechanism itself is unclear, likelihood remains `Unknown`. `Expected` and `Plausible`
-require confirmation; rejected findings receive no likelihood grade.
-
-Ordinary PR finding comments show a likelihood label when known, without trigger text.
-The dashboard shows severity, likelihood, and trigger evidence. Fix-specific comment
-layouts remain unchanged. The counter `reviewforge.findings.likelihood` has `likelihood`
-and `rule` tags for retained verdicts, including unverified/theoretical and unknown grades.
-There is no separate likelihood switch, routing configuration, model call, or pipeline stage.
+votes, triage, fix eligibility, or decision defaults. See the
+[grade definitions and evidence rules](docs/reviews.md#likelihood).
 
 ## Rulebook
 
-Reviews use embedded general, performance, security, lean, and language rule packs. Packs
-activate from changed-file extensions, path patterns, or repository root marker files.
-Set `Review:RuleSetsPath` to a directory of JSON packs to replace or extend embedded
-packs. Repeated override files for the same pack are processed in filename order, with
-later rules replacing earlier rules by ID; extension packs must use unique rule IDs.
-Findings must use an active rule id. Use `general.other` for a verified issue that has no
-more specific active rule.
-
-The system prompt lists active pack names and versions, not individual rule IDs/titles.
-Use `get_rulebook` with a listed pack name to retrieve its full rules, descriptions and
-exclusions; omit the pack to retrieve all active packs. The PR reviewer rejects findings
-from packs not yet retrieved in that review pass, including the catch-all rule's pack.
-Unknown-rule errors direct the reviewer to pack lookup rather than exposing a rule index.
-Repository reads may come first, and a clean review need not load every pack. This guard
-establishes retrieval, not that the model interpreted or applied the rules correctly.
-
-**Lean code rules:** [`lean.json`](src/ReviewForge.Core/Reasoning/Rules/lean.json) is active by default
-for every repository. No `.reviewforge-lean` marker or new service option is required. Existing
-`Review:RuleSetsPath` overrides can replace the pack like any other embedded pack.
-
-The pack adds low-severity, evidence-backed checks for reuse of existing helpers, equivalent
-platform facilities, and genuinely unused abstractions/options. It exempts established DI/test
-seams and required configuration, compatibility, accessibility and safety behavior. It augments,
-not replaces, the usual packs. Findings still use the existing retrieval, verification and
-publication gates; low severity does **not** make them summary-only. Quality benefits remain
-experimental until measured against both useful and false-positive cases.
-
-The default review prompt requires reading the selected rule's full description/exclusions,
-code-backed consequences and effective-control checks, and impact-based severity. Descriptions
-stay factual; remediation belongs only in the suggestion field. Secret suppression takes
-precedence over verbatim snippets, and companion work is distinguished from missing in-scope behavior.
-It requires the smallest safe fix, reuse of existing mechanisms, and evidence for new infrastructure or business limits. Optional hardening must not be
-presented as required work; security and required data-integrity guarantees still apply.
-Performance findings need supported workload evidence, documented limits, measurements, or
-a concrete resource-exhaustion scenario, not merely a sufficiently large hypothetical input.
-Custom `Review:PromptOverridePath` files replace the default prompt and must carry their own policy.
-The pack manifest and retrieval guard still apply to custom prompts and rule-pack overrides.
-
-Policy evaluation examples:
-
-- Complete catalog snapshot with unknown supported scale: record a scale uncertainty, not
-  a mandatory export budget or chunked protocol.
-- Committed write followed by a fallible enqueue, with unspecified delivery guarantees:
-  retain a verified failure-boundary issue without mandating an outbox and relay.
-- Explicit no-loss delivery requirement with a demonstrated loss path: durable notification
-  persistence can be necessary; prefer existing framework support.
-- Lookup already limited to 20 results: moving `Take(20)` before database materialization
-  is a proportional local correction.
-
-Tests cover prompt content and scripted verifier decisions, including independent suggestion
-omission. These examples still need live-model evaluation to assess actual review quality.
-See [the prompt-policy audit](docs/review-prompt-audit.md) for the original risks and remediation
-mapping, and [the evaluation guide](docs/review-policy-evaluation.md) for synthetic counterexamples,
-primary-source references and the remaining live-model quality checks.
+Reviews use embedded general, performance, security, always-active lean, and language packs.
+Findings require an active retrieved rule and code-backed evidence; pattern matches alone
+are insufficient. Overrides and prompts do not establish measured model quality.
+See [rulebook policy](docs/reviews.md#rulebook-and-evidence-policy) and the
+[evaluation guide](docs/review-policy-evaluation.md).
 
 ## Org-wide discovery
 
-`POST /reviews/discover` sweeps every active pull request across all org projects/repositories,
-filters them, and enqueues the interesting ones (up to `Discovery:MaxEnqueuesPerSweep`). The
-200 response is a `DiscoveryReport`:
-
-```json
-{
-  "candidates": 5,
-  "interesting": 2,
-  "enqueued": [{ "org": "...", "project": "...", "repositoryId": "...", "prId": 1 }],
-  "skipped": [{ "pr": { "org": "...", "...": "..." }, "reason": "draft" }]
-}
-```
-
-`Discovery` options: `TargetBranches` (default `["main","develop"]`, case-insensitive on branch
-short name), `Creators` (matches creator id or name; a **required allowlist** when
-`SweepInterval` is set — startup fails fast with an empty list unless
-`AllowAllCreators=true` explicitly opts into reviewing PRs from any author, external
-contributors included), `MaxEnqueuesPerSweep` (default 20), `MaxDegreeOfParallelism`
-(default 4, validated 1–16), `SweepInterval` (a `hh:mm:ss` interval; unset/null disables
-the background sweep worker; checked-in base config enables a 15-minute interval in all
-environments unless overridden, with `AllowAllCreators=false` and a placeholder creator ID.
-No Production override is shipped — configure the creator allowlist and inspect effective
-environment overrides before deployment), `FailureBackoffBase` (default 30 min) / `FailureBackoffMax`
-(default 8 h) — a head whose recent runs keep failing is skipped until a doubling backoff
-elapses, and `WarmupEnabled` (default false) — when on, each accepted enqueue pre-fetches
-its head commits into the shared git mirror (`WarmupMaxPerSweep` = 5 per sweep,
-`WarmupConcurrency` = 2) so the run's prepare-repository stage skips the origin fetch;
-warmups are best-effort (failures are logged and counted by
-`reviewforge.discovery.warmup.total`) and acquire durations are tagged with `warmed` so the
-win is measurable. Skip reasons are checked in order: draft, target branch, creator, no
-linked work items, already-reviewed head, head failing (backoff), enqueue cap, review
-already in flight, and queue full. The per-run review gate remains the final dedupe net — a
-sweep enqueue is only a candidate; the gate decides whether a run actually proceeds.
+Discovery filters organization-wide PRs and enqueues eligible work. Its recovery pass can
+also reconcile pending Resolve announcements independently of new-work eligibility.
+See [discovery policy, scheduling, and recovery](docs/operations.md#configure-discovery).
 
 ## Runtime concurrency and checkout storage
 
-`Host:WorkerCount` controls the number of concurrent queue workers (default
-`processorCount/2` clamped to 2–8). The ingest queue has a fixed capacity of 100; a full
-queue rejects submissions immediately with HTTP 503 (and discovery records a `queue full`
-skip). Queue depth is exported as `reviewforge.queue.depth`, and rejected enqueues as
-`reviewforge.queue.rejected_total`. Each review holds its per-head checkout lease until the
-run finishes. `Workspace:Checkout` controls idle checkout eviction: `Enabled`, `MaxAge`,
-`MaxCheckoutsPerRepo`, `SweepInterval`, and `PrivateMaxAgeMinutes` (default 60). Pooled
-head checkouts are evicted by age/capacity but never mirrors; private run checkouts are
-reaped at startup if left by a crash and periodically after the configured age. Both paths
-skip checkouts currently held by a review.
-Private checkout locks are OS-backed files under `Workspace:WorkDir/locks`, so startup
-recovery and eviction cannot delete a run checkout held by another local ReviewForge process.
-Deletion removes read-only attributes and retries brief Windows sharing violations before
-leaving a failed cleanup for the next sweep.
+The durable queue holds 100 requests. Worker, provider, and Git concurrency have separate
+controls. Active checkout leases prevent eviction; mirrors are retained. Queue recovery
+restarts unfinalized requests rather than resuming stages.
+See [capacity and restart recovery](docs/operations.md#queue-capacity-and-restart-recovery).
 
 ## Observability model
 
-Signals and where they land:
-
-- **Traces** — `ActivitySource` `ReviewForge` (a `review.run` span with nested `stage.*`
-  spans; discovery-enqueued runs link back to the `discovery.sweep` span).
-- **Metrics** — `Meter` `ReviewForge`: run lifecycle (`reviewforge.reviews.*`), stage
-  latency (`reviewforge.stage.duration_ms`), queue gauges/rejections, claims, LLM tokens,
-  agent iterations / `task_done` misses, findings accepted/rejected/posted, ADO latency /
-  failures, discovery sweeps, enrichment failures, checkout acquisition latency/reuse/failures,
-  and checkout evictions.
-- **Logs** — structured, with per-run scope properties `RunId`/`PrId`/`Org`/`Project`/
-  `RepositoryId`/`HeadSha`/`Stage`; the OTLP log exporter is env-driven like the
-  other signals (`OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` or the common endpoint).
-  Per-run correlation: filter console/OTLP output by the `RunId` log scope.
-
-For stage-level diagnostics, set `Logging__LogLevel__ReviewForge.Core.Pipeline.Stages=Debug`
-for review stages and `Logging__LogLevel__ReviewForge.Core.Resolve.Stages=Debug` for
-resolve stages, then filter logs by `RunId` and `Stage`. Stage debug events
-record decisions, bounded counts, IDs, and verification/publish checkpoints rather than
-prompts, comment bodies, source text, clone URLs, or credentials. Keep the category at
-`Information` by default to avoid high-volume per-finding and per-thread logs; restrict
-access and retention even for debug logs because file paths and PR metadata can be
-sensitive.
-
-Backends:
-
-- **Dev** — the Aspire dashboard (see "Dev loop").
-- **Prod (optional)** — the compose `observability` profile runs a standalone Aspire
-  dashboard. For another backend, set `OTEL_EXPORTER_OTLP_ENDPOINT` (+ `_HEADERS`) to an
-  OTLP collector supported by the platform.
-- **Repository-owned dashboards and searches** — none. Operators must use the configured OTLP
-  backend's native queries and dashboards. The structured run fields above remain the
-  correlation contract.
-
-Rollout gates: green `dotnet test` and inert instruments (no exporter) → 24h staging
-log-volume check → traces/metrics/logs arrive in the configured backend → a synthetic failure
-can be located by `RunId` and `Stage`.
+Correlate traces, metrics, and structured logs by run and stage. The review dashboard
+retains stage diagnostics, not agent conversations. OTLP export is opt-in; Compose needs
+explicit forwarding for collector authentication headers.
+See [monitoring and exporter setup](docs/operations.md#monitor-a-run).
 
 ## Tests and coverage gate
 
 ```bash
 dotnet test
-dotnet test tests/ReviewForge.Core.Tests /p:CollectCoverage=true
+dotnet test tests/ReviewForge.Core.Tests -p:CollectCoverage=true
 ```
 
-Every production-code test project enforces **at least 95% line coverage** via coverlet
-(`Threshold=95`) on its own SUT assembly across all supported operating systems.
-Vendor-only adapters such as `AdoPullRequestSource`, `LibGit2SharpGitOps`, and `Program.cs` are
-excluded by design; all application logic remains covered. `ReviewForge.Architecture.Tests` is
-the deliberate exception: it validates assembly boundaries (NetArchTest) and covers no
-production code, so it carries no coverlet threshold. Delete tests together with the code they
-cover; never keep unused production members or add assertion-free tests to hold coverage. If a
-deletion drops a project below 95%, add meaningful tests for remaining uncovered behavior in the
-same change.
+Production-code test projects require at least 95% line coverage on their own SUT assembly;
+architecture tests are exempt. See [test conventions and coverage discipline](docs/development.md#tests-and-coverage).
 
 ## Extension points
 
-- **New PR host** (GitHub, GitLab): implement `IPullRequestSource` — pipeline untouched.
-- **New reasoning provider**: implement `IChatClientFactory` (see `ChatClientFactory`).
-- **Enrichment (CRG/MCP)**: implement `IContextEnricher`, register in DI — fail-safe contract.
-- **Prompt tuning**: `Review:PromptOverridePath` points at a markdown file; the embedded
-  default lives in `src/ReviewForge.Core/Templates/Prompts/review-system.scriban`.
-  Overrides remain literal Markdown, not executable templates. See
-  [text templates](src/ReviewForge.Core/Templates/README.md) for embedded prompt and comment editing.
-- **Finding identity**: `DedupeKey` = ruleId + file + normalized snippet (no line numbers —
-  shift-proof across force-pushes). Bot threads carry the key in ADO thread Properties.
+Use existing ports for hosts, providers, and enrichment; keep pipeline behavior independent
+of adapters. See [contributor extension seams](docs/development.md#extend-an-existing-seam)
+and [embedded text templates](src/ReviewForge.Core/Templates/README.md).
 
 ## Security constraints
 
-- Agent filesystem is read-only, rooted at the checkout, escape-proof, deny-regex for
-  `.git`, `.env*`, `*.pem`, `*.key`, `secrets`. No shell tool exists.
-- Azure DevOps writes happen in `triage-threads` and `publish-findings` (review pipeline),
-  `resolve-commit-push` and `reply-comments` (resolve
-  pipeline), and outside pipelines in explicit draft publication and pushed-fix recovery.
-  The PAT is never logged.
-- Codex auth file is rewritten atomically (temp + move) on token rotation.
-- No engine fallback: a failed stage fails the run (exit/visible in status), never silently.
+- Agent reads stay within the checkout and deny `.git`, `.env*`, `*.pem`, `*.key`, and
+  `secrets`. There is no shell tool. Resolve edits require an authorized writable set.
+- PR-host writes occur during review triage/publication, Resolve push/replies, explicit draft
+  publication, and Resolve push-intent recovery. Treat discovery as capable of host writes.
+- Never commit or log credentials. Codex refresh requires a writable directory for atomic rotation.
+- A failed stage fails the run; there is no silent fallback engine or provider. Documented
+  verifier fail-open and enrichment behavior are separate, explicit contracts.
+- HTTPS, single-instance operation, and publication/push reconciliation are deployment requirements.
+  See [operations](docs/operations.md) before exposing the service.
