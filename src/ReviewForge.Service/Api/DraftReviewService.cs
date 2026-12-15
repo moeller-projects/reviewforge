@@ -273,7 +273,7 @@ public sealed class DraftReviewService(
             return await _Publisher.PublishRowsAsync(run, selected, claimId, throwOnFailure: false,
                 token => CompareAsync(run.Pr, run.HeadSha, ComparisonCandidates(run, selected.Select(s => s.Row)), token), ct).ConfigureAwait(false);
         }
-        catch (Exception) when (!ct.IsCancellationRequested)
+        catch (Exception)
         {
             // No host write occurs outside the publisher, which tracks ambiguous outcomes itself.
             return Reject("publication-unavailable");

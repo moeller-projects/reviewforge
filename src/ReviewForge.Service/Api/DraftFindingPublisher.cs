@@ -185,10 +185,6 @@ internal sealed class DraftFindingPublisher(
             }
             return await ResultAsync(outcomes.Any(o => o.Status == PublishFindingStatus.Unknown) ? "publication-unknown" : null).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested && !externalStarted)
-        {
-            throw;
-        }
         catch (Exception)
         {
             if (throwOnFailure) throw;

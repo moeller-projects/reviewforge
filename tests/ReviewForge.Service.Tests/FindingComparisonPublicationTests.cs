@@ -184,7 +184,7 @@ public sealed class FindingComparisonPublicationTests
     [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public async Task Caller_cancellation_is_propagated_but_internal_cancellation_reports_timeout(bool publish, bool callerCancelled)
+    public async Task Caller_cancellation_keeps_each_boundary_contract_and_internal_cancellation_reports_timeout(bool publish, bool callerCancelled)
     {
         var (run, id) = await Draft();
         Discussion();
@@ -195,8 +195,8 @@ public sealed class FindingComparisonPublicationTests
         async Task<string?> Execute() => publish
             ? (await _Drafts.PublishSelectedAsync(run.Id, new(run.HeadSha, [new(id, 1)]), cancellation.Token)).ErrorCode
             : (await _Drafts.CompareAsync(run.Id, new(run.HeadSha), cancellation.Token)).ErrorCode;
-        if (callerCancelled) await Assert.ThrowsAnyAsync<OperationCanceledException>(Execute);
-        else Assert.Equal("comparison-timeout", await Execute());
+        if (callerCancelled && !publish) await Assert.ThrowsAnyAsync<OperationCanceledException>(Execute);
+        else Assert.Equal(callerCancelled ? "publication-failed" : "comparison-timeout", await Execute());
 
         Assert.False(_Store.Runs[0].Findings[0].PublicationAttempted);
         Assert.Empty(_Source.Replies);
