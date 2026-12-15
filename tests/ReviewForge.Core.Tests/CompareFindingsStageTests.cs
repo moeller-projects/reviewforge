@@ -228,6 +228,20 @@ public sealed class CompareFindingsStageTests
         Assert.All(ctx.Validation.AcceptedFindings, f => Assert.Null(f.Comparison));
     }
 
+    [Fact]
+    public async Task Prompts_are_built_on_demand_and_late_size_failure_applies_no_results()
+    {
+        using var ctx = Context(Finding("a"), Finding("b") with { Description = new string('x', 100_000) });
+        var chat = new ScriptedChatClient(Verdict("a"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Stage(new() { Threads = [Thread()] }, chat).ExecuteAsync(ctx, TestContext.Current.CancellationToken));
+
+        Assert.Equal(1, chat.Calls);
+        Assert.All(ctx.Validation.AcceptedFindings, f => Assert.Null(f.Comparison));
+        Assert.All(ctx.SnapshotFindingObservations(), o => Assert.Null(o.Comparison));
+    }
+
     [Theory]
     [InlineData(ReviewThreadStatus.Active)]
     [InlineData(ReviewThreadStatus.WontFix)]

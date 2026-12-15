@@ -50,17 +50,6 @@ public sealed class FindingComparer(IChatClientFactory chatFactory, ITextTemplat
             var instructions = renderer.Render("Prompts/compare-findings");
             var discussionData = JsonSerializer.SerializeToElement(discussions.Select(t => new { t.Id, Status = t.Status.ToString(), t.Anchor, t.Comments }), JsonOptions);
             EnsurePromptBudget(discussionData.GetRawText(), instructions);
-            var prompts = candidates.Select(f =>
-            {
-                var prompt = JsonSerializer.Serialize(new
-                {
-                    key = f.DedupeKey,
-                    finding = new { f.RuleId, f.Title, f.Severity, f.Category, f.Description, f.Anchor, f.Snippet, f.Suggestion },
-                    discussions = discussionData,
-                }, JsonOptions);
-                EnsurePromptBudget(prompt, instructions);
-                return prompt;
-            }).ToArray();
             // Factory clients are shared and owned by the factory, not this comparison.
             var client = chatFactory.Create(ChatTier.Fast);
             var options = chatFactory.CreateChatOptions(ChatTier.Fast);
@@ -71,7 +60,15 @@ public sealed class FindingComparer(IChatClientFactory chatFactory, ITextTemplat
             for (var i = 0; i < candidates.Count; i++)
             {
                 timeout.Token.ThrowIfCancellationRequested();
-                var response = await client.GetResponseAsync([new ChatMessage(ChatRole.User, prompts[i])], options, timeout.Token)
+                var finding = candidates[i];
+                var prompt = JsonSerializer.Serialize(new
+                {
+                    key = finding.DedupeKey,
+                    finding = new { finding.RuleId, finding.Title, finding.Severity, finding.Category, finding.Description, finding.Anchor, finding.Snippet, finding.Suggestion },
+                    discussions = discussionData,
+                }, JsonOptions);
+                EnsurePromptBudget(prompt, instructions);
+                var response = await client.GetResponseAsync([new ChatMessage(ChatRole.User, prompt)], options, timeout.Token)
                     .WaitAsync(timeout.Token).ConfigureAwait(false);
                 usageRecorded?.Invoke(TokenUsageDiagnostic.From(response.Usage));
                 var key = candidates[i].DedupeKey!;
