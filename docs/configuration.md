@@ -70,19 +70,24 @@ Reasoning__Models__Full__ReasoningEffort=High
 Reasoning__Models__Fast__ReasoningEffort=Low
 ```
 
-### Compatibility keys
+### Migrate old model settings
 
-`Reasoning:Model` and `Reasoning:FollowUpModel` remain supported for Full and Fast model
-selection. When mixing old and new names, the higher-priority configuration provider
-wins; within the same provider the grouped key wins. Prefer the grouped paths in new
-files and deployments.
+Only the grouped model specifications are supported. Move old TOML and environment
+settings to these paths before upgrading:
 
-`Review:ReasoningEffort` remains the legacy/request fallback. Explicit tier effort wins;
-Fast falls back to Full effort before this legacy value. Tier configuration is centralized
-in the chat factory, so callers such as finding comparison also receive tier effort.
+| Removed key | Replacement |
+|---|---|
+| `Reasoning:Model` | `Reasoning:Models:Full:Model` |
+| `Reasoning:FollowUpModel` | `Reasoning:Models:Fast:Model` |
+| `Review:ReasoningEffort` | `Reasoning:Models:Full:ReasoningEffort` |
 
-Do not change both aliases in different places and expect file order within one TOML to
-resolve ambiguity. Migrate each deployment to one spelling when practical.
+There are no compatibility aliases or legacy/request effort fallbacks. Old flat model
+settings cannot satisfy the required Full model; old effort settings have no effect.
+Fast inherits effort from Full unless its own effort is set. Tier configuration is
+centralized in the chat factory, so callers such as finding comparison also receive it.
+
+For environment variables, replace `:` with `__` in the replacement paths. Check every
+configuration source: an old environment key no longer overrides a grouped file value.
 
 ## Advanced settings
 
@@ -224,8 +229,8 @@ Remove these entries; their presence does not restore the retired behavior:
 | `AutoFix.PublishMode`, `CommitGranularity`, `EnableThreadFixCommands`, `FixPassMaxIterations` | Remove; pushed review fixes and `/fixit` are retired |
 | `AutoFix.CommitAuthorName`, `AutoFix.CommitAuthorEmail` | Put the intended identity explicitly under `Resolve` |
 
-Supported legacy model/effort names listed above are compatibility keys, not retired keys.
-Unknown obsolete keys are not automatically diagnosed by this cleanup; use this migration
+The removed model/effort names also require migration as listed above. Unknown obsolete
+keys are not automatically diagnosed by this cleanup; use this migration
 list and startup validation. No fallback engine or provider is introduced.
 
 Before deploying a newer binary, resolve the existing fresh-database migration constraint

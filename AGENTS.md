@@ -128,8 +128,8 @@ with their existing implementations.
   Environment overrides use double underscore, e.g. `Review__MaxIterations=50`.
   Keep TOML examples minimal; supported advanced overrides and defaults are documented in
   `docs/configuration.md`. Model specs use `Reasoning:Models:Full` / `Fast` with independent
-  `Model` and `ReasoningEffort`; Fast inherits omitted values from Full. Legacy model keys
-  remain compatible across provider precedence.
+  `Model` and `ReasoningEffort`; Fast inherits omitted values from Full. Do not retain
+  flat model aliases, legacy effort settings, or request-effort fallback plumbing.
 - Tests: xUnit, no mocking framework — hand-written fakes live in `ReviewForge.Testing`.
   Service tests run the real host in-process via `WebApplicationFactory<Program>` with
   fakes swapped in DI. `ScriptedChatClient` scripts the agent loop's tool calls.

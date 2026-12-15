@@ -324,8 +324,8 @@ model tiers, and retired-setting migration.
 `config.{Environment}.toml` overlays the base file, then environment variables and CLI
 arguments take precedence. Environment-specific files are gitignored. Restart the service
 after application option changes: provider reload-on-change does not refresh options
-captured by singletons. This preserves the existing section names and environment keys;
-the older `ReviewForge:*` / `ReviewForge__*` prefix remains unsupported.
+captured by singletons. Model settings use the grouped paths below; flat model/effort
+keys and the older `ReviewForge:*` / `ReviewForge__*` prefix are unsupported.
 
 SQLite schema upgrades use EF Core migrations, explicitly awaited before workers and HTTP
 traffic start. The next deployment requires a fresh database; legacy adoption is not supported.
@@ -334,9 +334,9 @@ Runtime and EF tooling share configuration and database-path resolution. See
 
 - `Reasoning:Models:Full` / `Reasoning:Models:Fast` — model specifications with independent
   `Model` and `ReasoningEffort` settings. Fast inherits omitted values from Full; configure
-  only Fast's effort to use the same model with less reasoning. `Reasoning:Model`,
-  `Reasoning:FollowUpModel`, and `Review:ReasoningEffort` remain compatibility keys.
-  See [model specifications](docs/configuration.md#model-specifications) for precedence
+  only Fast's effort to use the same model with less reasoning. Flat `Reasoning:Model`,
+  `Reasoning:FollowUpModel`, and `Review:ReasoningEffort` are removed, not aliases.
+  See [model specifications](docs/configuration.md#model-specifications) for migration
   and environment examples. Provider/model effort support must be checked separately.
 - `Persistence:JournalMode` — `Wal` (default) or `Delete`. WAL lets readers proceed
   during writes and tolerates a power loss losing only the last transaction — safe for this
@@ -357,9 +357,8 @@ Runtime and EF tooling share configuration and database-path resolution. See
   finalizer errors cannot downgrade that result; warnings expose the late failure instead.
 - Model tiers — full reviews and Resolve triage use Full; follow-up reviews, verification,
   comparison, and edit passes use Fast. Both models must carry the same routing prefix
-  when a Fast model is configured. Token metrics carry a `model` tag. The legacy
-  `Reasoning:FollowUpModel` still selects the Fast model; new files should use the grouped
-  model specification.
+  when a Fast model is configured. Token metrics carry a `model` tag. Use
+  `Reasoning:Models:Fast:Model` for the optional Fast model.
 - `Review:TrivialDiffSkipEnabled` — default true. Iterations whose post-exclusion diff
   adds zero reviewable lines (lockfile-only churn, deletions-only) with no open threads get
   a clean vote without an LLM call; counted by `reviewforge.reviews.trivial_total`. The

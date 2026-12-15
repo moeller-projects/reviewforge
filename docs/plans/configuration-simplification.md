@@ -1,6 +1,6 @@
 # Configuration simplification: research and refactoring plan
 
-Status: approved for implementation, with grouped model specifications and independent tier effort added by the user. This report records the original research/baseline; see [the execution ledger](configuration-simplification-progress.md) for implementation status and rulings.
+Status: approved for implementation, with grouped model specifications and independent tier effort added by the user. Follow-up feedback explicitly removes all legacy model/effort aliases and request-effort fallbacks; grouped Full/Fast paths are the only supported model configuration. This supersedes compatibility assumptions in the original baseline below. See [the execution ledger](configuration-simplification-progress.md) for implementation status and rulings.
 
 ## Decision and scope
 
@@ -135,7 +135,7 @@ Keep repository paths, required ADO/provider/model values, URL, targeted-fetch o
 
 - ADO organization/project, model, workspace path, database connection.
 - Retention: Days=3, MinRunsPerPr=3.
-- Review.ReasoningEffort=High; IncludeSuggestedFix=false.
+- Move production reasoning effort High to Reasoning.Models.Full.ReasoningEffort; retain Review.IncludeSuggestedFix=false.
 - Review.Enrichment.SymbolUsageEnabled=true.
 - Host.OtlpEnabled=true; ApiDocs.Enabled=true.
 - Git.TargetedFetchEnabled=true.
@@ -159,7 +159,7 @@ For the repository config, retaining WorkerCount=4 and Git.MaxConcurrency=4 is t
 
 ### Grouping recommendation
 
-No renamed keys in the initial refactor. Keep Ado, Reasoning, Workspace, Persistence, Review, Git, Host, Api, ApiDocs, Resolve, AutoFix, VerifyFindings, Discovery, and Logging as supported sections even when many disappear from the files.
+Keep Ado, Reasoning, Workspace, Persistence, Review, Git, Host, Api, ApiDocs, Resolve, AutoFix, VerifyFindings, Discovery, and Logging as supported sections even when many disappear from the files. The approved model-spec extension moves model/effort settings into Reasoning.Models.Full/Fast without compatibility aliases.
 
 Do not merge authorization policies: discovery creators, resolve creators/commenters, and deterministic-fixer authors authorize different actions. Do not merge token/iteration budgets across agents. Existing nested groups Ado.Retry, Workspace.Checkout, Persistence.Retention, and Review.Enrichment are sufficient.
 
@@ -178,6 +178,8 @@ Project = "Your.Project"
 
 [Reasoning]
 Provider = "openai-codex"
+
+[Reasoning.Models.Full]
 Model = "openai-codex:gpt-5.6-luna"
 
 [Workspace]
@@ -219,7 +221,10 @@ Project = "Laekker.Kitchen"
 
 [Reasoning]
 Provider = "openai-codex"
+
+[Reasoning.Models.Full]
 Model = "openai-codex:gpt-6.2-sol"
+ReasoningEffort = "High"
 
 [Workspace]
 WorkDir = "D:/review-pipeline"
@@ -232,7 +237,6 @@ Days = 3
 MinRunsPerPr = 3
 
 [Review]
-ReasoningEffort = "High"
 IncludeSuggestedFix = false
 AgentDebugLogging = true
 
