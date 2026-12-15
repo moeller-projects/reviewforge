@@ -9,6 +9,75 @@ namespace ReviewForge.Service.Tests;
 
 public sealed class QualityBenchmarkTests
 {
+    [Theory]
+    [InlineData("confirmed")]
+    [InlineData("rejected")]
+    public async Task Export_keeps_corrected_anchors_independent_of_the_verifier_verdict(string verdict)
+    {
+        using var fixture = new Fixture();
+        var snapshot = fixture.Snapshot() with
+        {
+            Files = new() { ["Example.cs"] = "// frozen\nreturn 10 / count;\n" },
+            Diff = "diff --git a/Example.cs b/Example.cs\n--- a/Example.cs\n+++ b/Example.cs\n@@ -1 +1,2 @@\n-return 0;\n+// frozen\n+return 10 / count;\n",
+        };
+        var reference = new QualityBenchmarkDriver.ReferenceEntry("expected", "mustFind", false,
+            new("expected", "general.logic.new-code-defect", "Example.cs", 1, 1,
+                "A zero divisor throws for the supported empty input.", "return 10 / count;", Verification: verdict));
+
+        var result = await QualityBenchmarkDriver.RunAsync(await fixture.Request(snapshot, [reference]));
+
+        Assert.Equal("completed", result.Outcome);
+        var finding = Assert.Single(result.Findings);
+        Assert.Equal("accepted", finding.Validation);
+        Assert.Equal(verdict, finding.Verification);
+        Assert.Equal(reference.Finding.RuleId, finding.RuleId);
+        Assert.Equal(reference.Finding.Path, finding.Path);
+        Assert.Equal(reference.Finding.Description, finding.Description);
+        Assert.Equal(2, finding.StartLine);
+        Assert.Equal(2, finding.EndLine);
+        Assert.False(finding.AnchorDowngraded);
+    }
+
+    [Theory]
+    [InlineData(ChangedFileType.Add)]
+    [InlineData(ChangedFileType.Edit)]
+    [InlineData(ChangedFileType.Rename)]
+    [InlineData(ChangedFileType.Unknown)]
+    public async Task Missing_post_change_files_are_rejected_before_pipeline_or_model_access(ChangedFileType changeType)
+    {
+        using var fixture = new Fixture();
+        var snapshot = fixture.Snapshot() with
+        {
+            Files = new(),
+            ChangedFiles = [new("Example.cs", changeType)],
+        };
+        var request = await fixture.Request(snapshot, []);
+        var chat = new ScriptedChatClient(QualityBenchmarkDriver.ReviewScript([]));
+
+        await Assert.ThrowsAsync<ArgumentException>(() => QualityBenchmarkDriver.RunAsync(request, scripted: chat));
+
+        Assert.Equal(0, chat.Calls);
+        Assert.False(Directory.Exists(request.WorkDir));
+        Assert.False(File.Exists(request.OutputPath));
+    }
+
+    [Fact]
+    public async Task Deleted_files_do_not_require_post_change_contents()
+    {
+        using var fixture = new Fixture();
+        var snapshot = fixture.Snapshot() with
+        {
+            Files = new(),
+            ChangedFiles = [new("Example.cs", ChangedFileType.Delete)],
+            Diff = "diff --git a/Example.cs b/Example.cs\ndeleted file mode 100644\n--- a/Example.cs\n+++ /dev/null\n@@ -1 +0,0 @@\n-return 10 / count;\n",
+        };
+
+        var result = await QualityBenchmarkDriver.RunAsync(await fixture.Request(snapshot, []));
+
+        Assert.Equal("completed", result.Outcome);
+        Assert.Empty(result.Findings);
+    }
+
     [Fact]
     public async Task Frozen_corpus_runs_through_the_real_draft_pipeline_without_external_writes()
     {
@@ -168,6 +237,7 @@ public sealed class QualityBenchmarkTests
         var metadataClient = new ScriptedChatClient();
         var metadataFailure = await QualityBenchmarkDriver.RunAsync(await fixture.Request(snapshot with
         {
+            Files = new() { ["Example.cs"] = snapshot.Files["Example.cs"], ["Missing.cs"] = "return 0;\n" },
             ChangedFiles = [new("Missing.cs", ChangedFileType.Edit)],
         }, []), scripted: metadataClient);
         Assert.Equal("failed", metadataFailure.Outcome);

@@ -18,7 +18,8 @@ internal static class AppliedFixPersistence
             .Where(a => a.Proposal.SourceThreadId is null)
             .ToDictionary(a => a.DedupeKey, a => JsonSerializer.Serialize(a, JsonOptions), StringComparer.Ordinal);
 
-        var acceptedKeys = ctx.Validation.AcceptedFindings.Select(f => f.DedupeKey!).ToHashSet(StringComparer.Ordinal);
+        var acceptedKeys = ctx.Validation.AcceptedFindings.Where(f => !f.IsDuplicate)
+            .Select(f => f.DedupeKey!).ToHashSet(StringComparer.Ordinal);
         // Keep duplicate evidence in observations, not permanent known-key history.
         return ctx.Validation.AcceptedFindings.Where(f => !f.IsDuplicate)
             .Select(f => new StoredFinding(
@@ -27,7 +28,7 @@ internal static class AppliedFixPersistence
                 threadIdResolver?.Invoke(f.DedupeKey!),
                 f.DedupeKey is not null && fixJsonByKey.TryGetValue(f.DedupeKey, out var json) ? json : null,
                 FindingJson: JsonSerializer.Serialize(f, FindingJsonOptions)))
-            // Carry-forward keeps prior keys as known identities unless the current run accepted them.
+            // Only a retained current finding replaces prior history; a duplicate must not erase it.
             .Concat((ctx.Fetch.PriorRun?.Findings ?? [])
                 .Where(p => !acceptedKeys.Contains(p.DedupeKey))
                 .Select(p => p with {AppliedFixJson = null}))

@@ -209,6 +209,9 @@ internal static class QualityBenchmarkDriver
                 throw new ArgumentException("Frozen snapshot contains an unsafe repository path.");
         if (snapshot.Files.Values.Any(v => v is null) || snapshot.Context.Any(p => string.IsNullOrWhiteSpace(p.Key) || p.Value is null))
             throw new ArgumentException("Invalid frozen file or context entry.");
+        var files = snapshot.Files.Keys.Select(RepoPath.Normalize).ToHashSet(RepoPath.PathComparer);
+        if (snapshot.ChangedFiles.Any(f => f.ChangeType != ChangedFileType.Delete && !files.Contains(RepoPath.Normalize(f.Path))))
+            throw new ArgumentException("Frozen snapshot is missing post-change contents for a changed file.");
     }
 
     private static void Materialize(Dictionary<string, string> files, string repo)
@@ -284,11 +287,12 @@ internal static class QualityBenchmarkDriver
 
     private static FindingOutput[] Project(ReviewContext ctx)
     {
-        var accepted = ctx.Validation.AcceptedFindings.Where(f => f.DedupeKey is not null)
+        // Verifier rejection must not undo the anchor corrections applied to recorded candidates.
+        var candidates = ctx.Reasoning.Collector.Findings.Where(f => f.DedupeKey is not null)
             .ToDictionary(f => f.DedupeKey!, StringComparer.Ordinal);
         return ctx.SnapshotFindingObservations().Where(o => !o.PreviouslyKnown).Select(o =>
         {
-            var finding = o.DedupeKey is { } key && accepted.TryGetValue(key, out var live) ? live
+            var finding = o.DedupeKey is { } key && candidates.TryGetValue(key, out var recorded) ? recorded
                 : JsonSerializer.Deserialize<RichFinding>(o.FindingJson, Json)!;
             if (finding.Anchor is not { StartLine: > 0 } anchor || anchor.EndLine < anchor.StartLine)
                 throw new InvalidOperationException("Recorded observation lacks a usable finding identity.");

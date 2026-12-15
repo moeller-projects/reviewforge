@@ -162,13 +162,16 @@ public sealed class DecisionThreadTests
                 source.Threads.Add(new ReviewThread(8, key, resolved,
                     [new ThreadComment(source.User.Id, "ReviewForge", true, "Newly reachable cross-tenant read at Bug.cs:1.", Now)],
                     new ThreadAnchor("Bug.cs", 1, 1)));
+            var priorFinding = new StoredFinding(key, "general.other", "high", "Original impact", "Bug.cs", 1,
+                resolvedStatus is not null ? 8 : 1, FindingJson: "{\"description\":\"Original impact\"}", Published: true);
+            var store = new FakeFindingStore();
             using var ctx = Context(source.Threads.ToArray());
             ctx.RunKind = RunKind.Review;
             ctx.Fetch = ctx.Fetch with
             {
                 CurrentUser = source.User,
                 ChangedFileManifest = [new("Bug.cs", ChangedFileType.Edit)],
-                PriorRun = new PriorRun(Key, "previous-head", Now, [key], []),
+                PriorRun = new PriorRun(Key, "previous-head", Now, [key], [priorFinding]),
             };
             var diff = "diff --git a/Bug.cs b/Bug.cs\n--- a/Bug.cs\n+++ b/Bug.cs\n@@ -1 +1 @@\n-return old;\n+return raw;\n";
             ctx.Repository = ctx.Repository with { RepoDir = repo, DiffText = diff, Diff = ReviewForge.Core.Analysis.DiffIndex.Parse(diff) };
@@ -193,11 +196,19 @@ public sealed class DecisionThreadTests
             await new VerifyFindingsStage(agent, new() { Enabled = true }).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
             await new CompareFindingsStage(source, factory, ReviewForge.Core.Templates.ScribanTextTemplateRenderer.Default)
                 .ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+            await new BeginRunStage(store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
             await new TriageThreadsStage(source, NullLogger<TriageThreadsStage>.Instance)
                 .ExecuteAsync(ctx, TestContext.Current.CancellationToken);
-            await new PublishFindingsStage(source, new FakeFindingStore(), NullLogger<PublishFindingsStage>.Instance)
+            await new PublishFindingsStage(source, store, NullLogger<PublishFindingsStage>.Instance)
                 .ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+            await new PersistRunStage(store).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
 
+            var persisted = await store.GetRunAsync(ctx.RunId, TestContext.Current.CancellationToken);
+            Assert.NotNull(persisted);
+            Assert.True(persisted.Success);
+            Assert.Equal(key, Assert.Single(persisted.Findings).DedupeKey);
+            if (comparison == "Duplicate") Assert.Equal(priorFinding, persisted.Findings[0]);
+            Assert.Equal(Enum.Parse<FindingComparisonStatus>(comparison), Assert.Single(persisted.FindingObservations!).Comparison!.Status);
             Assert.Equal(Enum.Parse<FindingComparisonStatus>(comparison), Assert.Single(ctx.Validation.AcceptedFindings).Comparison!.Status);
             Assert.Equal(posts, source.PostedFindings.Count);
             if (resolvedStatus is not null && comparison != "Duplicate")
