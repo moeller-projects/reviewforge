@@ -1,0 +1,328 @@
+using System.Text.Json;
+using Microsoft.Extensions.Time.Testing;
+using ReviewForge.Core.Reasoning;
+using ReviewForge.Infrastructure.Filesystem;
+using Xunit;
+
+namespace ReviewForge.Infrastructure.Tests;
+
+public sealed class FileAgentTraceWriterTests : IDisposable
+{
+    private readonly string _Root = Path.Combine(Path.GetTempPath(), "rf-trace-" + Guid.NewGuid().ToString("N"));
+
+    private static AgentTrace Trace(string text = "hello 😀") => new(
+        Guid.NewGuid(), Guid.NewGuid(), "Review", "ExecuteReasoning", "Full",
+        DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "returned", false, 0, true,
+        [new("user", [new("text", text)]),
+         new("assistant", [new("tool-call", "{\"path\":\"a.cs\"}", "call-1", "ReadFile")]),
+         new("tool", [new("tool-result", "source", "call-1")])]);
+
+    private string Run(AgentTrace trace) => Path.Combine(_Root, trace.RunId.ToString("N"));
+    private string JsonPath(AgentTrace trace) => Path.Combine(Run(trace), trace.PassId.ToString("N") + ".json");
+    private string MarkdownPath(AgentTrace trace) => Path.ChangeExtension(JsonPath(trace), ".md");
+
+    [Fact]
+    public async Task WritesSameOrderedContentWithCoverageAndSafeGeneratedNames()
+    {
+        var trace = Trace();
+        var writer = new FileAgentTraceWriter(_Root);
+        await writer.InitializeAsync(default);
+        await writer.WriteAsync(trace, default);
+        using var json = JsonDocument.Parse(await File.ReadAllTextAsync(JsonPath(trace)));
+        var root = json.RootElement;
+        Assert.Equal(1, root.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal("retained-session-history", root.GetProperty("historyCoverage").GetString());
+        Assert.Equal("hello 😀", root.GetProperty("messages")[0].GetProperty("contents")[0].GetProperty("text").GetString());
+        Assert.Equal("call-1", root.GetProperty("messages")[1].GetProperty("contents")[0].GetProperty("callId").GetString());
+        var markdown = await File.ReadAllTextAsync(MarkdownPath(trace));
+        Assert.Contains("hello 😀", markdown);
+        Assert.Contains("not exact requests", markdown);
+        Assert.Contains("System instructions are not included", markdown);
+        Assert.Contains("No hidden chain-of-thought", markdown);
+        Assert.Contains("not proof of physical provider calls", markdown);
+        Assert.DoesNotContain("Result unavailable", markdown);
+        Assert.Equal(2, Directory.GetFiles(Run(trace)).Length);
+    }
+
+    [Fact]
+    public async Task MarkdownNeverPromotesUntrustedStringsToStructure()
+    {
+        var trace = Trace("```\n<script>alert(1)</script>\n# forged\n```") with
+        {
+            Messages = [new("# forged role", [new("tool-call", "```\n<img src=x>\n```", "<id>", "\n# evil")])]
+        };
+        await new FileAgentTraceWriter(_Root).WriteAsync(trace, default);
+        var markdown = await File.ReadAllTextAsync(MarkdownPath(trace));
+        Assert.DoesNotContain("<img", markdown);
+        Assert.DoesNotContain("<id>", markdown);
+        Assert.DoesNotContain("## # forged", markdown);
+        Assert.Contains("````", markdown);
+        Assert.Contains("Result unavailable", markdown);
+        Assert.Contains("&lt;img", markdown);
+    }
+
+    [Fact]
+    public async Task CombinedByteLimitKeepsValidChronologicalPrefixAndOmissionMetadata()
+    {
+        var trace = Trace() with { Messages = Enumerable.Range(0, 100)
+            .Select(i => new AgentTraceMessage("user", [new("text", i + new string('界', 100) + "😀")])).ToArray() };
+        await new FileAgentTraceWriter(_Root, 4096, 8192).WriteAsync(trace, default);
+        Assert.True(new FileInfo(JsonPath(trace)).Length + new FileInfo(MarkdownPath(trace)).Length <= 4096);
+        using var json = JsonDocument.Parse(await File.ReadAllBytesAsync(JsonPath(trace)));
+        Assert.True(json.RootElement.GetProperty("truncated").GetBoolean());
+        var messages = json.RootElement.GetProperty("messages");
+        Assert.InRange(messages.GetArrayLength(), 1, 99);
+        Assert.Equal(100 - messages.GetArrayLength(), json.RootElement.GetProperty("omittedContentCount").GetInt32());
+        Assert.StartsWith("0", messages[0].GetProperty("contents")[0].GetProperty("text").GetString());
+        Assert.DoesNotContain("�", await File.ReadAllTextAsync(MarkdownPath(trace)));
+    }
+
+    [Fact]
+    public async Task OversizedFirstPartOmitsSuffixAndPreservesExistingOmissionMetadata()
+    {
+        var trace = Trace() with
+        {
+            OmittedContentCount = 7,
+            Messages = [new("user", [new("text", new string('x', 1024 * 1024 + 1)), new("text", "must omit suffix")])]
+        };
+        await new FileAgentTraceWriter(_Root).WriteAsync(trace, default);
+        using var json = JsonDocument.Parse(await File.ReadAllBytesAsync(JsonPath(trace)));
+        Assert.Empty(json.RootElement.GetProperty("messages").EnumerateArray());
+        Assert.Equal(9, json.RootElement.GetProperty("omittedContentCount").GetInt32());
+        Assert.True(json.RootElement.GetProperty("truncated").GetBoolean());
+        Assert.DoesNotContain("must omit suffix", await File.ReadAllTextAsync(MarkdownPath(trace)));
+    }
+
+    [Fact]
+    public async Task ExcessiveProjectionTraversalIsRejectedBeforeWriting()
+    {
+        var writer = new FileAgentTraceWriter(_Root);
+        var trace = Trace() with { Messages = Enumerable.Repeat(new AgentTraceMessage("user", []), 4097).ToArray() };
+        await Assert.ThrowsAsync<IOException>(() => writer.WriteAsync(trace, default));
+        trace = Trace() with { Messages = [new("user", Enumerable.Repeat(new AgentTraceContent("text", "x"), 16385).ToArray())] };
+        await Assert.ThrowsAsync<IOException>(() => writer.WriteAsync(trace, default));
+        trace = Trace() with { Profile = new string('x', 1025) };
+        await Assert.ThrowsAsync<IOException>(() => writer.WriteAsync(trace, default));
+        Assert.Empty(Directory.GetFiles(_Root, "*.json", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task TooSmallMetadataBudgetFailsWithoutArtifacts()
+    {
+        await Assert.ThrowsAsync<IOException>(() => new FileAgentTraceWriter(_Root, 10, 100).WriteAsync(Trace(), default));
+        Assert.Empty(Directory.GetFiles(_Root, "*.json", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task DuplicatePassNeverOverwritesOrEvictsExistingArtifact()
+    {
+        var writer = new FileAgentTraceWriter(_Root);
+        var trace = Trace();
+        await writer.WriteAsync(trace, default);
+        var original = await File.ReadAllBytesAsync(JsonPath(trace));
+        await Assert.ThrowsAsync<IOException>(() => writer.WriteAsync(trace with { Outcome = "failed" }, default));
+        Assert.Equal(original, await File.ReadAllBytesAsync(JsonPath(trace)));
+    }
+
+    [Fact]
+    public async Task ConcurrentDistinctPassesRemainIsolated()
+    {
+        var writer = new FileAgentTraceWriter(_Root);
+        var runId = Guid.NewGuid();
+        var traces = Enumerable.Range(0, 8).Select(i => Trace("unique-" + i) with { RunId = runId }).ToArray();
+        await Task.WhenAll(traces.Select(t => writer.WriteAsync(t, default)));
+        foreach (var trace in traces)
+            Assert.Contains(trace.Messages[0].Contents[0].Text, await File.ReadAllTextAsync(JsonPath(trace)));
+    }
+
+    [Fact]
+    public async Task QuotaEvictsOldestCompletePairButPreservesUnknownFiles()
+    {
+        var writer = new FileAgentTraceWriter(_Root, 4096, 6000);
+        var first = Trace(new string('a', 500));
+        await writer.WriteAsync(first, default);
+        File.SetLastWriteTimeUtc(JsonPath(first), DateTime.UtcNow.AddHours(-2));
+        File.SetLastWriteTimeUtc(MarkdownPath(first), DateTime.UtcNow.AddHours(-2));
+        var unknown = Path.Combine(_Root, "operator-note");
+        await File.WriteAllBytesAsync(unknown, new byte[2500]);
+        var second = Trace(new string('b', 500));
+        await writer.WriteAsync(second, default);
+        Assert.False(File.Exists(JsonPath(first)));
+        Assert.False(File.Exists(MarkdownPath(first)));
+        Assert.True(File.Exists(JsonPath(second)));
+        Assert.Equal(2500, new FileInfo(unknown).Length);
+    }
+
+    [Fact]
+    public async Task QuotaDoesNotEvictOrphanJsonOrUnknownFiles()
+    {
+        var trace = Trace();
+        var writer = new FileAgentTraceWriter(_Root, 4096, 4096);
+        await writer.WriteAsync(trace, default);
+        File.Delete(MarkdownPath(trace));
+        var unknown = Path.Combine(_Root, "unknown.bin");
+        await File.WriteAllBytesAsync(unknown, new byte[3000]);
+        await Assert.ThrowsAsync<IOException>(() => writer.WriteAsync(Trace(), default));
+        Assert.True(File.Exists(JsonPath(trace)));
+        Assert.True(File.Exists(unknown));
+    }
+
+    [Fact]
+    public async Task RetentionDeletesExpiredOwnedFilesNotUnknownFiles()
+    {
+        var trace = Trace();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var writer = new FileAgentTraceWriter(_Root, timeProvider: clock);
+        await writer.WriteAsync(trace, default);
+        var unknown = Path.Combine(Run(trace), "keep.json");
+        await File.WriteAllTextAsync(unknown, "private");
+        clock.Advance(TimeSpan.FromDays(4));
+        await writer.InitializeAsync(default);
+        Assert.False(File.Exists(JsonPath(trace)));
+        Assert.True(File.Exists(unknown));
+        File.Delete(unknown);
+        await writer.InitializeAsync(default);
+        Assert.False(Directory.Exists(Run(trace)));
+    }
+
+    [Fact]
+    public async Task StartupRemovesOnlyRecognizedStaleTempsAndExportsPreserveActiveTemps()
+    {
+        Directory.CreateDirectory(_Root);
+        var stale = Path.Combine(_Root, $".{Guid.NewGuid():N}.{Guid.NewGuid():N}.tmp");
+        var active = Path.Combine(_Root, $".{Guid.NewGuid():N}.{Guid.NewGuid():N}.tmp");
+        var unknown = Path.Combine(_Root, "operator.tmp");
+        foreach (var path in new[] { stale, active, unknown }) await File.WriteAllTextAsync(path, "x");
+        File.SetLastWriteTimeUtc(stale, DateTime.UtcNow.AddHours(-2));
+        var writer = new FileAgentTraceWriter(_Root);
+        await writer.WriteAsync(Trace(), default);
+        Assert.True(File.Exists(stale));
+        await writer.InitializeAsync(default);
+        Assert.False(File.Exists(stale));
+        Assert.True(File.Exists(active));
+        Assert.True(File.Exists(unknown));
+    }
+
+    [Fact]
+    public async Task UnknownDirectoryOrUnreclaimableQuotaRefusesExportWithoutDeletingUnknowns()
+    {
+        Directory.CreateDirectory(Path.Combine(_Root, "unknown"));
+        var writer = new FileAgentTraceWriter(_Root, 4096, 4096);
+        await Assert.ThrowsAsync<IOException>(() => writer.WriteAsync(Trace(), default));
+        Directory.Delete(Path.Combine(_Root, "unknown"));
+        var unknown = Path.Combine(_Root, "unknown.bin");
+        await File.WriteAllBytesAsync(unknown, new byte[4096]);
+        await Assert.ThrowsAsync<IOException>(() => writer.WriteAsync(Trace(), default));
+        Assert.Equal(4096, new FileInfo(unknown).Length);
+    }
+
+    [Fact]
+    public async Task ScanIsBoundedAndDoesNotDeleteUnknownEntries()
+    {
+        Directory.CreateDirectory(_Root);
+        for (var i = 0; i < 10001; i++) File.WriteAllText(Path.Combine(_Root, "unknown-" + i), "");
+        await Assert.ThrowsAsync<IOException>(() => new FileAgentTraceWriter(_Root).InitializeAsync(default));
+        Assert.Equal(10001, Directory.GetFiles(_Root).Length);
+    }
+
+    [Fact]
+    public async Task CancellationAndInvalidDirectoryFailuresPropagate()
+    {
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        var writer = new FileAgentTraceWriter(_Root);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => writer.WriteAsync(Trace(), cancelled.Token));
+        Assert.False(Directory.Exists(_Root));
+        await File.WriteAllTextAsync(_Root, "not a directory");
+        await Assert.ThrowsAnyAsync<IOException>(() => writer.InitializeAsync(default));
+        Assert.Throws<ArgumentException>(() => new FileAgentTraceWriter("relative"));
+        Assert.Throws<ArgumentException>(() => new FileAgentTraceWriter(Path.GetPathRoot(_Root)!));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new FileAgentTraceWriter(_Root, 0));
+    }
+
+    [Fact]
+    public async Task RejectsLinkedRootAncestorAndCleanupTargetsWhenSymlinksAreSupported()
+    {
+        Directory.CreateDirectory(_Root);
+        var outside = Path.Combine(_Root, "outside");
+        Directory.CreateDirectory(outside);
+        var link = Path.Combine(_Root, "link");
+        try { Directory.CreateSymbolicLink(link, outside); }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or PlatformNotSupportedException or IOException) { return; }
+        await Assert.ThrowsAsync<IOException>(() => new FileAgentTraceWriter(link).InitializeAsync(default));
+        await Assert.ThrowsAsync<IOException>(() => new FileAgentTraceWriter(Path.Combine(link, "child")).InitializeAsync(default));
+        Directory.Delete(link);
+        Directory.Delete(outside);
+        var trace = Trace();
+        await new FileAgentTraceWriter(_Root).WriteAsync(trace, default);
+        var target = Path.Combine(_Root, "preserve");
+        await File.WriteAllTextAsync(target, "private");
+        File.Delete(JsonPath(trace));
+        File.CreateSymbolicLink(JsonPath(trace), target);
+        await Assert.ThrowsAsync<IOException>(() => new FileAgentTraceWriter(_Root).InitializeAsync(default));
+        Assert.Equal("private", await File.ReadAllTextAsync(target));
+        File.Delete(JsonPath(trace));
+    }
+
+    [Fact]
+    public async Task NewlyCreatedUnixDirectoriesAndFilesArePrivate()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var trace = Trace();
+        await new FileAgentTraceWriter(_Root).WriteAsync(trace, default);
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(_Root));
+        Assert.Equal(File.GetUnixFileMode(_Root), File.GetUnixFileMode(Run(trace)));
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(JsonPath(trace)));
+        Assert.Equal(File.GetUnixFileMode(JsonPath(trace)), File.GetUnixFileMode(MarkdownPath(trace)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PublicationFailurePreservesOnlyAlreadyPublishedJsonAndCleansTemps(bool failSecond)
+    {
+        var failure = new IOException("simulated publication failure");
+        var published = 0;
+        var writer = new FileAgentTraceWriter(_Root, writeFile: null, publishFile: (source, target) =>
+        {
+            if (++published == (failSecond ? 2 : 1)) throw failure;
+            File.Move(source, target, overwrite: false);
+        });
+        var trace = Trace();
+        Assert.Same(failure, await Record.ExceptionAsync(() => writer.WriteAsync(trace, default)));
+        Assert.Equal(failSecond, File.Exists(JsonPath(trace)));
+        Assert.False(File.Exists(MarkdownPath(trace)));
+        Assert.Empty(Directory.GetFiles(Run(trace), "*.tmp"));
+    }
+
+    [Fact]
+    public async Task PartialWriteFailureCleansTemporaryFilesAndPublishesNothing()
+    {
+        var failure = new IOException("simulated full disk");
+        var writer = new FileAgentTraceWriter(_Root, writeFile: async (path, _, token) =>
+        {
+            await File.WriteAllTextAsync(path, "partial", token);
+            throw failure;
+        }, publishFile: null);
+        var trace = Trace();
+        Assert.Same(failure, await Record.ExceptionAsync(() => writer.WriteAsync(trace, default)));
+        Assert.Empty(Directory.GetFiles(Run(trace)));
+    }
+
+    [Fact]
+    public async Task ExistingDedicatedUnixDirectoryIsMadePrivateBeforeExport()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        Directory.CreateDirectory(_Root);
+        File.SetUnixFileMode(_Root, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+            | UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute | UnixFileMode.OtherRead);
+        await new FileAgentTraceWriter(_Root).InitializeAsync(default);
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(_Root));
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_Root)) Directory.Delete(_Root, true);
+        else if (File.Exists(_Root)) File.Delete(_Root);
+    }
+}
