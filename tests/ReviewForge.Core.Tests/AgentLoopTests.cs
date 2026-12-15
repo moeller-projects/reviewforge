@@ -287,19 +287,6 @@ public class AgentLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task Effort_is_forwarded_to_chat_options()
-    {
-        var script = new ScriptedChatClient(
-            ScriptedChatClient.FunctionCalls(("TaskDone", new Dictionary<string, object?> {["reviewSummary"] = "ok"})));
-        var agent = new NativeReviewAgent(new FakeChatClientFactory(script), new AgentOptions {Effort = ReasoningEffort.High});
-
-        await agent.RunAsync(new AgentRunRequest(
-            "go", new ReviewCollector(), new ContextStore(), _RepoDir, ToolProfile.Review), CancellationToken.None);
-
-        Assert.Contains(script.ReceivedOptions, o => o?.Reasoning?.Effort == ReasoningEffort.High);
-    }
-
-    [Fact]
     public async Task Default_effort_leaves_reasoning_unset()
     {
         var script = new ScriptedChatClient(

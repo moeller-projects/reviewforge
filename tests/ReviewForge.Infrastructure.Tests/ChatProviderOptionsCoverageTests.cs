@@ -34,14 +34,12 @@ public sealed class ChatProviderOptionsCoverageTests
         var withPrefix = new ChatProviderOptions
         {
             Provider = ChatProviderKind.OpenAi,
-            Model = "openai:gpt-5",
-            FollowUpModel = "openai:gpt-5-mini",
+            Models = new() { Full = new() { Model = "openai:gpt-5" }, Fast = new() { Model = "openai:gpt-5-mini" } },
         };
         var withoutPrefix = new ChatProviderOptions
         {
             Provider = ChatProviderKind.OpenAiCodex,
-            Model = "gpt-5",
-            FollowUpModel = "gpt-5-mini",
+            Models = new() { Full = new() { Model = "gpt-5" }, Fast = new() { Model = "gpt-5-mini" } },
         };
 
         Assert.Empty(withPrefix.Validate(new ValidationContext(withPrefix)));
@@ -54,15 +52,14 @@ public sealed class ChatProviderOptionsCoverageTests
         var options = new ChatProviderOptions
         {
             Provider = (ChatProviderKind)99,
-            Model = "openai:gpt-5",
-            FollowUpModel = "openai-codex:gpt-5-mini",
+            Models = new() { Full = new() { Model = "openai:gpt-5" }, Fast = new() { Model = "openai-codex:gpt-5-mini" } },
         };
 
         var failures = options.Validate(new ValidationContext(options)).ToArray();
 
         Assert.Equal(2, failures.Length);
         Assert.Contains(failures, failure => failure.MemberNames.Contains(nameof(options.Provider)));
-        Assert.Contains(failures, failure => failure.MemberNames.Contains(nameof(options.FollowUpModel)));
+        Assert.Contains(failures, failure => failure.MemberNames.Contains("Models:Fast:Model"));
     }
 
     [Fact]

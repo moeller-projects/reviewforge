@@ -36,28 +36,7 @@ public sealed class ChatProviderOptions : IValidatableObject
     [Required]
     public required ChatProviderKind Provider { get; init; }
 
-    private string? _Model;
-    private string? _FollowUpModel;
-
-    /// <summary>Full-tier model; retained as an alias for legacy configuration and callers.</summary>
-    [Required]
-    public string Model
-    {
-        get => Models.Full.Model ?? _Model ?? string.Empty;
-        init => _Model = value;
-    }
-
-    /// <summary>Legacy alias for the optional Fast-tier model. Blank aliases the Full client.</summary>
-    public string? FollowUpModel
-    {
-        get => Models.Fast.Model ?? _FollowUpModel;
-        init => _FollowUpModel = value;
-    }
-
     public ChatModelsOptions Models { get; init; } = new();
-
-    /// <summary>Bound from legacy Review:ReasoningEffort by the host; null keeps provider defaults.</summary>
-    public ReasoningEffort? LegacyReasoningEffort { get; init; }
 
     /// <summary>OAuth credential file for openai-codex; defaults to ~/.codex/auth.json.</summary>
     public string? CredentialPath { get; init; }
@@ -90,25 +69,25 @@ public sealed class ChatProviderOptions : IValidatableObject
                  {
                      ("Models:Full:ReasoningEffort", Models.Full.ReasoningEffort),
                      ("Models:Fast:ReasoningEffort", Models.Fast.ReasoningEffort),
-                     ("Review:ReasoningEffort", LegacyReasoningEffort),
                  })
         {
             if (effort is { } value && !Enum.IsDefined(value))
                 yield return new ValidationResult($"{name} must be a defined reasoning effort", [name]);
         }
 
-        if (string.IsNullOrWhiteSpace(Model))
+        if (string.IsNullOrWhiteSpace(Models.Full.Model))
         {
-            yield break; // [Required] reports a missing Model cleanly; nothing to cross-check
+            yield return new ValidationResult("Reasoning:Models:Full:Model is required", ["Models:Full:Model"]);
+            yield break;
         }
 
-        if (!string.IsNullOrWhiteSpace(FollowUpModel)
-            && !string.Equals(ProviderPrefix(FollowUpModel), ProviderPrefix(Model), StringComparison.Ordinal))
+        if (!string.IsNullOrWhiteSpace(Models.Fast.Model)
+            && !string.Equals(ProviderPrefix(Models.Fast.Model), ProviderPrefix(Models.Full.Model), StringComparison.Ordinal))
         {
             yield return new ValidationResult(
-                "FollowUpModel must use the same provider routing prefix as Model " +
-                $"(got '{FollowUpModel}' vs '{Model}')",
-                [nameof(FollowUpModel)]);
+                "Models:Fast:Model must use the same provider routing prefix as Models:Full:Model " +
+                $"(got '{Models.Fast.Model}' vs '{Models.Full.Model}')",
+                ["Models:Fast:Model"]);
         }
     }
 

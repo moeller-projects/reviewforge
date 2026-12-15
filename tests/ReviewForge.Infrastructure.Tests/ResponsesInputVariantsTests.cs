@@ -150,7 +150,7 @@ public sealed class ResponsesInputVariantsTests
         Environment.SetEnvironmentVariable("OPENAI_API_KEY", "test-key");
         try
         {
-            return new ChatClientFactory(new ChatProviderOptions { Provider = ChatProviderKind.OpenAi, Model = "gpt-test" }, handler).Create(ChatTier.Full);
+            return new ChatClientFactory(new ChatProviderOptions { Provider = ChatProviderKind.OpenAi, Models = new() { Full = new() { Model = "gpt-test" } } }, handler).Create(ChatTier.Full);
         }
         finally { Environment.SetEnvironmentVariable("OPENAI_API_KEY", previous); }
     }

@@ -38,7 +38,7 @@ public sealed class FindingComparisonTransportTests
                 });
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(response, Encoding.UTF8, "application/json") };
             });
-            using var factory = new ChatClientFactory(new() { Provider = ChatProviderKind.OpenAi, Model = "gpt-5" }, handler);
+            using var factory = new ChatClientFactory(new() { Provider = ChatProviderKind.OpenAi, Models = new() { Full = new() { Model = "gpt-5" } } }, handler);
             var source = new FakePullRequestSource { Threads = [new(7, null, ReviewThreadStatus.Active,
                 [new("human", "Reviewer", false, "Missing guard", DateTimeOffset.UtcNow)])] };
             using var ctx = new ReviewContext(new("o", "p", "r", 1), DateTimeOffset.UtcNow)

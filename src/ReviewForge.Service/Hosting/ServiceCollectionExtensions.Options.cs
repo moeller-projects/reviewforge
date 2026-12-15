@@ -26,33 +26,9 @@ public static partial class ServiceCollectionExtensions
             .ValidateOnStart();
 
         var reasoningValues = configuration.GetSection(ChatProviderOptions.SectionName)
-            .AsEnumerable()
+            .AsEnumerable(makePathsRelative: true)
             .Where(entry => entry.Value is not null)
-            .ToDictionary(entry => entry.Key, entry => (string?) entry.Value, StringComparer.OrdinalIgnoreCase);
-        foreach (var (canonical, legacy) in new[]
-                 {
-                     ("Reasoning:Models:Full:Model", "Reasoning:Model"),
-                     ("Reasoning:Models:Fast:Model", "Reasoning:FollowUpModel"),
-                 })
-        {
-            // Compare aliases within each provider so an old environment override beats a new file key.
-            if (configuration is IConfigurationRoot root)
-            {
-                foreach (var provider in root.Providers.Reverse())
-                {
-                    if (provider.TryGet(canonical, out var value) || provider.TryGet(legacy, out value))
-                    {
-                        reasoningValues[canonical] = value;
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                reasoningValues[canonical] = configuration[canonical] ?? configuration[legacy];
-            }
-        }
-        reasoningValues["Reasoning:LegacyReasoningEffort"] = configuration["Review:ReasoningEffort"];
+            .ToDictionary(entry => $"{ChatProviderOptions.SectionName}:{entry.Key}", entry => entry.Value, StringComparer.OrdinalIgnoreCase);
         var configuredProvider = configuration[$"{ChatProviderOptions.SectionName}:Provider"];
         if (configuredProvider is not null)
         {

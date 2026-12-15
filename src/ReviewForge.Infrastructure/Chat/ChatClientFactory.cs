@@ -38,18 +38,14 @@ public sealed class ChatClientFactory : IChatClientFactory, IDisposable
     private readonly LlmGovernor? _Governor;
 
     public string ModelName(ChatTier tier)
-        // Whitespace FollowUpModel counts as UNSET here and in Create(Fast): a blank value
-        // must alias the Full tier (blank ModelId would go out on the Full client otherwise).
-        => ResolveModelName(tier == ChatTier.Fast && !string.IsNullOrWhiteSpace(_Options.FollowUpModel)
-            ? _Options.FollowUpModel!
-            : _Options.Model);
+        => ResolveModelName(tier == ChatTier.Fast && !string.IsNullOrWhiteSpace(_Options.Models.Fast.Model)
+            ? _Options.Models.Fast.Model
+            : _Options.Models.Full.Model!);
 
-    public ChatOptions CreateChatOptions(ChatTier tier, ReasoningEffort? reasoningEffort = null)
+    public ChatOptions CreateChatOptions(ChatTier tier)
     {
         var effort = (tier == ChatTier.Fast ? _Options.Models.Fast.ReasoningEffort : null)
-                     ?? _Options.Models.Full.ReasoningEffort
-                     ?? reasoningEffort
-                     ?? _Options.LegacyReasoningEffort;
+                     ?? _Options.Models.Full.ReasoningEffort;
         return new ChatOptions
         {
             ModelId = ModelName(tier),
@@ -59,7 +55,7 @@ public sealed class ChatClientFactory : IChatClientFactory, IDisposable
 
     public IChatClient Create(ChatTier tier)
     {
-        if (tier == ChatTier.Fast && string.IsNullOrWhiteSpace(_Options.FollowUpModel))
+        if (tier == ChatTier.Fast && string.IsNullOrWhiteSpace(_Options.Models.Fast.Model))
         {
             return Create(ChatTier.Full); // Effort belongs to request options, not the shared transport.
         }

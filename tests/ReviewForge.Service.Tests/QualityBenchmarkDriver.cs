@@ -102,7 +102,7 @@ internal static class QualityBenchmarkDriver
             factory = new ChatClientFactory(new ChatProviderOptions
             {
                 Provider = request.Provider == "openai" ? ChatProviderKind.OpenAi : ChatProviderKind.OpenAiCodex,
-                Model = request.Model!, FollowUpModel = request.FastModel!,
+                Models = new() { Full = new() { Model = request.Model! }, Fast = new() { Model = request.FastModel! } },
             });
         }
         using var lifetime = factory as IDisposable;
@@ -342,7 +342,7 @@ internal static class QualityBenchmarkDriver
             review.MaxContextTokens, review.MaxIterations, review.MaxDiffChars, review.MaxDiffCharsPerFile,
             review.MaxDiffBytes, review.MaxDiffBytesPerFile, review.DiffExcludeGlobs, review.TrivialDiffSkipEnabled,
             review.GrepMaxMs, review.GrepMaxLines, readMaxLines = RepoReadTools.DefaultMaxLines,
-            contextReadChars = ContextStore.MaxReadChars, review.ReasoningEffort, verification,
+            contextReadChars = ContextStore.MaxReadChars, verification,
             comparison = new { maxCandidates = 100, maxPromptChars = 64000, maxResponseChars = 16000, timeoutSeconds = 120,
                 responseContract = "key:string,status:NoMatch|Uncertain|Duplicate,threadIds:integer[],reason:string;required;no-extra-properties" },
             timeoutSeconds = TimeoutSeconds,

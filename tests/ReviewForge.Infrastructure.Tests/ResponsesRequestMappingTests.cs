@@ -186,7 +186,7 @@ public sealed class ResponsesRequestMappingTests
         try
         {
             return new ChatClientFactory(
-                new ChatProviderOptions {Provider = ChatProviderKind.OpenAi, Model = "gpt-test"}, transport).Create(ChatTier.Full);
+                new ChatProviderOptions {Provider = ChatProviderKind.OpenAi, Models = new() { Full = new() { Model = "gpt-test" } } }, transport).Create(ChatTier.Full);
         }
         finally
         {

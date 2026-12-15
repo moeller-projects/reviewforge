@@ -24,7 +24,7 @@ public class ChatClientFactoryTests
     [Fact]
     public void Transport_retry_classification_preserves_transient_boundaries()
     {
-        var factory = new ChatClientFactory(new ChatProviderOptions {Provider = ChatProviderKind.OpenAi, Model = "m"});
+        var factory = new ChatClientFactory(new ChatProviderOptions {Provider = ChatProviderKind.OpenAi, Models = new() { Full = new() { Model = "m" } }});
 
         Assert.True(factory.IsTransientFailure(new HttpRequestException("connection lost")));
         Assert.True(factory.IsTransientFailure(new HttpRequestException("timeout", null, HttpStatusCode.RequestTimeout)));
@@ -38,7 +38,7 @@ public class ChatClientFactoryTests
     [Theory]
     [InlineData(ChatTier.Full, ReasoningEffort.High)]
     [InlineData(ChatTier.Fast, ReasoningEffort.Low)]
-    public void Grouped_tier_efforts_override_request_effort(ChatTier tier, ReasoningEffort expected)
+    public void Grouped_tier_efforts_select_configured_effort(ChatTier tier, ReasoningEffort expected)
     {
         using var factory = new ChatClientFactory(new ChatProviderOptions
         {
@@ -51,7 +51,7 @@ public class ChatClientFactoryTests
         });
         IChatClientFactory port = factory;
 
-        var options = port.CreateChatOptions(tier, ReasoningEffort.Medium);
+        var options = port.CreateChatOptions(tier);
 
         Assert.Equal(tier == ChatTier.Full ? "full" : "fast", options.ModelId);
         Assert.Equal(expected, options.Reasoning!.Effort);
@@ -100,48 +100,27 @@ public class ChatClientFactoryTests
     [Theory]
     [InlineData(ChatTier.Full)]
     [InlineData(ChatTier.Fast)]
-    public void Unconfigured_effort_preserves_provider_default_or_legacy_request(ChatTier tier)
+    public void Unconfigured_effort_preserves_provider_default(ChatTier tier)
     {
         using var factory = new ChatClientFactory(new ChatProviderOptions
         {
-            Provider = ChatProviderKind.OpenAi, Model = "full",
+            Provider = ChatProviderKind.OpenAi, Models = new() { Full = new() { Model = "full" } },
         });
 
         Assert.Null(factory.CreateChatOptions(tier).Reasoning);
-        Assert.Equal(ReasoningEffort.Low,
-            factory.CreateChatOptions(tier, ReasoningEffort.Low).Reasoning!.Effort);
-        Assert.Equal(ReasoningEffort.None,
-            factory.CreateChatOptions(tier, ReasoningEffort.None).Reasoning!.Effort);
-    }
-
-    [Fact]
-    public void Configured_legacy_effort_is_used_only_when_no_tier_or_request_effort_exists()
-    {
-        using var factory = new ChatClientFactory(new ChatProviderOptions
-        {
-            Provider = ChatProviderKind.OpenAi, Model = "full",
-            LegacyReasoningEffort = ReasoningEffort.Low,
-        });
-
-        Assert.Equal(ReasoningEffort.Low, factory.CreateChatOptions(ChatTier.Full).Reasoning!.Effort);
-        Assert.Equal(ReasoningEffort.Low, factory.CreateChatOptions(ChatTier.Fast).Reasoning!.Effort);
-        Assert.Equal(ReasoningEffort.High,
-            factory.CreateChatOptions(ChatTier.Fast, ReasoningEffort.High).Reasoning!.Effort);
     }
 
     [Theory]
     [InlineData("Full")]
     [InlineData("Fast")]
-    [InlineData("Legacy")]
     public void Undefined_efforts_fail_direct_options_validation(string tier)
     {
         var options = new ChatProviderOptions
         {
-            Provider = ChatProviderKind.OpenAi, Model = "full", MaxConcurrentRequests = 1,
-            LegacyReasoningEffort = tier == "Legacy" ? (ReasoningEffort)999 : null,
+            Provider = ChatProviderKind.OpenAi, MaxConcurrentRequests = 1,
             Models = new()
             {
-                Full = new() { ReasoningEffort = tier == "Full" ? (ReasoningEffort)999 : null },
+                Full = new() { Model = "full", ReasoningEffort = tier == "Full" ? (ReasoningEffort)999 : null },
                 Fast = new() { ReasoningEffort = tier == "Fast" ? (ReasoningEffort)999 : null },
             },
         };
@@ -162,7 +141,7 @@ public class ChatClientFactoryTests
         var results = new List<ValidationResult>();
 
         Assert.False(Validator.TryValidateObject(options, new ValidationContext(options), results, true));
-        Assert.Contains(results, result => result.MemberNames.Contains(nameof(ChatProviderOptions.Model)));
+        Assert.Contains(results, result => result.MemberNames.Contains("Models:Full:Model"));
     }
 
     [Fact]
@@ -186,14 +165,14 @@ public class ChatClientFactoryTests
     [Fact]
     public void ModelName_uses_resolved_model()
     {
-        var factory = new ChatClientFactory(new ChatProviderOptions {Provider = ChatProviderKind.OpenAi, Model = "openai:gpt-5"});
+        var factory = new ChatClientFactory(new ChatProviderOptions {Provider = ChatProviderKind.OpenAi, Models = new() { Full = new() { Model = "openai:gpt-5" } }});
         Assert.Equal("gpt-5", factory.ModelName(ChatTier.Full));
     }
 
     [Fact]
     public void Unknown_provider_throws()
     {
-        var factory = new ChatClientFactory(new ChatProviderOptions {Provider = (ChatProviderKind)99, Model = "m"});
+        var factory = new ChatClientFactory(new ChatProviderOptions {Provider = (ChatProviderKind)99, Models = new() { Full = new() { Model = "m" } } });
         Assert.Throws<InvalidOperationException>(() => factory.Create(ChatTier.Full));
     }
 
@@ -204,7 +183,7 @@ public class ChatClientFactoryTests
         Environment.SetEnvironmentVariable("OPENAI_API_KEY", null);
         try
         {
-            var factory = new ChatClientFactory(new ChatProviderOptions {Provider = ChatProviderKind.OpenAi, Model = "gpt-5"});
+            var factory = new ChatClientFactory(new ChatProviderOptions {Provider = ChatProviderKind.OpenAi, Models = new() { Full = new() { Model = "gpt-5" } } });
             Assert.Throws<InvalidOperationException>(() => factory.Create(ChatTier.Full));
         }
         finally
@@ -220,7 +199,7 @@ public class ChatClientFactoryTests
         Environment.SetEnvironmentVariable("OPENAI_API_KEY", "test-key");
         try
         {
-            var factory = new ChatClientFactory(new ChatProviderOptions {Provider = ChatProviderKind.OpenAi, Model = "gpt-5"});
+            var factory = new ChatClientFactory(new ChatProviderOptions {Provider = ChatProviderKind.OpenAi, Models = new() { Full = new() { Model = "gpt-5" } } });
             Assert.NotNull(factory.Create(ChatTier.Full));
         }
         finally
@@ -235,7 +214,7 @@ public class ChatClientFactoryTests
         var factory = new ChatClientFactory(new ChatProviderOptions
         {
             Provider = ChatProviderKind.OpenAiCodex,
-            Model = "openai-codex:gpt-5.6-luna",
+            Models = new() { Full = new() { Model = "openai-codex:gpt-5.6-luna" } },
             CredentialPath = Path.Combine(Path.GetTempPath(), "unused-auth.json"),
         });
         Assert.NotNull(factory.Create(ChatTier.Full));
@@ -249,7 +228,7 @@ public class ChatClientFactoryTests
         Environment.SetEnvironmentVariable("OPENAI_API_KEY", "test-key");
         try
         {
-            var factory = new ChatClientFactory(new ChatProviderOptions {Provider = ChatProviderKind.OpenAi, Model = "gpt-5"});
+            var factory = new ChatClientFactory(new ChatProviderOptions {Provider = ChatProviderKind.OpenAi, Models = new() { Full = new() { Model = "gpt-5" } } });
             var a = factory.Create(ChatTier.Full);
             var b = factory.Create(ChatTier.Full);
             Assert.Same(a, b);
@@ -266,7 +245,7 @@ public class ChatClientFactoryTests
         var factory = new ChatClientFactory(new ChatProviderOptions
         {
             Provider = ChatProviderKind.OpenAiCodex,
-            Model = "openai-codex:gpt-5.6-luna",
+            Models = new() { Full = new() { Model = "openai-codex:gpt-5.6-luna" } },
             CredentialPath = Path.Combine(Path.GetTempPath(), "unused-auth.json"),
         });
         var a = factory.Create(ChatTier.Full);
@@ -277,7 +256,7 @@ public class ChatClientFactoryTests
     [Fact]
     public void Dispose_before_create_does_not_throw()
     {
-        var factory = new ChatClientFactory(new ChatProviderOptions {Provider = (ChatProviderKind)99, Model = "m"});
+        var factory = new ChatClientFactory(new ChatProviderOptions {Provider = (ChatProviderKind)99, Models = new() { Full = new() { Model = "m" } } });
         factory.Dispose();
     }
 
@@ -287,7 +266,7 @@ public class ChatClientFactoryTests
         var factory = new ChatClientFactory(new ChatProviderOptions
         {
             Provider = ChatProviderKind.OpenAiCodex,
-            Model = "openai-codex:gpt-5.6-luna",
+            Models = new() { Full = new() { Model = "openai-codex:gpt-5.6-luna" } },
             CredentialPath = Path.Combine(Path.GetTempPath(), "unused-auth.json"),
         });
         factory.Create(ChatTier.Full);
@@ -303,7 +282,7 @@ public class ChatClientFactoryTests
         {
             var factory = new ChatClientFactory(new ChatProviderOptions
             {
-                Provider = ChatProviderKind.OpenAi, Model = "gpt-5", FollowUpModel = "gpt-5-mini",
+                Provider = ChatProviderKind.OpenAi, Models = new() { Full = new() { Model = "gpt-5" }, Fast = new() { Model = "gpt-5-mini" } },
             });
             factory.Create(ChatTier.Full);
             factory.Create(ChatTier.Fast);
@@ -322,7 +301,7 @@ public class ChatClientFactoryTests
         Environment.SetEnvironmentVariable("OPENAI_API_KEY", "test-key");
         try
         {
-            var factory = new ChatClientFactory(new ChatProviderOptions {Provider = ChatProviderKind.OpenAi, Model = "gpt-5"});
+            var factory = new ChatClientFactory(new ChatProviderOptions {Provider = ChatProviderKind.OpenAi, Models = new() { Full = new() { Model = "gpt-5" } } });
 
             Assert.Equal("gpt-5", factory.ModelName(ChatTier.Fast));
             Assert.Same(factory.Create(ChatTier.Full), factory.Create(ChatTier.Fast));
@@ -337,17 +316,16 @@ public class ChatClientFactoryTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("   ")]
-    public void Fast_tier_aliases_full_when_followup_model_is_blank(string? followUpModel)
+    public void Fast_tier_aliases_full_when_fast_model_is_blank(string? fastModel)
     {
-        // ModelName(Fast) and Create(Fast) must agree on "unset": a blank FollowUpModel
-        // aliases the Full tier — never a blank ModelId on the Full client.
         var previous = Environment.GetEnvironmentVariable("OPENAI_API_KEY");
         Environment.SetEnvironmentVariable("OPENAI_API_KEY", "test-key");
         try
         {
             var factory = new ChatClientFactory(new ChatProviderOptions
             {
-                Provider = ChatProviderKind.OpenAi, Model = "gpt-5", FollowUpModel = followUpModel,
+                Provider = ChatProviderKind.OpenAi,
+                Models = new() { Full = new() { Model = "gpt-5" }, Fast = new() { Model = fastModel } },
             });
 
             Assert.Equal("gpt-5", factory.ModelName(ChatTier.Fast));
@@ -368,7 +346,7 @@ public class ChatClientFactoryTests
         {
             var factory = new ChatClientFactory(new ChatProviderOptions
             {
-                Provider = ChatProviderKind.OpenAi, Model = "gpt-5", FollowUpModel = "gpt-5-mini",
+                Provider = ChatProviderKind.OpenAi, Models = new() { Full = new() { Model = "gpt-5" }, Fast = new() { Model = "gpt-5-mini" } },
             });
 
             Assert.Equal("gpt-5", factory.ModelName(ChatTier.Full));
@@ -388,8 +366,7 @@ public class ChatClientFactoryTests
         var options = new ChatProviderOptions
         {
             Provider = ChatProviderKind.OpenAiCodex,
-            Model = "openai-codex:gpt-5.6-luna",
-            FollowUpModel = "openai:gpt-5-mini",
+            Models = new() { Full = new() { Model = "openai-codex:gpt-5.6-luna" }, Fast = new() { Model = "openai:gpt-5-mini" } },
             MaxConcurrentRequests = 1,
         };
 
@@ -398,7 +375,7 @@ public class ChatClientFactoryTests
             options, new ValidationContext(options), results, validateAllProperties: true);
 
         Assert.False(valid);
-        Assert.Contains(results, r => r.MemberNames.Contains(nameof(ChatProviderOptions.FollowUpModel)));
+        Assert.Contains(results, r => r.MemberNames.Contains("Models:Fast:Model"));
     }
 
     [Fact]
@@ -407,8 +384,7 @@ public class ChatClientFactoryTests
         var options = new ChatProviderOptions
         {
             Provider = ChatProviderKind.OpenAiCodex,
-            Model = "openai-codex:gpt-5.6-luna",
-            FollowUpModel = "openai-codex:gpt-5.6-luna-mini",
+            Models = new() { Full = new() { Model = "openai-codex:gpt-5.6-luna" }, Fast = new() { Model = "openai-codex:gpt-5.6-luna-mini" } },
             MaxConcurrentRequests = 1,
         };
 
@@ -438,7 +414,7 @@ public class ChatClientFactoryTests
             var factory = new ChatClientFactory(new ChatProviderOptions
             {
                 Provider = ChatProviderKind.OpenAiCodex,
-                Model = "openai-codex:gpt-5.6-luna",
+                Models = new() { Full = new() { Model = "openai-codex:gpt-5.6-luna" } },
                 CredentialPath = Path.Combine(Path.GetTempPath(), "unused-auth.json"),
             });
 
@@ -468,7 +444,7 @@ public class ChatClientFactoryTests
             var factory = new ChatClientFactory(new ChatProviderOptions
             {
                 Provider = ChatProviderKind.OpenAiCodex,
-                Model = "openai-codex:gpt-5.6-luna",
+                Models = new() { Full = new() { Model = "openai-codex:gpt-5.6-luna" } },
                 CredentialPath = Path.Combine(Path.GetTempPath(), "unused-auth.json"),
             });
 
@@ -498,7 +474,7 @@ public class ChatClientFactoryTests
             var factory = new ChatClientFactory(new ChatProviderOptions
             {
                 Provider = ChatProviderKind.OpenAiCodex,
-                Model = "openai-codex:gpt-5.6-luna",
+                Models = new() { Full = new() { Model = "openai-codex:gpt-5.6-luna" } },
                 CredentialPath = Path.Combine(Path.GetTempPath(), "unused-auth.json"),
             });
 
@@ -529,7 +505,7 @@ public class ChatClientFactoryTests
 
                 """);
             using var factory = new ChatClientFactory(new ChatProviderOptions {
-                Provider = ChatProviderKind.OpenAiCodex, Model = "gpt-5", CredentialPath = credentialPath }, handler);
+                Provider = ChatProviderKind.OpenAiCodex, Models = new() { Full = new() { Model = "gpt-5" } }, CredentialPath = credentialPath }, handler);
             var response = await factory.Create(ChatTier.Full).GetResponseAsync([new ChatMessage(ChatRole.User, "private-source")],
                 new ChatOptions { ModelId = "gpt-5" }, TestContext.Current.CancellationToken);
             Assert.Equal(8, response.Usage!.InputTokenCount);
@@ -561,7 +537,7 @@ public class ChatClientFactoryTests
             var handler = new CaptureRequestHandler(status);
             using var factory = new ChatClientFactory(new ChatProviderOptions
             {
-                Provider = provider, Model = "gpt-5", CredentialPath = credentialPath,
+                Provider = provider, Models = new() { Full = new() { Model = "gpt-5" } }, CredentialPath = credentialPath,
             }, handler);
 
             var error = await Assert.ThrowsAsync<ClientResultException>(() => factory.Create(ChatTier.Fast).GetResponseAsync(
@@ -598,7 +574,7 @@ public class ChatClientFactoryTests
             using var factory = new ChatClientFactory(new ChatProviderOptions
             {
                 Provider = ChatProviderKind.OpenAiCodex,
-                Model = "openai-codex:gpt-5.6-luna",
+                Models = new() { Full = new() { Model = "openai-codex:gpt-5.6-luna" } },
                 CredentialPath = credentialPath,
             }, handler);
 
@@ -633,7 +609,7 @@ public class ChatClientFactoryTests
                 incomplete_details = status == "incomplete" ? new { reason = "max_output_tokens" } : null });
             var eventBody = "event: response." + status + "\ndata: {\"type\":\"response." + status + "\",\"sequence_number\":0,\"response\":" + response + "}";
             using HttpMessageHandler handler = streaming ? new StreamingResponseHandler(eventBody) : new JsonResponseHandler(response);
-            using var factory = new ChatClientFactory(new ChatProviderOptions { Provider = ChatProviderKind.OpenAi, Model = "gpt-5" }, handler);
+            using var factory = new ChatClientFactory(new ChatProviderOptions { Provider = ChatProviderKind.OpenAi, Models = new() { Full = new() { Model = "gpt-5" } } }, handler);
             var client = factory.Create(ChatTier.Full);
             if (streaming)
             {
@@ -667,7 +643,7 @@ public class ChatClientFactoryTests
             using var factory = new ChatClientFactory(new ChatProviderOptions
             {
                 Provider = ChatProviderKind.OpenAi,
-                Model = "gpt-5",
+                Models = new() { Full = new() { Model = "gpt-5" } },
             }, handler);
             var message = new ChatMessage(ChatRole.User, (string?)null);
             message.Contents.Add(new TextContent("describe this image"));
@@ -716,7 +692,7 @@ public class ChatClientFactoryTests
             using var factory = new ChatClientFactory(new ChatProviderOptions
             {
                 Provider = ChatProviderKind.OpenAi,
-                Model = "gpt-5",
+                Models = new() { Full = new() { Model = "gpt-5" } },
             }, handler);
             var client = factory.Create(ChatTier.Full);
 
@@ -781,7 +757,7 @@ public class ChatClientFactoryTests
             using var factory = new ChatClientFactory(new ChatProviderOptions
             {
                 Provider = ChatProviderKind.OpenAi,
-                Model = "gpt-5",
+                Models = new() { Full = new() { Model = "gpt-5" } },
             }, handler);
             var options = new ChatOptions
             {
@@ -865,12 +841,12 @@ public class ChatClientFactoryTests
     }
 
     [Fact]
-    public void Validate_with_blank_model_yields_nothing_for_required_to_report()
+    public void Validate_with_blank_full_model_reports_required_model()
     {
-        // [Required] reports a missing Model; the cross-check has nothing to add.
-        var options = new ChatProviderOptions {Provider = ChatProviderKind.OpenAi, Model = " "};
+        var options = new ChatProviderOptions {Provider = ChatProviderKind.OpenAi, Models = new() { Full = new() { Model = " " } } };
 
-        Assert.Empty(options.Validate(new ValidationContext(options)));
+        Assert.Contains(options.Validate(new ValidationContext(options)),
+            result => result.MemberNames.Contains("Models:Full:Model"));
     }
 
     private sealed class CaptureRequestHandler(HttpStatusCode status = HttpStatusCode.BadRequest) : HttpMessageHandler

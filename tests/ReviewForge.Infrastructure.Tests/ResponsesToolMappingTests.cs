@@ -20,7 +20,7 @@ public sealed class ResponsesToolMappingTests
         using var factory = new ChatClientFactory(new ChatProviderOptions
         {
             Provider = ChatProviderKind.OpenAi,
-            Model = "gpt-test",
+            Models = new() { Full = new() { Model = "gpt-test" } },
         }, handler);
 
         var search = new HostedToolSearchTool
@@ -137,7 +137,7 @@ public sealed class ResponsesToolMappingTests
         })
         {
             using var handler = new RequestHandler(CompletedResponse);
-            using var factory = new ChatClientFactory(new ChatProviderOptions { Provider = ChatProviderKind.OpenAi, Model = "gpt-test" }, handler);
+            using var factory = new ChatClientFactory(new ChatProviderOptions { Provider = ChatProviderKind.OpenAi, Models = new() { Full = new() { Model = "gpt-test" } } }, handler);
             await factory.Create(ChatTier.Full).GetResponseAsync([new ChatMessage(ChatRole.User, "find")], new ChatOptions { Tools = [function], ToolMode = mode }, TestContext.Current.CancellationToken);
 
             using var request = JsonDocument.Parse(Assert.Single(handler.RequestBodies));

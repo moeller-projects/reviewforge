@@ -22,13 +22,12 @@ public interface IChatClientFactory
     string ModelName(ChatTier tier);
 
     /// <summary>Creates request options with the model and configured reasoning effort for
-    /// <paramref name="tier"/>; <paramref name="reasoningEffort"/> is a legacy fallback.
+    /// <paramref name="tier"/>.
     /// Callers can add request-specific instructions, tools, and other options.</summary>
-    ChatOptions CreateChatOptions(ChatTier tier, ReasoningEffort? reasoningEffort = null)
+    ChatOptions CreateChatOptions(ChatTier tier)
         => new()
         {
             ModelId = ModelName(tier),
-            Reasoning = reasoningEffort is { } effort ? new ReasoningOptions {Effort = effort} : null,
         };
 
     IChatClient Create(ChatTier tier);

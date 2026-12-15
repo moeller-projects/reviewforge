@@ -103,7 +103,7 @@ public sealed class ResponsesOutputVariantsTests
         return new ChatClientFactory(new ChatProviderOptions
         {
             Provider = ChatProviderKind.OpenAi,
-            Model = "gpt-test",
+            Models = new() { Full = new() { Model = "gpt-test" } },
         }, handler);
     }
 

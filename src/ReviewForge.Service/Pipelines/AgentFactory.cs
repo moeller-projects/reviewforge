@@ -18,7 +18,6 @@ public sealed class AgentFactory(
             MaxIterations = review.MaxIterations,
             PromptOverridePath = review.PromptOverridePath,
             RuleSetsPath = review.RuleSetsPath,
-            Effort = review.ReasoningEffort,
             DebugLogging = review.AgentDebugLogging,
             GrepMaxMs = review.GrepMaxMs,
             GrepMaxLines = review.GrepMaxLines,
