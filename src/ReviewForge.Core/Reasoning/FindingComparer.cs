@@ -10,7 +10,6 @@ namespace ReviewForge.Core.Reasoning;
 /// <summary>Tool-free discussion comparison. Returns updated copies only after every assessment succeeds.</summary>
 public sealed class FindingComparer(IChatClientFactory chatFactory, ITextTemplateRenderer renderer)
 {
-    private const int MaxCandidates = 100;
     private const int MaxPromptChars = 64_000;
     private const int MaxResponseChars = 16_000;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
@@ -31,9 +30,9 @@ public sealed class FindingComparer(IChatClientFactory chatFactory, ITextTemplat
     {
         ct.ThrowIfCancellationRequested();
         if (candidates.Count == 0) return [];
-        if (candidates.Count > MaxCandidates || candidates.Any(f => string.IsNullOrWhiteSpace(f.DedupeKey)) ||
+        if (candidates.Any(f => string.IsNullOrWhiteSpace(f.DedupeKey)) ||
             candidates.Select(f => f.DedupeKey).Distinct(StringComparer.Ordinal).Count() != candidates.Count)
-            throw new InvalidOperationException("Comparison candidates exceed the budget or have invalid keys.");
+            throw new InvalidOperationException("Comparison candidates must have nonempty, unique keys.");
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(120));

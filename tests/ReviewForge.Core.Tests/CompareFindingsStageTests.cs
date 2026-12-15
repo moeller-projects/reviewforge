@@ -248,7 +248,23 @@ public sealed class CompareFindingsStageTests
     }
 
     [Theory]
-    [InlineData("count")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task More_than_one_hundred_findings_are_compared_without_a_count_cap(bool hasDiscussions)
+    {
+        var findings = Enumerable.Range(0, 101).Select(i => Finding(i.ToString())).ToArray();
+        using var ctx = Context(findings);
+        var source = new FakePullRequestSource { Threads = hasDiscussions ? [Thread()] : [] };
+        var chat = new ScriptedChatClient(findings.Select(f => Verdict(f.DedupeKey!, "NoMatch", [])).ToArray());
+
+        await Stage(source, chat).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+
+        Assert.Equal(hasDiscussions ? findings.Length : 0, chat.Calls);
+        Assert.All(ctx.Validation.AcceptedFindings, f => Assert.Equal(FindingComparisonStatus.NoMatch, f.Comparison!.Status));
+        Assert.All(ctx.SnapshotFindingObservations(), o => Assert.Equal(FindingComparisonStatus.NoMatch, o.Comparison!.Status));
+    }
+
+    [Theory]
     [InlineData("key")]
     [InlineData("duplicate-key")]
     [InlineData("prompt")]
@@ -258,8 +274,7 @@ public sealed class CompareFindingsStageTests
     [InlineData("cancelled")]
     public async Task Budgets_and_cancellation_stop_comparison(string scenario)
     {
-        var findings = scenario == "count" ? Enumerable.Range(0, 101).Select(i => Finding(i.ToString())).ToArray()
-            : scenario == "duplicate-key" ? new[] { Finding(), Finding() } : new[] { Finding() };
+        var findings = scenario == "duplicate-key" ? new[] { Finding(), Finding() } : new[] { Finding() };
         if (scenario == "key") findings[0].DedupeKey = null;
         if (scenario == "candidate-prompt") findings[0] = findings[0] with { Description = new string('x', 100_000) };
         using var ctx = Context(findings);
