@@ -1,0 +1,64 @@
+@using Microsoft.JSInterop
+@using ReviewForge.Core.Domain
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<section class="stage-agent-trace" aria-label="Local agent trace · @StageLabels.Label(Stage)" @ref="_Root">
+    <p class="worklist-muted">Choose the local root trace folder (AgentTrace:Directory) once per page. The viewer finds the newest valid pass matching this run, kind and stage automatically when opened. The folder must be accessible on this computer; it cannot browse the Service's filesystem remotely. Collection is opt-in; exports must already exist. Files stay in this browser: no upload, server read, or browser storage.</p>
+    <div class="hstack">
+        <button type="button" data-trace-connect disabled="@(!_Ready)">Choose trace folder</button>
+        <button type="button" data-trace-find disabled="@(!_Ready)">Find latest matching trace</button>
+        <button type="button" data-trace-forget disabled="@(!_Ready)">Forget trace folder</button>
+    </div>
+    <p class="worklist-muted">Folder access requires a supporting browser and read permission. Or open one exported pass JSON manually (up to 8 MiB), including an older pass.</p>
+    <p class="worklist-muted">Read-only chat: message text is visible; tool payloads and reasoning summaries are expandable. Retained session history, not exact requests or proof of stage completion. Separately configured system instructions are not included. Reasoning summaries are provider-exposed text, not hidden chain-of-thought. Treat all content as sensitive.</p>
+    <div class="hstack">
+        <label>Open local trace JSON <input type="file" accept=".json,application/json" data-trace-file disabled="@(!_Ready)" /></label>
+        <button type="button" data-trace-clear disabled="@(!_Ready)">Clear local trace</button>
+    </div>
+    <p class="worklist-muted" data-trace-status role="status" aria-live="polite"></p>
+    @if (_Unavailable) { <p class="notice" role="status">Local trace viewer unavailable. Reopen the run or inspect the export in a trusted local editor.</p> }
+    @* JavaScript owns this empty subtree; trace content must never enter circuit state. *@
+    <div data-trace-output></div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public Guid RunId { get; set; }
+    [Parameter, EditorRequired] public string Stage { get; set; } = "";
+    [Parameter, EditorRequired] public RunKind RunKind { get; set; }
+    private ElementReference _Root;
+    private IJSObjectReference? _Module, _Controller;
+    private bool _Ready, _Unavailable, _Disposed;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            _Module = await JS.InvokeAsync<IJSObjectReference>("import", "./dashboard-agent-trace.js");
+            if (_Disposed) { await _Module.DisposeAsync(); return; }
+            _Controller = await _Module.InvokeAsync<IJSObjectReference>("attach", _Root, RunId.ToString(), Stage, RunKind.ToString());
+            if (_Disposed)
+            {
+                if (_Controller is not null) { await _Controller.InvokeVoidAsync("dispose"); await _Controller.DisposeAsync(); }
+                return;
+            }
+            _Ready = _Controller is not null;
+        }
+        catch (JSDisconnectedException) { }
+        catch (JSException) { _Unavailable = true; }
+        if (!_Disposed) await InvokeAsync(StateHasChanged);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_Disposed) return;
+        _Disposed = true;
+        try
+        {
+            if (_Controller is not null) { await _Controller.InvokeVoidAsync("dispose"); await _Controller.DisposeAsync(); }
+            if (_Module is not null) await _Module.DisposeAsync();
+        }
+        catch (JSDisconnectedException) { /* The retired document owns its remaining local content. */ }
+    }
+}

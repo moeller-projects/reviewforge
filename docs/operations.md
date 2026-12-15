@@ -96,6 +96,12 @@ After a pass ends, open `<Directory>/<runId:N>/<passId:N>.md` in a trusted local
 viewer or inspect the matching `.json` file in an editor. Each pass gets a new ID, including
 Resolve batches/edit passes and rerun attempts. JSON is authoritative; a failed second write
 may leave JSON without Markdown. Temporary files are not completed artifacts.
+The dashboard's [local trace viewer](dashboard.md#summary-and-execution) can also open a selected
+JSON export or, after explicit local folder permission, find the newest valid export for the matching
+run/kind/stage. This runs entirely in the browser, only on a directory accessible on that computer.
+Transfer files or provision private mounts only through an approved private file-access procedure;
+there is no Service trace-read or download endpoint. Folder handles stay in page memory; forgetting
+a folder does not revoke the browser's own permission or delete exports.
 
 Scope is ordinary/draft reasoning, verifier sessions (including format repair), Resolve
 triage, and Resolve edits. Direct tool-free comparison calls are not covered. Files show

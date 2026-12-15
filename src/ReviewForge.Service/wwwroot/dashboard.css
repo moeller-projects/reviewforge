@@ -242,6 +242,17 @@ dt { color: var(--rf-muted); } dd { margin: 0; }
 .execution-inspector h3 { margin-top: 0; }
 .execution-inspector dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px 12px; font-size: .8667rem; }
 .execution-inspector dd { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.stage-trace-dialog { width: min(1120px, calc(100% - 32px)); }
+.stage-trace-dialog > header { justify-content: space-between; align-items: start; gap: 12px; flex-wrap: wrap; }
+.stage-agent-trace { min-width: 0; }
+.agent-trace-messages { display: grid; gap: 16px; max-height: 60dvh; overflow: auto; list-style: none; padding: 12px; margin: 16px 0; }
+.agent-trace-message { justify-self: start; width: min(100%, 80ch); min-width: 0; padding: 16px; border: 1px solid var(--rf-line); border-radius: 8px; background: var(--rf-surface); }
+.agent-trace-message[data-role='user'] { justify-self: end; background: var(--rf-selected); }
+.agent-trace-message:is([data-role='tool'], [data-role='system'], [data-role='unsupported']) { width: 100%; background: var(--rf-raised); }
+.agent-trace-message > header { justify-content: space-between; gap: 12px; font-size: .8667rem; }
+.agent-trace-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 12px 0 0; }
+.agent-trace-message > details { margin-top: 12px; }
+.agent-trace-message .code-panel { margin: 12px 0; }
 .execution-table { font-variant-numeric: tabular-nums; table-layout: fixed; }
 .execution-table th, .execution-table td { padding: 10px 8px; vertical-align: top; overflow-wrap: anywhere; }
 .execution-table th:first-child { width: 30%; }
