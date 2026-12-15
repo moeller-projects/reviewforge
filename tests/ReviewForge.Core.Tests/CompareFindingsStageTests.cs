@@ -219,6 +219,35 @@ public sealed class CompareFindingsStageTests
         Assert.Null(Assert.Single(ctx.SnapshotFindingObservations()).Comparison);
     }
 
+    [Theory]
+    [InlineData(2000, 16000, true)]
+    [InlineData(2001, 16000, false)]
+    [InlineData(2000, 16001, false)]
+    public async Task Response_size_and_rationale_boundaries_preserve_strict_validation(int reasonChars, int responseChars, bool valid)
+    {
+        var response = JsonSerializer.Serialize(new
+        {
+            key = "new-key", status = "NoMatch", threadIds = Array.Empty<int>(), reason = new string('x', reasonChars),
+        }).PadRight(responseChars);
+        using var ctx = Context(Finding());
+        var chat = new ScriptedChatClient(ScriptedChatClient.Text(response));
+        var stage = Stage(new() { Threads = [Thread()] }, chat);
+
+        if (valid)
+        {
+            await stage.ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+            Assert.Equal(new string('x', reasonChars), ctx.Validation.AcceptedFindings[0].Comparison!.Reason);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<FormatException>(() => stage.ExecuteAsync(ctx, TestContext.Current.CancellationToken));
+            Assert.Null(ctx.Validation.AcceptedFindings[0].Comparison);
+            Assert.Null(Assert.Single(ctx.SnapshotFindingObservations()).Comparison);
+        }
+        Assert.Null(Assert.Single(chat.ReceivedOptions)!.Tools);
+        Assert.NotNull(chat.ReceivedOptions[0]!.ResponseFormat);
+    }
+
     [Fact]
     public async Task Later_failure_does_not_apply_earlier_verdicts()
     {
