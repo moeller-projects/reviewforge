@@ -32,7 +32,7 @@ namespace ReviewForge.Infrastructure.Ado;
 /// process shares one connection (pinned by ServiceTests).
 /// </remarks>
 [ExcludeFromCodeCoverage]
-public sealed class AdoPullRequestSource : IPullRequestSource
+public sealed class AdoPullRequestSource : IPullRequestSource, IOrganizationRepositorySource
 {
     public const string DedupeKeyProperty = "ReviewForge.DedupeKey";
 
@@ -93,7 +93,8 @@ public sealed class AdoPullRequestSource : IPullRequestSource
             gpr.IsDraft ?? false,
             gpr.CreatedBy?.Id ?? string.Empty,
             gpr.CreatedBy?.DisplayName ?? string.Empty,
-            gpr.SourceRefName);
+            gpr.SourceRefName,
+            gpr.Repository?.Id.ToString());
     }
 
     public async Task<IReadOnlyList<PullRequestCandidate>> GetOpenPullRequestsAsync(CancellationToken ct)
@@ -191,6 +192,28 @@ public sealed class AdoPullRequestSource : IPullRequestSource
                     cancellationToken: attemptCt).ConfigureAwait(false);
                 return refs.Count;
             }, "GetInventoryWorkItemRefs", token).ConfigureAwait(false)).ReadAsync(ct);
+
+    public Task<OrganizationRepositoryInventory> GetRepositoriesAsync(CancellationToken ct)
+        => new AdoRepositoryInventoryReader(_Org,
+            async (continuation, top, token) => await _Retry.ExecuteAsync(async attemptCt =>
+            {
+                var client = await _Connection.GetClientAsync<ProjectHttpClient>(attemptCt).ConfigureAwait(false);
+                var page = await client.GetProjects(top: top, continuationToken: continuation)
+                    .WaitAsync(attemptCt).ConfigureAwait(false);
+                return new AdoProjectPage(page.ToArray(), page.ContinuationToken);
+            }, "GetRepositoryInventoryProjects", token).ConfigureAwait(false),
+            async (project, token) => await _Retry.ExecuteAsync(async attemptCt =>
+            {
+                var git = await GitClientAsync(attemptCt).ConfigureAwait(false);
+                // The SDK repository-list contract is unpaged, unlike projects and PRs.
+                return await git.GetRepositoriesAsync(project, includeHidden: true, cancellationToken: attemptCt).ConfigureAwait(false);
+            }, "GetRepositoryInventoryRepositories", token).ConfigureAwait(false),
+            async (project, repositoryId, filter, token) => await _Retry.ExecuteAsync(async attemptCt =>
+            {
+                var git = await GitClientAsync(attemptCt).ConfigureAwait(false);
+                return await git.GetRefsAsync(project, repositoryId, filter: filter,
+                    cancellationToken: attemptCt).ConfigureAwait(false);
+            }, "GetRepositoryInventoryRefs", token).ConfigureAwait(false)).ReadAsync(ct);
 
     public async Task<IReadOnlyList<WorkItem>> GetLinkedWorkItemsAsync(PrKey pr, CancellationToken ct)
     {
