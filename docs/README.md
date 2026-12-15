@@ -11,6 +11,7 @@ For PR authors and reviewers who want a review without changing the service:
 |---|---|
 | Start a draft, inspect evidence, approve findings, or publish them | [Review dashboard](dashboard.md#start-inspect-and-decide) |
 | Understand normal reviews, drafts, verification, duplicates, and suggestions | [Review behavior](reviews.md) |
+| Inspect supporting code from other organization repositories | [Cross-repository context](reviews.md#cross-repository-context) |
 | Submit requests from a script, CLI, or agent-chat client | [API, CLI, and MCP](api.md) |
 | Understand what `/resolve` can change and who may request it | [Autonomous resolution](resolution.md) |
 

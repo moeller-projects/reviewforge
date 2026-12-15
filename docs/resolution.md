@@ -76,6 +76,11 @@ these stages in order:
 | Begin / commit / push | Persist a run shell; commit by configured granularity; require the PR claim, pinned head, and fast-forward compare-and-swap |
 | Reply / persist | Persist outcomes before replies, reconcile prior announcements, and finalize the run |
 
+When [cross-repository context](reviews.md#cross-repository-context) is enabled, triage and edit
+passes can list, grep and read other organization repositories' cached default branches. These
+repositories remain read-only supporting context: they never enter the writable set, build inputs,
+commit paths or push targets. Freshness/commit metadata must be checked across tool calls.
+
 Resolve triage has no edit or finding-recording tools. The edit pass uses `HashLineEditor`
 with the same checkout containment and deny rules as agent reads. The agent has no shell
 and never invokes external processes. AI-drafted commits/replies are labeled.

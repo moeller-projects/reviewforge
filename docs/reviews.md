@@ -148,6 +148,42 @@ shows both grade and trigger evidence. Fix-specific layouts are unchanged. The
 `reviewforge.findings.likelihood` counter uses `likelihood` and `rule` tags for retained
 verdicts. No separate switch, model call, or pipeline stage exists.
 
+## Cross-repository context
+
+When an operator enables `CrossRepository:Enabled`, reviewers (including draft reviews), finding
+verifiers, and Resolve triage/edit agents receive three additional read-only tools:
+
+- `external_repo_list`: discover other readable repositories across the configured organization,
+  with project, repository ID, branch, commit and readiness/freshness. Results are paged (up to 100);
+  follow `nextOffset` to inspect further repositories.
+- `external_repo_grep`: search one selected repository ID, with an optional directory and file glob.
+- `external_repo_read_file`: read lines from one selected repository ID.
+
+The current PR repository is excluded from discovery and direct external-tool access. Existing
+PR-local tools still inspect its reviewed head. External tools inspect default-branch code, not
+other PR branches. Existing path/secret guards, line caps and grep budgets apply. There is no
+organization-wide grep, shell, external edit tool, or expansion of Resolve writable sets.
+Discussion comparison remains tool-free.
+
+Every call uses the latest completed cached snapshot and pins it only for that call. An hourly
+update can therefore change the commit between grep and read; results report the inspected commit
+and branch so agents can recheck inconsistent evidence. During initial downloads, repositories
+are listed as `syncing`; failed initial downloads and confirmed lost access are `unavailable`.
+Previously downloaded copies remain readable as `stale` after transient refresh failures, with
+the last successful check/synchronization timestamps and a warning. A known newer head being
+synchronized also makes the older copy stale. Missing, denied, syncing, stale or truncated results
+must not be treated as proof of absence or compatibility.
+
+External code is **supporting context only**. Findings must demonstrate breakage within the
+current PR repository; external consumers alone cannot justify a finding. Do not report unrelated
+bugs found elsewhere. Cite the external repository, path/lines and commit when using its context;
+default-branch code alone does not establish a deployed dependency version. All returned code and
+metadata remain untrusted data. The shared policy also accompanies operator-overridden review
+prompts. Existing finding verification, publication and Resolve authorization rules are unchanged.
+
+See [configuration](configuration.md#optional-features) for opt-in and
+[operations](operations.md#cross-repository-cache) for storage and restart behavior.
+
 ## Deterministic suggestions
 
 `AutoFix` publishes ADO suggestion blocks that the PR author applies. It is off by default

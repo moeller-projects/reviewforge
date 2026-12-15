@@ -47,6 +47,7 @@ unless `REVIEWFORGE_BIND` changes it. Preserve those controls and the validating
 | `/var/reviewforge/work/checkouts/<repository>/<head>` | Pooled review checkouts |
 | `/var/reviewforge/work/mirror/<repository>` | Local mirrors; idle-checkout eviction does not remove them |
 | `/var/reviewforge/work/findings/{runId}.jsonl` | Per-run finding artifacts |
+| `/var/reviewforge/work/external-repositories/` | Opt-in organization-wide default-branch snapshots and separate Git mirrors; no disk budget |
 | `/home/app/.codex` | Read-write OAuth credential directory |
 | `/https/reviewforge.pfx`, `/https/ca.pem` | Read-only server certificate and healthcheck trust anchor |
 
@@ -68,6 +69,37 @@ Checkout eviction skips active leases, removes idle pooled checkouts by age/capa
 reaps abandoned private run checkouts at startup and after their configured age. OS-backed
 private-checkout locks prevent another local process deleting a held checkout; they do not
 provide distributed PR coordination. Failed cleanup is left for a later sweep.
+
+## Cross-repository cache
+
+Before enabling `CrossRepository:Enabled`, confirm that every repository readable by the service
+identity may be cached on this host and sent as supporting context to the configured model provider.
+This permission scope is organization-wide, not limited to `Ado:Project`, PR discovery filters,
+active PRs or Resolve creator allowlists. Prefer a dedicated, least-privilege service identity.
+
+Initial synchronization runs in the background. Every hour the worker rediscovers repositories,
+checks default-branch heads, and downloads changed versions sequentially through the existing Git
+scheduler. Incomplete inventories preserve previously known entries as stale rather than assuming
+their access was revoked. Explicit denial or omission from a complete inventory disables cached
+access; it does not authorize deleting source-bearing backups or retained Git history.
+
+The `external_repo_list` agent tool reports readiness and freshness; synchronization/cleanup
+failures also produce credential-free log warnings. A completed pass is not proof every repository
+succeeded. Actual disk-full errors preserve previously published snapshots as stale. There is no
+cache size limit, stale-age cutoff or latest-copy eviction. Monitor free space on the work volume;
+ordinary checkout eviction cannot reclaim this cache or its mirrors.
+
+Snapshots are published only after clone/fetch/checkout finishes. Retired snapshots remain until
+active tool calls release them. Cleanup failures are retried by subsequent passes; unreferenced
+snapshot directories left by a process crash are also cleaned during a later successful inventory
+pass. After restart, metadata is rebuilt through fresh discovery and snapshots are rematerialized
+using the existing mirrors; stale access is not restored until a copy has synchronized in that
+process. Run startup does not wait for this work.
+
+To stop downloads and agent access, disable the feature and restart. Cached files are not erased
+by disabling it. If removal is required, stop the service before deleting only its
+`external-repositories` directory; do not delete the database, PR checkouts, or Resolve recovery
+artifacts. External cache content is not a durable finding-evidence store or an agent transcript.
 
 ## Configure discovery
 

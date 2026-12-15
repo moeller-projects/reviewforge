@@ -188,6 +188,20 @@ Source: [ReviewOptions](../src/ReviewForge.Service/Reviews/ReviewOptions.cs).
 | `AutoFix` | `Enabled=false`, `AllowedAuthors=[]`, `AllowedRuleIds=[]`, `AllowAllRules=false`, `MaxFixesPerRun=3` |
 | `VerifyFindings` | `Enabled=false`, `ContextLines=20`, `MaxToolRounds=25`, `TimeoutSeconds=600` |
 | `ApiDocs` | `Enabled=false`, `Title="reviewforge API"`, `Version="v1"` |
+| `CrossRepository` | `Enabled=false`; opt-in organization-wide default-branch cache and read-only agent tools |
+
+`CrossRepository:Enabled=true` (environment: `CrossRepository__Enabled=true`) authorizes
+background downloads of every repository readable by the service identity across the configured
+organization's projects. Initial synchronization does not block runs; discovery and default-branch
+heads are checked hourly, independently of PR discovery settings. Changed heads are synchronized;
+there is no push-age cutoff. Restart after changing this setting.
+
+The cache lives under `Workspace:WorkDir/external-repositories`, outside ordinary checkout eviction.
+It has **no disk budget or age-based eviction**; `Workspace.Checkout.MaxTotalBytes` does not apply.
+Superseded snapshots are deleted after active tool calls finish; Git mirrors retain history.
+Transient refresh failures allow explicitly stale reads without an age cutoff. Initial failures and
+confirmed lost access are unavailable. See [cross-repository context](reviews.md#cross-repository-context)
+and [cache operations](operations.md#cross-repository-cache) before enabling this private-code access.
 
 Resolve requires allowed creators and commit identity when enabled. An empty commenter
 list restricts requests to the PR creator; it does not authorize everyone. Verification
@@ -239,6 +253,7 @@ comparison or a blind retry of an ambiguous host write.
 Sources: [ResolveOptions](../src/ReviewForge.Service/Resolutions/ResolveOptions.cs),
 [AutoFixOptions](../src/ReviewForge.Core/AutoFix/AutoFixOptions.cs),
 [VerifyFindingsOptions](../src/ReviewForge.Core/Pipeline/VerifyFindingsOptions.cs),
+[CrossRepositoryOptions](../src/ReviewForge.Service/Configuration/CrossRepositoryOptions.cs),
 [NativeReviewAgent](../src/ReviewForge.Core/Reasoning/NativeReviewAgent.cs).
 
 ### Discovery, API, and historical cleanup
