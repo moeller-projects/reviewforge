@@ -27,7 +27,7 @@ public interface IChatClientFactory
     ChatOptions CreateChatOptions(ChatTier tier)
         => new()
         {
-            ModelId = ModelName(tier),
+            ModelId = ModelName(tier)
         };
 
     IChatClient Create(ChatTier tier);

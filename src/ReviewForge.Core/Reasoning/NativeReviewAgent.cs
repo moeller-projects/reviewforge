@@ -65,15 +65,18 @@ public sealed record AgentRunRequest(
     int? MaxToolRoundsOverride = null,
     ChatTier Tier = ChatTier.Full,
     Action<TokenUsageDiagnostic>? UsageRecorded = null,
-    VerifyFindingsOptions? VerificationOptions = null);
+    VerifyFindingsOptions? VerificationOptions = null,
+    AgentTraceCorrelation? TraceCorrelation = null);
 
 /// <summary>Builds and runs the native review agent with profile-specific tools.</summary>
 public sealed class NativeReviewAgent(
     IChatClientFactory chatClientFactory,
     AgentOptions? options = null,
-    ILogger<NativeReviewAgent>? logger = null)
+    ILogger<NativeReviewAgent>? logger = null,
+    IAgentTraceWriter? traceWriter = null)
 {
     private readonly ILogger<NativeReviewAgent>? _Logger = logger;
+    private readonly IAgentTraceWriter? _TraceWriter = traceWriter;
     private readonly AgentOptions _Options = options ?? new AgentOptions();
 
     public RuleBook ComposeRuleBook(IReadOnlyList<string> changedFiles, IReadOnlyList<string> repoRootFiles)
@@ -189,27 +192,66 @@ public sealed class NativeReviewAgent(
         var usage = new TokenUsage(request.UsageRecorded);
         var agent = BuildAgent(request, usage, out var editor);
         var session = await agent.CreateSessionAsync(cancellationToken: ct).ConfigureAwait(false);
-        var response = await agent.RunAsync(request.UserPrompt, session, cancellationToken: ct).ConfigureAwait(false);
-        IReadOnlyDictionary<string, FindingsVerifierPrompt.Verdict>? verificationVerdicts = null;
-        if (request.Profile == ToolProfile.Verification)
+        var capture = _TraceWriter is not null && request.TraceCorrelation is not null;
+        var startedAt = capture ? DateTimeOffset.UtcNow : default;
+        var passId = capture ? Guid.NewGuid() : default;
+        var outcome = AgentTraceOutcome.Failed;
+        try
         {
-            verificationVerdicts = ParseVerificationResponse(response.Messages);
-            if (verificationVerdicts is null)
+            var response = await agent.RunAsync(request.UserPrompt, session, cancellationToken: ct).ConfigureAwait(false);
+            IReadOnlyDictionary<string, FindingsVerifierPrompt.Verdict>? verificationVerdicts = null;
+            if (request.Profile == ToolProfile.Verification)
             {
-                response = await agent.RunAsync(ScribanTextTemplateRenderer.Default.Render("Prompts/verify-findings-retry"),
-                    session, cancellationToken: ct).ConfigureAwait(false);
-                verificationVerdicts = ParseVerificationResponse(response.Messages)
-                                       ?? throw new FormatException("verifier returned malformed output twice");
+                verificationVerdicts = ParseVerificationResponse(response.Messages);
+                if (verificationVerdicts is null)
+                {
+                    response = await agent.RunAsync(ScribanTextTemplateRenderer.Default.Render("Prompts/verify-findings-retry"),
+                        session, cancellationToken: ct).ConfigureAwait(false);
+                    verificationVerdicts = ParseVerificationResponse(response.Messages)
+                                           ?? throw new FormatException("verifier returned malformed output twice");
+                }
             }
-        }
 
-        EmitTelemetry(request, usage);
-        var result = request.Collector.ToResult(
-            request.Profile == ToolProfile.Verification ? "read-only verification agent"
-            : request.Collector.Done ? "agentic tool loop" : "tool-round cap reached — task_done missing",
-            request.RuleBook?.VersionHash);
-        return new AgentRunOutcome(result, editor, request.Collector.ThreadVerdicts,
-            usage.InputTokens, usage.OutputTokens, verificationVerdicts);
+            EmitTelemetry(request, usage);
+            var result = request.Collector.ToResult(
+                request.Profile == ToolProfile.Verification ? "read-only verification agent"
+                : request.Collector.Done ? "agentic tool loop" : "tool-round cap reached — task_done missing",
+                request.RuleBook?.VersionHash);
+            outcome = AgentTraceOutcome.Returned;
+            return new AgentRunOutcome(result, editor, request.Collector.ThreadVerdicts,
+                usage.InputTokens, usage.OutputTokens, verificationVerdicts);
+        }
+        catch (OperationCanceledException)
+        {
+            outcome = AgentTraceOutcome.Cancelled;
+            throw;
+        }
+        finally
+        {
+            if (capture)
+                await ExportTraceAsync(agent, session, request, passId, startedAt, DateTimeOffset.UtcNow, outcome).ConfigureAwait(false);
+        }
+    }
+
+    private async Task ExportTraceAsync(ChatClientAgent agent, AgentSession session, AgentRunRequest request,
+        Guid passId, DateTimeOffset startedAt, DateTimeOffset endedAt, AgentTraceOutcome outcome)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var history = ((InMemoryChatHistoryProvider)agent.ChatHistoryProvider!).GetMessages(session);
+            var trace = AgentTraceProjection.Create(request.TraceCorrelation!, passId, request.Profile,
+                startedAt, endedAt, outcome, history ?? [], timeout.Token);
+            await _TraceWriter!.WriteAsync(trace, timeout.Token).ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            // Approved diagnostic exception: export must never replace execution/cancellation outcomes.
+            var category = error is OperationCanceledException ? "timeout"
+                : error is IOException or UnauthorizedAccessException ? "storage" : "projection-or-export";
+            _Logger?.LogWarning("Agent trace export unavailable: run={RunId} pass={PassId} category={Category}",
+                request.TraceCorrelation!.RunId, passId, category);
+        }
     }
 
     private static IReadOnlyDictionary<string, FindingsVerifierPrompt.Verdict>? ParseVerificationResponse(IEnumerable<ChatMessage> messages)
@@ -246,11 +288,11 @@ public sealed class NativeReviewAgent(
     public async Task<IReadOnlyDictionary<string, FindingsVerifierPrompt.Verdict>> RunVerificationAsync(
         string userPrompt, ContextStore contextStore, string repoDir, VerifyFindingsOptions limits,
         IReadOnlySet<string>? changedFiles, DiffIndex? diff, string? diffText, CancellationToken ct,
-        Action<TokenUsageDiagnostic>? usageRecorded = null)
+        Action<TokenUsageDiagnostic>? usageRecorded = null, AgentTraceCorrelation? traceCorrelation = null)
     {
         var request = new AgentRunRequest(userPrompt, new ReviewCollector(), contextStore, repoDir, ToolProfile.Verification,
             ChangedFiles: changedFiles, Diff: diff, DiffText: diffText, UsageRecorded: usageRecorded,
-            VerificationOptions: limits);
+            VerificationOptions: limits, TraceCorrelation: traceCorrelation);
         return (await RunCoreAsync(request, ct).ConfigureAwait(false)).VerificationVerdicts!;
     }
 
@@ -258,20 +300,22 @@ public sealed class NativeReviewAgent(
         string userPrompt, ReviewCollector collector, ContextStore contextStore, string repoDir,
         IReadOnlySet<string>? changedFiles, DiffIndex? diff, string? diffText,
         IReadOnlySet<long>? allowedThreadIds, CancellationToken ct,
-        Action<TokenUsageDiagnostic>? usageRecorded = null)
+        Action<TokenUsageDiagnostic>? usageRecorded = null, AgentTraceCorrelation? traceCorrelation = null)
     {
         var request = new AgentRunRequest(userPrompt, collector, contextStore, repoDir, ToolProfile.Triage,
-            ChangedFiles: changedFiles, Diff: diff, DiffText: diffText, AllowedThreadIds: allowedThreadIds, UsageRecorded: usageRecorded);
+            ChangedFiles: changedFiles, Diff: diff, DiffText: diffText, AllowedThreadIds: allowedThreadIds, UsageRecorded: usageRecorded,
+            TraceCorrelation: traceCorrelation);
         return (await RunCoreAsync(request, ct).ConfigureAwait(false)).Verdicts;
     }
 
     public async Task<FixPassResult> RunWithEditToolsAsync(
         string userPrompt, ReviewCollector collector, ContextStore contextStore, string repoDir,
         IReadOnlySet<string> writablePaths, int maxToolRounds, CancellationToken ct,
-        Action<TokenUsageDiagnostic>? usageRecorded = null)
+        Action<TokenUsageDiagnostic>? usageRecorded = null, AgentTraceCorrelation? traceCorrelation = null)
     {
         var request = new AgentRunRequest(userPrompt, collector, contextStore, repoDir, ToolProfile.Fix,
-            WritablePaths: writablePaths, MaxToolRoundsOverride: maxToolRounds, UsageRecorded: usageRecorded);
+            WritablePaths: writablePaths, MaxToolRoundsOverride: maxToolRounds, UsageRecorded: usageRecorded,
+            TraceCorrelation: traceCorrelation);
         var outcome = await RunCoreAsync(request, ct).ConfigureAwait(false);
         return new FixPassResult(outcome.Result, outcome.Editor!,
             outcome.UsageInputTokens, outcome.UsageOutputTokens);

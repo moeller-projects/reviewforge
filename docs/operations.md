@@ -69,6 +69,66 @@ reaps abandoned private run checkouts at startup and after their configured age.
 private-checkout locks prevent another local process deleting a held checkout; they do not
 provide distributed PR coordination. Failed cleanup is left for a later sweep.
 
+### Local agent traces
+
+Local session-history export is disabled by default. To enable it, first authorize retention
+of private prompts, PR comments, source, tool arguments/results, and edit payloads. Redaction
+removes obvious credential forms but cannot guarantee that natural-language/source secrets
+are removed. Do not collect these files in general logs, public artifact stores, or telemetry.
+
+Configure the deployment's private TOML, for example:
+
+```toml
+[AgentTrace]
+Enabled = true
+Directory = "/var/reviewforge/agent-traces"
+```
+
+This path uses Compose's existing writable data volume, outside `/var/reviewforge/work`.
+Preserve non-root uid 1654 and the read-only root filesystem. On Windows, provision a private
+service-account-owned directory with a restricted inherited ACL before starting the Service.
+Do not use a source directory, web root, checkout, or shared untrusted writable directory.
+Startup fails if path validation, housekeeping, or the write probe fails. Linked trace paths
+and linked workspace/application/web-root paths (including linked ancestors) are rejected;
+use unlinked paths rather than aliases when enabling tracing.
+
+After a pass ends, open `<Directory>/<runId:N>/<passId:N>.md` in a trusted local Markdown
+viewer or inspect the matching `.json` file in an editor. Each pass gets a new ID, including
+Resolve batches/edit passes and rerun attempts. JSON is authoritative; a failed second write
+may leave JSON without Markdown. Temporary files are not completed artifacts.
+
+Scope is ordinary/draft reasoning, verifier sessions (including format repair), Resolve
+triage, and Resolve edits. Direct tool-free comparison calls are not covered. Files show
+retained chronological messages, readable provider-exposed reasoning summaries when present,
+and tool call/result IDs. They exclude opaque reasoning state, raw SDK objects, and separately
+configured system instructions. This is not hidden chain-of-thought or an exact per-call
+model-input log; context compaction can make the sent context differ. Synthetic task-done
+messages do not prove physical model calls. Missing tool results remain unavailable.
+
+Failed/cancelled passes attempt a bounded export of available history with a fresh five-second
+deadline; filesystem syscalls can still exceed cooperative deadlines. A hard crash before
+export can leave no files. The agent result, completion markers, and queue acknowledgment do
+not depend on trace export. A safe warning identifies run/pass IDs and a closed failure category
+without exception text or file content. No agent rerun or push retry is triggered by export.
+
+Storage limits/defaults are listed only in the [configuration reference](configuration.md#local-agent-traces).
+Exports preserve a chronological content prefix and explicitly mark truncation. The omission
+count is a lower bound when projection stops without traversing the remaining history.
+Retention removes expired generated artifacts at startup and exports; idle services do not
+promise an exact deletion deadline. Quota pressure evicts oldest completed JSON/Markdown pairs;
+nonexpired orphan files and unknown files consume capacity but are not quota-eviction targets.
+Empty generated run directories are removed. Stale recognized temp files are cleaned at startup.
+
+Housekeeping has bounded scans/work. Unknown subdirectories, links, an over-budget directory,
+or excessive directory entries cause a safe refusal rather than following/deleting unknown
+content. Keep the directory dedicated. Inspect and move/remove unrelated files deliberately;
+never treat artifact absence as evidence that an agent or push did not execute.
+
+To stop collection, set `AgentTrace:Enabled=false` and restart. Existing files are not deleted
+by disabling the feature. Remove the dedicated trace directory manually after stopping the
+Service when you need immediate deletion. Deleting traces cannot authorize execution replay or
+Resolve push recovery. Backups and copies retain their own sensitive content and deletion needs.
+
 ## Configure discovery
 
 `POST /reviews/discover` sweeps active PRs across the configured organization and returns
@@ -139,7 +199,8 @@ not prompts, source, comment bodies, clone URLs, or credentials. File paths and 
 can still be sensitive; restrict access and retention.
 
 The dashboard shows stage timing and provider-reported token usage, not conversation
-transcripts. No repository-owned telemetry dashboards or searches are shipped. Configure
+transcripts; opt-in [local agent traces](#local-agent-traces) are separate private files.
+No repository-owned telemetry dashboards or searches are shipped. Configure
 queries in your OTLP backend. Diagnostic availability must not control execution finalization.
 
 ### Export telemetry

@@ -60,6 +60,8 @@ public static partial class ServiceCollectionExtensions
 
         // Schema preparation must finish before any consumer starts.
         services.Configure<Microsoft.Extensions.Hosting.HostOptions>(options => options.ServicesStartConcurrently = false);
+        if (configuration.GetValue<bool>($"{AgentTraceOptions.SectionName}:Enabled"))
+            services.AddHostedService<AgentTraceStartupTask>();
         services.AddHostedService<WorkspaceStartupTask>();
         services.AddHostedService<PersistenceStartupTask>();
         services.AddHostedService<ReviewWorker>();

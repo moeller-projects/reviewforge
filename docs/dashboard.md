@@ -537,7 +537,9 @@ messages are not diagnostic payloads.
 
 Execution does not record agent conversation transcripts. The execution inspector shows stage
 outcomes, timings and provider-reported token usage; no conversation content is retained,
-searchable or downloadable. Historical metadata remains readable through the legacy model-calls
+searchable or downloadable through the dashboard/API. Separately opt-in
+[local agent traces](operations.md#local-agent-traces) remain private files only.
+Historical metadata remains readable through the legacy model-calls
 API; new runs no longer create those profiles. [Model-call profiling](model-profiling.md)
 documents the legacy format and the compatibility behavior for missing profiles.
 

@@ -91,7 +91,8 @@ then separately confirm **Post approved to Azure DevOps**. Approval is not verif
 unknown publication outcomes require reconciliation.
 
 **Summary** shows conclusions and provenance; **Execution** shows stage timings and tokens,
-with an approximate token-cost calculator. No conversation transcripts are recorded.
+with an approximate token-cost calculator. Conversations are not stored in the dashboard;
+[local agent traces](docs/operations.md#local-agent-traces) are separately opt-in.
 Sessions expire after at most eight hours and are invalidated on restart.
 See [dashboard workflows, authentication, and release limits](docs/dashboard.md).
 
@@ -178,7 +179,8 @@ See [capacity and restart recovery](docs/operations.md#queue-capacity-and-restar
 ## Observability model
 
 Correlate traces, metrics, and structured logs by run and stage. The review dashboard
-retains stage diagnostics, not agent conversations. OTLP export is opt-in; Compose needs
+retains stage diagnostics, not agent conversations. Optional local agent-history files stay
+separate from dashboard/telemetry. OTLP export is opt-in; Compose needs
 explicit forwarding for collector authentication headers.
 See [monitoring and exporter setup](docs/operations.md#monitor-a-run).
 

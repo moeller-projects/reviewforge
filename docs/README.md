@@ -23,6 +23,7 @@ For the person responsible for credentials, data, and external writes:
 | Configure providers, model tiers, limits, and authorization | [Configuration reference](configuration.md) |
 | Deploy HTTPS and configure client trust | [HTTPS and deployment](dashboard.md#https-and-deployment) |
 | Set up discovery, storage, monitoring, and restart recovery | [Operations](operations.md) |
+| Opt in to sensitive, local-only agent session-history files | [Local agent traces](operations.md#local-agent-traces) and [settings](configuration.md#local-agent-traces) |
 | Enable code editing or investigate an uncertain push | [Resolution rollout and recovery](resolution.md) |
 | Create or upgrade the database | [SQLite migrations](database-migrations.md) |
 | Inspect retained metadata from older executions | [Legacy model-call profiling](model-profiling.md) |

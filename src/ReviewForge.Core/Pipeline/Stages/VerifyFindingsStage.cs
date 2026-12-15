@@ -125,7 +125,8 @@ public sealed class VerifyFindingsStage(
         {
             verdicts = await agent.RunVerificationAsync(prompt, ctx.Reasoning.ContextStore, repoDir, options,
                 ctx.Fetch.ChangedFiles.ToHashSet(RepoPath.PathComparer), ctx.Repository.Diff, ctx.Repository.DiffText, timeout.Token,
-                usage => ctx.RecordUsage("VerifyFindings", usage)).ConfigureAwait(false);
+                usage => ctx.RecordUsage("VerifyFindings", usage),
+                new(ctx.RunId, ctx.RunKind, AgentTraceStage.VerifyFindings)).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
