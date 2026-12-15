@@ -516,7 +516,7 @@ There is no separate likelihood switch, routing configuration, model call, or pi
 
 ## Rulebook
 
-Reviews use embedded general, performance, security, and language rule packs. Packs
+Reviews use embedded general, performance, security, lean, and language rule packs. Packs
 activate from changed-file extensions, path patterns, or repository root marker files.
 Set `Review:RuleSetsPath` to a directory of JSON packs to replace or extend embedded
 packs. Repeated override files for the same pack are processed in filename order, with
@@ -531,6 +531,17 @@ from packs not yet retrieved in that review pass, including the catch-all rule's
 Unknown-rule errors direct the reviewer to pack lookup rather than exposing a rule index.
 Repository reads may come first, and a clean review need not load every pack. This guard
 establishes retrieval, not that the model interpreted or applied the rules correctly.
+
+**Lean code rules:** [`lean.json`](src/ReviewForge.Core/Reasoning/Rules/lean.json) is active by default
+for every repository. No `.reviewforge-lean` marker or new service option is required. Existing
+`Review:RuleSetsPath` overrides can replace the pack like any other embedded pack.
+
+The pack adds low-severity, evidence-backed checks for reuse of existing helpers, equivalent
+platform facilities, and genuinely unused abstractions/options. It exempts established DI/test
+seams and required configuration, compatibility, accessibility and safety behavior. It augments,
+not replaces, the usual packs. Findings still use the existing retrieval, verification and
+publication gates; low severity does **not** make them summary-only. Quality benefits remain
+experimental until measured against both useful and false-positive cases.
 
 The default review prompt requires reading the selected rule's full description/exclusions,
 code-backed consequences and effective-control checks, and impact-based severity. Descriptions

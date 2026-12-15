@@ -82,6 +82,22 @@ changing exclusions, categories or severities changes provenance without dependi
 Pack-version discipline still applies to human-visible manifests. Historical title-only hashes and
 new full-definition hashes must not be treated as the same provenance algorithm.
 
+## Always-on lean candidate
+
+The embedded `lean` pack is active for every repository, independently of changed-file types or
+marker files. It adds low-severity reuse/platform/speculative-generality checks without replacing
+existing packs or changing publication policy. Rule descriptions require inspected evidence and
+equivalent behavior; fewer lines, one implementation or an unset default alone do not justify a
+finding. DI/test seams, supported configuration and required accessibility/safety behavior remain protected.
+
+Composition/retrieval tests and the real scripted draft pipeline cover availability without a marker,
+marker-independent rulebook provenance and zero external writes. The scenario cards and per-rule
+counterexamples cover benign and harmful lean cases, but do not classify model output. For an
+authorized live comparison, freeze identical source inputs and compare the baseline build without
+the pack against the candidate build with it. No lean quality or token/cost benefit has been measured;
+this additive pack is not the deferred minimal-review arm. Default activation broadens the exposure
+to potential false positives and investigation cost; the existing evidence guards still apply.
+
 ## Acceptance-scope cases
 
 `PromptPolicyRegressionTests` retains each scope/criterion/diff in the assembled prompt while
