@@ -71,7 +71,8 @@ public sealed record AgentRunRequest(
 public sealed class NativeReviewAgent(
     IChatClientFactory chatClientFactory,
     AgentOptions? options = null,
-    ILogger<NativeReviewAgent>? logger = null)
+    ILogger<NativeReviewAgent>? logger = null,
+    ExternalRepositoryTools? externalRepositories = null)
 {
     private readonly ILogger<NativeReviewAgent>? _Logger = logger;
     private readonly AgentOptions _Options = options ?? new AgentOptions();
@@ -99,6 +100,13 @@ public sealed class NativeReviewAgent(
             ToolProfile.Verification => FindingsVerifierPrompt.System,
             _ => throw new ArgumentOutOfRangeException(nameof(request.Profile)),
         };
+        if (externalRepositories is not null)
+        {
+            instructions += "\n" + ScribanTextTemplateRenderer.Default.Render("Prompts/external-repositories-instructions");
+            tools.Add(AIFunctionFactory.Create(externalRepositories.List, "external_repo_list"));
+            tools.Add(AIFunctionFactory.Create(externalRepositories.ReadFile, "external_repo_read_file"));
+            tools.Add(AIFunctionFactory.Create(externalRepositories.Grep, "external_repo_grep"));
+        }
         var effectiveTier = EffectiveTier(request);
         var maxToolRounds = request.VerificationOptions?.MaxToolRounds ?? request.MaxToolRoundsOverride ?? _Options.MaxToolRounds;
 
