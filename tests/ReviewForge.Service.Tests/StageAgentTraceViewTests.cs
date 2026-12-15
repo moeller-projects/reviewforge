@@ -130,10 +130,13 @@ public sealed class StageAgentTraceViewTests
     {
         using var c = new BunitContext();
         var module = c.JSInterop.SetupModule("./dashboard-agent-trace.js");
-        module.Setup<IJSObjectReference>("attach", _ => true).SetException<Exception>(
+        module.SetupModule(invocation => invocation.Identifier == "attach");
+        module.TryGetInvokeHandler<IJSObjectReference>("attach")!.SetException<Exception>(
             disconnected ? new JSDisconnectedException("private error") : new JSException("private error"));
         var page = c.Render<StageAgentTraceView>(p => p.Add(x => x.RunId, Guid.NewGuid())
             .Add(x => x.Stage, "ExecuteReasoning").Add(x => x.RunKind, RunKind.Review));
+        Assert.Single(module.Invocations, invocation => invocation.Identifier == "attach");
+        Assert.True(page.Find("input[type='file']").HasAttribute("disabled"));
         Assert.DoesNotContain("private error", page.Markup);
         if (!disconnected) Assert.Contains("Local trace viewer unavailable", page.Markup);
     }
