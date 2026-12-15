@@ -26,8 +26,9 @@ public static partial class ServiceCollectionExtensions
             return new SqliteReviewQueue(opts.StoreConnectionString,
                 journalMode: ParseDefinedEnum<StoreJournalMode>(opts.JournalMode, "Persistence:JournalMode"));
         });
+        services.AddSingleton(sp => new AdoPullRequestSource(sp.GetRequiredService<IOptions<AdoOptions>>().Value));
         services.AddSingleton<IPullRequestSource>(sp => new InstrumentedPullRequestSource(
-            new AdoPullRequestSource(sp.GetRequiredService<IOptions<AdoOptions>>().Value)));
+            sp.GetRequiredService<AdoPullRequestSource>()));
         services.AddSingleton(sp =>
             new LlmGovernor(sp.GetRequiredService<IOptions<ChatProviderOptions>>().Value.MaxConcurrentRequests));
         services.AddSingleton<IChatClientFactory>(sp => new ChatClientFactory(
