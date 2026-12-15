@@ -518,7 +518,7 @@ public class StageTests : IDisposable
 
     private static ExecuteReasoningStage ReasoningStage(
         NativeReviewAgent agent, string? findingsDir = null, bool trivialDiffSkipEnabled = true)
-        => new(agent, 200_000, 40_000, findingsDir, trivialDiffSkipEnabled);
+        => new(agent, findingsDir, trivialDiffSkipEnabled);
 
     [Fact]
     public async Task ExecuteReasoning_builds_prompt_and_collects_result()

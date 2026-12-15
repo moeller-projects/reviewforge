@@ -190,7 +190,7 @@ public sealed class DecisionThreadTests
             var factory = new FakeChatClientFactory(chat);
             var agent = new NativeReviewAgent(factory);
 
-            await new ExecuteReasoningStage(agent, 24_000, 12_000, trivialDiffSkipEnabled: false).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+            await new ExecuteReasoningStage(agent, trivialDiffSkipEnabled: false).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
             Assert.Equal(resolvedStatus is not null, Assert.Single(ctx.RequireResult().Findings).IsRegression);
             await new ValidateFindingsStage().ExecuteAsync(ctx, TestContext.Current.CancellationToken);
             await new VerifyFindingsStage(agent, new() { Enabled = true }).ExecuteAsync(ctx, TestContext.Current.CancellationToken);

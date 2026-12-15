@@ -15,8 +15,8 @@ public sealed class ReviewOptions
     /// <summary>Optional directory containing rule-pack JSON overrides.</summary>
     public string? RuleSetsPath { get; init; }
 
-    /// <summary>Maximum review context size passed to the agent.</summary>
-    public int MaxContextTokens { get; init; } = 150_000;
+    /// <summary>History token threshold that triggers compaction, not a hard context or spending cap.</summary>
+    public int CompactionTokenThreshold { get; init; } = 150_000;
 
     /// <summary>Review-agent iteration cap.</summary>
     public int MaxIterations { get; init; } = 30;
@@ -36,12 +36,6 @@ public sealed class ReviewOptions
 
     /// <summary>Enables argument-length debug breadcrumbs; the logging category must also be Debug.</summary>
     public bool AgentDebugLogging { get; init; }
-
-    /// <summary>Total diff budget for the review prompt (~50k tokens); oversized diffs are truncated with a marker.</summary>
-    public int MaxDiffChars { get; init; } = 200_000;
-
-    /// <summary>Per-file diff budget; files over it keep their header plus a bounded prefix.</summary>
-    public int MaxDiffCharsPerFile { get; init; } = 40_000;
 
     /// <summary>Extra diff exclusion globs; replace the default set when set (array replace, not merge).</summary>
     public string[]? DiffExcludeGlobs { get; init; }

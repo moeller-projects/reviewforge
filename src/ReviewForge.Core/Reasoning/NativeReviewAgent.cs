@@ -20,7 +20,7 @@ namespace ReviewForge.Core.Reasoning;
 /// <summary>Tuning knobs for the agent loop.</summary>
 public sealed record AgentOptions
 {
-    public int MaxContextTokens { get; init; } = 150_000;
+    public int CompactionTokenThreshold { get; init; } = 150_000;
     public int MaxIterations { get; init; } = 30;
     public int ReadMaxLines { get; init; } = RepoReadTools.DefaultMaxLines;
     public string? PromptOverridePath { get; init; }
@@ -173,7 +173,7 @@ public sealed class NativeReviewAgent(
             // UseProvidedChatClientAsIs disables automatic context decorators. Compact
             // each loaded request inside history persistence, not the archival history.
             .UseAIContextProviders(new CompactionProvider(new SlidingWindowCompactionStrategy(
-                CompactionTriggers.TokensExceed(request.VerificationOptions?.MaxTokens ?? _Options.MaxContextTokens))))
+                CompactionTriggers.TokensExceed(_Options.CompactionTokenThreshold))))
             .Build();
         return new UsageTrackingChatClient(invoking, usage, _Logger, _Options.DebugLogging);
     }
@@ -287,9 +287,8 @@ public sealed class NativeReviewAgent(
         switch (request.Profile)
         {
             case ToolProfile.Verification when request.VerificationOptions is null
-                                               || request.VerificationOptions.MaxIterations < 1 || request.VerificationOptions.MaxToolCalls < 1
-                                               || request.VerificationOptions.MaxTokens < 1:
-                throw new ArgumentException("Verification profile requires positive request, tool and token limits.", nameof(request));
+                                               || request.VerificationOptions.MaxIterations < 1:
+                throw new ArgumentException("Verification profile requires options with a positive iteration limit.", nameof(request));
             case ToolProfile.Verification when request.AllowedThreadIds is not null || request.WritablePaths is not null
                                                                                     || request.MaxIterationsOverride is not null || request.RuleBook is not null || request.ResolvedKeys is not null:
                 throw new ArgumentException("Verification profile cannot specify review, triage or fix-only fields.", nameof(request));

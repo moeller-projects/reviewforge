@@ -343,7 +343,7 @@ internal static class QualityBenchmarkDriver
         {
             contract = "frozen-draft-v1", coreVersion = typeof(NativeReviewAgent).Assembly.GetName().Version?.ToString(),
             chatVersion = typeof(IChatClient).Assembly.GetName().Version?.ToString(), tools,
-            review.MaxContextTokens, review.MaxIterations, review.MaxDiffChars, review.MaxDiffCharsPerFile,
+            review.CompactionTokenThreshold, review.MaxIterations,
             review.MaxDiffBytes, review.MaxDiffBytesPerFile, review.DiffExcludeGlobs, review.TrivialDiffSkipEnabled,
             review.GrepMaxMs, review.GrepMaxLines, readMaxLines = RepoReadTools.DefaultMaxLines,
             contextReadChars = ContextStore.MaxReadChars, verification,

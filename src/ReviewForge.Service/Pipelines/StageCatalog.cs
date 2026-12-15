@@ -120,8 +120,6 @@ public sealed class StageCatalog
                 _Enricher, _LoggerFactory.CreateLogger<EnrichContextStage>()),
             StageId.ExecuteReasoning => new ExecuteReasoningStage(
                 build.Agent,
-                _ReviewOptions.MaxDiffChars,
-                _ReviewOptions.MaxDiffCharsPerFile,
                 _FindingsDir,
                 trivialDiffSkipEnabled: _ReviewOptions.TrivialDiffSkipEnabled,
                 logger: _LoggerFactory.CreateLogger<ExecuteReasoningStage>()),

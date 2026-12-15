@@ -86,19 +86,11 @@ public sealed class VerifyFindingsStage(
         }
 
         // Deterministic findings (homoglyph/*) need no model challenge.
-        var allCandidates = ctx.Validation.AcceptedFindings
+        var candidates = ctx.Validation.AcceptedFindings
             .Where(f => !f.RuleId.StartsWith("homoglyph/", StringComparison.Ordinal))
             .OrderByDescending(SeverityRank) // critical/high verified first
             .ToList();
         var strictDraft = ctx.RunKind == RunKind.ReviewDraft;
-        if (strictDraft && allCandidates.Count > options.MaxFindings)
-        {
-            Observe(ctx, allCandidates, FindingVerificationStatus.Unverified, "finding-cap");
-            throw new InvalidOperationException(
-                $"review draft has {allCandidates.Count} findings to verify, exceeding VerifyFindings:MaxFindings ({options.MaxFindings})");
-        }
-        var candidates = allCandidates.Take(options.MaxFindings).ToList();
-        Observe(ctx, allCandidates.Skip(options.MaxFindings), FindingVerificationStatus.Unverified, "finding-cap");
         if (candidates.Count == 0)
         {
             logger?.LogDebug("finding verification skipped for {Pr}: no model candidates, accepted={AcceptedCount}",
@@ -109,7 +101,7 @@ public sealed class VerifyFindingsStage(
         var repoDir = ctx.RequireRepoDir();
         var pathGuard = new RepoPathGuard(repoDir);
         var submission = FindingsVerifierPrompt.Build(
-            candidates, anchor => Slice(pathGuard, anchor, options.ContextLines), options.MaxPromptChars,
+            candidates, anchor => Slice(pathGuard, anchor, options.ContextLines),
             ruleBook: ctx.Reasoning.RuleBook);
         foreach (var skipped in submission.Skipped)
             Observe(ctx, candidates.Where(f => f.DedupeKey == skipped.Key), FindingVerificationStatus.Unverified, skipped.Reason);
@@ -117,13 +109,13 @@ public sealed class VerifyFindingsStage(
         {
             Observe(ctx, candidates.Where(f => submission.SubmittedKeys.Contains(f.DedupeKey)),
                 FindingVerificationStatus.Unverified, "strict-verification-abort");
-            throw new InvalidOperationException("review draft findings lack usable verifier context or exceed the prompt budget");
+            throw new InvalidOperationException("review draft findings lack usable verifier context");
         }
         candidates = candidates.Where(f => submission.SubmittedKeys.Contains(f.DedupeKey)).ToList();
         var prompt = submission.Text;
         if (candidates.Count == 0) return;
-        logger?.LogDebug("starting finding verification for {Pr}: candidates={CandidateCount}, maxPromptChars={MaxPromptChars}",
-            ctx.Pr, candidates.Count, options.MaxPromptChars);
+        logger?.LogDebug("starting finding verification for {Pr}: candidates={CandidateCount}",
+            ctx.Pr, candidates.Count);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(options.TimeoutSeconds));
 
@@ -177,7 +169,7 @@ public sealed class VerifyFindingsStage(
             throw new InvalidOperationException("review draft verifier omitted one or more finding verdicts");
 
         // Only submitted candidates may be subtracted. Ignore invented keys and verdicts
-        // for deterministic, capped or prompt-omitted findings.
+        // for deterministic or context-unavailable findings.
         var rejected = candidates
             .Where(f => f.DedupeKey is { } k
                         && verdicts.TryGetValue(k, out var v)

@@ -217,40 +217,23 @@ public sealed class FindingObservationTests : IDisposable
     }
 
     [Fact]
-    public async Task Cap_and_trivial_skips_are_explicit_and_strict_cap_leaves_observations()
+    public async Task Trivial_skips_are_explicit()
     {
         using var ctx = VerifierContext(Finding("first"), Finding("second"));
-        var stage = new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(new ScriptedChatClient(ScriptedChatClient.Text("[]")))), new() { Enabled = true, MaxFindings = 1 });
-        await stage.ExecuteAsync(ctx, CancellationToken.None);
-        Assert.Equal("finding-cap", ctx.SnapshotFindingObservations()![1].VerificationReason);
-        ctx.RunKind = RunKind.ReviewDraft;
-        await Assert.ThrowsAsync<InvalidOperationException>(() => stage.ExecuteAsync(ctx, CancellationToken.None));
-        Assert.All(ctx.SnapshotFindingObservations()!, o => Assert.Equal("finding-cap", o.VerificationReason));
+        var stage = new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(new ScriptedChatClient())), new() { Enabled = true });
         ctx.Reasoning = ctx.Reasoning with { Result = ctx.RequireResult() with { ReviewDepth = "trivial diff — no agent run" } };
         await stage.ExecuteAsync(ctx, CancellationToken.None);
         Assert.All(ctx.SnapshotFindingObservations()!, o => Assert.Equal("trivial-diff", o.VerificationReason));
     }
 
     [Fact]
-    public async Task Prompt_budget_omissions_are_unverified_and_strict_failure_keeps_the_snapshot()
-    {
-        using var ctx = VerifierContext(Finding("candidate"));
-        var stage = new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(new ScriptedChatClient())), new() { Enabled = true, MaxPromptChars = 80 });
-        await stage.ExecuteAsync(ctx, CancellationToken.None);
-        Assert.Equal("prompt-budget", Assert.Single(ctx.SnapshotFindingObservations()).VerificationReason);
-        ctx.RunKind = RunKind.ReviewDraft;
-        await Assert.ThrowsAsync<InvalidOperationException>(() => stage.ExecuteAsync(ctx, CancellationToken.None));
-        Assert.Equal("prompt-budget", Assert.Single(ctx.SnapshotFindingObservations()).VerificationReason);
-    }
-
-    [Fact]
-    public async Task Verifier_cannot_reject_deterministic_or_cap_omitted_findings()
+    public async Task Verifier_cannot_reject_deterministic_findings()
     {
         using var ctx = VerifierContext(Finding("first"), Finding("second"), Finding("deterministic", "homoglyph/test"));
         var chat = new ScriptedChatClient(ScriptedChatClient.Text("""[{"key":"first","verdict":"confirmed"},{"key":"second","verdict":"rejected"},{"key":"deterministic","verdict":"rejected"}]"""));
-        await new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(chat)), new() { Enabled = true, MaxFindings = 1 }).ExecuteAsync(ctx, CancellationToken.None);
-        Assert.Equal(3, ctx.Validation.AcceptedFindings.Count);
-        Assert.Equal("finding-cap", ctx.SnapshotFindingObservations()[1].VerificationReason);
+        await new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(chat)), new() { Enabled = true }).ExecuteAsync(ctx, CancellationToken.None);
+        Assert.Equal(["first", "deterministic"], ctx.Validation.AcceptedFindings.Select(f => f.DedupeKey));
+        Assert.Equal(FindingVerificationStatus.Rejected, ctx.SnapshotFindingObservations()[1].Verification);
         Assert.Equal(FindingVerificationStatus.Deterministic, ctx.SnapshotFindingObservations()[2].Verification);
     }
 

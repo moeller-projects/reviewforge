@@ -22,8 +22,6 @@ public sealed class VerificationAgentTests : IDisposable
     [Theory]
     [InlineData("missing-limits")]
     [InlineData("requests")]
-    [InlineData("tools")]
-    [InlineData("tokens")]
     [InlineData("writable")]
     [InlineData("threads")]
     [InlineData("iterations")]
@@ -38,8 +36,6 @@ public sealed class VerificationAgentTests : IDisposable
         {
             "missing-limits" => request with { VerificationOptions = null },
             "requests" => request with { VerificationOptions = new() { MaxIterations = 0 } },
-            "tools" => request with { VerificationOptions = new() { MaxToolCalls = 0 } },
-            "tokens" => request with { VerificationOptions = new() { MaxTokens = 0 } },
             "writable" => request with { WritablePaths = new HashSet<string> { "code.cs" } },
             "threads" => request with { AllowedThreadIds = new HashSet<long> { 1 } },
             "iterations" => request with { MaxIterationsOverride = 2 },
@@ -130,8 +126,8 @@ public sealed class VerificationAgentTests : IDisposable
                 Description = "claim", Anchor = new("code.cs", 1, 1),
             }] },
         };
-        var stage = new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(chat)),
-            new() { Enabled = true, MaxIterations = 1, MaxTokens = tokenThreshold });
+        var stage = new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(chat),
+            new() { CompactionTokenThreshold = tokenThreshold }), new() { Enabled = true, MaxIterations = 1 });
 
         await stage.ExecuteAsync(ctx, TestContext.Current.CancellationToken);
 
