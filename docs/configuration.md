@@ -202,6 +202,12 @@ comparison input strategy, not deleting discussion evidence. Retrying the same o
 cannot succeed. Results are applied only after every
 finding succeeds. Response validation retains the 16000-character response and 2000-character
 rationale limits, strict schema, finding-key and thread-reference checks.
+The comparison operation retains its shared 120-second deadline, including thread fetch and
+sequential model requests. Draft comparison and selected publication return `comparison-timeout`
+for internal cancellation or timeout, distinct from `comparison-unavailable` provider/storage
+failures. Caller cancellation still propagates before a host write; after a write starts, existing
+unknown-publication reconciliation rules apply. Timeout errors never authorize publication without
+comparison or a blind retry of an ambiguous host write.
 
 Sources: [ResolveOptions](../src/ReviewForge.Service/Resolutions/ResolveOptions.cs),
 [AutoFixOptions](../src/ReviewForge.Core/AutoFix/AutoFixOptions.cs),

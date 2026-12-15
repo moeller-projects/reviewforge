@@ -101,9 +101,9 @@ internal sealed class DraftFindingPublisher(
             {
                 return new(false, "comparison-context-too-large", outcomes);
             }
-            catch (Exception) when (!throwOnFailure && !ct.IsCancellationRequested)
+            catch (Exception ex) when (!throwOnFailure && !ct.IsCancellationRequested)
             {
-                return new(false, "comparison-unavailable", outcomes);
+                return new(false, ex is TimeoutException or OperationCanceledException ? "comparison-timeout" : "comparison-unavailable", outcomes);
             }
             var botId = (await source.GetCurrentUserAsync(ct).ConfigureAwait(false)).Id;
             var completedKeys = new Dictionary<string, int?>(StringComparer.Ordinal);
@@ -184,6 +184,10 @@ internal sealed class DraftFindingPublisher(
                 completedKeys[row.DedupeKey] = threadId;
             }
             return await ResultAsync(outcomes.Any(o => o.Status == PublishFindingStatus.Unknown) ? "publication-unknown" : null).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested && !externalStarted)
+        {
+            throw;
         }
         catch (Exception)
         {
