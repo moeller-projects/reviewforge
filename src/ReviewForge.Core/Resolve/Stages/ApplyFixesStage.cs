@@ -34,7 +34,8 @@ public sealed class ApplyFixesStage(NativeReviewAgent agent, int maxToolRounds, 
                 fix.CandidateFiles.ToHashSet(RepoPath.PathComparer),
                 maxToolRounds,
                 ct,
-                usage => ctx.RecordUsage("ApplyFixes", usage)).ConfigureAwait(false);
+                usage => ctx.RecordUsage("ApplyFixes", usage),
+                new(ctx.RunId, ctx.RunKind, AgentTraceStage.ApplyFixes)).ConfigureAwait(false);
             var files = fix.CandidateFiles.Where(path => pass.Editor.GetSessionChange(path) is not null).ToArray();
             logger?.LogDebug("fix agent result: threadCount={ThreadCount}, completed={Completed}, changedFileCount={ChangedFileCount}",
                 fix.ThreadIds.Count, collector.Done, files.Length);

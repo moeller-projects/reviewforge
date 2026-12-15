@@ -131,7 +131,8 @@ public sealed class ExecuteReasoningStage(
                 prompt, ctx.Reasoning.Collector, ctx.Reasoning.ContextStore, repoDir, ToolProfile.Review,
                 ruleBook, ctx.Fetch.ChangedFiles.ToHashSet(RepoPath.PathComparer), ctx.Repository.Diff, ctx.Repository.DiffText,
                 ctx.Fetch.ResolvedKeys, Tier: ctx.Classification.Kind == ReviewKind.FollowUp ? ChatTier.Fast : ChatTier.Full,
-                UsageRecorded: usage => ctx.RecordUsage("ExecuteReasoning", usage)), ct),
+                UsageRecorded: usage => ctx.RecordUsage("ExecuteReasoning", usage),
+                TraceCorrelation: new(ctx.RunId, ctx.RunKind, AgentTraceStage.ExecuteReasoning)), ct),
         };
         logger?.LogDebug("reasoning agent completed for {Pr}: findings={FindingCount}", ctx.Pr, ctx.Reasoning.Result?.Findings.Count ?? 0);
     }
