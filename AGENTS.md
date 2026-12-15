@@ -1,14 +1,31 @@
-# AGENTS.md — ReviewForge
+# AGENTS.md: ReviewForge
 
-Guidance for coding agents working in this repository. Read this before editing.
+Mandatory instructions for coding agents. Read this before editing. For human onboarding,
+use [development](docs/development.md); for deployment, use [operations](docs/operations.md).
+
+## Find the relevant contract
+
+| Change area | Read before changing behavior |
+|---|---|
+| Pipeline stages, verification, comparison, or suggestions | [Review behavior](docs/reviews.md) and `src/ReviewForge.Service/Pipelines/PipelineDefinition.cs` |
+| Resolve authorization, edits, pushes, or recovery | [Resolution](docs/resolution.md) and `src/ReviewForge.Core/Resolve/` |
+| Options, model routing, or private overrides | [Configuration reference](docs/configuration.md) and the affected options classes |
+| SQLite schema or startup | [Migrations](docs/database-migrations.md) |
+| API, MCP, or dashboard authentication | [Client contracts](docs/api.md) and [session/antiforgery rules](docs/dashboard.md#api-and-antiforgery-reference) |
+| Prompts or PR comments | [Text templates](src/ReviewForge.Core/Templates/README.md) |
+
+Paths in the table are navigation aids, not substitutes for inspecting callers and tests.
+Historical plans and execution ledgers describe earlier revisions; do not copy their option
+names or treat their test results as evidence for the current change.
 
 ## What this is
 
 Automated PR review and autonomous comment resolution as a service (.NET 11, ASP.NET
-minimal API). Review requests run the 13-stage pipeline plus optional finding verification; opt-in resolution requests
-run a separate pipeline that fetches context → gates → prepares a private checkout →
-collects comments → read-only triage → bounded edits → verification → commit/push →
-replies → persist. See `README.md` for the stage table.
+minimal API). Normal reviews run 13 stages plus optional finding verification. Drafts require
+verification and omit automatic PR-host writes. Resolve uses a separate private-checkout
+pipeline with read-only triage, bounded edits, optional host verification, guarded commit/push,
+and replies. See [review stages](docs/reviews.md#normal-review-pipeline) and
+[Resolve boundaries](docs/resolution.md#pipeline-and-edit-boundaries).
 
 ## Layout
 
@@ -20,7 +37,9 @@ src/
                                homoglyph analyzer, PathSafety
     Shared/Editing/            LineEditEngine, HashLineEditor
     Reasoning/                 NativeReviewAgent, RepoReadTools, RepoPathGuard, prompt building,
-                               RuleBook + embedded rule-pack JSONs, embedded system prompts
+                               RuleBook + embedded rule-pack JSONs
+    Templates/                 embedded Scriban prompts and PR comments
+    Resolve/                   triage, writable planning, edits, push intents and recovery
     AutoFix/                   FindingFixerRegistry + deterministic fixers, AppliedFixPersistence
     Workspaces/                RepoCheckoutPool (per-head checkout leases, idle eviction)
     Pipeline/                  ReviewPipeline, Stages/ (one class per stage), CommentFormatter
@@ -38,19 +57,20 @@ src/
                                Pipelines/ (AgentFactory, ReviewPipelineBuilder, StageCatalog),
                                Program.cs
   ReviewForge.AppHost/         Aspire orchestration (dev dashboard, OTLP injection, secret params)
-  ReviewForge.Cli/             thin HTTP client (submit / status) — all logic is server-side
+  ReviewForge.Cli/             thin HTTP client (submit / status); all logic is server-side
 tests/
   ReviewForge.Testing/         shared fakes (FakePullRequestSource, FakeFindingStore, FakeGitOps,
                                FakeEnricher, FakeChatClientFactory) + ScriptedChatClient
   ReviewForge.{Core,Infrastructure,Service}.Tests/
   ReviewForge.Architecture.Tests/  assembly-boundary tests; no coverlet gate by design
+```
+
 Prompts and PR comment layouts are embedded Scriban resources under src/ReviewForge.Core/Templates/
 (Prompts/ and Comments/), rendered through ITextTemplateRenderer. Keep sanitization, budgets and
 publication guards in C#, not templates. Only the PR review agent prompt is overridable via
 Review:PromptOverridePath (literal Markdown, never evaluated as Scriban); Resolve edit and
 triage prompts are intentionally not overridable. Tool schemas and rule packs stay
 with their existing implementations.
-```
 
 ## Hard rules (do not violate)
 
@@ -65,13 +85,16 @@ with their existing implementations.
    is under the same direct-IO exception; see rule 6 for the writable-set discipline. All
    other Core IO goes through `IWorkspaceFs` or is stage-local run-artifact IO documented
    in `<remarks>` (see the `IWorkspaceFs` scope note).
-2. **No engine fallback.** A failed stage fails the run; the failure is visible in run
-   status. Never swallow an exception, never add a silent fallback engine or provider.
-3. **Secrets from the environment only.** ADO PAT: `REVIEWFORGE_ADO_PAT`. OpenAI key:
-   `OPENAI_API_KEY`. Codex OAuth: `~/.codex/auth.json`. Never commit, log, or serialize
-   secret values.
-4. **Persistence discipline.** Skipped runs (gate-terminated) are never persisted — a
-   draft skip must not mark a head as reviewed.
+2. **No engine fallback.** A failed stage fails the run visibly. Never add a silent fallback
+   engine/provider or hide an exception. Preserve the explicitly documented fail-safe enrichment
+   and ordinary-review verifier fail-open contracts; do not generalize them to other failures.
+3. **Runtime secrets.** ADO PAT: `REVIEWFORGE_ADO_PAT`. OpenAI key: `OPENAI_API_KEY`.
+   Service keys: `REVIEWFORGE_API_KEYS`. Codex OAuth uses `~/.codex/auth.json` with atomic
+   refresh writes. Aspire secret parameters become Service environment variables. Never commit,
+   log, or include secret values in diagnostic/configuration payloads.
+4. **Persistence discipline.** Gate-skipped attempts never create `ReviewRun` history or mark
+   a head reviewed. Durable queue rows and transient tracker status do not change that rule.
+   Draft and Resolve runs must not establish ordinary-review head coverage.
 5. **Coverage gate.** Every production-code test project enforces ≥95% line coverage
    (coverlet `Threshold=95`) on its own SUT assembly across all operating systems.
    The `ReviewForge.Architecture.Tests` project is the explicit exception: it validates
@@ -95,23 +118,28 @@ with their existing implementations.
 8. **Fix and resolve discipline.** Review auto-fixes are deterministic suggestion blocks
    only and require both an allowlisted author and a registered, enabled fixer; a failed gate
    means a plain finding comment. `/fixit` is retired and inert, not an alias. Reviews never
-   edit checkouts, create commits, or push. The legacy pushed-fix recovery and table are removed;
-   the `DropPushedFixes` migration is safe only when every deployment target uses a fresh database.
+   edit checkouts, create commits, or push. The legacy pushed-review-fix recovery and table are
+   removed; do not confuse them with supported Resolve push-intent recovery. `DropPushedFixes`
+   is safe only when every deployment target uses a fresh database.
    `/resolve` is the only code-edit path: commit identity
    is configured under `Resolve`, fixes follow triage and bounded writable-set planning, and
    pushes require the PR claim, pinned head, and fast-forward compare-and-swap. Each push has an
    immutable, bounded, run-scoped intent persisted before the external write. Unknown outcomes are
    reconciled from remote ancestry and captured replies only; never retry a push or rerun edits.
-   Retention preserves incomplete intents. AI-drafted resolve changes are labeled. Discovery and
+   Discovery recovery confirms reachable intents and reconciles captured replies under the PR
+   claim; absent remote ancestry leaves them unresolved. Retention preserves both unconfirmed
+   and confirmed-but-unreplied intents. AI-drafted resolve changes are labeled. Discovery and
    `/resolve` command runs require the immutable
-   creator allowlist and comment watermark. When `Resolve:RequireCommand=true`, only active
-   threads whose latest human comment is a creator-authored `/resolve` command are collected;
-   discovery also requires `Resolve:DiscoveryEnabled=true` for deferred retries. An
+   creator allowlist and comment watermark. With `Resolve:RequireCommand=true`, new requests
+   require an active thread whose latest human comment is a creator-authored `/resolve` command.
+   Previously deferred active threads may be recollected without a new command. Automatic deferred
+   retries require `Resolve:DiscoveryEnabled=true`; manual submissions do not enable or require
+   discovery. An
    authenticated manual `POST /resolutions` bypasses the allowlist and watermark but still
    respects command filtering, rejects drafts, and shares the PR claim. Resolve outcomes are
-   persisted before replies so a retry can reconcile them. Bot replies never close human
-   threads by default. Never resolve another person's thread. Never leave a pooled checkout
-   dirty.
+   persisted before replies so recovery can reconcile them. Human-authored threads always remain
+   open; `SetFixedStatus` may mark only eligible bot-owned finding threads Fixed. Never resolve
+   another person's thread. Never leave a pooled checkout dirty.
 9. **No conversation transcripts.** New executions record no agent conversation transcript and
    have no transcript store, endpoints or retention settings. Preserve the independent durable
    completion rule: `IRunExecutionStore` completion markers must remain independent of any
@@ -130,89 +158,60 @@ with their existing implementations.
   `docs/configuration.md`. Model specs use `Reasoning:Models:Full` / `Fast` with independent
   `Model` and `ReasoningEffort`; Fast inherits omitted values from Full. Do not retain
   flat model aliases, legacy effort settings, or request-effort fallback plumbing.
-- Tests: xUnit, no mocking framework — hand-written fakes live in `ReviewForge.Testing`.
+- Tests: xUnit, no mocking framework; hand-written fakes live in `ReviewForge.Testing`.
   Service tests run the real host in-process via `WebApplicationFactory<Program>` with
   fakes swapped in DI. `ScriptedChatClient` scripts the agent loop's tool calls.
   New doubles go to `ReviewForge.Testing` unless provably single-use; dependency-direction
   changes require an architecture-test change in the same PR.
   `ReviewForge.Testing` is the canonical shared-double layer; configure its narrow
   `ThrowOn*` knobs for failure paths instead of adding duplicate throwing subclasses.
-- Commits: Conventional Commits (`feat`, `fix`, `refactor`, `test`, …), imperative,
+- Commits: Conventional Commits (`feat`, `fix`, `refactor`, `test`, etc.), imperative,
   no trailing period.
+- Docs: route readers through `docs/README.md`. Keep defaults and retired keys in
+  `docs/configuration.md`, contributor workflows in `docs/development.md`, and operational
+  procedures in the appropriate operator guide. Update the affected contract with behavior
+  changes; do not duplicate option tables in README or treat historical verification as current.
+  Do not document generated test counts.
 
 ## Commands
 
 ```bash
 dotnet build                                        # build everything
 dotnet test                                         # full suite incl. coverage gates
-dotnet test tests/ReviewForge.Core.Tests /p:CollectCoverage=true
+dotnet test tests/ReviewForge.Core.Tests -p:CollectCoverage=true
 dotnet run --project src/ReviewForge.Service        # serves https://localhost:9090 (requires a certificate)
 ```
 
-Service endpoints: `POST /reviews` and opt-in `POST /resolutions` → 202 `{runId, statusUrl}`
-(400 validation, 401 bad key, 409 PR already in flight, 429 rate-limited, 503 queue full) ·
-`GET /reviews/{runId}` · `POST /reviews/discover` · `GET /health` (store-backed) · `GET /alive` (liveness) ·
-`POST /mcp` (MCP server, Streamable HTTP via ModelContextProtocol.AspNetCore) exposing
-`enqueue_review` / `enqueue_review_draft` / `get_review_findings` / `publish_review_findings` /
-`enqueue_resolution` / `get_review_status` / `list_open_prs` for agent-chat clients; submission
-and status delegate to `Api/RunSubmissionService.cs`, the single path shared with the REST
-endpoints. Auth is `Security/ApiKeyMiddleware.cs` on a `/mcp` route branch (endpoint filters
-cannot run on the raw MCP transport endpoint; `ApiKeyGate` keeps the check identical to the
-`/reviews` filter, plus an `api_key` query-parameter alternative scoped to `/mcp`), status
-rate-limit policy. The ingest queue has a fixed capacity of 100;
-`Host:WorkerCount` sets the workers
-(default processorCount/2 clamped 2–8, validated 1–64). `RunTracker` is a bounded
-in-memory status cache (24 h retention, 10k entries, sticky terminal states); status
-read-through falls back to the durable queue row and then the store row, so runs stay
-visible across restarts.
+## API and worker boundaries
 
-All production-code test projects enforce at least 95% line coverage across all operating
-systems; `ReviewForge.Architecture.Tests` is exempt. Do not document generated test counts.
+- REST and MCP submission/status share `src/ReviewForge.Service/Api/RunSubmissionService.cs`.
+  Preserve that single path. See [client contracts](docs/api.md) for routes and tool signatures.
+- `/mcp` uses `Security/ApiKeyMiddleware.cs` on its route branch because endpoint filters
+  cannot guard the raw transport. `ApiKeyGate` keeps key checks consistent; query-key auth
+  is scoped to MCP. MCP uses the status rate-limit policy.
+- Keep API-key-only discovery/Resolve/MCP separate from dashboard-session routes. Every
+  cookie-authenticated POST requires antiforgery validation. Do not trust client head SHAs.
+- Queue capacity is fixed at 100. `RunTracker` is bounded (24 hours, 10k entries), with sticky
+  terminal states and queue/store read-through. It is not durable completion evidence.
+- Run exactly one Service instance per database. Preserve attempt-token fencing and the
+  independent completion-marker rule, including when diagnostics fail or expire.
 
-## Docker
+## Deployment changes
 
-`Dockerfile` is multi-stage: restore layer (project files only) → publish → alpine
-runtime (non-root `app` user, uid 1654; healthcheck on `/health`). LibGit2Sharp and
-SQLite use their bundled native binaries; no `git` binary is needed.
+Preserve the Docker multi-stage restore cache and non-root uid 1654. LibGit2Sharp/SQLite
+bundle their native dependencies; do not add a `git` CLI requirement. Keep the read-only
+rootfs, `/tmp` tmpfs, dropped capabilities, `no-new-privileges`, and loopback-bound default.
+Runtime secrets, TLS material, and private TOML must stay out of the build context.
 
-```bash
-docker compose up --build        # needs ADO/API credentials and TLS paths/password; see docs/dashboard.md
-docker logs -f reviewforge
-```
+Codex must remain a writable directory mount for atomic rotation. TLS files stay read-only
+and readable by uid 1654. The `/health` check validates the CA and localhost hostname; never
+bypass verification. There is one HTTPS origin at port 9090 for Service/CLI/browser/MCP.
+Do not add proxy-header trust or multi-instance support as incidental deployment cleanup.
+See [deployment/storage](docs/operations.md) and [HTTPS limitations](docs/dashboard.md#https-and-deployment)
+for operator procedures and release-validation gaps.
 
-The compose service is hardened: read-only rootfs (`tmpfs /tmp`), `cap_drop: ALL`,
-`no-new-privileges`, loopback-bound port (`REVIEWFORGE_BIND` overrides), and no
-registry pull (locally built `reviewforge:latest`; CI pushes only `sha-<commit>` tags).
+## Finding identity
 
-Mounts (see `docker-compose.yml`):
-
-- named volume `reviewforge-data` → `/var/reviewforge` — `Workspace__WorkDir` is
-  `/var/reviewforge/work`, so head checkouts live at `work/checkouts/<repository>/<head>`,
-  local mirrors at `work/mirror/<repository>`, per-run `work/findings/{runId}.jsonl`;
-  the SQLite store is `reviewforge.db` at the volume root.
-  Inspect with `docker compose exec reviewforge ls /var/reviewforge/work/checkouts`;
-  eviction removes idle head checkouts, not mirrors. The rootfs is read-only; only
-  `/var/reviewforge`, `/home/app/.codex` and `/tmp` are writable.
-- `${CODEX_AUTH_DIR:-~/.codex}` → `/home/app/.codex` — directory mount, read-write
-  (atomic token rotation rewrites auth.json), owner-only because it holds a long-lived
-  refresh token: `sudo chown -R 1654:1654 ~/.codex && chmod 700 ~/.codex && chmod 600 ~/.codex/auth.json`.
-
-Service, CLI, browser and MCP use `https://localhost:9090` by default. Aspire exposes that
-port directly without a proxy; do not run a standalone Service on the same port concurrently.
-Container HTTPS listens on 9090; Compose maps host 9090 → 9090. Set
-`REVIEWFORGE_TLS_CERT_PATH` (PFX with private key/chain), `REVIEWFORGE_TLS_CA_PATH`
-(public CA PEM), and `REVIEWFORGE_TLS_CERT_PASSWORD` in the environment. Compose mounts
-the files read-only at `/https/reviewforge.pfx` and `/https/ca.pem`; both must be readable by
-uid 1654. The curl healthcheck validates HTTPS using the mounted CA, including the localhost
-hostname. Never disable certificate verification. Runtime TLS material, `.env*` files and
-local `config.*.toml` overrides are excluded from Docker build context. See `docs/dashboard.md`
-for certificate setup, client trust and deployment verification gaps.
-
-## Extension points (recap)
-
-- New PR host (GitHub/GitLab): `IPullRequestSource` — pipeline untouched.
-- New reasoning provider: `IChatClientFactory` (see `ChatClientFactory`).
-- Prompt tuning: `Review:PromptOverridePath` → markdown file; default is the embedded
-  resource `ReviewForge.Core.Templates.Prompts.review-system.scriban`.
-- Finding identity: `DedupeKey` = ruleId + file + normalized snippet (no line numbers —
-  shift-proof across force-pushes). Bot threads carry the key in ADO thread properties.
+`DedupeKey` combines rule ID, file, and normalized snippet without line numbers. Preserve
+shift-proof identity across force-pushes and the bot thread's key property. Matching keys
+are correlation hints, not proof that a fresh finding is already covered by a discussion.
