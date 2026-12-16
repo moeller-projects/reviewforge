@@ -146,8 +146,4 @@ public class DiscoveryFilterTests
 
         Assert.True(decision.Interesting);
     }
-
-    [Fact]
-    public void Rules_default_max_enqueues_is_20()
-        => Assert.Equal(20, new DiscoveryRules([], []).MaxEnqueues);
 }

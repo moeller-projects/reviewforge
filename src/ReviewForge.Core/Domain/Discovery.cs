@@ -21,7 +21,6 @@ public sealed record DiscoveryDecision(bool Interesting, string Reason, RunKind?
 public sealed record DiscoveryRules(
     IReadOnlyCollection<string> TargetBranches,
     IReadOnlyCollection<string> Creators,
-    int MaxEnqueues = 20,
     bool AllowAllCreators = false);
 
 public enum BasicEligibilityStatus { Eligible, Ineligible, Unknown }

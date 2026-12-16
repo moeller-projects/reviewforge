@@ -74,7 +74,7 @@ public sealed class ResolvePushDiscoveryRecoveryTests
                 new RepoCheckoutPool(git, new FakeWorkspaceFs(), root), claims,
                 new PushCredentials(null, "ReviewForge", "bot@example.test"), new ResolveOptions { Enabled = false },
                 NullLogger<ResolvePushRecoveryService>.Instance);
-            var discovery = new DiscoveryService(source, store, queue, tracker, claims,
+            var discovery = DiscoveryTestFactory.Create(source, store, queue, tracker, claims,
                 new DiscoveryOptions(), new RetentionOptions(), resolveOptions: new ResolveOptions { Enabled = false },
                 resolvePushRecovery: recovery);
 

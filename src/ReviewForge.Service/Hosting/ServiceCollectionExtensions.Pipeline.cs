@@ -23,6 +23,9 @@ public static partial class ServiceCollectionExtensions
 
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<DiscoveryOptions>>().Value);
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<PersistenceOptions>>().Value.Retention);
+        services.AddSingleton<DiscoveryCandidateEvaluator>();
+        services.AddSingleton<DiscoveryRunScheduler>();
+        services.AddSingleton<DiscoveryWarmup>();
         services.AddSingleton<DiscoveryService>();
         services.AddSingleton<ResolvePushRecoveryService>();
         var discovery = configuration.GetSection(DiscoveryOptions.SectionName).Get<DiscoveryOptions>() ?? new DiscoveryOptions();

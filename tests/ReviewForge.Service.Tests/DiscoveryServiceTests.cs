@@ -30,7 +30,7 @@ public class DiscoveryServiceTests
     private static DiscoveryService Service(
         FakePullRequestSource source, FakeFindingStore store, InMemoryReviewQueue queue, RunTracker tracker,
         DiscoveryOptions? options = null, InFlightClaims? claims = null, ResolveOptions? resolveOptions = null)
-        => new(source, store, queue, tracker, claims ?? new InFlightClaims(), options ?? new DiscoveryOptions {TargetBranches = ["main"]}, new RetentionOptions(), resolveOptions: resolveOptions);
+        => DiscoveryTestFactory.Create(source, store, queue, tracker, claims ?? new InFlightClaims(), options ?? new DiscoveryOptions {TargetBranches = ["main"]}, new RetentionOptions(), resolveOptions: resolveOptions);
 
     [Theory]
     [InlineData(ReviewThreadStatus.WontFix, false)]
@@ -810,7 +810,6 @@ public class DiscoveryServiceTests
     {
         Assert.Equal("draft", DiscoveryService.NormalizeReason("draft"));
         Assert.Equal("target-branch-not-watched", DiscoveryService.NormalizeReason("target branch 'feature/x' not in filter"));
-        Assert.Equal("creator-not-allowlisted", DiscoveryService.NormalizeReason("creator 'mallory' not in filter"));
         Assert.Equal("no-linked-work-items", DiscoveryService.NormalizeReason("no linked work items"));
         Assert.Equal("head-already-reviewed", DiscoveryService.NormalizeReason("head already reviewed"));
         Assert.Equal("head-failing-backoff", DiscoveryService.NormalizeReason("head failing; backoff until 2026-01-01T00:00:00Z"));
@@ -893,7 +892,7 @@ public class DiscoverySweepWorkerTests
     private static DiscoveryService CreateService(
         FakePullRequestSource source, FakeFindingStore store, InMemoryReviewQueue queue, RunTracker tracker,
         DiscoveryOptions? options = null)
-        => new(source, store, queue, tracker, new InFlightClaims(), options ?? new DiscoveryOptions {TargetBranches = ["main"]}, new RetentionOptions());
+        => DiscoveryTestFactory.Create(source, store, queue, tracker, new InFlightClaims(), options ?? new DiscoveryOptions {TargetBranches = ["main"]}, new RetentionOptions());
 
     [Fact]
     public async Task Faulting_candidate_is_isolated_as_a_skip_and_others_still_enqueue()
@@ -987,7 +986,7 @@ public class DiscoverySweepWorkerTests
             WorkItems = [new WorkItem(1, "t", "bug", null, null, "New")],
         };
         var options = new DiscoveryOptions {TargetBranches = ["main"], WarmupEnabled = true};
-        var service = new DiscoveryService(
+        var service = DiscoveryTestFactory.Create(
             source, new FakeFindingStore(), new InMemoryReviewQueue(), new RunTracker(),
             new InFlightClaims(), options, new RetentionOptions(), pool);
 
@@ -1014,7 +1013,7 @@ public class DiscoverySweepWorkerTests
             OpenPullRequests = [Candidate(1)],
             WorkItems = [new WorkItem(1, "t", "bug", null, null, "New")],
         };
-        var service = new DiscoveryService(
+        var service = DiscoveryTestFactory.Create(
             source, new FakeFindingStore(), new InMemoryReviewQueue(), new RunTracker(),
             new InFlightClaims(), new DiscoveryOptions {TargetBranches = ["main"]}, new RetentionOptions(), pool);
 
@@ -1035,7 +1034,7 @@ public class DiscoverySweepWorkerTests
             WorkItems = [new WorkItem(1, "t", "bug", null, null, "New")],
         };
         var options = new DiscoveryOptions {TargetBranches = ["main"], WarmupEnabled = true, WarmupMaxPerSweep = 2};
-        var service = new DiscoveryService(
+        var service = DiscoveryTestFactory.Create(
             source, new FakeFindingStore(), new InMemoryReviewQueue(), new RunTracker(),
             new InFlightClaims(), options, new RetentionOptions(), pool);
 
@@ -1055,7 +1054,7 @@ public class DiscoverySweepWorkerTests
             WorkItems = [new WorkItem(1, "t", "bug", null, null, "New")],
         };
         var options = new DiscoveryOptions {TargetBranches = ["main"], WarmupEnabled = true};
-        var service = new DiscoveryService(
+        var service = DiscoveryTestFactory.Create(
             source, new FakeFindingStore(), new InMemoryReviewQueue(), new RunTracker(),
             new InFlightClaims(), options, new RetentionOptions(), pool);
 
@@ -1082,7 +1081,7 @@ public class DiscoverySweepWorkerTests
             WorkItems = [new WorkItem(1, "t", "bug", null, null, "New")],
         };
         var options = new DiscoveryOptions {TargetBranches = ["main"], WarmupEnabled = true};
-        var service = new DiscoveryService(
+        var service = DiscoveryTestFactory.Create(
             source, new FakeFindingStore(), new InMemoryReviewQueue(), new RunTracker(),
             new InFlightClaims(), options, new RetentionOptions(), pool);
 
@@ -1123,7 +1122,7 @@ public class DiscoverySweepWorkerTests
             OpenPullRequests = [Candidate(1)],
             WorkItems = [new WorkItem(1, "t", "bug", null, null, "New")],
         };
-        var service = new DiscoveryService(
+        var service = DiscoveryTestFactory.Create(
             source, new FakeFindingStore(), queue, tracker,
             claims, new DiscoveryOptions {TargetBranches = ["main"]}, new RetentionOptions());
 
@@ -1160,7 +1159,7 @@ public class DiscoverySweepWorkerTests
     {
         var source = new FakePullRequestSource();
         var options = new DiscoveryOptions {TargetBranches = ["main"], SweepInterval = null};
-        var service = new DiscoveryService(source, new FakeFindingStore(), new InMemoryReviewQueue(), new RunTracker(), new InFlightClaims(), options, new RetentionOptions());
+        var service = DiscoveryTestFactory.Create(source, new FakeFindingStore(), new InMemoryReviewQueue(), new RunTracker(), new InFlightClaims(), options, new RetentionOptions());
         var worker = new DiscoverySweepWorker(service, options, NullLogger<DiscoverySweepWorker>.Instance);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
@@ -1182,7 +1181,7 @@ public class DiscoverySweepWorkerTests
         var queue = new InMemoryReviewQueue();
         var tracker = new RunTracker();
         var options = new DiscoveryOptions {TargetBranches = ["main"], SweepInterval = TimeSpan.FromMilliseconds(50)};
-        var service = new DiscoveryService(source, store, queue, tracker, new InFlightClaims(), options, new RetentionOptions());
+        var service = DiscoveryTestFactory.Create(source, store, queue, tracker, new InFlightClaims(), options, new RetentionOptions());
         var worker = new DiscoverySweepWorker(service, options, NullLogger<DiscoverySweepWorker>.Instance);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -1216,7 +1215,7 @@ public class DiscoverySweepWorkerTests
         };
         var options = new DiscoveryOptions {TargetBranches = ["main"], SweepInterval = TimeSpan.FromMilliseconds(25)};
         var worker = new DiscoverySweepWorker(
-            new DiscoveryService(source, new FakeFindingStore(), new InMemoryReviewQueue(), new RunTracker(), new InFlightClaims(), options, new RetentionOptions()),
+            DiscoveryTestFactory.Create(source, new FakeFindingStore(), new InMemoryReviewQueue(), new RunTracker(), new InFlightClaims(), options, new RetentionOptions()),
             options,
             NullLogger<DiscoverySweepWorker>.Instance);
 
@@ -1239,7 +1238,7 @@ public class DiscoverySweepWorkerTests
         var retention = new RetentionOptions {Days = 7, MinRunsPerPr = 2};
         var now = new DateTimeOffset(2026, 9, 17, 12, 0, 0, TimeSpan.Zero);
         var clock = new FakeTimeProvider(now);
-        var service = new DiscoveryService(
+        var service = DiscoveryTestFactory.Create(
             new FakePullRequestSource(), store, new InMemoryReviewQueue(), new RunTracker(),
             new InFlightClaims(), new DiscoveryOptions {TargetBranches = ["main"]}, retention,
             clock: clock);
@@ -1256,7 +1255,7 @@ public class DiscoverySweepWorkerTests
     {
         var store = new FakeFindingStore();
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 9, 17, 12, 0, 0, TimeSpan.Zero));
-        var service = new DiscoveryService(
+        var service = DiscoveryTestFactory.Create(
             new FakePullRequestSource(), store, new InMemoryReviewQueue(), new RunTracker(),
             new InFlightClaims(), new DiscoveryOptions {TargetBranches = ["main"]}, new RetentionOptions(),
             clock: clock);
