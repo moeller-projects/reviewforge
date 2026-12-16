@@ -22,8 +22,8 @@
 | C3 drafts | Committed on its layer (original `164ee0a9`, subject to upstack replay) | Fresh independent static review: approve, no findings | Not run — not authorized |
 | C4 search | Committed on its layer (original `2fd44cc6`, subject to upstack replay) | Fresh independent static review: approve, no findings | Not run — not authorized |
 | C5 edit sessions | Committed on its layer (original `f2966189`, subject to upstack replay) | Fresh independent static review: approve, no findings | Not run — not authorized |
-| C6 native agent | Next: branch after replay | Pending | Not run — not authorized |
-| C7 trace encoding | Pending | Pending | Not run — not authorized |
+| C6 native agent | Committed on its layer (original `63b45f05`, subject to upstack replay) | Fresh independent static review: approve, no findings | Not run — not authorized |
+| C7 trace encoding | Next: branch after replay | Pending | Not run — not authorized |
 | C8 checkout eviction | Pending | Pending | Not run — not authorized |
 | C9 verification | Pending | Pending | Not run — not authorized |
 | C10 run details | Pending | Pending | Not run — not authorized |
@@ -70,4 +70,11 @@
   review approved full diff from `19ab454c` with no findings. Nonblocking gaps: throwing hash
   function/cache retry, symmetric CRLF threshold, deletion followed by another edit. No runtime,
   cross-platform, or coverage proof. Original commit `f2966189` subject to local upstack replay.
+- C6 extracted pass-local `NativeAgentToolSet` and stateless middleware composition plus usage
+  accumulator, retaining facade validation/execution/repair/trace behavior and public contracts.
+  Added exact tool-contract/tier, agent-isolation, editor-identity/reversion and usage assertions.
+  Fresh independent review approved full diff from `da9319bd` without findings. Nonblocking gaps:
+  explicit per-profile prompts/nondefault read-option forwarding and simultaneous prebuilt-agent
+  dispatch. Whitespace clean; SDK execution/compilation/coverage unrun. Original `63b45f05`
+  subject to local replay after this ledger update.
 - Whole-change review: pending.
