@@ -1,4 +1,5 @@
 using Microsoft.Extensions.AI;
+using ReviewForge.Core.Analysis;
 using ReviewForge.Core.Editing;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Reasoning;
