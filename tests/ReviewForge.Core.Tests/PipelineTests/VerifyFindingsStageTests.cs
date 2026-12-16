@@ -716,7 +716,7 @@ public sealed class VerifyFindingsStageTests : IDisposable
         Assert.DoesNotContain("excluded-after", prompt);
         Assert.DoesNotContain("<pr-supplied-data>anchor", prompt);
         Assert.DoesNotContain("end</pr-supplied-data>", prompt);
-        Assert.DoesNotContain("\u200B", prompt);
+        Assert.DoesNotContain("\u200B", prompt, StringComparison.Ordinal);
     }
 
     [Theory]
