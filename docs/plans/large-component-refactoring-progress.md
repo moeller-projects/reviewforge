@@ -19,8 +19,8 @@
 | P0 | Done: local stack initialized on pinned trunk | Static preflight | Runtime checks not authorized |
 | C1 publication | Committed `0d5aa4da` | Fresh independent static review: approve, no findings | Not run — not authorized |
 | C2 worker | Committed on its layer (original `e6bc8414`, subject to upstack replay) | Fresh independent static review: approve, no findings | Not run — not authorized |
-| C3 drafts | Next: branch after replay | Pending | Not run — not authorized |
-| C4 search | Pending | Pending | Not run — not authorized |
+| C3 drafts | Committed on its layer (original `164ee0a9`, subject to upstack replay) | Fresh independent static review: approve, no findings | Not run — not authorized |
+| C4 search | Next: branch after replay | Pending | Not run — not authorized |
 | C5 edit sessions | Pending | Pending | Not run — not authorized |
 | C6 native agent | Pending | Pending | Not run — not authorized |
 | C7 trace encoding | Pending | Pending | Not run — not authorized |
@@ -50,4 +50,11 @@
   test gap: deterministic cleanup-fault/sibling-cancellation orchestration test. Runtime
   verification and coverage remain unrun. Original C2 commit `e6bc8414` may be rewritten only
   by local upstack replay after this C1-owned ledger update; track branch history by subject/base.
+- C3 extracted draft query/projection and claimed comparison refresh; publication now separates
+  batch preparation from one finding's full intent/write/confirmation/cleanup lifecycle.
+  Constructor/facade unchanged. Added ownership-loss-after-intent characterization for legacy
+  and technician publication. Fresh independent review approved full diff from `72a32709`
+  with no findings; `git diff --check` clean. Nonblocking gap: three-finding variant proving
+  Posted/Failed/NotAttempted at the extracted batch boundary. Original commit `164ee0a9` is
+  subject to local replay after this C1-owned ledger update. No runtime or coverage evidence.
 - Whole-change review: pending.
