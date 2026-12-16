@@ -2,8 +2,9 @@
 
 Status: all ten candidates implemented and committed, with individual and integrated static
 review approvals. See the [execution ledger](large-component-refactoring-progress.md) for evidence
-and unrun checks. The user selected layout A: one stack with ten candidate layers.
-Restore, builds, .NET tests, and JavaScript tests remain unauthorized.
+and verification limits. The user selected layout A: one stack with ten candidate layers.
+Subsequently authorized locked restore, Release build, .NET coverage gates and fnm-managed
+JavaScript tests passed locally on Windows after two test-only corrections.
 Audience: the maintainer approving the work and the agent executing it.
 
 ## Goal and boundaries
@@ -224,8 +225,8 @@ as a smoke test. No push, merge, or cleanup is implied by a green local suite.
 ## Open decisions and risks
 
 - **U1 — resolved by user:** layout A, one stack with ten candidate layers.
-- **U2 — owner: user:** approve restore/build/.NET-test/JavaScript-test operations separately.
-  No baseline or pass/coverage claim exists yet. Browser/live-host work remains separately opt-in.
+- **U2 — resolved by user:** restore/build/.NET/JavaScript tests authorized and executed.
+  See the ledger for the passing integrated Windows results; browser/live-host work stays opt-in.
 - **U3 — owner: executing agent:** establish SDK/tool availability and baseline state only under
   the granted permissions; stop for a known-red baseline or unavailable prerequisite.
 - **U4 — owner: executing agent, at publication:** confirm GitHub stacked-PR availability.
@@ -235,7 +236,6 @@ as a smoke test. No push, merge, or cleanup is implied by a green local suite.
 - Filesystem symlink/permission branches can behave differently across operating systems;
   a local Windows result alone does not establish Linux coverage.
 
-Implementation and static review are complete. Next step: separately authorize restore, build,
-.NET/JavaScript tests and coverage verification. Browser/live-host work and publication remain
-separate permissions. The execution ledger, Git history, and candidate-owned reviews are the
-continuation record.
+Implementation, static review and authorized integrated Windows verification are complete.
+Linux CI, browser/live-host work and publication remain separate verification/permission boundaries.
+The execution ledger, Git history and candidate-owned reviews are the continuation record.

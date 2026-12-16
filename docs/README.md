@@ -38,7 +38,7 @@ For contributors and coding agents:
 
 - [Development](development.md): project layout, local workflow, tests, and extension seams.
 - [Large-component refactoring analysis](plans/large-component-refactoring-draft.md): source-backed candidates and safety constraints.
-- [Refactoring execution plan](plans/large-component-refactoring-execution.md) and [ledger](plans/large-component-refactoring-progress.md): ten implemented candidate layers and static review evidence; runtime verification remains unrun.
+- [Refactoring execution plan](plans/large-component-refactoring-execution.md) and [ledger](plans/large-component-refactoring-progress.md): ten implemented candidate layers, static reviews, and passing integrated Windows build/test evidence.
 - [AGENTS.md](../AGENTS.md): mandatory repository constraints for coding agents.
 - [Text templates](../src/ReviewForge.Core/Templates/README.md): embedded prompts and comments.
 - [Review-policy evaluation](review-policy-evaluation.md): synthetic cases and live-model evaluation gates.
