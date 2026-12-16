@@ -54,6 +54,34 @@ public sealed class RunDetailPageTests
     }
 
     [Fact]
+    public async Task Confirmation_keeps_original_head_versions_and_preview_while_refresh_and_other_actions_are_blocked()
+    {
+        await using var c = Context(Details(Finding("approved"), Finding("hidden")));
+        var http = c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!;
+        http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/publish"))
+            .SetResult(new(200, JsonSerializer.SerializeToElement(new PublishSelectedDraftResult(true, null, []))));
+        var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
+        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".board-card").Count));
+        page.Find("button.post-selected").Click();
+        var frozen = page.FindComponent<RunPublicationConfirmation>().Instance.Request;
+        var preview = page.FindComponent<RunPublicationConfirmation>().Instance.Preview;
+        http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/details"))
+            .SetResult(new(200, JsonSerializer.SerializeToElement(Details(Finding("later")) with { ReviewedHeadSha = "later-head" })));
+        page.Find("input[type=search]").Input("nothing");
+        Assert.True(page.Find("[data-refresh-run]").HasAttribute("disabled"));
+        Assert.True(page.Find(".compare-findings").HasAttribute("disabled"));
+        await page.InvokeAsync(() => page.FindComponent<FindingWorkspace>().Instance.OnPublish.InvokeAsync());
+        Assert.Same(frozen, page.FindComponent<RunPublicationConfirmation>().Instance.Request);
+        Assert.Same(preview, page.FindComponent<RunPublicationConfirmation>().Instance.Preview);
+        Assert.Equal("head", frozen.HeadSha);
+        Assert.Equal(new[] { new PublishFindingSelection("approved", 3), new PublishFindingSelection("hidden", 3) }, frozen.Selections);
+        page.Find("button.confirm-publication").Click();
+        page.WaitForAssertion(() => Assert.Empty(page.FindAll("dialog")));
+        var call = Assert.Single(http.Invocations, i => i.Identifier == "send" && Equals(i.Arguments[2], $"/reviews/{Id:D}/publish"));
+        Assert.Same(frozen, call.Arguments[3]);
+    }
+
+    [Fact]
     public async Task Duplicate_assessment_is_visible_without_an_override_action()
     {
         var finding = Finding() with { Comparison = new("head", FindingComparisonStatus.Duplicate, [42], "Same underlying defect", DateTimeOffset.UtcNow) };
@@ -778,20 +806,28 @@ public sealed class RunDetailPageTests
         Assert.Equal(findings.Skip(100).Select(f => f.FindingId), retriedIds);
     }
 
-    [Fact]
-    public async Task Reconciliation_route_change_stops_later_chunks_and_ignores_the_old_response()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reconciliation_route_change_stops_later_chunks_and_ignores_the_old_response(bool completeFirstChunk)
     {
         var findings = Enumerable.Range(0, 201).Select(i => Finding($"unknown-{i:D3}") with { Published = null, PublicationUnknown = true }).ToArray();
         await using var c = Context(Details(findings));
         var http = c.JSInterop.TryGetModuleJSInterop("import", ["./dashboard-http.js"])!;
-        var pending = http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/reconcile"));
+        var pending = http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/reconcile")
+            && i.Arguments[3] is ReconcileDraftRequest request && request.FindingIds.Contains(findings[completeFirstChunk ? 100 : 0].FindingId));
+        if (completeFirstChunk)
+            http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/reconcile")
+                && i.Arguments[3] is ReconcileDraftRequest request && request.FindingIds.Contains(findings[0].FindingId))
+                .SetResult(new(200, JsonSerializer.SerializeToElement(new PublishSelectedDraftResult(false, "partial", [new(findings[0].FindingId, PublishFindingStatus.Unknown)]))));
         var next = Guid.NewGuid();
         http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{next:D}/details"))
             .SetResult(new(200, JsonSerializer.SerializeToElement(Details(Finding("new-route")) with { Status = Details().Status with { RunId = next } })));
         var page = c.Render<RunDetail>(p => p.Add(x => x.RunId, Id));
         page.WaitForAssertion(() => Assert.Single(page.FindAll("button.reconcile-publication")));
         page.Find("button.reconcile-publication").Click();
-        page.WaitForAssertion(() => Assert.Single(http.Invocations, i => i.Identifier == "send" && Equals(i.Arguments[2], $"/reviews/{Id:D}/reconcile")));
+        page.WaitForAssertion(() => Assert.Equal(completeFirstChunk ? 2 : 1, http.Invocations.Count(i => i.Identifier == "send" && Equals(i.Arguments[2], $"/reviews/{Id:D}/reconcile"))));
+        if (completeFirstChunk) page.WaitForAssertion(() => Assert.Contains("Unknown", page.Find("section[aria-label='Publication outcomes']").TextContent));
         page.Render(p => p.Add(x => x.RunId, next));
         page.WaitForAssertion(() => Assert.NotEmpty(page.FindAll(".board-card"))); page.Find(".board-card > button").Click();
         pending.SetResult(new(200, JsonSerializer.SerializeToElement(new PublishSelectedDraftResult(true, null,
@@ -799,7 +835,8 @@ public sealed class RunDetailPageTests
         await page.InvokeAsync(() => Task.CompletedTask);
         Assert.Empty(page.FindAll("section[aria-label='Publication outcomes']"));
         Assert.Empty(page.FindAll("button.reconcile-publication"));
-        Assert.Single(http.Invocations, i => i.Identifier == "send" && Equals(i.Arguments[2], $"/reviews/{Id:D}/reconcile"));
+        Assert.Equal(completeFirstChunk ? 2 : 1, http.Invocations.Count(i => i.Identifier == "send" && Equals(i.Arguments[2], $"/reviews/{Id:D}/reconcile")));
+        page.WaitForAssertion(() => Assert.Contains(http.Invocations, i => i.Identifier == "abort"));
         Assert.DoesNotContain(http.Invocations, i => i.Identifier == "send" && Equals(i.Arguments[2], $"/reviews/{Id:D}/publish"));
     }
 

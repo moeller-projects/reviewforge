@@ -7,6 +7,68 @@ public sealed class FindingWorkspaceStateTests
 {
     private static RunFindingDto Row(string id, string severity, string file) => new(id,
         new("RULE", id, severity, "bug", "claim", null, null, new(file, 1, 2), false), null, null, false, null, 0, false, null, false, false);
+    [Theory]
+    [InlineData(BrowserOutcome.Ok, FindingDecisionStatus.Saved, 4, true)]
+    [InlineData(BrowserOutcome.Ok, FindingDecisionStatus.Saved, 3, false)]
+    [InlineData(BrowserOutcome.Conflict, FindingDecisionStatus.Saved, 4, false)]
+    [InlineData(BrowserOutcome.Ok, FindingDecisionStatus.Conflict, 4, false)]
+    public void Individual_result_clears_only_a_confirmed_draft_without_advancing(BrowserOutcome outcome, FindingDecisionStatus status, long version, bool confirmed)
+    {
+        var state = new FindingWorkspaceState { FocusedId = "a" };
+        state.Drafts["a"] = new(3, FindingDecisionState.Rejected, "keep") { Dirty = true };
+        state.Drafts["b"] = new(3, FindingDecisionState.Rejected, "other") { Dirty = true };
+        Assert.Equal(confirmed, state.ApplyDecisionResult(new("a", "head", FindingDecisionState.Approved, null, 3), new(outcome, new(status, version, null))));
+        Assert.Equal(!confirmed, state.Drafts.ContainsKey("a"));
+        Assert.Equal("other", state.Drafts["b"].Reason);
+        Assert.Equal("a", state.FocusedId);
+        Assert.True(state.HasUnsaved);
+    }
+
+    [Theory]
+    [InlineData(BrowserOutcome.Ok)]
+    [InlineData(BrowserOutcome.Conflict)]
+    [InlineData(BrowserOutcome.Invalid)]
+    [InlineData(BrowserOutcome.NotFound)]
+    public void Batch_result_retains_malformed_success_and_unresolved_reasons_without_advancing(BrowserOutcome outcome)
+    {
+        var a = Row("a", "high", "a.cs") with { DecisionVersion = 3 };
+        var b = a with { FindingId = "b" };
+        var state = new FindingWorkspaceState { FocusedId = "b", Rejection = new("head", [a, b]) };
+        state.Rejection.SharedReason = "keep shared";
+        state.Rejection.Overrides["b"] = "keep override";
+        state.Drafts["a"] = new(3, FindingDecisionState.Rejected, "saved") { Dirty = true };
+        state.Drafts["b"] = new(3, FindingDecisionState.Rejected, "keep") { Dirty = true };
+        var request = new BatchFindingDecisionRequest("head", [new("a", 3, FindingDecisionState.Rejected, "reason"), new("b", 3, FindingDecisionState.Rejected, "reason")]);
+        Assert.True(state.ApplyBatchResult(request, new(outcome, new("partial", [new("a", BatchFindingDecisionStatus.Saved, 4), new("b", BatchFindingDecisionStatus.Saved, 5)]))));
+        Assert.Equal(new[] { BatchFindingDecisionStatus.Saved, BatchFindingDecisionStatus.Unknown }, state.Batch!.Items.Select(i => i.Status));
+        Assert.False(state.Drafts.ContainsKey("a"));
+        Assert.Equal("keep", state.Drafts["b"].Reason);
+        Assert.Equal("b", Assert.Single(state.Rejection.Entries).FindingId);
+        Assert.Equal("keep override", state.Rejection.EffectiveReason("b"));
+        Assert.Equal("b", state.FocusedId);
+        Assert.False(state.Complete);
+        Assert.True(state.HasUnsaved);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Unstructured_batch_does_not_confirm_any_draft(bool duplicate)
+    {
+        var state = new FindingWorkspaceState();
+        state.Drafts["a"] = new(3, FindingDecisionState.Approved, "keep") { Dirty = true };
+        var request = new BatchFindingDecisionRequest("head", [new("a", 3, FindingDecisionState.Approved, null), new("b", 3, FindingDecisionState.Approved, null)]);
+        BatchFindingDecisionItem[] items = duplicate ? [new("a", BatchFindingDecisionStatus.Saved, 4), new("a", BatchFindingDecisionStatus.Saved, 4)]
+            : [new("a", BatchFindingDecisionStatus.Saved, 4)];
+        Assert.False(state.ApplyBatchResult(request, new(BrowserOutcome.Ok, new(null, items))));
+        Assert.Equal("unconfirmed", state.Batch!.ErrorCode);
+        Assert.All(state.Batch.Items, i => Assert.Equal(BatchFindingDecisionStatus.Unknown, i.Status));
+        Assert.Equal("keep", state.Drafts["a"].Reason);
+        Assert.False(state.ApplyBatchResult(request, new(BrowserOutcome.NetworkError)));
+        Assert.Equal(2, state.Batch.Items.Count);
+        Assert.False(new FindingWorkspaceState().HasUnsaved);
+    }
+
     [Fact]
     public void Pending_scope_respects_filters_excludes_blocked_and_freezes_versions_without_selection()
     {
