@@ -24,8 +24,8 @@
 | C5 edit sessions | Committed on its layer (original `f2966189`, subject to upstack replay) | Fresh independent static review: approve, no findings | Not run — not authorized |
 | C6 native agent | Committed on its layer (original `63b45f05`, subject to upstack replay) | Fresh independent static review: approve, no findings | Not run — not authorized |
 | C7 trace encoding | Committed on its layer (original `64aa12d9`, subject to upstack replay) | Fresh independent static review: approve, no findings | Not run — not authorized |
-| C8 checkout eviction | Next: branch after replay | Pending | Not run — not authorized |
-| C9 verification | Pending | Pending | Not run — not authorized |
+| C8 checkout eviction | Committed on its layer (original `4dbda973`, subject to upstack replay) | Fresh independent static review: approve, no findings | Not run — not authorized |
+| C9 verification | Next: branch after replay | Pending | Not run — not authorized |
 | C10 run details | Pending | Pending | Not run — not authorized |
 
 ## Rulings and evidence
@@ -83,4 +83,10 @@
   Fresh independent static review approved full diff from `cdc242b2` without findings;
   whitespace clean. Runtime/platform/coverage unrun; cooperative deadline and permissions
   retain documented limitations. Original `64aa12d9` subject to local replay after ledger update.
+- C8 separated private/pooled/global-budget phases with invocation-local accounting and existing
+  policy/lease/cache metadata. Added ordering, failed-survivor/no-retry, reset/reacquisition,
+  measurement/accounting and missing-root characterizations. Independent static review approved
+  full diff from `313f3787` without findings; whitespace clean. Nonblocking gaps: direct metric
+  differences and exact cache-call timing assertions. Compiler/runtime/platform/coverage unrun.
+  Original `4dbda973` subject to local replay after this C1-owned ledger update.
 - Whole-change review: pending.
