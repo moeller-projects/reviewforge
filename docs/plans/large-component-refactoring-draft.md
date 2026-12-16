@@ -3,7 +3,8 @@
 For maintainers choosing the next behavior-preserving refactoring slices. This is the
 source-backed candidate inventory and initial draft approach. The separate
 [execution plan](large-component-refactoring-execution.md) covers the requested wave-one/two
-scope; stack topology and execution gates await approval.
+scope; the [ledger](large-component-refactoring-progress.md) records implementation, static reviews,
+and outstanding runtime verification.
 
 ## Baseline and scope
 

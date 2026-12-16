@@ -1,8 +1,9 @@
 # Execution plan: wave-one and wave-two component refactoring
 
-Status: approved for implementation. Scope: all ten candidates in the
-[analysis](large-component-refactoring-draft.md). The user selected layout A: one stack with ten
-candidate layers. Restore, builds, .NET tests, and JavaScript tests remain unauthorized.
+Status: all ten candidates implemented and committed, with individual and integrated static
+review approvals. See the [execution ledger](large-component-refactoring-progress.md) for evidence
+and unrun checks. The user selected layout A: one stack with ten candidate layers.
+Restore, builds, .NET tests, and JavaScript tests remain unauthorized.
 Audience: the maintainer approving the work and the agent executing it.
 
 ## Goal and boundaries
@@ -234,6 +235,7 @@ as a smoke test. No push, merge, or cleanup is implied by a green local suite.
 - Filesystem symlink/permission branches can behave differently across operating systems;
   a local Windows result alone does not establish Linux coverage.
 
-Next decision: choose the stack topology. After plan approval, execute all ten candidate slices
-without routine “continue?” pauses, stopping only for a safety/permission boundary or a blocking
-plan defect. The execution ledger, Git history, and candidate-owned reviews are the continuation record.
+Implementation and static review are complete. Next step: separately authorize restore, build,
+.NET/JavaScript tests and coverage verification. Browser/live-host work and publication remain
+separate permissions. The execution ledger, Git history, and candidate-owned reviews are the
+continuation record.
