@@ -25,8 +25,8 @@
 | C6 native agent | Committed on its layer (original `63b45f05`, subject to upstack replay) | Fresh independent static review: approve, no findings | Not run — not authorized |
 | C7 trace encoding | Committed on its layer (original `64aa12d9`, subject to upstack replay) | Fresh independent static review: approve, no findings | Not run — not authorized |
 | C8 checkout eviction | Committed on its layer (original `4dbda973`, subject to upstack replay) | Fresh independent static review: approve, no findings | Not run — not authorized |
-| C9 verification | Next: branch after replay | Pending | Not run — not authorized |
-| C10 run details | Pending | Pending | Not run — not authorized |
+| C9 verification | Committed on its layer (original `2122b2eb`, subject to upstack replay) | Fresh independent static review: approve, no findings | Not run — not authorized |
+| C10 run details | Next: branch after replay | Pending | Not run — not authorized |
 
 ## Rulings and evidence
 
@@ -89,4 +89,10 @@
   full diff from `313f3787` without findings; whitespace clean. Nonblocking gaps: direct metric
   differences and exact cache-call timing assertions. Compiler/runtime/platform/coverage unrun.
   Original `4dbda973` subject to local replay after this C1-owned ledger update.
+- C9 extracted guarded cached `FindingVerificationEvidence` and submitted-verdict observation/
+  application, retaining stage sequencing and ordinary/strict failure policy before mutation.
+  Added cache/slice/sanitization/interruption/strict-abort observations characterizations.
+  Fresh independent static review approved full diff from `0563e084` without findings;
+  whitespace clean. Nonblocking gap: direct deadline exhaustion and failure/duration/rejection
+  telemetry assertions. Runtime/platform/coverage unrun. Original `2122b2eb` subject to replay.
 - Whole-change review: pending.
