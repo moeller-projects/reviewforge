@@ -72,9 +72,10 @@ assignments in PowerShell. Replace placeholders before starting.
    dotnet run --project src/ReviewForge.Service
    ```
 
-4. Open `https://localhost:9090/` and sign in with a configured API key. To inspect a draft
-   without automatic PR-host writes, enable `VerifyFindings__Enabled=true` before startup,
-   then choose **Draft review**. Normal review can publish comments and change votes.
+4. Open `https://localhost:9090/` and sign in with a configured API key. Choose **Draft review**
+   to inspect findings without automatic PR-host writes. Finding verification is optional;
+   enable it with `VerifyFindings__Enabled=true` before startup. Normal review can publish
+   comments and change votes.
 
 The shipped file schedules discovery every 15 minutes but uses a non-authorizing placeholder
 creator ID. Configure that policy deliberately. CLI request arguments do not replace the
@@ -85,8 +86,8 @@ and TLS requirements. Never disable certificate verification.
 
 ## PR review dashboard
 
-Use **New review** to choose Draft (default) or Normal. Drafts require verification and do
-not publish automatically. On a completed draft, inspect evidence, approve/reject/defer,
+Use **New review** to choose Draft (default) or Normal. Drafts optionally verify findings and
+never publish automatically. On a completed draft, inspect evidence, approve/reject/defer,
 then separately confirm **Post approved to Azure DevOps**. Approval is not verification;
 unknown publication outcomes require reconciliation.
 
