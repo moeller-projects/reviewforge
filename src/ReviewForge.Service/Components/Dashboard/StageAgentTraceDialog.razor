@@ -4,11 +4,13 @@
 @if (_Open)
 {
     <WorkbenchDialog Label="@($"Agent trace · {StageLabels.Label(Stage)}")" CssClass="stage-trace-dialog" ReturnFocusId="@_TriggerId" aria-live="off" aria-atomic="false">
-        <header class="hstack">
-            <h2>Agent trace · @StageLabels.Label(Stage)</h2>
+        <header class="agent-trace-header">
+            <div>
+                <h2>@StageLabels.Label(Stage)</h2>
+                <p>Agent trace <span>@RunKind</span></p>
+            </div>
             <button type="button" data-dialog-cancel autofocus @onclick="() => _Open = false">Close trace</button>
         </header>
-        <p class="worklist-muted">Run <code>@RunId</code> · @RunKind · <code>@Stage</code></p>
         <StageAgentTraceView RunId="RunId" Stage="@Stage" RunKind="RunKind" />
     </WorkbenchDialog>
 }

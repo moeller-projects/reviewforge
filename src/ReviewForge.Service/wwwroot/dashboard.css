@@ -242,17 +242,55 @@ dt { color: var(--rf-muted); } dd { margin: 0; }
 .execution-inspector h3 { margin-top: 0; }
 .execution-inspector dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px 12px; font-size: .8667rem; }
 .execution-inspector dd { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.stage-trace-dialog { width: min(1120px, calc(100% - 32px)); }
-.stage-trace-dialog > header { justify-content: space-between; align-items: start; gap: 12px; flex-wrap: wrap; }
-.stage-agent-trace { min-width: 0; }
-.agent-trace-messages { display: grid; gap: 16px; max-height: 60dvh; overflow: auto; list-style: none; padding: 12px; margin: 16px 0; }
-.agent-trace-message { justify-self: start; width: min(100%, 80ch); min-width: 0; padding: 16px; border: 1px solid var(--rf-line); border-radius: 8px; background: var(--rf-surface); }
-.agent-trace-message[data-role='user'] { justify-self: end; background: var(--rf-selected); }
-.agent-trace-message:is([data-role='tool'], [data-role='system'], [data-role='unsupported']) { width: 100%; background: var(--rf-raised); }
-.agent-trace-message > header { justify-content: space-between; gap: 12px; font-size: .8667rem; }
-.agent-trace-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 12px 0 0; }
-.agent-trace-message > details { margin-top: 12px; }
-.agent-trace-message .code-panel { margin: 12px 0; }
+.stage-trace-dialog { width: min(1040px, calc(100% - 32px)); height: min(900px, calc(100dvh - 48px)); padding: 0; overflow: hidden; }
+.stage-trace-dialog[open] { display: flex; flex-direction: column; }
+.stage-trace-dialog > .agent-trace-header { display: flex; flex-direction: row; justify-content: space-between; align-items: start; flex-shrink: 0; gap: 12px; margin: 0; padding: 20px 24px; border-bottom: 1px solid var(--rf-line); background: var(--rf-surface); }
+.agent-trace-header h2 { margin: 0; font-size: 1.6rem; line-height: 1.3; }
+.agent-trace-header p { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 4px 0 0; color: var(--rf-muted); font-size: .8667rem; }
+.agent-trace-header p span { padding-left: 16px; border-left: 1px solid var(--rf-line); }
+.stage-agent-trace { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.stage-agent-trace[aria-busy='true']::before { content: none; }
+.agent-trace-toolbar { display: flex; justify-content: space-between; align-items: start; flex-shrink: 0; gap: 12px; padding: 16px 24px; background: var(--rf-surface); border-bottom: 1px solid var(--rf-line); }
+.agent-trace-toolbar strong { font-size: .9333rem; }
+.agent-trace-toolbar p { max-width: 72ch; margin: 4px 0 0; color: var(--rf-muted); font-size: .8667rem; }
+.agent-trace-toolbar button { flex-shrink: 0; }
+.agent-trace-output { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 20px 24px; }
+.stage-agent-trace :focus-visible { outline-offset: -2px; }
+.agent-trace-record { max-width: 88ch; margin-inline: auto; }
+.agent-trace-overview { display: flex; align-items: start; flex-wrap: wrap; justify-content: space-between; gap: 8px 20px; font-size: .8667rem; }
+.agent-trace-facts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; color: var(--rf-muted); }
+.agent-trace-outcome { padding: 3px 8px; border-radius: 4px; background: var(--rf-raised); color: var(--rf-ink); }
+.agent-trace-outcome.outcome-failed { color: var(--rf-error); background: var(--rf-error-bg); }
+.agent-trace-outcome.outcome-cancelled { color: var(--rf-warning); background: var(--rf-warning-bg); }
+.agent-trace-pass, .agent-trace-about, .agent-trace-payload { border: 0; border-radius: 0; background: transparent; }
+:is(.agent-trace-pass, .agent-trace-about, .agent-trace-payload) > summary { justify-content: flex-start; gap: 8px; min-height: 40px; padding: 8px 0; border: 0; font-size: .8667rem; color: var(--rf-muted); }
+:is(.agent-trace-pass, .agent-trace-about, .agent-trace-payload) > summary::after { order: -1; }
+.agent-trace-pass { max-width: 100%; }
+.agent-trace-pass[open] { flex-basis: 100%; }
+.agent-trace-pass dl { margin: 8px 0 0; }
+.agent-trace-redaction { margin: 8px 0 20px; color: var(--rf-muted); font-size: .8rem; }
+.agent-trace-messages { list-style: none; padding: 0; margin: 0; }
+.agent-trace-message { min-width: 0; margin: 0; padding: 20px 0; border-top: 1px solid var(--rf-line); }
+.agent-trace-message > header { display: flex; align-items: baseline; gap: 12px; font-size: .8667rem; }
+.agent-trace-message[data-role='assistant'] > header strong { color: var(--rf-accent); }
+.agent-trace-message:is([data-role='tool'], [data-role='system'], [data-role='unsupported']) { padding-block: 12px; }
+.agent-trace-text { max-width: 76ch; white-space: pre-wrap; overflow-wrap: anywhere; margin: 12px 0 0; line-height: 1.7; }
+.agent-trace-payload { margin: 8px 0 0; }
+.agent-trace-payload > summary { color: var(--rf-ink); overflow-wrap: anywhere; }
+.agent-trace-payload .code-panel { margin: 4px 0 12px; }
+.agent-trace-payload .snippet-body { display: block; }
+.agent-trace-about { flex-shrink: 0; max-height: 32dvh; overflow: auto; padding: 4px 24px; border-top: 1px solid var(--rf-line); background: var(--rf-surface); }
+.agent-trace-about p, .agent-trace-about dl { max-width: 76ch; margin: 8px 0 16px; font-size: .8667rem; color: var(--rf-muted); }
+.agent-trace-empty { padding-block: 24px; color: var(--rf-muted); }
+@media (max-width: 600px) {
+    .stage-trace-dialog { width: calc(100% - 16px); height: calc(100dvh - 16px); max-height: calc(100dvh - 16px); }
+    .stage-trace-dialog > .agent-trace-header { padding: 16px; }
+    .agent-trace-header h2 { font-size: 1.3rem; }
+    .agent-trace-toolbar { flex-wrap: wrap; padding: 12px 16px; }
+    .agent-trace-output { padding: 16px; }
+    .agent-trace-about { padding-inline: 16px; }
+    .agent-trace-pass dl, .agent-trace-about dl { grid-template-columns: 1fr; gap: 4px; }
+}
 .execution-table { font-variant-numeric: tabular-nums; table-layout: fixed; }
 .execution-table th, .execution-table td { padding: 10px 8px; vertical-align: top; overflow-wrap: anywhere; }
 .execution-table th:first-child { width: 30%; }

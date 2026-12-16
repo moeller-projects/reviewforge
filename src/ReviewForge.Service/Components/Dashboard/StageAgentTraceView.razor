@@ -3,23 +3,25 @@
 @implements IAsyncDisposable
 @inject IJSRuntime JS
 
-<section class="stage-agent-trace" aria-label="Local agent trace · @StageLabels.Label(Stage)" @ref="_Root">
-    <p class="worklist-muted">Choose the local root trace folder (AgentTrace:Directory) once per page. The viewer finds the newest valid pass matching this run, kind and stage automatically when opened. The folder must be accessible on this computer; it cannot browse the Service's filesystem remotely. Collection is opt-in; exports must already exist. Files stay in this browser: no upload, server read, or browser storage.</p>
-    <div class="hstack">
-        <button type="button" data-trace-connect disabled="@(!_Ready)">Choose trace folder</button>
-        <button type="button" data-trace-find disabled="@(!_Ready)">Find latest matching trace</button>
-        <button type="button" data-trace-forget disabled="@(!_Ready)">Forget trace folder</button>
+<section class="stage-agent-trace" aria-label="Agent trace: @StageLabels.Label(Stage)" @ref="_Root">
+    <div class="agent-trace-toolbar">
+        <div>
+            <strong>Latest recorded pass</strong>
+            <p data-trace-status role="status" aria-live="polite">@(_Unavailable ? "Trace viewer unavailable. Close and reopen the trace to try again." : "Connecting to the trace viewer…")</p>
+        </div>
+        <button type="button" data-trace-find disabled="@(!_Ready)">Refresh trace</button>
     </div>
-    <p class="worklist-muted">Folder access requires a supporting browser and read permission. Or open one exported pass JSON manually (up to 8 MiB), including an older pass.</p>
-    <p class="worklist-muted">Read-only chat: message text is visible; tool payloads and reasoning summaries are expandable. Retained session history, not exact requests or proof of stage completion. Separately configured system instructions are not included. Reasoning summaries are provider-exposed text, not hidden chain-of-thought. Treat all content as sensitive.</p>
-    <div class="hstack">
-        <label>Open local trace JSON <input type="file" accept=".json,application/json" data-trace-file disabled="@(!_Ready)" /></label>
-        <button type="button" data-trace-clear disabled="@(!_Ready)">Clear local trace</button>
-    </div>
-    <p class="worklist-muted" data-trace-status role="status" aria-live="polite"></p>
-    @if (_Unavailable) { <p class="notice" role="status">Local trace viewer unavailable. Reopen the run or inspect the export in a trusted local editor.</p> }
     @* JavaScript owns this empty subtree; trace content must never enter circuit state. *@
-    <div data-trace-output></div>
+    <div class="agent-trace-output" data-trace-output role="region" aria-label="Retained agent history" tabindex="0"></div>
+    <details class="agent-trace-about">
+        <summary>About this trace</summary>
+        <p>Read-only retained session history, not exact requests or proof of stage completion. Tool payloads and reasoning summaries are expandable. Separately configured system instructions are not included. Reasoning summaries are provider-exposed text, not hidden chain-of-thought.</p>
+        <p>Loaded from private exports on the Service. Content is sensitive, even after redaction. Nothing is saved in browser storage.</p>
+        <dl class="run-context-metadata">
+            <dt>Run</dt><dd><code>@RunId</code></dd>
+            <dt>Stage</dt><dd><code>@Stage</code></dd>
+        </dl>
+    </details>
 </section>
 
 @code {
@@ -59,6 +61,6 @@
             if (_Controller is not null) { await _Controller.InvokeVoidAsync("dispose"); await _Controller.DisposeAsync(); }
             if (_Module is not null) await _Module.DisposeAsync();
         }
-        catch (JSDisconnectedException) { /* The retired document owns its remaining local content. */ }
+        catch (JSDisconnectedException) { /* The retired document owns its remaining content. */ }
     }
 }

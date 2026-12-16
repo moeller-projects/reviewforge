@@ -22,6 +22,102 @@ public sealed class FileAgentTraceWriterTests : IDisposable
     private string MarkdownPath(AgentTrace trace) => Path.ChangeExtension(JsonPath(trace), ".md");
 
     [Fact]
+    public async Task ReadsNewestMatchingPassIncludingFailuresWithDeterministicTies()
+    {
+        var writer = new FileAgentTraceWriter(_Root);
+        var first = Trace();
+        var latest = first with { PassId = Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff"),
+            StartedAtUtc = first.StartedAtUtc.AddMinutes(1), EndedAtUtc = first.EndedAtUtc.AddMinutes(1), Outcome = "failed" };
+        foreach (var value in new[] { latest, first, latest with { PassId = Guid.NewGuid(), Stage = "VerifyFindings" },
+                     latest with { PassId = Guid.NewGuid(), RunKind = "Resolve" },
+                     latest with { PassId = Guid.NewGuid(), RunId = Guid.NewGuid() },
+                     latest with { PassId = Guid.Empty },
+                     latest with { PassId = Guid.NewGuid(), EndedAtUtc = first.EndedAtUtc } })
+            await writer.WriteAsync(value, TestContext.Current.CancellationToken);
+        var result = await writer.ReadLatestAsync(first.RunId, AgentTraceStage.ExecuteReasoning,
+            ReviewForge.Core.Domain.RunKind.Review, TestContext.Current.CancellationToken);
+        Assert.Equal(latest.PassId, result!.PassId);
+        Assert.Equal("failed", result.Outcome);
+        Assert.Equal(first.Messages[0].Contents[0].Text, result.Messages[0].Contents[0].Text);
+        Assert.Null(await writer.ReadLatestAsync(first.RunId, AgentTraceStage.ApplyFixes,
+            ReviewForge.Core.Domain.RunKind.Review, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task ReadIgnoresMissingExpiredMalformedAndUncorrelatedExports()
+    {
+        var writer = new FileAgentTraceWriter(_Root);
+        var trace = Trace();
+        Assert.Null(await writer.ReadLatestAsync(trace.RunId, AgentTraceStage.ExecuteReasoning,
+            ReviewForge.Core.Domain.RunKind.Review, TestContext.Current.CancellationToken));
+        await writer.WriteAsync(trace, TestContext.Current.CancellationToken);
+        var original = await File.ReadAllTextAsync(JsonPath(trace), TestContext.Current.CancellationToken);
+        foreach (var json in new[] { "null", "{}", "{", original.Replace("\"schemaVersion\":1", "\"schemaVersion\":2"),
+                     original.Replace("retained-session-history", "raw-session"),
+                     original.Replace(trace.PassId.ToString(), Guid.NewGuid().ToString()),
+                     original.Replace("\"messages\":[", "\"messages\":null,\"ignored\":["),
+                     original.Replace("\"profile\":\"Full\"", "\"profile\":null"),
+                     original.Replace("\"role\":\"user\"", "\"role\":\"raw-sdk\""),
+                     original.Replace("\"kind\":\"text\"", "\"kind\":\"raw-sdk\"") })
+        {
+            await File.WriteAllTextAsync(JsonPath(trace), json, TestContext.Current.CancellationToken);
+            Assert.Null(await writer.ReadLatestAsync(trace.RunId, AgentTraceStage.ExecuteReasoning,
+                ReviewForge.Core.Domain.RunKind.Review, TestContext.Current.CancellationToken));
+        }
+        await File.WriteAllTextAsync(JsonPath(trace), original, TestContext.Current.CancellationToken);
+        File.SetLastWriteTimeUtc(JsonPath(trace), DateTime.UtcNow.AddDays(-4));
+        Assert.Null(await writer.ReadLatestAsync(trace.RunId, AgentTraceStage.ExecuteReasoning,
+            ReviewForge.Core.Domain.RunKind.Review, TestContext.Current.CancellationToken));
+        Assert.True(File.Exists(JsonPath(trace)));
+    }
+
+    [Theory]
+    [InlineData("entries")]
+    [InlineData("file")]
+    [InlineData("bytes")]
+    public async Task ReadLimitsRefusePartialSelection(string limit)
+    {
+        var writer = new FileAgentTraceWriter(_Root);
+        var trace = Trace();
+        await writer.WriteAsync(trace, TestContext.Current.CancellationToken);
+        if (limit == "entries")
+            for (var i = 0; i < 512; i++) await File.WriteAllTextAsync(Path.Combine(Run(trace), $"note-{i}"), "", TestContext.Current.CancellationToken);
+        else
+        {
+            var size = limit == "file" ? 8 * 1024 * 1024 + 1 : 8 * 1024 * 1024;
+            for (var i = 0; i < (limit == "file" ? 1 : 5); i++)
+            {
+                await using var stream = File.Create(Path.Combine(Run(trace), $"{Guid.NewGuid():N}.json"));
+                stream.SetLength(size);
+            }
+        }
+        await Assert.ThrowsAsync<IOException>(() => writer.ReadLatestAsync(trace.RunId, AgentTraceStage.ExecuteReasoning,
+            ReviewForge.Core.Domain.RunKind.Review, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task ReadRejectsLinkedRunDirectoryAndHonorsCancellation()
+    {
+        var writer = new FileAgentTraceWriter(_Root);
+        var trace = Trace();
+        await writer.WriteAsync(trace, TestContext.Current.CancellationToken);
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => writer.ReadLatestAsync(trace.RunId,
+            AgentTraceStage.ExecuteReasoning, ReviewForge.Core.Domain.RunKind.Review, cancelled.Token));
+        if (OperatingSystem.IsWindows()) return; // Windows link creation requires an operator privilege.
+        var linkId = Guid.NewGuid();
+        var link = Path.Combine(_Root, linkId.ToString("N"));
+        Directory.CreateSymbolicLink(link, Run(trace));
+        try
+        {
+            await Assert.ThrowsAsync<IOException>(() => writer.ReadLatestAsync(linkId, AgentTraceStage.ExecuteReasoning,
+                ReviewForge.Core.Domain.RunKind.Review, TestContext.Current.CancellationToken));
+        }
+        finally { Directory.Delete(link); }
+    }
+
+    [Fact]
     public async Task WritesSameOrderedContentWithCoverageAndSafeGeneratedNames()
     {
         var trace = Trace();

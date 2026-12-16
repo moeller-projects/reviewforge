@@ -9,7 +9,7 @@ namespace ReviewForge.Service.Tests;
 public sealed class StageAgentTraceViewTests
 {
     [Fact]
-    public void Viewer_is_browser_only_and_attaches_only_identifiers_to_its_owned_DOM()
+    public void Viewer_requests_server_trace_with_only_run_context_and_no_file_picker()
     {
         using var c = new BunitContext();
         c.JSInterop.Mode = JSRuntimeMode.Loose;
@@ -18,13 +18,11 @@ public sealed class StageAgentTraceViewTests
         var page = c.Render<StageAgentTraceView>(p => p.Add(x => x.RunId, runId)
             .Add(x => x.Stage, "ExecuteReasoning").Add(x => x.RunKind, RunKind.ReviewDraft));
         Assert.Contains("Analyze changes", page.Find("section.stage-agent-trace").GetAttribute("aria-label"));
-        Assert.Contains("stay in this browser", page.Markup);
         Assert.Contains("not exact requests", page.Markup);
-        Assert.Equal(".json,application/json", page.Find("input[type='file']").GetAttribute("accept"));
-        Assert.False(page.Find("input[type='file']").HasAttribute("disabled"));
-        Assert.Equal("Choose trace folder", page.Find("[data-trace-connect]").TextContent);
-        Assert.Equal("Find latest matching trace", page.Find("[data-trace-find]").TextContent);
-        Assert.Equal("Forget trace folder", page.Find("[data-trace-forget]").TextContent);
+        Assert.Empty(page.FindAll("input[type='file']"));
+        Assert.Equal("Refresh trace", page.Find("[data-trace-find]").TextContent);
+        Assert.False(page.Find("[data-trace-find]").HasAttribute("disabled"));
+        Assert.Contains("About this trace", page.Find("details summary").TextContent);
         Assert.NotNull(page.Find("[data-trace-output]"));
         Assert.NotNull(page.Find("[data-trace-status][role='status']"));
         var attach = Assert.Single(c.JSInterop.Invocations, i => i.Identifier == "attach");
@@ -113,7 +111,8 @@ public sealed class StageAgentTraceViewTests
         Assert.Equal("ExecuteReasoning", viewer.Stage);
         Assert.Equal(RunKind.ReviewDraft, viewer.RunKind);
         Assert.Equal(trigger.Id, dialogs.Invocations["open"].Single().Arguments[1]);
-        Assert.NotNull(page.Find("dialog input[type='file']"));
+        Assert.Empty(page.FindAll("dialog input[type='file']"));
+        Assert.NotNull(page.Find("dialog [data-trace-find]"));
         page.Find("[data-dialog-cancel]").Click();
         Assert.Empty(page.FindAll("dialog"));
         Assert.Empty(page.FindComponents<StageAgentTraceView>());
@@ -136,9 +135,9 @@ public sealed class StageAgentTraceViewTests
         var page = c.Render<StageAgentTraceView>(p => p.Add(x => x.RunId, Guid.NewGuid())
             .Add(x => x.Stage, "ExecuteReasoning").Add(x => x.RunKind, RunKind.Review));
         Assert.Single(module.Invocations, invocation => invocation.Identifier == "attach");
-        Assert.True(page.Find("input[type='file']").HasAttribute("disabled"));
+        Assert.True(page.Find("[data-trace-find]").HasAttribute("disabled"));
         Assert.DoesNotContain("private error", page.Markup);
-        if (!disconnected) Assert.Contains("Local trace viewer unavailable", page.Markup);
+        if (!disconnected) Assert.Contains("Trace viewer unavailable", page.Markup);
     }
 
     [Fact]

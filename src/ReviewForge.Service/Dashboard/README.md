@@ -117,30 +117,28 @@ Select a stage button with Up/Down or Home/End, or use the previous/next failed-
 Explicit Copy run ID / Copy trace ID buttons announce success or offer manual copy if browser
 clipboard access fails. This surface never includes raw run errors or configuration.
 
-The dashboard records no agent conversation transcripts; only stage evidence above is retained.
+The dashboard records no agent conversation transcripts in the database; opt-in traces remain private files.
 `StageAgentTraceDialog`, keyed by run and stage, places **View agent trace** beside the inspector's
-technical details for the four agent stages. It opens the existing `WorkbenchDialog` with explicit
-run/stage context and mounts `StageAgentTraceView` only while open. Close/Escape dispose the viewer;
-focus returns to the trigger when present. The dialog opts out of the parent inspector's live
-announcements; only its bounded file-load status is live. `dashboard-agent-trace.js` owns the output
-subtree and a shared browser-only trace service. `createTraceBrowser` keeps one explicitly granted
-read-only directory handle in page memory. It queries permission without prompting, opens only the
-run-ID subdirectory, and scans at most 512 entries/32 MiB of generated JSON exports (8 MiB per file).
-Matching schema/run/kind/stage/pass-ID exports are ranked by start time, end time, then pass ID;
-search limits refuse partial selection. Unreadable/oversized exports are reported as skipped.
-Opening another modal reuses the handle and searches afresh, not cached trace content. Choose/find/
-forget controls stay in JS to preserve picker user activation; no content or handle crosses interop.
-Clear/close/disposal retire reads; forgetting also retires searches against the old handle. Browser
-permission denial/unsupported access retains the manual file picker. Handles are not persisted,
-permissions are not requested automatically, and there is no background filesystem watcher.
-All reads validate schema/version, run/kind/stage correlation and bounded message/content shape.
-Retained messages render as a read-only chat with visible user/assistant text and distinct role
-labels; tool payloads and provider-exposed reasoning summaries are expandable. Theme tokens
-and existing code panels provide the styling. Content uses `textContent`, never HTML/Markdown
-evaluation. No file content crosses JS interop, HTTP, circuit state, logs or browser storage;
-only run/kind/stage identifiers enter JS.
-There is no Service-side trace-directory reader, trace endpoint or transcript database. Keep this browser-only boundary when
-changing the viewer. Exports remain sensitive and are not completion or replay evidence.
+technical details for the four agent stages. It uses `WorkbenchDialog` and mounts `StageAgentTraceView`
+only while open. Close/Escape dispose the viewer; focus returns to the trigger when present. The dialog
+opts out of parent live announcements; only its short load status is live.
+
+`dashboard-agent-trace.js` requests `/reviews/{runId}/agent-trace/{stage}` on open and **Refresh trace**,
+with same-origin credentials, no-store caching, bounded streamed reads and no background polling.
+Only run/kind/stage identifiers enter interop. `FileAgentTraceWriter.ReadLatestAsync` shares the
+writer's private-root/link guards and gate, searches one generated run directory, validates the
+sanitized export schema/correlation, and returns a typed projection, never raw JSON or host paths.
+See [API bounds and states](../../../docs/api.md#agent-trace-reads). Run details and durable diagnostics
+remain unchanged. Collection-disabled mode performs no directory reads.
+
+Messages form one chronological reading column. Outcome/profile/count stay visible; **Pass details**
+contains identifiers/times and **About this trace** holds capture limitations. Tool payloads and
+provider-exposed reasoning summaries use native disclosures and the existing code panels. Theme
+and typography come from the dashboard tokens. Content uses `textContent`, never HTML/Markdown
+evaluation. Trace content crosses only the authenticated HTTP read, not JS interop, circuit state,
+application logs or browser storage. Disposal aborts reads, rejects stale responses and clears the
+owned DOM. No folder handles, file pickers, trace cache or transcript database are added.
+Exports remain sensitive and are not completion or replay evidence.
 
 Stage inspectors show provider-reported input/output/total tokens; missing usage is unavailable,
 not zero. The page-only cost calculator applies input/output USD-per-million rates to recorded usage.

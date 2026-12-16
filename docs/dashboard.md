@@ -174,6 +174,7 @@ is an alternative **only** for these API endpoints:
 | `GET /reviews/{runId}` | Safe status read-through from tracker, queue, then durable run. |
 | `GET /reviews/{runId}/details` | Finding payloads, verification evidence, human decisions, and publication audit. |
 | `GET /reviews/{runId}/model-calls?after=0&count=50` | Terminal-only metadata pages; active, legacy, expired, truncated, incomplete and observed-empty states are explicit. |
+| `GET /reviews/{runId}/agent-trace/{stage}` | Explicit, no-store read of the latest retained sanitized export matching the run's kind and stage; see [trace reads](api.md#agent-trace-reads). |
 | `POST /reviews/{runId}/decisions` | Save a revision-scoped decision using its expected version. |
 | `POST /reviews/{runId}/decisions/batch` | Save 1–500 explicit unique findings with per-item versions and outcomes under one PR claim. |
 | `GET /reviews/{runId}/decisions/history?findingId=…` | Latest 100 immutable decisions for one run-local finding, loaded on demand. |
@@ -416,41 +417,33 @@ Planned stages are separate and do not prove execution.
 
 For **Analyze changes**, **Verify findings**, **Triage comments**, and **Apply fixes**, the stage
 inspector offers **View agent trace** next to its **Technical details** section. The button opens a
-modal labeled with the selected stage and run. Inside it, choose **Choose trace folder** and grant
-read access to the local root [trace directory](operations.md#local-agent-traces), containing the
-`<runId:N>` folders. The browser searches only the selected run's directory and automatically opens
-the newest valid JSON matching run ID, run kind and stage. Newest means latest pass start time,
-then end time, then pass ID as a deterministic tie-breaker; failed/cancelled passes are not replaced
-by older successful ones. The selected pass ID, outcome and matching-pass count remain visible.
+modal labeled with the selected stage. Opening it explicitly requests the newest matching private
+export from the Service's [trace directory](operations.md#local-agent-traces); no local folder or
+file selection is needed. The backend searches only the requested run's directory and matches its
+recorded run kind and stage. Newest means latest pass start time, then end time, then pass ID as a
+deterministic tie-breaker; a newer failed/cancelled pass is never replaced by an older successful one.
 
-The folder handle is shared by subsequent stage modals in this page's memory, not saved in application
-browser storage or sent to the Service. Closing a modal clears its content but retains this handle.
-**Find latest matching trace** searches again after an export; there is no background polling.
-**Forget trace folder** drops the handle and clears the view, but does not revoke browser permissions
-or delete files. A full page reload requires choosing the folder again. Folder picking requires a
-supporting browser (typically Chromium/Edge), HTTPS and explicit user permission; automatic searches
-check existing read permission without prompting. Unsupported/denied access keeps manual selection
-available. The browser can read only a directory accessible on the user's computer, not a remote
-Service filesystem. Obtain copies/mounts through your approved private operator file-access procedure.
+**Refresh trace** searches again after an export; there is no background polling. Disabled collection,
+missing/expired exports and read failures have distinct messages. Collection remains opt-in, and
+missing exports are not proof that the stage did not run. Searches refuse partial results on read
+or budget failures; see [trace-read bounds](api.md#agent-trace-reads). For older passes or runs above
+these limits, an operator can still inspect the private exports directly in a trusted editor.
+**Close trace**, Escape, or switching run/stage aborts pending requests and clears the viewer.
+Closing restores focus to its button when that button still exists.
 
-Each search visits at most 512 entries and reads at most 32 MiB in that run directory. Only generated
-pass-ID JSON names are considered, with an 8 MiB per-file limit and pass-ID/filename agreement.
-Oversized or unreadable files are reported as skipped; a search-budget refusal never selects an
-arbitrary partial result. Missing exports are not proof that the stage did not run.
-**Open local trace JSON** remains available for an older pass or a run exceeding search limits;
-manual files must also match run ID, run kind and stage. **Close trace**, Escape, or switching
-run/stage clears the viewer. Closing restores focus to its button when that button still exists.
+Outcome, profile and message count appear above a chronological reading column. **Pass details**
+exposes the pass ID and UTC times; **About this trace** holds run/stage identifiers and capture
+limitations. User and assistant text is visible with role labels; tool calls/results and
+provider-exposed reasoning summaries are expandable. All content is plain text, not evaluated
+HTML/Markdown. There is no message composer or agent interaction. Missing tool results, truncation
+and reported redaction are explicit. Omission counts are lower bounds; redaction does not guarantee
+removal of all secrets. History is not an exact request log, hidden chain-of-thought, or proof of
+stage/run completion.
 
-Pass outcome/profile/times appear above a read-only chat. User and assistant text is visible in
-role-labeled bubbles, in retained chronological order. Tool/system messages are visually distinct;
-expand tool calls/results or provider-exposed reasoning summaries to inspect their payloads and
-call IDs. All content is plain text, not evaluated HTML/Markdown. There is no message composer or
-agent interaction. Missing tool results, truncation and reported redaction are explicit. Omission
-counts are lower bounds; redaction does not guarantee removal of all secrets.
-History is not an exact request log, hidden chain-of-thought, or proof of stage/run completion.
-The readable content stays in a JavaScript-owned browser view: it is not uploaded, sent to the
-Blazor circuit, logged or saved to browser storage. **Clear local trace** removes it from the view;
-it does not delete the original file. Viewing is explicit and adds no transcript API or database.
+The authenticated endpoint serves only the sanitized export projection with `Cache-Control: no-store`,
+never arbitrary paths or raw SDK sessions. Readable content stays in a JavaScript-owned browser view,
+not the Blazor circuit, application logs or browser storage. Closing does not delete the original
+file. Viewing adds no transcript database and never authorizes replay.
 
 ### Aggregate token-cost estimates
 
@@ -574,10 +567,10 @@ missing model provenance stays unavailable. Raw prompts, configuration objects, 
 messages are not diagnostic payloads.
 
 Execution does not record agent conversation transcripts. The execution inspector shows stage
-outcomes, timings and provider-reported token usage; no conversation content is retained,
-searchable or downloadable through the Service/API. Separately opt-in
-[local agent traces](operations.md#local-agent-traces) remain private files. The explicit local-file
-viewer described above reads only a user-selected JSON export in the browser, without uploading it.
+outcomes, timings and provider-reported token usage, not conversation content. Separately opt-in
+[local agent traces](operations.md#local-agent-traces) remain private files. The explicit trace
+viewer described above reads bounded sanitized exports through an authenticated, no-store endpoint;
+there is no transcript database or general filesystem browser.
 Historical metadata remains readable through the legacy model-calls
 API; new runs no longer create those profiles. [Model-call profiling](model-profiling.md)
 documents the legacy format and the compatibility behavior for missing profiles.

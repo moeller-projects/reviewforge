@@ -4,6 +4,8 @@ using Microsoft.Extensions.Options;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
+using ReviewForge.Core.Reasoning;
+using ReviewForge.Infrastructure.Filesystem;
 
 namespace ReviewForge.Service;
 
@@ -15,6 +17,7 @@ public sealed record SubmitReviewRequest(
     bool ForceReview = false);
 
 public sealed record SubmitReviewResponse(Guid RunId, string StatusUrl);
+public sealed record AgentTraceResponse(string State, AgentTrace? Trace = null);
 
 /// <summary>409 body: another review owns the PR; the competing run id is exposed for clients.</summary>
 public sealed record ConflictResponse(string Error, Guid? RunId);
@@ -87,6 +90,15 @@ public static class Endpoints
             .Produces<ModelProfilePage>()
             .Produces<TechnicianErrorResponse>(400)
             .Produces<TechnicianErrorResponse>(404);
+
+        reviews.MapGet("/{runId:guid}/agent-trace/{stage}", GetAgentTrace)
+            .WithMetadata(new DashboardSessionAccess())
+            .RequireRateLimiting(ApiKeyOptions.StatusPolicy)
+            .WithSummary("Read the latest retained agent trace for one run and stage")
+            .Produces<AgentTraceResponse>()
+            .Produces<TechnicianErrorResponse>(400)
+            .Produces<TechnicianErrorResponse>(404)
+            .Produces<TechnicianErrorResponse>(503);
 
         reviews.MapGet("/{runId:guid}/details", GetRunDetails)
             .WithMetadata(new DashboardSessionAccess())
@@ -192,6 +204,28 @@ public static class Endpoints
         return page.State == ModelProfilePage.LegacyUnavailable
             ? TypedResults.Ok(new ModelProfilePage(ModelProfilePage.ProfilingUnavailable, runId, null, 0, false, false, [], null))
             : TypedResults.Ok(page);
+    }
+
+    private static async Task<IResult> GetAgentTrace(Guid runId, string stage, HttpContext http,
+        RunSubmissionService runs, CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        if (!Enum.TryParse<AgentTraceStage>(stage, out var traceStage) || !Enum.IsDefined(traceStage) || traceStage.ToString() != stage)
+            return TypedResults.BadRequest(new TechnicianErrorResponse("invalid-trace-stage"));
+        var status = await runs.GetStatusAsync(runId, ct);
+        if (status is null) return TypedResults.NotFound(new TechnicianErrorResponse("run-not-found"));
+        var writer = http.RequestServices.GetService<FileAgentTraceWriter>();
+        if (writer is null) return TypedResults.Ok(new AgentTraceResponse("disabled"));
+        try
+        {
+            var trace = await writer.ReadLatestAsync(runId, traceStage, status.Kind, ct);
+            return TypedResults.Ok(new AgentTraceResponse(trace is null ? "not-found" : "available", trace));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            || ex is OperationCanceledException && !ct.IsCancellationRequested)
+        {
+            return TypedResults.Json(new TechnicianErrorResponse("trace-unavailable"), statusCode: 503);
+        }
     }
 
     private static async Task<IResult> GetRunDetails(Guid runId, RunDetailsService details, CancellationToken ct)
