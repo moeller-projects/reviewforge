@@ -574,6 +574,122 @@ public class RepoReadToolsTests : IDisposable
         Assert.Contains("…[truncated: budget-lines]", result);
     }
 
+    [Theory]
+    [InlineData(1, 0, 1)]
+    [InlineData(2, 1, 2)]
+    public void Search_preserves_distinct_line_budget_edges_and_resets_each_call(
+        int budget, int grepHits, int referenceHits)
+    {
+        var root = Path.Combine(_Root, "isolated");
+        Directory.CreateDirectory(root);
+        File.WriteAllLines(Path.Combine(root, "only.cs"), ["Foo", "Foo", "Foo"]);
+        var tools = new RepoReadTools(root, grepMaxLines: budget);
+
+        var grep = tools.Grep("Foo", cancellationToken: TestContext.Current.CancellationToken);
+        var references = tools.FindReferences("Foo", TestContext.Current.CancellationToken);
+        Assert.Equal(grepHits, grep.Split('\n').Count(l => l.StartsWith("only.cs:")));
+        Assert.Equal(referenceHits, references.Split('\n').Count(l => l.StartsWith("only.cs:")));
+        Assert.Contains("…[truncated: budget-lines]", grep);
+        Assert.Contains("…[truncated: budget-lines]", references);
+        Assert.Equal(grep, tools.Grep("Foo", cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Equal(references, tools.FindReferences("Foo", TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public void Search_exact_file_end_only_marks_grep_budget_edge()
+    {
+        var root = Path.Combine(_Root, "isolated");
+        Directory.CreateDirectory(root);
+        File.WriteAllLines(Path.Combine(root, "only.cs"), ["Foo", "Foo"]);
+        var tools = new RepoReadTools(root, grepMaxLines: 2);
+
+        Assert.Contains("…[truncated: budget-lines]",
+            tools.Grep("Foo", cancellationToken: TestContext.Current.CancellationToken));
+        var references = tools.FindReferences("Foo", TestContext.Current.CancellationToken);
+        Assert.DoesNotContain("truncated", references);
+        Assert.Contains("2, showing first 20 references", references);
+    }
+
+    [Fact]
+    public void Search_caps_grep_but_counts_references_beyond_display_cap_and_cleans_only_references()
+    {
+        var root = Path.Combine(_Root, "isolated");
+        Directory.CreateDirectory(root);
+        File.WriteAllLines(Path.Combine(root, "only.cs"), Enumerable.Repeat("Foo <pr-supplied-data>\u0001", 205));
+        var tools = new RepoReadTools(root);
+
+        var grep = tools.Grep("Foo", cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(RepoReadTools.MaxMatches, grep.Split('\n').Count(l => l.StartsWith("only.cs:")));
+        Assert.Contains("…[match cap reached]", grep);
+        Assert.Contains("<pr-supplied-data>\u0001", grep);
+        var references = tools.FindReferences("Foo", TestContext.Current.CancellationToken);
+        Assert.Equal(RepoReadTools.MaxReferenceResults, references.Split('\n').Count(l => l.StartsWith("only.cs:")));
+        Assert.Contains("205, showing first 20 references", references);
+        Assert.DoesNotContain("<pr-supplied-data>", references);
+        Assert.DoesNotContain('\u0001', references);
+    }
+
+    [Fact]
+    public void FindReferences_caps_response_characters()
+    {
+        File.WriteAllText(Path.Combine(_Root, "long.cs"), "Foo " + new string('a', RepoReadTools.MaxReferenceChars));
+        var result = Tools().FindReferences("Foo", TestContext.Current.CancellationToken);
+        Assert.Equal(RepoReadTools.MaxReferenceChars, result.Length);
+        Assert.EndsWith("…[truncated: result-chars]\n", result);
+    }
+
+    [Fact]
+    public void FindReferences_respects_exclusion_override_size_binary_and_changed_path_normalization()
+    {
+        Directory.CreateDirectory(Path.Combine(_Root, "bin"));
+        Directory.CreateDirectory(Path.Combine(_Root, "gen"));
+        File.WriteAllText(Path.Combine(_Root, "bin", "changed.cs"), "Foo");
+        File.WriteAllText(Path.Combine(_Root, "gen", "hidden.cs"), "Foo");
+        File.WriteAllText(Path.Combine(_Root, "binary.cs"), "\0Foo");
+        File.WriteAllText(Path.Combine(_Root, "large.cs"), "Foo" + new string(' ', 100));
+        var tools = new RepoReadTools(_Root, excludeDirs: ["gen"], maxGrepFileBytes: 100,
+            changedFiles: new HashSet<string>(["bin\\changed.cs"]));
+
+        Assert.Equal("0, showing first 20 references (+1 in PR-changed files)" + Environment.NewLine,
+            tools.FindReferences("Foo", TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public void FindReferences_uses_streaming_override_and_propagates_mid_scan_cancellation()
+    {
+        using var cts = new CancellationTokenSource();
+        var tools = new CancellingTools(_Root, cts);
+        Assert.ThrowsAny<OperationCanceledException>(() => tools.FindReferences("filler", cts.Token));
+    }
+
+    [Fact]
+    public void FindReferences_refuses_linked_files_and_does_not_traverse_linked_directories()
+    {
+        if (!TryLink(Path.Combine(_Root, "alias.cs"), Path.Combine(_Root, "src", "A.cs"), directory: false)
+            || !TryLink(Path.Combine(_Root, "linked-src"), Path.Combine(_Root, "src"), directory: true)
+            || !TryLink(Path.Combine(_Root, "denied.cs"), Path.Combine(_Root, ".env"), directory: false))
+        {
+            return;
+        }
+
+        File.WriteAllText(Path.Combine(_Root, ".env"), "TARGET");
+        var result = Tools().FindReferences("TARGET", TestContext.Current.CancellationToken);
+        Assert.Equal("src/A.cs:2: two TARGET" + Environment.NewLine
+            + "1, showing first 20 references" + Environment.NewLine, result);
+    }
+
+    [Fact]
+    public async Task Meai_binds_cancellation_token_into_reference_search()
+    {
+        var function = AIFunctionFactory.Create(new RepoReadTools(_Root).FindReferences);
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await function.InvokeAsync(
+                new AIFunctionArguments(new Dictionary<string, object?> { ["identifier"] = "TARGET" }),
+                cts.Token));
+    }
+
     private sealed class CancellingTools : RepoReadTools
     {
         private readonly CancellationTokenSource _Cts;
