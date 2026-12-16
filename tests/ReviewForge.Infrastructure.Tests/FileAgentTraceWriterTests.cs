@@ -174,6 +174,59 @@ public sealed class FileAgentTraceWriterTests : IDisposable
     }
 
     [Fact]
+    public async Task CombinedBudgetChoosesMaximalPrefixAcrossContentsAndEmptyMessages()
+    {
+        var contents = Enumerable.Range(0, 40)
+            .Select(i => new AgentTraceContent("text", i + new string('界', 40) + "😀")).ToArray();
+        var trace = Trace() with
+        {
+            Truncated = true,
+            OmittedContentCount = 7,
+            Messages = [new("user", []), new("assistant", contents[..2]), new("tool", []), new("user", contents[2..])]
+        };
+        await new FileAgentTraceWriter(_Root, 4096, 8192).WriteAsync(trace, TestContext.Current.CancellationToken);
+        using var json = JsonDocument.Parse(await File.ReadAllBytesAsync(JsonPath(trace), TestContext.Current.CancellationToken));
+        var messages = json.RootElement.GetProperty("messages").EnumerateArray().ToArray();
+        var retained = messages.SelectMany(m => m.GetProperty("contents").EnumerateArray())
+            .Select(p => p.GetProperty("text").GetString()).ToArray();
+        Assert.InRange(retained.Length, 3, contents.Length - 1);
+        Assert.Equal(contents.Take(retained.Length).Select(p => p.Text), retained);
+        Assert.Equal(new[] { "assistant", "user" }, messages.Select(m => m.GetProperty("role").GetString()));
+        Assert.True(json.RootElement.GetProperty("truncated").GetBoolean());
+        Assert.Equal(7 + contents.Length - retained.Length, json.RootElement.GetProperty("omittedContentCount").GetInt32());
+        Assert.True(new FileInfo(JsonPath(trace)).Length + new FileInfo(MarkdownPath(trace)).Length <= 4096);
+
+        // The next whole content cannot fit, with the same truncation and omission metadata.
+        var next = trace with
+        {
+            PassId = Guid.NewGuid(),
+            OmittedContentCount = 7 + contents.Length - retained.Length - 1,
+            Messages = [new("assistant", contents[..2]), new("user", contents[2..(retained.Length + 1)])]
+        };
+        await new FileAgentTraceWriter(_Root).WriteAsync(next, TestContext.Current.CancellationToken);
+        Assert.True(new FileInfo(JsonPath(next)).Length + new FileInfo(MarkdownPath(next)).Length > 4096);
+    }
+
+    [Fact]
+    public async Task ToolIdsAndNamesAreFencedAndMatchingResultsSuppressOnlyTheirOwnAnnotation()
+    {
+        const string id = "`````\n<id>&";
+        var trace = Trace() with
+        {
+            Messages = [new("assistant", [new("tool-call", "<script>&", id, "````\n<tool>"),
+                new("tool-call", "missing", "other"), new("tool-call", "no id")]),
+                new("tool", [new("tool-result", "result", id)])]
+        };
+        await new FileAgentTraceWriter(_Root).WriteAsync(trace, TestContext.Current.CancellationToken);
+        var markdown = await File.ReadAllTextAsync(MarkdownPath(trace), TestContext.Current.CancellationToken);
+        Assert.Contains("``````\nKind: tool-call\nCall ID: `````\n&lt;id&gt;&amp;", markdown);
+        Assert.Contains("Tool name: ````\n&lt;tool&gt;", markdown);
+        Assert.Contains("&lt;script&gt;&amp;", markdown);
+        Assert.DoesNotContain("<id>", markdown);
+        Assert.Equal(2, markdown.Split("Result unavailable.").Length - 1);
+    }
+
+    [Fact]
     public async Task OversizedFirstPartOmitsSuffixAndPreservesExistingOmissionMetadata()
     {
         var trace = Trace() with
@@ -218,6 +271,55 @@ public sealed class FileAgentTraceWriterTests : IDisposable
         var original = await File.ReadAllBytesAsync(JsonPath(trace), TestContext.Current.CancellationToken);
         await Assert.ThrowsAsync<IOException>(() => writer.WriteAsync(trace with { Outcome = "failed" }, TestContext.Current.CancellationToken));
         Assert.Equal(original, await File.ReadAllBytesAsync(JsonPath(trace), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task ExpiredDuplicateIsRefusedBeforeRetentionCanDeleteEitherFile()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var writer = new FileAgentTraceWriter(_Root, timeProvider: clock);
+        var trace = Trace();
+        await writer.WriteAsync(trace, TestContext.Current.CancellationToken);
+        var json = await File.ReadAllBytesAsync(JsonPath(trace), TestContext.Current.CancellationToken);
+        var markdown = await File.ReadAllBytesAsync(MarkdownPath(trace), TestContext.Current.CancellationToken);
+        clock.Advance(TimeSpan.FromDays(4));
+        await Assert.ThrowsAsync<IOException>(() => writer.WriteAsync(trace, TestContext.Current.CancellationToken));
+        Assert.Equal(json, await File.ReadAllBytesAsync(JsonPath(trace), TestContext.Current.CancellationToken));
+        Assert.Equal(markdown, await File.ReadAllBytesAsync(MarkdownPath(trace), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task InvalidScanPreservesExpiredArtifactsAndStaleTempsBeforeAnyDeletion()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var writer = new FileAgentTraceWriter(_Root, timeProvider: clock);
+        var trace = Trace();
+        await writer.WriteAsync(trace, TestContext.Current.CancellationToken);
+        var temp = Path.Combine(Run(trace), $".{Guid.NewGuid():N}.{Guid.NewGuid():N}.tmp");
+        await File.WriteAllTextAsync(temp, "partial", TestContext.Current.CancellationToken);
+        clock.Advance(TimeSpan.FromDays(4));
+        Directory.CreateDirectory(Path.Combine(_Root, "unknown"));
+        await Assert.ThrowsAsync<IOException>(() => writer.InitializeAsync(TestContext.Current.CancellationToken));
+        Assert.True(File.Exists(JsonPath(trace)));
+        Assert.True(File.Exists(MarkdownPath(trace)));
+        Assert.True(File.Exists(temp));
+    }
+
+    [Fact]
+    public async Task InitializeProbeFailurePropagatesCleansTempAndReleasesGate()
+    {
+        var failure = new IOException("simulated probe failure");
+        var attempts = 0;
+        var writer = new FileAgentTraceWriter(_Root, writeFile: async (path, bytes, token) =>
+        {
+            await File.WriteAllBytesAsync(path, bytes, token);
+            if (++attempts == 1) throw failure;
+        }, publishFile: null);
+        Assert.Same(failure, await Record.ExceptionAsync(() => writer.InitializeAsync(TestContext.Current.CancellationToken)));
+        Assert.Empty(Directory.GetFiles(_Root));
+        await writer.InitializeAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(2, attempts);
+        Assert.Empty(Directory.GetFiles(_Root));
     }
 
     [Fact]
