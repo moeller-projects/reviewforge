@@ -17,9 +17,9 @@
 | Task | State | Review | Verification |
 |---|---|---|---|
 | P0 | Done: local stack initialized on pinned trunk | Static preflight | Runtime checks not authorized |
-| C1 publication | Implemented from `2b165f9e`; ready for commit | Fresh independent static review: approve, no findings | Not run — not authorized |
-| C2 worker | Pending | Pending | Not run — not authorized |
-| C3 drafts | Pending | Pending | Not run — not authorized |
+| C1 publication | Committed `0d5aa4da` | Fresh independent static review: approve, no findings | Not run — not authorized |
+| C2 worker | Committed on its layer (original `e6bc8414`, subject to upstack replay) | Fresh independent static review: approve, no findings | Not run — not authorized |
+| C3 drafts | Next: branch after replay | Pending | Not run — not authorized |
 | C4 search | Pending | Pending | Not run — not authorized |
 | C5 edit sessions | Pending | Pending | Not run — not authorized |
 | C6 native agent | Pending | Pending | Not run — not authorized |
@@ -44,4 +44,10 @@
   opportunities: combined inline/general concurrency cap; cancellation during semantic updates
   and live-fix replies; update-reply audit failure. Existing behavior traced statically; these
   gaps and all compilation/runtime/coverage checks remain explicit, not claims of correctness.
+- C2 extracted attempt-local `ReviewAttempt` phases, retaining worker constructor/DI and
+  consumer-group orchestration. Added attempt-isolation and exceptional cleanup-order tests.
+  Parent `git diff --check` and fresh independent static review found no issues. Nonblocking
+  test gap: deterministic cleanup-fault/sibling-cancellation orchestration test. Runtime
+  verification and coverage remain unrun. Original C2 commit `e6bc8414` may be rewritten only
+  by local upstack replay after this C1-owned ledger update; track branch history by subject/base.
 - Whole-change review: pending.
