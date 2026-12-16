@@ -408,6 +408,44 @@ public sealed class FindingComparisonPublicationTests
         Assert.Empty(_Source.PostedFindings);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Update_target_losing_ownership_after_intent_stops_before_write_and_clears_intent(bool legacy)
+    {
+        var (run, id) = await Draft();
+        OwnDiscussion();
+        Verdict("NoMatch");
+        var reads = 0;
+        _Source.BeforeGetThreads = _ =>
+        {
+            if (++reads == 2)
+            {
+                Assert.True(_Store.Runs[0].Findings[0].PublicationAttempted);
+                _Source.Threads[0] = _Source.Threads[0] with
+                {
+                    Comments = [new("human", "Reviewer", false, "Human-owned thread", DateTimeOffset.UtcNow)],
+                };
+            }
+            return Task.CompletedTask;
+        };
+
+        if (legacy)
+            await Assert.ThrowsAsync<InvalidOperationException>(() => _Drafts.PublishAsync(run.Id, null, TestContext.Current.CancellationToken));
+        else
+        {
+            var result = await _Drafts.PublishSelectedAsync(run.Id, new(run.HeadSha, [new(id, 1)]), TestContext.Current.CancellationToken);
+            Assert.Equal("publication-failed", result.ErrorCode);
+            Assert.Equal(PublishFindingStatus.Failed, Assert.Single(result.Findings).Status);
+        }
+
+        Assert.False(_Store.Runs[0].Findings[0].PublicationAttempted);
+        Assert.False(_Store.Runs[0].FindingObservations![0].PublicationAttempted);
+        Assert.Empty(_Source.Replies);
+        Assert.Empty(_Source.PostedFindings);
+        Assert.True(_Claims.TryClaim(run.Pr, Guid.NewGuid(), out _));
+    }
+
     [Fact]
     public async Task Same_key_human_thread_is_not_an_update_target_or_proof_of_publication()
     {
