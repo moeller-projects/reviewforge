@@ -15,12 +15,8 @@ public partial class RunDetail
     private CancellationTokenSource? _Route;
     private readonly List<Task> _Retired = [];
     private FindingWorkspaceState _Workspace = new();
-    private readonly HashSet<string> _Unknown = new(StringComparer.Ordinal);
-    private PublishSelectedDraftRequest? _Confirmation;
-    private IReadOnlyList<PublicationPreviewItem> _PublicationPreview = [];
-    private bool HasUnsaved => _Workspace.Rejection?.HasUnsaved == true || _Workspace.Drafts.Values.Any(d => d.Dirty);
-    private PublishSelectedDraftResult? _Publication;
-    private BatchFindingDecisionResponse? _Batch;
+    private RunPublicationState _Publication = new();
+    private bool HasUnsaved => _Workspace.HasUnsaved;
     private FindingDecisionHistoryResponse? _History;
     private string? _HistoryId, _Message;
     private string _Section = "Findings";
@@ -29,22 +25,17 @@ public partial class RunDetail
     private Guid? _LoadedId;
     private long _Generation;
     private bool _PendingRoute, _Disposed, _Loading, _Saving, _Posting, _HistoryLoading, _Reconciling, _Comparing, _Stale, _AuthenticationExpired, _RefreshRequested;
-    private bool Busy => _Loading || _Saving || _Posting || _HistoryLoading || _Reconciling || _Comparing || _Confirmation is not null;
+    private bool Busy => _Loading || _Saving || _Posting || _HistoryLoading || _Reconciling || _Comparing || _Publication.Confirmation is not null;
     private bool CanCompare => _Details is { } details && details.Status.Kind == RunKind.ReviewDraft && details.Status.State == RunState.Completed
         && !string.IsNullOrWhiteSpace(details.ReviewedHeadSha) && !HeadChanged
-        && details.Findings.Any(f => f.PublicationEligible && f.Published == false && !f.PublicationUnknown && !_Unknown.Contains(f.FindingId));
-    private bool HeadChanged => !string.IsNullOrWhiteSpace(_Details?.ReviewedHeadSha)
-        && !string.IsNullOrWhiteSpace(_Details?.Source?.CurrentHeadSha)
-        && !string.Equals(_Details.ReviewedHeadSha, _Details.Source.CurrentHeadSha, StringComparison.OrdinalIgnoreCase);
+        && details.Findings.Any(f => f.PublicationEligible && f.Published == false && !f.PublicationUnknown && !_Publication.Unknown.Contains(f.FindingId));
+    private bool HeadChanged => RunPublicationState.HeadChanged(_Details);
     private int EligibleSelected => _Details?.Findings.Count(CanSelect) ?? 0;
     private string? PublicationBlockReason => Busy || _Stale || _AuthenticationExpired ? "Refresh or wait for the current operation before posting."
         : HeadChanged ? "The reviewed head changed. Start a new draft." : EligibleSelected == 0 ? "No eligible approved findings to post." : null;
     private bool CanSelect(RunFindingDto f) => PublicationExclusion(f) is null;
-    private string? PublicationExclusion(RunFindingDto f) => HeadChanged ? "Reviewed head changed"
-        : string.IsNullOrWhiteSpace(_Details?.ReviewedHeadSha) ? "Reviewed head unavailable"
-        : _Details.Status.Kind != RunKind.ReviewDraft || _Details.Status.State != RunState.Completed ? "Read-only run"
-        : _Workspace.Drafts.GetValueOrDefault(f.FindingId)?.Dirty == true ? "Unsaved decision draft"
-        : PublicationPreviewItem.Exclusion(f, _Unknown.Contains(f.FindingId));
+    private string? PublicationExclusion(RunFindingDto f) => _Details is null ? "Reviewed head unavailable"
+        : _Publication.Exclusion(_Details, _Workspace, f);
 
     protected override void OnParametersSet()
     {
@@ -57,11 +48,7 @@ public partial class RunDetail
         _Route = new();
         _Refresh = null;
         _Details = null;
-        _Unknown.Clear();
-        _Confirmation = null;
-        _PublicationPreview = [];
-        _Publication = null;
-        _Batch = null;
+        _Publication = new();
         _History = null;
         _HistoryId = _Message = _ProfileStage = null;
         _Section = InitialSection?.ToLowerInvariant() switch { "execution" => "Execution", "summary" or "context" => "Summary", _ => "Findings" };
@@ -85,7 +72,7 @@ public partial class RunDetail
     private bool Current(long generation) => !_Disposed && generation == _Generation;
     private async Task LoadAsync(Guid id, long generation, CancellationToken ct)
     {
-        if (!Current(generation) || _AuthenticationExpired || _Saving || _Posting || _HistoryLoading || _Reconciling || _Comparing || _Confirmation is not null) return;
+        if (!Current(generation) || _AuthenticationExpired || _Saving || _Posting || _HistoryLoading || _Reconciling || _Comparing || _Publication.Confirmation is not null) return;
         if (!_RefreshRequested && _Details?.Status.State is not (RunState.Queued or RunState.Running)) return;
         _RefreshRequested = false;
         _Loading = true;
@@ -100,8 +87,7 @@ public partial class RunDetail
             if (firstSnapshot && string.IsNullOrWhiteSpace(InitialSection) && value.Status.State is RunState.Queued or RunState.Running or RunState.Failed) _Section = "Execution";
             _Stale = false;
             _Workspace.Reconcile(value.Findings);
-            foreach (var finding in value.Findings.Where(f => f.PublicationUnknown)) _Unknown.Add(finding.FindingId);
-            _Unknown.RemoveWhere(key => value.Findings.Any(f => f.FindingId == key && f.Published == true));
+            _Publication.Observe(value.Findings);
         }
         else if (result.Outcome != BrowserOutcome.Cancelled)
         {
@@ -147,14 +133,9 @@ public partial class RunDetail
     private void PreparePublication()
     {
         if (Busy || _Stale || _AuthenticationExpired || HeadChanged || _Details is null) return;
-        var selection = _Details.Findings.Where(CanSelect)
-            .Select(f => new PublishFindingSelection(f.FindingId, f.DecisionVersion)).ToArray();
-        if (selection.Length == 0 || string.IsNullOrWhiteSpace(_Details.ReviewedHeadSha)) return;
-        _PublicationPreview = _Details.Findings.Where(f => f.Decision?.State == FindingDecisionState.Approved)
-            .Select(f => PublicationPreviewItem.From(f, PublicationExclusion(f))).ToArray();
-        _Confirmation = new(_Details.ReviewedHeadSha, Array.AsReadOnly(selection));
+        _Publication.Prepare(_Details, _Workspace);
     }
-    private void CancelPublication() { if (!_Posting) _Confirmation = null; }
+    private void CancelPublication() { if (!_Posting) _Publication.CancelConfirmation(); }
     private async Task SaveAsync(SetFindingDecisionRequest request)
     {
         if (Busy || _Stale || _AuthenticationExpired || _Route is null || _Details is null
@@ -170,9 +151,7 @@ public partial class RunDetail
         var result = await Browser.SetFindingDecisionAsync(id, request, _Route.Token);
         if (!Current(generation)) return;
         _Saving = false;
-        var confirmed = result.Outcome == BrowserOutcome.Ok && result.Value?.Status == FindingDecisionStatus.Saved
-            && result.Value.CurrentVersion > request.ExpectedVersion;
-        if (confirmed) _Workspace.Drafts.Remove(request.FindingId);
+        var confirmed = _Workspace.ApplyDecisionResult(request, result);
         _History = null;
         _HistoryId = null;
         if (result.Outcome is BrowserOutcome.Ok or BrowserOutcome.Conflict)
@@ -212,28 +191,12 @@ public partial class RunDetail
         if (!Current(generation)) return;
         _Saving = false;
         _History = null; _HistoryId = null;
-        var structured = result.Outcome is BrowserOutcome.Ok or BrowserOutcome.Conflict or BrowserOutcome.Invalid or BrowserOutcome.NotFound
-            && result.Value is { } value && value.Items.Count == request.Selections.Count
-            && request.Selections.All(s => value.Items.Count(i => i.FindingId == s.FindingId) == 1);
-        _Batch = structured ? result.Value : new("unconfirmed", request.Selections.Select(s => new BatchFindingDecisionItem(s.FindingId, BatchFindingDecisionStatus.Unknown)).ToArray());
-        foreach (var item in _Batch!.Items)
-        {
-            var submitted = request.Selections.First(s => s.FindingId == item.FindingId);
-            if (item.Status == BatchFindingDecisionStatus.Saved && item.CurrentVersion == submitted.ExpectedVersion + 1)
-            { _Workspace.Drafts.Remove(item.FindingId); }
-            else
-            {
-                // A malformed success is not confirmation of a write.
-                if (item.Status == BatchFindingDecisionStatus.Saved)
-                    _Batch = _Batch with { Items = _Batch.Items.Select(i => i.FindingId == item.FindingId ? i with { Status = BatchFindingDecisionStatus.Unknown } : i).ToArray() };
-            }
-        }
-        if (request.Selections.All(s => s.State == FindingDecisionState.Rejected)) _Workspace.Rejection?.Apply(_Batch!);
+        var structured = _Workspace.ApplyBatchResult(request, result);
         if (structured)
         {
             await RefreshAsync();
             if (!Current(generation)) return;
-            _Message = _Batch.ErrorCode is null ? "Batch processed. Review per-finding outcomes; approval does not publish. Review did not advance."
+            _Message = _Workspace.Batch!.ErrorCode is null ? "Batch processed. Review per-finding outcomes; approval does not publish. Review did not advance."
                 : "Batch stopped or rejected. Review per-finding outcomes and refresh before deciding again. Nothing is retried automatically.";
         }
         else
@@ -244,17 +207,14 @@ public partial class RunDetail
     }
     private async Task PostAsync()
     {
-        if (_Posting || _Confirmation is not { Selections.Count: > 0 } request || _Route is null || _AuthenticationExpired || _Stale || HeadChanged) return;
+        if (_Posting || _Publication.Confirmation is not { Selections.Count: > 0 } request || _Route is null || _AuthenticationExpired || _Stale || HeadChanged) return;
         var generation = _Generation;
         var id = RunId;
         _Posting = true;
         var result = await Browser.PublishSelectedDraftAsync(id, request, _Route.Token);
         if (!Current(generation)) return;
         _Posting = false;
-        _Confirmation = null;
-        _Publication = result.Value;
-        if (result.Value is { } publication)
-            foreach (var item in publication.Findings.Where(f => f.Status == PublishFindingStatus.Unknown)) _Unknown.Add(item.FindingId);
+        _Publication.ApplyPublication(request, result);
         if (result.Outcome is BrowserOutcome.Ok or BrowserOutcome.Conflict or BrowserOutcome.Invalid)
         {
             await RefreshAsync();
@@ -265,26 +225,20 @@ public partial class RunDetail
         }
         else
         {
-            foreach (var selection in request.Selections) _Unknown.Add(selection.FindingId);
             Fail(result.Outcome, "Publication could not be confirmed. An external comment may exist. Refresh for reconciliation; do not retry automatically.");
             _Stale = true;
         }
     }
     private async Task ReconcileAsync()
     {
-        if (Busy || _AuthenticationExpired || _Route is null || _Unknown.Count == 0) return;
+        if (Busy || _AuthenticationExpired || _Route is null || _Publication.Unknown.Count == 0) return;
         var generation = _Generation;
         var id = RunId;
         var ct = _Route.Token;
-        // Freeze membership once: unresolved findings in an early chunk must not starve later IDs.
-        var ids = _Unknown.ToArray();
-        var outcomes = new List<PublishFindingOutcome>();
-        var accepted = true;
-        string? errorCode = null;
+        var chunks = _Publication.BeginReconciliation();
         BrowserOutcome? failure = null;
-        var completedChunk = false;
         _Reconciling = true;
-        foreach (var chunk in ids.Chunk(100))
+        foreach (var chunk in chunks)
         {
             if (!Current(generation)) return;
             if (ct.IsCancellationRequested) { failure = BrowserOutcome.Cancelled; break; }
@@ -295,17 +249,10 @@ public partial class RunDetail
                 failure = result.Outcome;
                 break;
             }
-            completedChunk = true;
-            var requested = chunk.ToHashSet(StringComparer.Ordinal);
-            var confirmedOutcomes = reconciliation.Findings.Where(f => requested.Contains(f.FindingId)).ToArray();
-            outcomes.AddRange(confirmedOutcomes);
-            foreach (var item in confirmedOutcomes.Where(f => f.Status == PublishFindingStatus.AlreadyPosted)) _Unknown.Remove(item.FindingId);
-            accepted &= reconciliation.Accepted;
-            errorCode ??= reconciliation.ErrorCode;
-            _Publication = new(accepted, errorCode, outcomes.ToArray());
+            _Publication.ApplyReconciliation(chunk, reconciliation);
         }
         _Reconciling = false;
-        if (completedChunk && !ct.IsCancellationRequested
+        if (_Publication.CompletedChunk && !ct.IsCancellationRequested
             && failure is not (BrowserOutcome.Unauthenticated or BrowserOutcome.Forbidden or BrowserOutcome.Cancelled))
         {
             await RefreshAsync();
@@ -314,7 +261,7 @@ public partial class RunDetail
         if (failure is { } outcome)
             Fail(outcome, "Could not reconcile publication state. Outcomes remain unknown; no findings were reposted.");
         else
-            _Message = _Unknown.Count > 0
+            _Message = _Publication.Unknown.Count > 0
                 ? "No matching external thread was observed for some findings. Their outcomes remain unknown. Check the PR, reconcile again, or start a new draft; nothing was reposted."
                 : "Publication state reconciled from existing threads. No findings were posted by reconciliation.";
     }
@@ -337,7 +284,7 @@ public partial class RunDetail
         if (outcome is BrowserOutcome.Unauthenticated or BrowserOutcome.Forbidden)
         {
             _AuthenticationExpired = true;
-            _Confirmation = null;
+            _Publication.CancelConfirmation();
             _Refresh?.Stop();
             _Message = "Session expired or access denied. Log in again.";
         }

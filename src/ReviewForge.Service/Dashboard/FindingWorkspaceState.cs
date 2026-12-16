@@ -10,6 +10,39 @@ public sealed class FindingWorkspaceState
     public bool Advance { get; set; } = true;
     public bool Complete { get; set; }
     public RejectionComposerState? Rejection { get; set; }
+    public bool HasUnsaved => Rejection?.HasUnsaved == true || Drafts.Values.Any(d => d.Dirty);
+    public BatchFindingDecisionResponse? Batch { get; private set; }
+
+    public bool ApplyDecisionResult(SetFindingDecisionRequest request, BrowserResult<FindingDecisionResponse> result)
+    {
+        var confirmed = result.Outcome == BrowserOutcome.Ok && result.Value?.Status == FindingDecisionStatus.Saved
+            && result.Value.CurrentVersion > request.ExpectedVersion;
+        if (confirmed) Drafts.Remove(request.FindingId);
+        return confirmed;
+    }
+
+    public bool ApplyBatchResult(BatchFindingDecisionRequest request, BrowserResult<BatchFindingDecisionResponse> result)
+    {
+        var structured = result.Outcome is BrowserOutcome.Ok or BrowserOutcome.Conflict or BrowserOutcome.Invalid or BrowserOutcome.NotFound
+            && result.Value is { } value && value.Items.Count == request.Selections.Count
+            && request.Selections.All(s => value.Items.Count(i => i.FindingId == s.FindingId) == 1);
+        BatchFindingDecisionResponse batch = structured ? result.Value! : new("unconfirmed", request.Selections.Select(s => new BatchFindingDecisionItem(s.FindingId, BatchFindingDecisionStatus.Unknown)).ToArray());
+        Batch = batch with
+        {
+            Items = batch.Items.Select(item =>
+            {
+                var submitted = request.Selections.First(s => s.FindingId == item.FindingId);
+                if (item.Status != BatchFindingDecisionStatus.Saved) return item;
+                // A malformed success is not confirmation of a write.
+                if (item.CurrentVersion != submitted.ExpectedVersion + 1) return item with { Status = BatchFindingDecisionStatus.Unknown };
+                Drafts.Remove(item.FindingId);
+                return item;
+            }).ToArray()
+        };
+        if (request.Selections.All(s => s.State == FindingDecisionState.Rejected)) Rejection?.Apply(Batch);
+        return structured;
+    }
+
     public string? DecisionBlockReason(RunFindingDto finding, string headSha, bool disabled) =>
         DecisionBlockReason(finding, headSha, disabled, Drafts.GetValueOrDefault(finding.FindingId));
     public static string? DecisionBlockReason(RunFindingDto finding, string headSha, bool disabled, FindingEditorDraft? draft)

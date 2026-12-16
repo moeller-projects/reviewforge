@@ -50,7 +50,7 @@
                 {
                     <button type="button" class="compact-action compare-findings" disabled="@(Busy || !CanCompare || _Stale || _AuthenticationExpired)" @onclick="CompareAsync">Compare with current threads</button>
                 }
-                @if (_Unknown.Count > 0)
+                @if (_Publication.Unknown.Count > 0)
                 {
                     <button type="button" class="compact-action reconcile-publication" disabled="@(Busy || _AuthenticationExpired)" @onclick="ReconcileAsync">Reconcile unknown findings</button>
                 }
@@ -97,9 +97,9 @@
                     }</ul>
                 </details>
             }
-            @if (_Confirmation is { } confirmation)
-            { <RunPublicationConfirmation Request="confirmation" Preview="_PublicationPreview" Disabled="_Posting" ReturnFocusId="publication-action" OnConfirm="PostAsync" OnCancel="CancelPublication" /> }
-            @if (_Publication is { } result)
+            @if (_Publication.Confirmation is { } confirmation)
+            { <RunPublicationConfirmation Request="confirmation" Preview="_Publication.Preview" Disabled="_Posting" ReturnFocusId="publication-action" OnConfirm="PostAsync" OnCancel="CancelPublication" /> }
+            @if (_Publication.Result is { } result)
             {
                 <section aria-label="Publication outcomes" role="status">
                     <h2>Publication outcomes</h2>
@@ -108,7 +108,7 @@
                     @if (result.UnknownCount > 0) { <p>Unknown outcomes are not retried automatically. Start reconciliation explicitly with Reconcile unknown findings; an external comment may already exist.</p> }
                 </section>
             }
-            @if (_Batch is { } batch)
+            @if (_Workspace.Batch is { } batch)
             {
                 <section class="decision-history" aria-label="Batch decision outcomes">
                     <h2>Batch decision outcomes</h2>
@@ -124,7 +124,7 @@
                 </section>
             }
             <FindingWorkspace @key="RunId" State="_Workspace" Findings="details.Findings" HeadSha="@(details.ReviewedHeadSha ?? "")"
-                Disabled="@(Busy || _Stale || _AuthenticationExpired)" Submitting="_Saving" Hidden="@(_Section != "Findings")" Unknown="_Unknown" BrowserUrl="@(details.Source?.BrowserUrl)" CurrentHeadSha="@(details.Source?.CurrentHeadSha)"
+                Disabled="@(Busy || _Stale || _AuthenticationExpired)" Submitting="_Saving" Hidden="@(_Section != "Findings")" Unknown="_Publication.Unknown" BrowserUrl="@(details.Source?.BrowserUrl)" CurrentHeadSha="@(details.Source?.CurrentHeadSha)"
                 OnChanged="StateHasChanged" OnSave="SaveAsync" OnBatch="SaveBatchAsync" OnHistory="HistoryAsync"
                 HistoryFindingId="@_HistoryId" History="@_History" HistoryLoading="@_HistoryLoading" ReadOnly="@(details.Status.Kind != RunKind.ReviewDraft)" OnPublish="PreparePublication" PublicationBlockReason="@PublicationBlockReason" />
         </div>
