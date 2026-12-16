@@ -6,7 +6,7 @@
   <ItemGroup>
     <!-- src -->
     <PackageVersion Include="Aspire.Hosting.AppHost" Version="17.0.1" />
-    <PackageVersion Include="Aspire.Hosting.Dotnet" Version="17.0.1" />
+    <PackageVersion Include="Aspire.Hosting.Dotnet" Version="17.0.2" />
     <PackageVersion Include="coverlet.collector" Version="10.1.1" />
     <PackageVersion Include="LukasMoeller.Configuration.Toml" Version="1.0.0" />
     <PackageVersion Include="Microsoft.AspNetCore.App.Internal.Assets" Version="11.0.1" />
