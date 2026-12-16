@@ -214,7 +214,7 @@ public class StageTests : IDisposable
         source.Pr = source.Pr with {IsDraft = true};
         var ctx = Ctx(source);
 
-        await new ReviewGateStage().ExecuteAsync(ctx, CancellationToken.None);
+        await new ReviewGateStage(new FakeFindingStore()).ExecuteAsync(ctx, CancellationToken.None);
 
         Assert.True(ctx.Terminated);
         Assert.Equal("PR is a draft", ctx.TerminationReason);

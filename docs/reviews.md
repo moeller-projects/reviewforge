@@ -59,7 +59,9 @@ Discovery queues normal reviews for `Discovery:Creators` and read-only drafts fo
 creators whose non-draft PRs pass the target-branch and linked-work-item filters, regardless
 of whether finding verification is enabled. A successful completed draft suppresses further
 discovery drafts at that exact head, even with new comments; a changed head is eligible again.
-Failed drafts retain failure backoff.
+The execution gate rechecks draft coverage against the fetched head while holding the PR claim,
+before creating a new run shell, so a draft completed during discovery cannot cause a duplicate.
+Manual drafts remain exempt from this suppression. Failed drafts retain failure backoff.
 Claims and per-sweep limits are shared across run kinds. `Discovery:AllowAllCreators=true`
 explicitly enables normal reviews for all creators instead. Resolve authorization is unchanged.
 

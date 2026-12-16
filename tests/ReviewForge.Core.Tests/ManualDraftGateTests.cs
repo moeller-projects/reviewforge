@@ -2,6 +2,7 @@ using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Pipeline.Stages;
 using ReviewForge.Core.Ports;
+using ReviewForge.Testing;
 using Xunit;
 
 namespace ReviewForge.Core.Tests;
@@ -18,7 +19,7 @@ public sealed class ManualDraftGateTests
     {
         using var ctx = Context(RunKind.ReviewDraft, EnqueueTrigger.Manual, draftPr, previouslyReviewed);
 
-        await new ReviewGateStage().ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        await new ReviewGateStage(new FakeFindingStore()).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
 
         Assert.True(ctx.Gate!.ShouldReview);
         Assert.False(ctx.Terminated);
@@ -36,7 +37,7 @@ public sealed class ManualDraftGateTests
     {
         using var ctx = Context(kind, trigger, draftPr, previouslyReviewed);
 
-        await new ReviewGateStage().ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        await new ReviewGateStage(new FakeFindingStore()).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
 
         Assert.False(ctx.Gate!.ShouldReview);
         Assert.True(ctx.Terminated);
@@ -53,7 +54,7 @@ public sealed class ManualDraftGateTests
         };
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            new ReviewGateStage().ExecuteAsync(ctx, TestContext.Current.CancellationToken));
+            new ReviewGateStage(new FakeFindingStore()).ExecuteAsync(ctx, TestContext.Current.CancellationToken));
     }
 
     private static ReviewContext Context(RunKind kind, EnqueueTrigger trigger, bool draftPr, bool previouslyReviewed)

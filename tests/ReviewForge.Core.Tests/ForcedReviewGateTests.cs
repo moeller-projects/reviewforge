@@ -2,6 +2,7 @@ using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Pipeline.Stages;
 using ReviewForge.Core.Ports;
+using ReviewForge.Testing;
 using Xunit;
 
 namespace ReviewForge.Core.Tests;
@@ -31,7 +32,7 @@ public sealed class ForcedReviewGateTests
                 PriorRun = new PriorRun(key, "head", DateTimeOffset.UtcNow, []),
             },
         };
-        await new ReviewGateStage().ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+        await new ReviewGateStage(new FakeFindingStore()).ExecuteAsync(ctx, TestContext.Current.CancellationToken);
         Assert.Equal(shouldReview, ctx.Gate!.ShouldReview);
         Assert.Equal(!shouldReview, ctx.Terminated);
     }

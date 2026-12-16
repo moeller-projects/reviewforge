@@ -14,7 +14,9 @@ Baseline: `6a9fbb92` on `chore/read-discovery-sweep-worker` (existing harness-ma
 
 ## Verification permissions
 
-Builds, tests, restores and installs: **not run — not authorized**. Regression tests will be added before implementation; no observed red/green claim. Read-only Git inspection is permitted. No push during implementation.
+During the initial refactor, builds, tests, restores and installs were not authorized and were not run.
+For the F1 follow-up below, the user explicitly authorized coverage-gated tests, restore and build.
+No push is authorized as part of this follow-up.
 
 ## Tasks
 
@@ -25,7 +27,7 @@ Builds, tests, restores and installs: **not run — not authorized**. Regression
 | T3 Candidate evaluator extraction | Done | Scoped and integrated independent reviews found no defects; runtime checks not authorized |
 | T4 Scheduler extraction | Done | Scoped and integrated independent reviews found no defects; sweep-level concurrency/throwing-enqueue tests retained |
 | T5 Warmup/recovery extraction and coordinator | Done; recovery paging committed (`0fc351a6`) | Scoped and integrated independent reviews found no defects |
-| T6 Whole-change review and verification accounting | Static review done; runtime verification unrun | One fresh-context whole-change review approved with one minor README finding, corrected below |
+| T6 Whole-change review and verification accounting | Done locally on Windows in the F1 follow-up | Debug/Release builds and full coverage-gated suites passed; dashboard JavaScript suite passed under Node 24 |
 
 ## Preflight and rulings
 
@@ -45,4 +47,38 @@ Builds, tests, restores and installs: **not run — not authorized**. Regression
 - T1 optional-verification review: approved; no remaining client availability gate, altered enabled-verifier failure policy or auth regression found. Reviewed staged fingerprint `a1caf2a234ed1ac6a30999233393de0caf615a43` before extraction.
 - Final integrated whole-change review: one fresh-context round, verdict approve, no blocker/major findings in routing, optional verification, extraction, DI or constructor migration. F1 (minor): README still required verification in two places. Confirmed and corrected both passages; no further code change was needed.
 - Final read-only checks: `git diff --cached --check` passed; `dangling-refs.py --base 6a9fbb92 --worktree` found no dangling references. Compilation, runtime DI, test outcomes, browser behavior and coverage remain unverified because builds/tests/restores were not authorized.
-- No unresolved review findings. No push performed.
+- The initial static round left no known findings; a subsequent branch review identified the draft-completion race addressed below. No push performed.
+
+## F1 follow-up: execution-time draft coverage
+
+The later review found that completion between discovery assessment and claim acquisition could
+queue a redundant draft. `ReviewGateStage` now queries successful draft coverage for the freshly
+fetched PR head while the worker holds its claim, before `BeginDraftRun`. Manual drafts bypass
+this lookup; ordinary-review gating, draft-PR rejection, cancellation and store-error propagation
+remain intact. The early discovery query is still an optimization, not the final guard.
+
+Regression evidence:
+
+- The Service regression first failed on the intended skip assertion, with the other boundary
+  cases passing. After the fix, the same filtered command passed.
+- The regression inserts completion after candidate assessment, changes queued versus fetched
+  heads, and asserts no new shell or reasoning result on skip. Manual, different-head, failed,
+  incomplete and ordinary-review records still allow a draft.
+- Core tests cover manual exemption (including draft PRs), draft-PR rejection before lookup,
+  store failure propagation and cancellation. The shared fake protects concurrent lookup reads.
+- A fresh-context fix review approved the source, constructor migrations, wiring and regressions
+  with no findings. Its static-only scope did not replace the executed tests below.
+
+Authorized verification, all successful:
+
+- `dotnet restore --locked-mode`
+- `dotnet build --no-restore -v minimal`
+- `dotnet test --no-build --no-restore -p:CollectCoverage=true -v minimal`
+- `dotnet build --no-restore --configuration Release -warnaserror -v minimal`
+- `dotnet test --no-build --no-restore --configuration Release -p:CollectCoverage=true -v minimal`
+- `node --test tests/ReviewForge.Service.Tests/dashboard-*.test.mjs` using the installed Node 24 runtime
+- Whitespace and dangling-reference checks passed.
+
+All production-code test assemblies passed their own 95% line-coverage gates in both configurations.
+Validation is local Windows evidence; Linux CI and live browser/ADO operation were not exercised.
+No unresolved review findings and no push performed.
