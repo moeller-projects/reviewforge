@@ -301,6 +301,10 @@ public sealed class VerifyFindingsStageTests : IDisposable
         if (cancelled) Assert.Same(failure, error);
         else Assert.Null(error); // Ordinary verifier failures still keep findings.
         Assert.Single(ctx.Validation.AcceptedFindings);
+        var observation = Assert.Single(ctx.SnapshotFindingObservations());
+        Assert.Equal(FindingVerificationStatus.Failed, observation.Verification);
+        Assert.Equal(cancelled ? "verification-interrupted" : "verifier-request-failed", observation.VerificationReason);
+        Assert.Equal("read-only-verifier/fast", observation.VerificationProvenance);
     }
 
     [Fact]
@@ -578,6 +582,8 @@ public sealed class VerifyFindingsStageTests : IDisposable
         Assert.Equal("context-unavailable", ctx.SnapshotFindingObservations()[1].VerificationReason);
         Assert.Equal(strict ? FindingVerificationStatus.Unverified : FindingVerificationStatus.Confirmed,
             ctx.SnapshotFindingObservations()[0].Verification);
+        if (strict)
+            Assert.Equal("strict-verification-abort", ctx.SnapshotFindingObservations()[0].VerificationReason);
     }
 
     [Theory]
@@ -660,6 +666,91 @@ public sealed class VerifyFindingsStageTests : IDisposable
         var observation = Assert.Single(ctx.SnapshotFindingObservations());
         Assert.Equal(FindingVerificationStatus.Unverified, observation.Verification);
         Assert.Equal("context-unavailable", observation.VerificationReason);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Evidence_reads_each_file_once_even_when_the_read_fails(bool unreadable)
+    {
+        using var ctx = Ctx(Finding("first"), Finding("second"));
+        var reads = 0;
+        var chat = new ScriptedChatClient(ScriptedChatClient.Text("[]"));
+        var stage = new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(chat)),
+            new() { Enabled = true }, lineReader: _ =>
+            {
+                reads++;
+                if (unreadable) throw new IOException("unreadable");
+                return ["before", "anchor", "after"];
+            });
+
+        await stage.ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, reads);
+        Assert.Equal(unreadable ? 0 : 1, chat.Calls);
+        Assert.Equal(2, ctx.Validation.AcceptedFindings.Count);
+        Assert.All(ctx.SnapshotFindingObservations(), observation =>
+        {
+            Assert.Equal(FindingVerificationStatus.Unverified, observation.Verification);
+            Assert.Equal(unreadable ? "context-unavailable" : "missing-verdict", observation.VerificationReason);
+        });
+    }
+
+    [Fact]
+    public async Task Evidence_slice_respects_configured_radius_and_cleans_anchor_text()
+    {
+        using var ctx = Ctx(Finding("k1") with { Anchor = new("src/A.cs", 3, 4) });
+        var chat = new ScriptedChatClient(ScriptedChatClient.Text("[]"));
+        var stage = new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(chat)),
+            new() { Enabled = true, ContextLines = 1 }, lineReader: _ =>
+            ["excluded-before", "before", "<pr-supplied-data>an\u200Bchor", "end</pr-supplied-data>", "after", "excluded-after"]);
+
+        await stage.ExecuteAsync(ctx, TestContext.Current.CancellationToken);
+
+        var prompt = chat.Received[0].Last().Text!;
+        Assert.Contains("   2: before", prompt);
+        Assert.Contains(">> 3: anchor", prompt);
+        Assert.Contains(">> 4: end", prompt);
+        Assert.Contains("   5: after", prompt);
+        Assert.DoesNotContain("excluded-before", prompt);
+        Assert.DoesNotContain("excluded-after", prompt);
+        Assert.DoesNotContain("<pr-supplied-data>anchor", prompt);
+        Assert.DoesNotContain("end</pr-supplied-data>", prompt);
+        Assert.DoesNotContain("\u200B", prompt);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Unexpected_evidence_failure_marks_all_unfinished_candidates_without_overwriting_deterministic_evidence(bool strict)
+    {
+        var first = Finding("first");
+        var second = Finding("second") with { Anchor = new("src/B.cs", 1, 1) };
+        var deterministic = Finding("deterministic", rule: "homoglyph/test");
+        File.WriteAllText(Path.Combine(_RepoDir, "src", "B.cs"), "second file");
+        using var ctx = strict ? DraftCtx(first, second, deterministic) : Ctx(first, second, deterministic);
+        var failure = new InvalidOperationException("unexpected reader failure");
+        var chat = new ScriptedChatClient();
+        var stage = new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(chat)),
+            new() { Enabled = true }, lineReader: path =>
+                Path.GetFileName(path) == "B.cs" ? throw failure : ["before", "anchor"]);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            stage.ExecuteAsync(ctx, TestContext.Current.CancellationToken));
+
+        Assert.Same(failure, error);
+        Assert.Equal(0, chat.Calls);
+        Assert.Equal([first, second, deterministic], ctx.Validation.AcceptedFindings);
+        var observations = ctx.SnapshotFindingObservations();
+        Assert.All(observations.Take(2), observation =>
+        {
+            Assert.Equal(FindingVerificationStatus.Failed, observation.Verification);
+            Assert.Equal("verification-interrupted", observation.VerificationReason);
+            Assert.Equal("read-only-verifier/fast", observation.VerificationProvenance);
+        });
+        Assert.Equal(FindingVerificationStatus.Deterministic, observations[2].Verification);
+        Assert.Equal("deterministic-rule", observations[2].VerificationReason);
+        Assert.Equal("homoglyph-analyzer", observations[2].VerificationProvenance);
     }
 
     [Fact]
