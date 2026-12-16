@@ -203,6 +203,7 @@ Source: [AgentTraceOptions](../src/ReviewForge.Service/Configuration/AgentTraceO
 | `GrepMaxMs` / `GrepMaxLines` | 10000 / 200000 per Grep call |
 | `CleanRunVote` | `NoResponse`; also `Approved`, `ApprovedWithSuggestions`, `None` |
 | `IncludeSuggestedFix` | true; false hides suggested-fix prose, not actual deterministic suggestion blocks |
+| `PublishSummary` | true; false omits normal-review summary threads without changing finding comments or votes; Resolve summaries are unaffected |
 | `TrivialDiffSkipEnabled` | true |
 | `AgentDebugLogging` | false; breadcrumbs also require the reasoning logging category at Debug |
 | `PromptOverridePath` | unset; literal Markdown override for the review prompt only |

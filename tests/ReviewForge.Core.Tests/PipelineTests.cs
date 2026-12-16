@@ -1429,6 +1429,37 @@ public class StageTests : IDisposable
         Assert.Equal(ReviewerVote.WaitingForAuthor, Assert.Single(source.Votes).Vote);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task Publish_summary_toggle_preserves_findings_and_votes(bool publishSummary, bool hasFindings)
+    {
+        var source = new FakePullRequestSource();
+        var ctx = Ctx(source);
+        var findings = hasFindings ? new[] { FindingOnLine(2) } : [];
+        ctx.Validation = ctx.Validation with { AcceptedFindings = findings };
+        ctx.Reasoning = ctx.Reasoning with
+        {
+            Result = new ReviewResult
+            {
+                Narrative = new ReviewNarrative { ReviewSummary = "review" },
+                Findings = findings,
+                Uncertainties = [],
+            },
+        };
+
+        await new PublishFindingsStage(source, new FakeFindingStore(), NullLogger<PublishFindingsStage>.Instance,
+            publishSummary: publishSummary).ExecuteAsync(ctx, CancellationToken.None);
+
+        Assert.Equal(publishSummary ? 1 : 0, source.GeneralComments.Count);
+        Assert.Equal(hasFindings ? 1 : 0, source.PostedFindings.Count);
+        Assert.Equal(hasFindings ? ReviewerVote.WaitingForAuthor : ReviewerVote.NoResponse,
+            Assert.Single(source.Votes).Vote);
+        Assert.Equal(publishSummary && !hasFindings ? 1 : 0, source.StatusChanges.Count);
+    }
+
     [Fact]
     public async Task Publish_clean_vote_configurable_to_approved()
     {

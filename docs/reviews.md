@@ -44,6 +44,10 @@ unanswered threads, or recorded uncertainties cause a **-5 (waiting for author)*
 runs use `Review:CleanRunVote`, whose omitted default is `NoResponse`; `None` leaves the vote
 untouched. A completed run with findings is not an execution failure.
 
+Set `Review:PublishSummary=false` to omit the normal-review summary thread. Finding comments,
+thread triage, and reviewer votes are unchanged. The default is true. This setting does not
+control Resolve summaries or remove existing summary threads.
+
 A diff with no reviewable added lines and no pending human replies can skip the LLM call when
 `Review:TrivialDiffSkipEnabled` is true. The deterministic homoglyph analyzer still runs.
 Gate-terminated attempts do not create review history or mark a head reviewed.
