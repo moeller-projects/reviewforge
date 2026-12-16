@@ -1,4 +1,5 @@
 using ReviewForge.Core.Domain;
+using ReviewForge.Core.Ports;
 using Xunit;
 
 namespace ReviewForge.Core.Tests;
@@ -54,13 +55,13 @@ public class DiscoveryFilterTests
     }
 
     [Fact]
-    public void Creator_not_in_filter_is_skipped()
+    public void Creator_not_in_filter_receives_a_draft()
     {
         var rules = new DiscoveryRules(["main"], ["alice"]);
         var decision = DiscoveryFilter.Evaluate(Candidate(creatorId: "bob", creatorName: "Bob"), 1, null, rules);
 
-        Assert.False(decision.Interesting);
-        Assert.Equal("creator 'bob' not in filter", decision.Reason);
+        Assert.True(decision.Interesting);
+        Assert.Equal(RunKind.ReviewDraft, decision.Kind);
     }
 
     [Fact]
@@ -79,6 +80,19 @@ public class DiscoveryFilterTests
         var decision = DiscoveryFilter.Evaluate(Candidate(creatorId: "u-alice", creatorName: "alice smith"), 1, null, rules);
 
         Assert.True(decision.Interesting);
+    }
+
+    [Theory]
+    [InlineData("alice", "Other", false, RunKind.Review)]
+    [InlineData("other", "ALICE", false, RunKind.Review)]
+    [InlineData("bob", "Bob", false, RunKind.ReviewDraft)]
+    [InlineData("bob", "Bob", true, RunKind.Review)]
+    public void Creator_policy_selects_review_kind(string id, string name, bool allowAll, RunKind expected)
+    {
+        var decision = DiscoveryFilter.Evaluate(Candidate(creatorId: id, creatorName: name), 1, null,
+            new DiscoveryRules(["main"], ["alice"], AllowAllCreators: allowAll));
+        Assert.True(decision.Interesting);
+        Assert.Equal(expected, decision.Kind);
     }
 
     [Fact]

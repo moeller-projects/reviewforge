@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using ReviewForge.Core.Ports;
 
 namespace ReviewForge.Core.Domain;
 
@@ -13,25 +14,27 @@ public sealed record PullRequestCandidate(
 
 /// <summary>Outcome of filtering one candidate: interesting, or a skip reason.</summary>
 [ExcludeFromCodeCoverage]
-public sealed record DiscoveryDecision(bool Interesting, string Reason);
+public sealed record DiscoveryDecision(bool Interesting, string Reason, RunKind? Kind = null);
 
 /// <summary>Org-wide sweep filter configuration.</summary>
 [ExcludeFromCodeCoverage]
 public sealed record DiscoveryRules(
     IReadOnlyCollection<string> TargetBranches,
     IReadOnlyCollection<string> Creators,
-    int MaxEnqueues = 20);
+    int MaxEnqueues = 20,
+    bool AllowAllCreators = false);
 
 public enum BasicEligibilityStatus { Eligible, Ineligible, Unknown }
 
-public sealed record BasicEligibility(BasicEligibilityStatus Status, string Reason);
+public sealed record BasicEligibility(BasicEligibilityStatus Status, string Reason, RunKind? Kind = null);
 
 /// <summary>Pure rules deciding whether a discovered PR should be enqueued for review.</summary>
 public static class DiscoveryFilter
 {
     /// <summary>
     /// Evaluates one candidate against the sweep rules. Skip reasons are checked in order:
-    /// draft, target branch, creator, linked work items, already-reviewed head. A candidate is
+    /// draft, target branch, linked work items, already-reviewed head. Creators select the run kind.
+    /// A candidate is
     /// interesting only when every check passes.
     /// </summary>
     public static DiscoveryDecision Evaluate(
@@ -52,14 +55,6 @@ public static class DiscoveryFilter
             return new DiscoveryDecision(false, $"target branch '{candidate.TargetBranch}' not in filter");
         }
 
-        if (rules.Creators.Count > 0 &&
-            !rules.Creators.Any(c =>
-                string.Equals(c, candidate.CreatorId, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(c, candidate.CreatorName, StringComparison.OrdinalIgnoreCase)))
-        {
-            return new DiscoveryDecision(false, $"creator '{candidate.CreatorId}' not in filter");
-        }
-
         if (linkedWorkItemCount == 0)
         {
             return new DiscoveryDecision(false, "no linked work items");
@@ -71,8 +66,15 @@ public static class DiscoveryFilter
             return new DiscoveryDecision(false, "head already reviewed");
         }
 
-        return new DiscoveryDecision(true, string.Empty);
+        return new DiscoveryDecision(true, string.Empty, SelectReviewKind(candidate, rules));
     }
+
+    /// <summary>Creator policy selects ordinary review or draft without depending on verification.</summary>
+    public static RunKind SelectReviewKind(PullRequestCandidate candidate, DiscoveryRules rules)
+        => rules.AllowAllCreators || rules.Creators.Count == 0 || rules.Creators.Any(creator =>
+            string.Equals(creator, candidate.CreatorId, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(creator, candidate.CreatorName, StringComparison.OrdinalIgnoreCase))
+            ? RunKind.Review : RunKind.ReviewDraft;
 
     /// <summary>Read-only basic assessment. Unknown inputs never imply scheduling eligibility;
     /// temporary blockers, backoff and sweep caps are deliberately outside this assessment.</summary>
@@ -87,26 +89,26 @@ public static class DiscoveryFilter
         var knownInputs = candidate with
         {
             TargetBranch = missingBranch ? rules.TargetBranches.FirstOrDefault() ?? "" : candidate.TargetBranch,
-            CreatorId = missingCreatorId ? rules.Creators.FirstOrDefault() ?? "" : candidate.CreatorId,
-            CreatorName = missingCreatorName ? rules.Creators.FirstOrDefault() ?? "" : candidate.CreatorName,
         };
         var decision = Evaluate(knownInputs, linkedWorkItemCount ?? 1, null, rules);
         if (!decision.Interesting)
             return new(BasicEligibilityStatus.Ineligible, decision.Reason);
         if (missingBranch)
             return new(BasicEligibilityStatus.Unknown, "Target branch is unknown.");
-        if (rules.Creators.Count > 0 && (missingCreatorId || missingCreatorName))
+        if (!rules.AllowAllCreators && rules.Creators.Count > 0 && (missingCreatorId || missingCreatorName))
             return new(BasicEligibilityStatus.Unknown, "Creator metadata is incomplete.");
         if (string.IsNullOrWhiteSpace(candidate.Pr.SourceCommitSha))
             return new(BasicEligibilityStatus.Unknown, "Current head is unknown.");
         if (linkedWorkItemCount is null)
             return new(BasicEligibilityStatus.Unknown, "Linked work-item availability is unknown.");
-        if (candidate.Pr.SourceCommitSha == lastReviewedHeadSha && hasNewHumanCommentsSinceLastRun is null)
+        var kind = SelectReviewKind(candidate, rules);
+        var ordinaryHead = kind == RunKind.Review ? lastReviewedHeadSha : null;
+        if (candidate.Pr.SourceCommitSha == ordinaryHead && hasNewHumanCommentsSinceLastRun is null)
             return new(BasicEligibilityStatus.Unknown, "Head already reviewed; new human-comment activity is unknown.");
-        decision = Evaluate(candidate, linkedWorkItemCount.Value, lastReviewedHeadSha, rules,
+        decision = Evaluate(candidate, linkedWorkItemCount.Value, ordinaryHead, rules,
             hasNewHumanCommentsSinceLastRun ?? false);
         return decision.Interesting
-            ? new(BasicEligibilityStatus.Eligible, "Basic filters pass; scheduling is assessed separately.")
+            ? new(BasicEligibilityStatus.Eligible, "Basic filters pass; scheduling is assessed separately.", kind)
             : new(BasicEligibilityStatus.Ineligible, decision.Reason);
     }
 
