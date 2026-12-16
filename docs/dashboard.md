@@ -169,7 +169,7 @@ is an alternative **only** for these API endpoints:
 |---|---|
 | `GET /reviews/dashboard` | PR inventory and advisory operational state for PR selection. |
 | `GET /reviews/history` | Bounded run worklist; `offset`, `count`, `attentionOnly`, and optional complete PR scope. |
-| `GET /reviews/drafts/capability` | Whether strict finding verification permits draft reviews. |
+| `GET /reviews/drafts/capability` | Draft availability: `{available: true, unavailableReason: null}`, independent of finding verification. |
 | `POST /reviews/drafts` | Submit an explicitly requested read-only draft. |
 | `GET /reviews/{runId}` | Safe status read-through from tracker, queue, then durable run. |
 | `GET /reviews/{runId}/details` | Finding payloads, verification evidence, human decisions, and publication audit. |
@@ -213,7 +213,8 @@ or nonmanual submission. Only the separate **Same-head rerun** action sets it af
 the normal enqueue action keeps it false.
 Explicit manual read-only ReviewDraft runs independently allow draft PRs and already-reviewed
 heads without `forceReview`; this does not change ordinary automatic-review or Resolve gates.
-Draft reviews require `VerifyFindings:Enabled=true`.
+Draft reviews remain available with `VerifyFindings:Enabled=false`; the option controls only
+the verification stage, not the Start review modes or submission availability.
 
 Submission responses remain: 202 `{runId, statusUrl}`, 400 invalid request/antiforgery,
 401 missing or invalid authentication, 409 another run owns the PR (conflicting `runId`
@@ -230,8 +231,8 @@ documents the browser cookie/antiforgery boundary.
 1. Choose **New review** to open `/dashboard/start`. Search the retrieved PRs,
    including draft PRs and already-reviewed heads, then select a PR. An active PR claim prevents a second run.
 2. Choose between the equally visible **Draft review** (default) and **Normal review** modes, then
-   choose **Enqueue draft review** or **Enqueue normal review**. Draft requires verification and posts
-   nothing automatically. Normal requires confirmation because it can publish findings,
+   choose **Enqueue draft review** or **Enqueue normal review**. Draft posts nothing automatically;
+   finding verification is optional. Normal requires confirmation because it can publish findings,
    deterministic suggestions, and a vote. It never applies code changes. Normal enqueue does not
    force a rerun: draft PRs skip and an
    already-reviewed head may skip. Accepted submission opens `/dashboard/runs/{runId}`; it does not
@@ -369,15 +370,17 @@ A human approval cannot override failed anchor validation, verifier rejection, o
 verification outcome. Unverified findings are eligible for publication after explicit human
 approval for the reviewed head, without changing their verification status. Legacy publish-all
 skips unverified findings until approved; explicitly selecting an unapproved finding is rejected.
-Verification now uses an independent, bounded Fast-tier agent with read-only repository search,
+With verification disabled, accepted model-generated findings remain `Unverified` with `not-run` evidence
+and likelihood `Unknown`. They can still be approved, but are never displayed as confirmed.
+When enabled, verification uses an independent, bounded Fast-tier agent with read-only repository search,
 file/diff/reference reads and staged context. It has no shell, edit or finding-recording tools.
 Objection-driven reinvestigation and confidence assessment remain future work; verification is
 not a confidence score, and an unverified finding must not be displayed as confirmed. Ordinary
 reviews can retain findings when verification fails or context is insufficient. Drafts complete when the model explicitly returns
 `insufficient-context`: the finding remains visible and decidable, and can be published after
 human approval. The verifier's explanation is retained alongside the reason
-code and shown on the finding card. Strict drafts still fail on unavailable preflight evidence,
-missing verdicts, malformed output, or provider errors. Current preflight reasons include
+code and shown on the finding card. With verification enabled, drafts still fail on unavailable
+preflight evidence, missing verdicts, malformed output, or provider errors. Current preflight reasons include
 `context-unavailable` and `rule-unavailable`; model abstention uses `insufficient-context`.
 Older stored evidence can contain the retired `prompt-budget` reason; current verification
 has no starting-prompt character budget. A failed draft remains read-only and cannot be

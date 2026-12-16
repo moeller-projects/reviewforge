@@ -7,6 +7,7 @@ using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Pipeline.Stages;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Reasoning;
+using ReviewForge.Core.Workspaces;
 using ReviewForge.Testing;
 using Xunit;
 using TestContext = Xunit.TestContext;
@@ -15,6 +16,87 @@ namespace ReviewForge.Service.Tests;
 
 public sealed class FindingObservationWorkerTests
 {
+    [Fact]
+    public async Task Draft_without_verification_completes_with_unverified_not_run_evidence_and_no_automatic_writes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "reviewforge-unverified-draft-" + Guid.NewGuid().ToString("N"));
+        var key = new PrKey("org", "project", "repo", 1);
+        var source = new FakePullRequestSource { ChangedFiles = [new("A.cs", ChangedFileType.Edit)] };
+        var store = new FakeFindingStore();
+        var git = new FakeGitOps
+        {
+            Diff = "diff --git a/A.cs b/A.cs\n--- a/A.cs\n+++ b/A.cs\n@@ -1 +1 @@\n-old\n+var value = ReadValue();\n",
+        };
+        var chat = new ScriptedChatClient(
+            ScriptedChatClient.FunctionCalls(("GetRulebook", new Dictionary<string, object?> { ["pack"] = "csharp" })),
+            ScriptedChatClient.FunctionCalls(
+                ("RecordFinding", new Dictionary<string, object?>
+                {
+                    ["ruleId"] = "csharp.null-deref", ["title"] = "Value may be null", ["severity"] = "high",
+                    ["category"] = "bug", ["description"] = "full claim", ["snippet"] = "var value = ReadValue();",
+                    ["filePath"] = "A.cs", ["startLine"] = 1,
+                }),
+                ("TaskDone", new Dictionary<string, object?> { ["reviewSummary"] = "done" })))
+        {
+            ThrowOnResponseAfterCalls = 2,
+            ThrowOnResponse = new InvalidOperationException("Verification must not be invoked."),
+        };
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "findings"));
+            var pool = new RepoCheckoutPool(git, new FakeWorkspaceFs(), root);
+            using (var checkout = await pool.AcquireAsync(key.RepositoryId, source.Pr.CloneUrl,
+                       source.Pr.TargetCommitSha, source.Pr.SourceCommitSha, ct))
+                File.WriteAllText(Path.Combine(checkout.Path, "A.cs"), "var value = ReadValue();\n");
+            var chats = new FakeChatClientFactory(chat);
+            var builder = PipelineBuilderTestFactory.Create(source, store, git, chats, root);
+            var request = new ReviewRequest(Guid.NewGuid(), key, DateTimeOffset.UtcNow, Kind: RunKind.ReviewDraft);
+            using var context = new ReviewContext(key, request.EnqueuedAt, request.RunId) { RunKind = request.Kind };
+
+            await builder.Build(request.Kind, request, context).RunAsync(context, ct);
+
+            var run = Assert.Single(store.Runs);
+            Assert.True(run.Success);
+            Assert.Equal(nameof(RunKind.ReviewDraft), run.Pipeline);
+            Assert.DoesNotContain(nameof(StageId.VerifyFindings), context.PlannedStages);
+            var observation = Assert.Single(run.FindingObservations!);
+            Assert.Equal(FindingValidationStatus.Accepted, observation.Validation);
+            Assert.Equal(FindingVerificationStatus.Unverified, observation.Verification);
+            Assert.Equal("not-run", observation.VerificationReason);
+            Assert.Equal("none", observation.VerificationProvenance);
+            Assert.Null(observation.VerificationExplanation);
+            Assert.Equal(FindingLikelihood.Unknown, observation.Likelihood);
+            Assert.Single(run.Findings);
+            Assert.Equal(2, chat.Calls);
+            Assert.Empty(source.PostedFindings);
+            Assert.Empty(source.GeneralComments);
+            Assert.Empty(source.StatusChanges);
+            Assert.Empty(source.Votes);
+            Assert.Empty(source.Replies);
+            Assert.Empty(git.Commits);
+            Assert.Empty(git.PushAttempts);
+
+            var runs = new RunSubmissionService(new InMemoryReviewQueue(), new RunTracker(), new InFlightClaims(), store,
+                TimeProvider.System, NullLogger<RunSubmissionService>.Instance);
+            var details = await new RunDetailsService(runs, store, store).GetAsync(run.Id, ct);
+            var finding = Assert.Single(details!.Findings);
+            Assert.True(finding.CanDecide);
+            Assert.Equal(FindingVerificationStatus.Unverified, finding.Evidence!.Verification);
+            Assert.Equal("not-run", finding.Evidence.VerificationReason);
+            var drafts = new DraftReviewService(store, source, new InFlightClaims(), runs, store,
+                Options.Create(new ReviewOptions()), chats);
+            var publication = await drafts.PublishAsync(run.Id, null, ct);
+            Assert.True(publication.Accepted);
+            Assert.Equal(0, publication.PublishedCount);
+            Assert.Empty(source.PostedFindings);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task Strict_verifier_failure_is_persisted_with_full_candidate_but_no_dedupe_identity()
     {

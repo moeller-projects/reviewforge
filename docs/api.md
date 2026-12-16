@@ -24,7 +24,7 @@ Prefer headers: URLs can appear in request logs. It is not a dashboard-login or 
 | Route | Purpose |
 |---|---|
 | `POST /reviews` | Submit a normal review; can publish comments and votes |
-| `POST /reviews/drafts` | Submit a read-only draft; requires finding verification |
+| `POST /reviews/drafts` | Submit a read-only draft; finding verification is optional |
 | `POST /resolutions` | Submit an opt-in code-edit run; requires `Resolve:Enabled=true` |
 | `GET /reviews/{runId}` | Read status through tracker, durable queue, then stored run |
 | `GET /reviews/{runId}/details` | Read finding evidence, decisions, and publication audit |
@@ -49,6 +49,9 @@ A normal submission body is:
 `forceReview` defaults to false. True bypasses only same-head suppression for a manual
 normal review. Draft checks, claims, authorization, head pinning, and push safeguards remain.
 Manual drafts independently allow draft PRs and already-reviewed heads without this flag.
+Draft submission is available regardless of `VerifyFindings:Enabled`; that option controls only
+the verification stage. `GET /reviews/drafts/capability` retains `{available, unavailableReason}`
+and returns `available=true`, `unavailableReason=null` independently of verification.
 
 | Status | Submission result |
 |---|---|
@@ -127,15 +130,16 @@ queue are reported, never retried internally.
 | Tool | Contract |
 |---|---|
 | `enqueue_review(org, project, repositoryId, prId)` | Normal submission: `{accepted, runId, statusUrl, error}` |
-| `enqueue_review_draft(org, project, repositoryId, prId)` | Same submission shape for a read-only draft; verification must be enabled |
+| `enqueue_review_draft(org, project, repositoryId, prId)` | Same submission shape for a read-only draft; verification is optional |
 | `enqueue_resolution(org, project, repositoryId, prId)` | Same submission shape for an enabled Resolve pipeline |
 | `get_review_status(runId)` | Run status or null |
 | `get_review_findings(runId)` | Findings with stable `findingId`, verification status/explanation, and unverified evidence; legacy metadata can be null |
 | `publish_review_findings(runId, findingIds?)` | Explicitly publish selected findings; omitted IDs mean all eligible findings |
 | `list_open_prs(project?, repositoryId?, maxResults=100)` | Bounded open PRs with title, author, draft, and branch fields; narrow filters when `truncated=true` |
 
-Unverified findings require current-head human approval. MCP publish-all skips them until
-approved; rejection and failed verification remain blocked. Publication rechecks fresh
+When verification is disabled, accepted model-generated findings remain unverified with `not-run`
+evidence, not confirmed. Unverified findings require current-head human approval. MCP publish-all
+skips them until approved; rejection and failed verification remain blocked. Publication rechecks fresh
 threads and the reviewed head, and reconciles findings already posted. MCP publish-all is
 different from the technician API, which requires an explicit nonempty approved selection
 and expected approval versions.

@@ -27,6 +27,9 @@ public sealed class ReviewOptions
     /// <summary>Include suggested-fix prose in published findings. Stored suggestions and auto-fix blocks are unchanged.</summary>
     public bool IncludeSuggestedFix { get; init; } = true;
 
+    /// <summary>Post a summary thread for normal reviews; finding comments and votes are unchanged.</summary>
+    public bool PublishSummary { get; init; } = true;
+
     internal static bool IsValidCleanRunVote(string? value)
         => value is not null
            && (value.Equals("None", StringComparison.OrdinalIgnoreCase)

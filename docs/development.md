@@ -42,6 +42,17 @@ review behavior in the [review guide](reviews.md).
 `Resolve`; review runs leave it null. Repository preparation owns overlapping thread-refresh
 and enrichment tasks and cancels/observes them when the context is disposed.
 
+### Discovery responsibilities
+
+`DiscoveryService` coordinates each sweep and publishes its completed report. The pure
+`DiscoveryFilter` in Core selects the basic review route for both discovery and the dashboard;
+verification affects pipeline composition, not routing. `DiscoveryCandidateEvaluator` reads
+history and discussions without enqueueing or writing to the host. `DiscoveryRunScheduler`
+owns claim/track/enqueue rollback and post-acceptance command acknowledgments. Its batch
+budget is scoped to one sweep, as is the optional `DiscoveryWarmup` batch. Pending-intent
+paging belongs to `ResolvePushRecoveryService` and runs before new-work eligibility checks.
+Keep dashboard assessment read-only and advisory; it is not full scheduling authorization.
+
 ## Run locally
 
 Use the SDK selected by [global.json](../global.json), currently .NET 11.0.100 with

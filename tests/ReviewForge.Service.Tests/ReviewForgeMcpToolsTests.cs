@@ -2,7 +2,6 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using ReviewForge.Core.Domain;
-using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
 using ReviewForge.Testing;
 using Xunit;
@@ -17,26 +16,25 @@ public sealed class ReviewForgeMcpToolsTests
     private readonly FakeFindingStore _Store = new();
     private readonly FakePullRequestSource _Source = new();
 
-    private ReviewForgeMcpTools CreateTools(IReviewQueue? queue = null, bool verifyEnabled = true)
+    private ReviewForgeMcpTools CreateTools(IReviewQueue? queue = null)
     {
         var runs = new RunSubmissionService(
             queue ?? _Queue, _Tracker, _Claims, _Store, TimeProvider.System,
             NullLogger<RunSubmissionService>.Instance);
         return new ReviewForgeMcpTools(runs, _Source, Options.Create(new ResolveOptions()),
-            Options.Create(new VerifyFindingsOptions {Enabled = verifyEnabled}),
             new DraftReviewService(_Store, _Source, _Claims, runs, _Store, Options.Create(new ReviewOptions()), new FakeChatClientFactory(new ScriptedChatClient())));
     }
 
     [Fact]
-    public void Enqueue_review_draft_requires_verification_and_uses_draft_run_kind()
+    public void Enqueue_review_draft_is_available_without_verification_and_uses_draft_run_kind()
     {
-        var rejected = CreateTools(verifyEnabled: false).EnqueueReviewDraft("org", "proj", "repo", 42);
-        Assert.False(rejected.Accepted);
-        Assert.Contains("VerifyFindings:Enabled=true", rejected.Error);
-
         var accepted = CreateTools().EnqueueReviewDraft("org", "proj", "repo", 42);
+
         Assert.True(accepted.Accepted);
+        Assert.Null(accepted.Error);
+        Assert.Equal($"/reviews/{accepted.RunId}", accepted.StatusUrl);
         Assert.Equal(RunKind.ReviewDraft, _Queue.TryGetQueued(accepted.RunId!.Value)!.Kind);
+        Assert.Equal(RunKind.ReviewDraft, _Tracker.Get(accepted.RunId.Value)!.Kind);
     }
 
     [Theory]

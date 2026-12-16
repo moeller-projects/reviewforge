@@ -110,6 +110,24 @@ public class OptionsValidationTests
     }
 
     [Fact]
+    public void Review_summary_is_published_by_default()
+    {
+        using var provider = Build([.. ValidConfig()]);
+
+        Assert.True(provider.GetRequiredService<IOptions<ReviewOptions>>().Value.PublishSummary);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Review_options_bind_summary_publication(bool publish)
+    {
+        using var provider = Build([.. With(ValidConfig(), ("Review:PublishSummary", publish.ToString()))]);
+
+        Assert.Equal(publish, provider.GetRequiredService<IOptions<ReviewOptions>>().Value.PublishSummary);
+    }
+
+    [Fact]
     public void Suggested_fix_prose_is_included_by_default()
     {
         using var provider = Build([.. ValidConfig()]);

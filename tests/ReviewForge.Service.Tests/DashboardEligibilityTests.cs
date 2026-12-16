@@ -10,13 +10,13 @@ public sealed class DashboardEligibilityTests
     [Theory]
     [InlineData(true, "main", "creator", 1, "Ineligible", 0)]
     [InlineData(false, "other", "creator", 1, "Ineligible", 0)]
-    [InlineData(false, "main", "other", 1, "Ineligible", 0)]
+    [InlineData(false, "main", "other", 1, "Eligible", 1)]
     [InlineData(false, "main", "creator", 0, "Ineligible", 0)]
     [InlineData(false, "main", "creator", null, "Unknown", 1)]
     [InlineData(false, "main", "creator", 1, "Eligible", 1)]
     [InlineData(false, "", "creator", 1, "Unknown", 1)]
     [InlineData(false, "main", "", 1, "Unknown", 1)]
-    [InlineData(false, "", "other", 1, "Ineligible", 0)]
+    [InlineData(false, "", "other", 1, "Unknown", 1)]
     [InlineData(false, "", "", 0, "Ineligible", 0)]
     public async Task Basic_rules_and_attention(bool draft, string branch, string creator, int? links, string eligibility, int attention)
     {
@@ -38,6 +38,25 @@ public sealed class DashboardEligibilityTests
         Assert.Empty(await queue.GetPendingAsync(new HashSet<PrKey> { key }, TestContext.Current.CancellationToken));
         Assert.Equal(0, source.ThreadFetches);
         Assert.Equal(0, source.WorkItemFetches);
+    }
+
+    [Theory]
+    [InlineData(false, RunKind.ReviewDraft)]
+    [InlineData(true, RunKind.Review)]
+    public async Task Dashboard_reports_the_same_creator_route_as_discovery(bool allowAll, RunKind expected)
+    {
+        var source = new FakePullRequestSource();
+        var key = new PrKey("org", "project", "repo", 1);
+        var candidate = new PullRequestCandidate(key, source.Pr, "main", "bob", "Bob");
+        source.Inventory = new([new(candidate, "Repo", "https://example.com", 1)], true, []);
+        using var inventory = new DashboardInventoryCache(source, TimeProvider.System);
+        var options = new DiscoveryOptions { Creators = ["alice"], AllowAllCreators = allowAll };
+        var service = new DashboardQueryService(inventory, new(), new InMemoryReviewQueue(), new(),
+            new FakeFindingStore(), TimeProvider.System, options);
+        var row = Assert.Single((await service.GetAsync(TestContext.Current.CancellationToken)).Rows);
+        Assert.Equal(BasicEligibilityStatus.Eligible, row.Eligibility!.Status);
+        Assert.Equal(expected, row.Eligibility.Kind);
+        Assert.Equal(0, source.ThreadFetches);
     }
 
     [Theory]

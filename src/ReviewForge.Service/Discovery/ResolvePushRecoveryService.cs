@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
@@ -22,6 +23,29 @@ public sealed class ResolvePushRecoveryService(
     TimeProvider? clock = null)
 {
     private readonly TimeProvider _Clock = clock ?? TimeProvider.System;
+
+    /// <summary>Pages all pending PRs, including those absent from open inventory; each recovery owns its claim.</summary>
+    public async Task<IReadOnlyList<ResolvePushPrRecovery>> RecoverPendingAsync(int maxConcurrency, CancellationToken ct)
+    {
+        const int pageSize = 100;
+        var recovered = new ConcurrentQueue<ResolvePushPrRecovery>();
+        PrKey? after = null;
+        while (true)
+        {
+            var page = await store.GetPendingResolvePushIntentPrsAsync(after, pageSize, ct).ConfigureAwait(false);
+            if (page.Count == 0) break;
+            await Parallel.ForEachAsync(page, new ParallelOptions
+            {
+                MaxDegreeOfParallelism = Math.Max(1, maxConcurrency), CancellationToken = ct,
+            }, async (pr, token) =>
+            {
+                var result = await TryRecoverAsync(pr, token).ConfigureAwait(false);
+                if (result is not null) recovered.Enqueue(result);
+            }).ConfigureAwait(false);
+            after = page[^1];
+        }
+        return recovered.ToArray();
+    }
 
     public async Task<ResolvePushPrRecovery?> TryRecoverAsync(PrKey pr, CancellationToken ct)
     {

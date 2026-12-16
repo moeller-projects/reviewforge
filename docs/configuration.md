@@ -203,6 +203,7 @@ Source: [AgentTraceOptions](../src/ReviewForge.Service/Configuration/AgentTraceO
 | `GrepMaxMs` / `GrepMaxLines` | 10000 / 200000 per Grep call |
 | `CleanRunVote` | `NoResponse`; also `Approved`, `ApprovedWithSuggestions`, `None` |
 | `IncludeSuggestedFix` | true; false hides suggested-fix prose, not actual deterministic suggestion blocks |
+| `PublishSummary` | true; false omits normal-review summary threads without changing finding comments or votes; Resolve summaries are unaffected |
 | `TrivialDiffSkipEnabled` | true |
 | `AgentDebugLogging` | false; breadcrumbs also require the reasoning logging category at Debug |
 | `PromptOverridePath` | unset; literal Markdown override for the review prompt only |
@@ -233,6 +234,11 @@ not manual resolution submission.
 AutoFix requires allowed authors and eligible registered rules. `Enabled=true` with
 `AllowedRuleIds=[]` and `AllowAllRules=false` selects none. It publishes suggestions only;
 Resolve is the sole code-edit/commit/push path.
+
+`VerifyFindings:Enabled` controls only inclusion of the verification stage in normal and draft
+reviews. Draft submission and discovery scheduling remain available when it is false. Model-generated
+findings without verification remain unverified; draft publication still requires current-head human approval.
+When enabled, draft verification retains its fail-closed error policy.
 
 Verification has no separate aggregate tool-call, token or starting-prompt character budget.
 Context compaction uses `Review:CompactionTokenThreshold`; tool-round and timeout controls remain active.
@@ -286,6 +292,11 @@ creator. Production must supply the intended allowlist. Do not turn on `AllowAll
 to bypass a configuration migration. To disable scheduled sweeps, remove/unset the interval
 from every effective source; omitting it in a higher-priority file alone leaves the base
 value in place. Optional-feature allowlists authorize different operations and remain separate.
+
+`Discovery:Creators` selects creators for normal reviews. Other creators' relevant non-draft
+PRs receive read-only draft reviews regardless of `VerifyFindings:Enabled`. Successful drafts
+suppress repeat drafts at the same head without establishing ordinary-review coverage. `AllowAllCreators=true` selects normal reviews for every creator,
+even when `Creators` is populated. Drafts never authorize Resolve or automatic publication.
 
 `Ado.OrgUrl` and `Ado.Project` remain required. ADO PAT, API keys, and OpenAI credentials
 come from `REVIEWFORGE_ADO_PAT`, `REVIEWFORGE_API_KEYS`, and `OPENAI_API_KEY`; do not move

@@ -14,6 +14,9 @@ public interface IFindingStore
 
     Task<PriorRun?> GetLastCompletedRunAsync(PrKey pr, CancellationToken ct);
 
+    /// <summary>Whether a successful completed draft exists for this exact PR head, independent of ordinary-review coverage.</summary>
+    Task<bool> HasCompletedDraftAsync(PrKey pr, string headSha, CancellationToken ct);
+
     Task<IReadOnlyList<string>> GetKnownDedupeKeysAsync(PrKey pr, CancellationToken ct);
 
     /// <summary>

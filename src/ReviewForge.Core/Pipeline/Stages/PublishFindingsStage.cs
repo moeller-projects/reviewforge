@@ -20,7 +20,8 @@ public sealed class PublishFindingsStage(
     IFindingStore store,
     ILogger<PublishFindingsStage> logger,
     ReviewerVote? cleanVote = ReviewerVote.NoResponse,
-    bool includeSuggestedFix = true) : IReviewStage
+    bool includeSuggestedFix = true,
+    bool publishSummary = true) : IReviewStage
 {
     /// <summary>Bounded concurrency for ADO writes; each finding is one HTTP round-trip.</summary>
     public const int MaxConcurrentPosts = 4;
@@ -264,16 +265,20 @@ public sealed class PublishFindingsStage(
         ctx.Published = ctx.Published with {PostedThreadIds = posted};
 
         // Summary must post AFTER findings (readers of the PR see findings first).
-        PublishGuardChecks.ThrowIfClaimLost(ctx, "before summary");
-        var summaryThreadId = await source.PostGeneralCommentAsync(
-                ctx.Pr,
-                CommentFormatter.FormatSummary(
-                    ctx.RequireResult(), ctx.Fetch.WorkItems, ctx.Triage.UnansweredThreads, ctx.Classification.Kind,
-                    appliedFixCount: publishedFixCount,
-                    duplicateCount: ctx.Validation.AcceptedFindings.Count(f => f.IsDuplicate)),
-                dedupeKey: null,
-                ct: ct)
-            .ConfigureAwait(false);
+        int? summaryThreadId = null;
+        if (publishSummary)
+        {
+            PublishGuardChecks.ThrowIfClaimLost(ctx, "before summary");
+            summaryThreadId = await source.PostGeneralCommentAsync(
+                    ctx.Pr,
+                    CommentFormatter.FormatSummary(
+                        ctx.RequireResult(), ctx.Fetch.WorkItems, ctx.Triage.UnansweredThreads, ctx.Classification.Kind,
+                        appliedFixCount: publishedFixCount,
+                        duplicateCount: ctx.Validation.AcceptedFindings.Count(f => f.IsDuplicate)),
+                    dedupeKey: null,
+                    ct: ct)
+                .ConfigureAwait(false);
+        }
 
         var acceptanceCriteria = ctx.RequireResult().Narrative.AcceptanceCriteria ?? [];
         var workItemsWithCriteria = ctx.Fetch.WorkItems
@@ -288,10 +293,10 @@ public sealed class PublishFindingsStage(
         var needsAttention = ctx.Validation.AcceptedFindings.Count > 0
                             || !allAcceptanceCriteriaMet
                             || hasActiveQuestions;
-        if (!needsAttention)
+        if (!needsAttention && summaryThreadId is { } postedSummaryId)
         {
             PublishGuardChecks.ThrowIfClaimLost(ctx, "before closing clean review summary");
-            await source.SetThreadStatusAsync(ctx.Pr, summaryThreadId, ReviewThreadStatus.Closed, ct)
+            await source.SetThreadStatusAsync(ctx.Pr, postedSummaryId, ReviewThreadStatus.Closed, ct)
                 .ConfigureAwait(false);
         }
 

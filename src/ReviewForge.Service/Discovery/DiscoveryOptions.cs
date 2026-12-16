@@ -8,7 +8,8 @@ public sealed class DiscoveryOptions
     /// <summary>Branch short names to consider; matching is case-insensitive.</summary>
     public string[] TargetBranches { get; init; } = ["main", "develop"];
 
-    /// <summary>Creator filter (matches id or name). REQUIRED when SweepInterval is set,
+    /// <summary>Creators eligible for normal review (matches id or name); other creators receive
+    /// read-only drafts independently of verification. REQUIRED when SweepInterval is set,
     /// unless AllowAllCreators is explicitly true.</summary>
     public string[] Creators { get; init; } = [];
 

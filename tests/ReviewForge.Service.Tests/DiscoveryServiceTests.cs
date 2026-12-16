@@ -30,7 +30,7 @@ public class DiscoveryServiceTests
     private static DiscoveryService Service(
         FakePullRequestSource source, FakeFindingStore store, InMemoryReviewQueue queue, RunTracker tracker,
         DiscoveryOptions? options = null, InFlightClaims? claims = null, ResolveOptions? resolveOptions = null)
-        => new(source, store, queue, tracker, claims ?? new InFlightClaims(), options ?? new DiscoveryOptions {TargetBranches = ["main"]}, new RetentionOptions(), resolveOptions: resolveOptions);
+        => DiscoveryTestFactory.Create(source, store, queue, tracker, claims ?? new InFlightClaims(), options ?? new DiscoveryOptions {TargetBranches = ["main"]}, new RetentionOptions(), resolveOptions: resolveOptions);
 
     [Theory]
     [InlineData(ReviewThreadStatus.WontFix, false)]
@@ -77,6 +77,117 @@ public class DiscoveryServiceTests
         Assert.Empty(report.Enqueued);
         Assert.Empty(tracker.Snapshot());
         Assert.Empty(source.Replies);
+    }
+
+    [Theory]
+    [InlineData("alice", "Alice", false, RunKind.Review)]
+    [InlineData("other-id", "ALICE", false, RunKind.Review)]
+    [InlineData("bob", "Bob", false, RunKind.ReviewDraft)]
+    [InlineData("bob", "Bob", true, RunKind.Review)]
+    public async Task Sweep_routes_creators_to_review_or_draft(string creatorId, string creatorName,
+        bool allowAll, RunKind expected)
+    {
+        var candidate = Candidate(90, creatorId: creatorId, creatorName: creatorName);
+        var source = new FakePullRequestSource
+        {
+            OpenPullRequests = [candidate],
+            WorkItems = [new WorkItem(1, "t", "bug", null, null, "Active")],
+        };
+        var queue = new InMemoryReviewQueue();
+        var tracker = new RunTracker();
+        var report = await Service(source, new FakeFindingStore(), queue, tracker,
+            new DiscoveryOptions { Creators = ["alice"], AllowAllCreators = allowAll }).RunSweepAsync(CancellationToken.None);
+
+        Assert.Equal(candidate.Key, Assert.Single(report.Enqueued));
+        var run = Assert.Single(tracker.Snapshot());
+        Assert.Equal(expected, run.Kind);
+        Assert.Equal(expected, queue.TryGetQueued(run.RunId)!.Kind);
+        Assert.Empty(source.Replies);
+    }
+
+    [Theory]
+    [InlineData("draft")]
+    [InlineData("branch")]
+    [InlineData("work-items")]
+    [InlineData("claim")]
+    [InlineData("cap")]
+    [InlineData("backoff")]
+    public async Task Discovery_drafts_preserve_filters_and_scheduling_guards(string guard)
+    {
+        var candidate = Candidate(92, creatorId: "bob", creatorName: "Bob",
+            draft: guard == "draft", branch: guard == "branch" ? "feature/x" : "main");
+        var source = new FakePullRequestSource
+        {
+            OpenPullRequests = [candidate],
+            WorkItems = guard == "work-items" ? [] : [new WorkItem(1, "t", "bug", null, null, "Active")],
+        };
+        var claims = new InFlightClaims();
+        if (guard == "claim") Assert.True(claims.TryClaim(candidate.Key, Guid.NewGuid(), out _));
+        var store = new FakeFindingStore();
+        if (guard == "backoff")
+        {
+            var now = DateTimeOffset.UtcNow;
+            store.RecentRuns.Add(new ReviewRun(Guid.NewGuid(), candidate.Key, "head", ReviewKind.Full,
+                now.AddMinutes(-2), now.AddMinutes(-1), false, [], Pipeline: "ReviewDraft"));
+        }
+        var tracker = new RunTracker();
+        var report = await Service(source, store, new InMemoryReviewQueue(), tracker,
+            new DiscoveryOptions { Creators = ["alice"], MaxEnqueuesPerSweep = guard == "cap" ? 0 : 20 },
+            claims).RunSweepAsync(CancellationToken.None);
+
+        Assert.Empty(report.Enqueued);
+        Assert.Single(report.Skipped);
+        Assert.Empty(tracker.Snapshot());
+        Assert.Equal(guard == "claim", claims.IsClaimed(candidate.Key));
+    }
+
+    [Fact]
+    public async Task Non_allowlisted_creator_cannot_trigger_resolve_instead_of_draft()
+    {
+        var candidate = Candidate(93, creatorId: "bob", creatorName: "Bob");
+        var source = new FakePullRequestSource
+        {
+            OpenPullRequests = [candidate],
+            WorkItems = [new WorkItem(1, "t", "bug", null, null, "Active")],
+            Threads = [new ReviewThread(1, "command", ReviewThreadStatus.Active,
+                [new ThreadComment("bob", "Bob", false, "/resolve fix it", DateTimeOffset.UtcNow)])],
+        };
+        var tracker = new RunTracker();
+        await Service(source, new FakeFindingStore(), new InMemoryReviewQueue(), tracker,
+            new DiscoveryOptions { Creators = ["alice"] },
+            resolveOptions: new ResolveOptions { Enabled = true, AllowedAuthors = ["bob"] }).RunSweepAsync(CancellationToken.None);
+
+        Assert.Equal(RunKind.ReviewDraft, Assert.Single(tracker.Snapshot()).Kind);
+        Assert.Empty(source.Replies);
+    }
+
+    [Theory]
+    [InlineData("ReviewDraft", "head", true, true, false)]
+    [InlineData("ReviewDraft", "old-head", true, true, true)]
+    [InlineData("Review", "head", true, true, true)]
+    [InlineData("ReviewDraft", "head", false, true, true)]
+    [InlineData("ReviewDraft", "head", true, false, true)]
+    public async Task Sweep_draft_suppresses_only_successful_same_head_drafts(
+        string pipeline, string head, bool success, bool completed, bool enqueue)
+    {
+        var candidate = Candidate(91, creatorId: "bob", creatorName: "Bob");
+        var source = new FakePullRequestSource
+        {
+            OpenPullRequests = [candidate],
+            WorkItems = [new WorkItem(1, "t", "bug", null, null, "Active")],
+        };
+        var store = new FakeFindingStore();
+        var now = DateTimeOffset.UtcNow;
+        store.Runs.Add(new ReviewRun(Guid.NewGuid(), candidate.Key, head, ReviewKind.Full,
+            now.AddHours(-2), completed ? now.AddHours(-1) : null, success, [], Pipeline: pipeline));
+        var tracker = new RunTracker();
+        var report = await Service(source, store, new InMemoryReviewQueue(), tracker,
+            new DiscoveryOptions { Creators = ["alice"] }).RunSweepAsync(CancellationToken.None);
+
+        Assert.Equal(enqueue ? 1 : 0, report.Enqueued.Count);
+        Assert.Equal(enqueue ? 1 : 0, tracker.Snapshot().Count);
+        if (!enqueue)
+            Assert.Contains(report.Skipped, s => s.Reason == "head already reviewed");
     }
 
     [Fact]
@@ -337,7 +448,7 @@ public class DiscoveryServiceTests
     }
 
     [Fact]
-    public async Task Sweep_skips_draft_branch_and_creator_but_enqueues_survivor()
+    public async Task Sweep_skips_draft_pr_and_branch_but_enqueues_review_and_unverified_draft()
     {
         var source = new FakePullRequestSource
         {
@@ -359,12 +470,19 @@ public class DiscoveryServiceTests
         var report = await service.RunSweepAsync(CancellationToken.None);
 
         Assert.Equal(4, report.Candidates);
-        Assert.Equal(1, report.Interesting);
-        Assert.Equal(new PrKey("o", "p", "r", 4), Assert.Single(report.Enqueued));
-        Assert.Equal(3, report.Skipped.Count);
+        Assert.Equal(2, report.Interesting);
+        Assert.Equal([new PrKey("o", "p", "r", 3), new PrKey("o", "p", "r", 4)], report.Enqueued);
+        Assert.Equal(2, report.Skipped.Count);
         Assert.Contains(report.Skipped, s => s.Reason == "draft");
         Assert.Contains(report.Skipped, s => s.Reason == "target branch 'feature/x' not in filter");
-        Assert.Contains(report.Skipped, s => s.Reason == "creator 'mallory' not in filter");
+        var runs = tracker.Snapshot();
+        var draft = Assert.Single(runs, run => run.Pr.PrId == 3);
+        var review = Assert.Single(runs, run => run.Pr.PrId == 4);
+        Assert.Equal(RunKind.ReviewDraft, draft.Kind);
+        Assert.Equal(RunKind.ReviewDraft, queue.TryGetQueued(draft.RunId)!.Kind);
+        Assert.Equal(RunKind.Review, review.Kind);
+        Assert.Equal(RunKind.Review, queue.TryGetQueued(review.RunId)!.Kind);
+        Assert.Empty(source.Replies);
     }
 
     [Fact]
@@ -692,7 +810,6 @@ public class DiscoveryServiceTests
     {
         Assert.Equal("draft", DiscoveryService.NormalizeReason("draft"));
         Assert.Equal("target-branch-not-watched", DiscoveryService.NormalizeReason("target branch 'feature/x' not in filter"));
-        Assert.Equal("creator-not-allowlisted", DiscoveryService.NormalizeReason("creator 'mallory' not in filter"));
         Assert.Equal("no-linked-work-items", DiscoveryService.NormalizeReason("no linked work items"));
         Assert.Equal("head-already-reviewed", DiscoveryService.NormalizeReason("head already reviewed"));
         Assert.Equal("head-failing-backoff", DiscoveryService.NormalizeReason("head failing; backoff until 2026-01-01T00:00:00Z"));
@@ -775,7 +892,7 @@ public class DiscoverySweepWorkerTests
     private static DiscoveryService CreateService(
         FakePullRequestSource source, FakeFindingStore store, InMemoryReviewQueue queue, RunTracker tracker,
         DiscoveryOptions? options = null)
-        => new(source, store, queue, tracker, new InFlightClaims(), options ?? new DiscoveryOptions {TargetBranches = ["main"]}, new RetentionOptions());
+        => DiscoveryTestFactory.Create(source, store, queue, tracker, new InFlightClaims(), options ?? new DiscoveryOptions {TargetBranches = ["main"]}, new RetentionOptions());
 
     [Fact]
     public async Task Faulting_candidate_is_isolated_as_a_skip_and_others_still_enqueue()
@@ -869,7 +986,7 @@ public class DiscoverySweepWorkerTests
             WorkItems = [new WorkItem(1, "t", "bug", null, null, "New")],
         };
         var options = new DiscoveryOptions {TargetBranches = ["main"], WarmupEnabled = true};
-        var service = new DiscoveryService(
+        var service = DiscoveryTestFactory.Create(
             source, new FakeFindingStore(), new InMemoryReviewQueue(), new RunTracker(),
             new InFlightClaims(), options, new RetentionOptions(), pool);
 
@@ -896,7 +1013,7 @@ public class DiscoverySweepWorkerTests
             OpenPullRequests = [Candidate(1)],
             WorkItems = [new WorkItem(1, "t", "bug", null, null, "New")],
         };
-        var service = new DiscoveryService(
+        var service = DiscoveryTestFactory.Create(
             source, new FakeFindingStore(), new InMemoryReviewQueue(), new RunTracker(),
             new InFlightClaims(), new DiscoveryOptions {TargetBranches = ["main"]}, new RetentionOptions(), pool);
 
@@ -917,7 +1034,7 @@ public class DiscoverySweepWorkerTests
             WorkItems = [new WorkItem(1, "t", "bug", null, null, "New")],
         };
         var options = new DiscoveryOptions {TargetBranches = ["main"], WarmupEnabled = true, WarmupMaxPerSweep = 2};
-        var service = new DiscoveryService(
+        var service = DiscoveryTestFactory.Create(
             source, new FakeFindingStore(), new InMemoryReviewQueue(), new RunTracker(),
             new InFlightClaims(), options, new RetentionOptions(), pool);
 
@@ -937,7 +1054,7 @@ public class DiscoverySweepWorkerTests
             WorkItems = [new WorkItem(1, "t", "bug", null, null, "New")],
         };
         var options = new DiscoveryOptions {TargetBranches = ["main"], WarmupEnabled = true};
-        var service = new DiscoveryService(
+        var service = DiscoveryTestFactory.Create(
             source, new FakeFindingStore(), new InMemoryReviewQueue(), new RunTracker(),
             new InFlightClaims(), options, new RetentionOptions(), pool);
 
@@ -964,7 +1081,7 @@ public class DiscoverySweepWorkerTests
             WorkItems = [new WorkItem(1, "t", "bug", null, null, "New")],
         };
         var options = new DiscoveryOptions {TargetBranches = ["main"], WarmupEnabled = true};
-        var service = new DiscoveryService(
+        var service = DiscoveryTestFactory.Create(
             source, new FakeFindingStore(), new InMemoryReviewQueue(), new RunTracker(),
             new InFlightClaims(), options, new RetentionOptions(), pool);
 
@@ -1005,7 +1122,7 @@ public class DiscoverySweepWorkerTests
             OpenPullRequests = [Candidate(1)],
             WorkItems = [new WorkItem(1, "t", "bug", null, null, "New")],
         };
-        var service = new DiscoveryService(
+        var service = DiscoveryTestFactory.Create(
             source, new FakeFindingStore(), queue, tracker,
             claims, new DiscoveryOptions {TargetBranches = ["main"]}, new RetentionOptions());
 
@@ -1042,7 +1159,7 @@ public class DiscoverySweepWorkerTests
     {
         var source = new FakePullRequestSource();
         var options = new DiscoveryOptions {TargetBranches = ["main"], SweepInterval = null};
-        var service = new DiscoveryService(source, new FakeFindingStore(), new InMemoryReviewQueue(), new RunTracker(), new InFlightClaims(), options, new RetentionOptions());
+        var service = DiscoveryTestFactory.Create(source, new FakeFindingStore(), new InMemoryReviewQueue(), new RunTracker(), new InFlightClaims(), options, new RetentionOptions());
         var worker = new DiscoverySweepWorker(service, options, NullLogger<DiscoverySweepWorker>.Instance);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
@@ -1064,7 +1181,7 @@ public class DiscoverySweepWorkerTests
         var queue = new InMemoryReviewQueue();
         var tracker = new RunTracker();
         var options = new DiscoveryOptions {TargetBranches = ["main"], SweepInterval = TimeSpan.FromMilliseconds(50)};
-        var service = new DiscoveryService(source, store, queue, tracker, new InFlightClaims(), options, new RetentionOptions());
+        var service = DiscoveryTestFactory.Create(source, store, queue, tracker, new InFlightClaims(), options, new RetentionOptions());
         var worker = new DiscoverySweepWorker(service, options, NullLogger<DiscoverySweepWorker>.Instance);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -1098,7 +1215,7 @@ public class DiscoverySweepWorkerTests
         };
         var options = new DiscoveryOptions {TargetBranches = ["main"], SweepInterval = TimeSpan.FromMilliseconds(25)};
         var worker = new DiscoverySweepWorker(
-            new DiscoveryService(source, new FakeFindingStore(), new InMemoryReviewQueue(), new RunTracker(), new InFlightClaims(), options, new RetentionOptions()),
+            DiscoveryTestFactory.Create(source, new FakeFindingStore(), new InMemoryReviewQueue(), new RunTracker(), new InFlightClaims(), options, new RetentionOptions()),
             options,
             NullLogger<DiscoverySweepWorker>.Instance);
 
@@ -1121,7 +1238,7 @@ public class DiscoverySweepWorkerTests
         var retention = new RetentionOptions {Days = 7, MinRunsPerPr = 2};
         var now = new DateTimeOffset(2026, 9, 17, 12, 0, 0, TimeSpan.Zero);
         var clock = new FakeTimeProvider(now);
-        var service = new DiscoveryService(
+        var service = DiscoveryTestFactory.Create(
             new FakePullRequestSource(), store, new InMemoryReviewQueue(), new RunTracker(),
             new InFlightClaims(), new DiscoveryOptions {TargetBranches = ["main"]}, retention,
             clock: clock);
@@ -1138,7 +1255,7 @@ public class DiscoverySweepWorkerTests
     {
         var store = new FakeFindingStore();
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 9, 17, 12, 0, 0, TimeSpan.Zero));
-        var service = new DiscoveryService(
+        var service = DiscoveryTestFactory.Create(
             new FakePullRequestSource(), store, new InMemoryReviewQueue(), new RunTracker(),
             new InFlightClaims(), new DiscoveryOptions {TargetBranches = ["main"]}, new RetentionOptions(),
             clock: clock);
