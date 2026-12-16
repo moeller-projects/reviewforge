@@ -16,8 +16,8 @@
 
 | Task | State | Review | Verification |
 |---|---|---|---|
-| P0 | Stack setup in progress | Static preflight | Runtime checks not authorized |
-| C1 publication | Pending | Pending | Not run — not authorized |
+| P0 | Done: local stack initialized on pinned trunk | Static preflight | Runtime checks not authorized |
+| C1 publication | Implemented from `2b165f9e`; ready for commit | Fresh independent static review: approve, no findings | Not run — not authorized |
 | C2 worker | Pending | Pending | Not run — not authorized |
 | C3 drafts | Pending | Pending | Not run — not authorized |
 | C4 search | Pending | Pending | Not run — not authorized |
@@ -32,4 +32,16 @@
 
 - No production edits made during initial analysis/planning. Static Markdown target checks and
   `git diff --check` passed at the end of planning; these are not runtime verification.
+- `gh stack init --base chore/read-discovery-sweep-worker refactor/extract-large-components`
+  succeeded; JSON view confirmed the pinned trunk, current C1 branch, and no rebase needed.
+- Planning checkpoint committed as `2b165f9e`; C1 implementation dispatched in the shared
+  isolated checkout. No concurrent production writers.
+- C1 added pure `FindingPublicationPlan`, phased `FindingPublicationExecutor`, stage-local
+  summary/completion methods, planner tests, and audit/cancellation boundary characterizations.
+  Implementer reports no production facade/DI changes. Parent static inspection and
+  `git diff --check` completed; fresh review is in progress before committing/adding C2.
+- C1 fresh review approved the complete slice without findings. Nonblocking test expansion
+  opportunities: combined inline/general concurrency cap; cancellation during semantic updates
+  and live-fix replies; update-reply audit failure. Existing behavior traced statically; these
+  gaps and all compilation/runtime/coverage checks remain explicit, not claims of correctness.
 - Whole-change review: pending.

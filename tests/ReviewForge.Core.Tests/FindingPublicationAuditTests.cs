@@ -75,6 +75,58 @@ public class FindingPublicationAuditTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Successful_post_mapping_is_visible_before_audit_failure(bool inline)
+    {
+        var source = new FakePullRequestSource();
+        var store = new FakeFindingStore();
+        using var ctx = Context(source, Finding("key", inline));
+        store.BeforeMarkFindingPublished = token =>
+        {
+            Assert.True(token.CanBeCanceled);
+            Assert.Equal(1000, ctx.Published.PostedThreadIds["key"]);
+            Assert.Equal(1000, ctx.Published.NewlyPostedThreadIds["key"]);
+            throw new InvalidOperationException("audit failed");
+        };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new PublishFindingsStage(source, store, NullLogger<PublishFindingsStage>.Instance)
+                .ExecuteAsync(ctx, CancellationToken.None));
+
+        Assert.Equal(1000, ctx.Published.PostedThreadIds["key"]);
+        Assert.Equal(1000, ctx.Published.NewlyPostedThreadIds["key"]);
+        Assert.Empty(store.ThreadIdBackfills);
+        Assert.Equal(inline ? 0 : 1, source.GeneralComments.Count);
+        Assert.Empty(source.Votes);
+    }
+
+    [Fact]
+    public async Task Cancellation_after_admission_finishes_findings_summary_and_vote_with_independent_audits()
+    {
+        var source = new SlowFakePullRequestSource(delayMs: 1);
+        var store = new FakeFindingStore();
+        using var execution = new CancellationTokenSource();
+        using var ctx = Context(source, Finding("inline"), Finding("general", inline: false));
+        source.BeforeGetPullRequest = execution.Cancel;
+        store.BeforeMarkFindingPublished = token =>
+        {
+            Assert.True(execution.IsCancellationRequested);
+            Assert.True(token.CanBeCanceled);
+            Assert.NotEqual(execution.Token, token);
+        };
+
+        await new PublishFindingsStage(source, store, NullLogger<PublishFindingsStage>.Instance)
+            .ExecuteAsync(ctx, execution.Token);
+
+        Assert.Equal(2, store.ThreadIdBackfills.Count);
+        Assert.Equal(2, ctx.Published.NewlyPostedThreadIds.Count);
+        Assert.Single(source.PostedFindings);
+        Assert.Equal(["general", null], source.GeneralCommentDedupeKeys);
+        Assert.Equal(ReviewerVote.WaitingForAuthor, Assert.Single(source.Votes).Vote);
+    }
+
+    [Theory]
     [InlineData(ReviewThreadStatus.Active)]
     [InlineData(ReviewThreadStatus.Pending)]
     public async Task Legacy_live_thread_reconciles_publication_on_retry_without_reposting(ReviewThreadStatus status)
