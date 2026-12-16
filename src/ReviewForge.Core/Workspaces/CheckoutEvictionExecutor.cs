@@ -100,13 +100,23 @@ internal sealed class CheckoutEvictionExecutor
             return new CheckoutEvictionReport(0, 0, 0, 0);
         }
 
-        var scanned = 0;
-        var deleted = 0;
-        var inUse = 0;
-        var failed = 0;
-        var failureDetails = new List<string>();
-        long bytes = 0;
+        var accounting = new EvictionAccounting();
+        EvictPrivateCheckouts(options, clock, accounting);
 
+        var checkoutsRoot = Path.Combine(_Root, "checkouts");
+        if (!_Fs.DirectoryExists(checkoutsRoot))
+        {
+            return accounting.ToReport();
+        }
+
+        var survivors = EvictPooledCheckouts(checkoutsRoot, options, clock, accounting);
+        var bytesRemaining = EvictOverBudget(survivors, options, accounting);
+        return accounting.ToReport(bytesRemaining);
+    }
+
+    private void EvictPrivateCheckouts(
+        CheckoutEvictionOptions options, TimeProvider clock, EvictionAccounting accounting)
+    {
         // Private pass — run-scoped checkouts ({root}/private/{runId}): deleted when BOTH the
         // directory is older than Checkout:PrivateMaxAgeMinutes AND its "private-{runId}" lock is free (a held
         // lock = live run = never touched). Independent of the pooled phases below: a missing
@@ -115,7 +125,7 @@ internal sealed class CheckoutEvictionExecutor
         if (_Fs.DirectoryExists(privateRoot))
         {
             var privateDirectories = _Fs.EnumerateDirectories(privateRoot);
-            scanned += privateDirectories.Count;
+            accounting.Scanned += privateDirectories.Count;
             foreach (var candidate in CheckoutEvictionPolicy.SelectPrivateCandidates(
                          privateDirectories.Select(dir => new PrivateCheckoutMetadata(
                              dir, _Fs.GetCreationTimeUtc(dir), clock.GetUtcNow())),
@@ -125,7 +135,7 @@ internal sealed class CheckoutEvictionExecutor
                 using var privateLease = _Leases.TryAcquirePrivate(Path.GetFileName(dir));
                 if (privateLease is null)
                 {
-                    inUse++;
+                    accounting.InUse++;
                     continue;
                 }
 
@@ -133,16 +143,16 @@ internal sealed class CheckoutEvictionExecutor
                 {
                     var size = _Sizes.DirectorySize(dir);
                     _Fs.DeleteDirectory(dir, recursive: true);
-                    bytes += size;
-                    deleted++;
+                    accounting.BytesFreed += size;
+                    accounting.Deleted++;
                     CheckoutTelemetry.CheckoutEvicted.Add(
                         1, new TagList {{ReviewForgeTelemetry.TagKind, "private"}});
                     CheckoutTelemetry.CheckoutEvictedBytes.Add(size, PrivateKind);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    failed++;
-                    failureDetails.Add($"{dir}: {ex.GetType().Name}");
+                    accounting.Failed++;
+                    accounting.FailureDetails.Add($"{dir}: {ex.GetType().Name}");
                 }
                 finally
                 {
@@ -150,20 +160,13 @@ internal sealed class CheckoutEvictionExecutor
                 }
             }
         }
+    }
 
-        var checkoutsRoot = Path.Combine(_Root, "checkouts");
-        if (!_Fs.DirectoryExists(checkoutsRoot))
-        {
-            return new CheckoutEvictionReport(scanned, deleted, inUse, bytes)
-            {
-                Failed = failed,
-                FailureDetails = failureDetails,
-            };
-        }
-
+    private List<PooledCheckoutMetadata> EvictPooledCheckouts(
+        string checkoutsRoot, CheckoutEvictionOptions options, TimeProvider clock, EvictionAccounting accounting)
+    {
         var policyTime = clock.GetUtcNow();
-        var survivors =
-            new List<(string Path, string RepoId, string Head, DateTime LastWrite, long Size, bool DeletionFailed)>();
+        var survivors = new List<PooledCheckoutMetadata>();
 
         foreach (var repoDir in _Fs.EnumerateDirectories(checkoutsRoot))
         {
@@ -180,11 +183,11 @@ internal sealed class CheckoutEvictionExecutor
 
             for (var i = 0; i < heads.Length; i++)
             {
-                scanned++;
+                accounting.Scanned++;
                 var (path, head, lastWrite) = heads[i];
                 if (candidateIndex >= evictionCandidates.Count || evictionCandidates[candidateIndex].Path != path)
                 {
-                    survivors.Add((path, repoId, head, lastWrite, _Sizes.GetCachedSize(path, clock.GetUtcNow()), DeletionFailed: false));
+                    survivors.Add(new(path, repoId, head, lastWrite, _Sizes.GetCachedSize(path, clock.GetUtcNow())));
                     continue;
                 }
 
@@ -193,8 +196,8 @@ internal sealed class CheckoutEvictionExecutor
                 using var evictionLease = _Leases.TryAcquirePooled(RepoCheckoutPool.EncodedCheckoutKey(repoId, head));
                 if (evictionLease is null)
                 {
-                    inUse++;
-                    survivors.Add((path, repoId, head, lastWrite, _Sizes.GetCachedSize(path, clock.GetUtcNow()), DeletionFailed: false));
+                    accounting.InUse++;
+                    survivors.Add(new(path, repoId, head, lastWrite, _Sizes.GetCachedSize(path, clock.GetUtcNow())));
                     continue;
                 }
 
@@ -204,17 +207,17 @@ internal sealed class CheckoutEvictionExecutor
                     size = _Sizes.DirectorySize(path);
                     _Fs.DeleteDirectory(path, recursive: true);
                     _Sizes.Remove(path);
-                    bytes += size;
-                    deleted++;
+                    accounting.BytesFreed += size;
+                    accounting.Deleted++;
                     CheckoutTelemetry.CheckoutEvicted.Add(
                         1, new TagList {{ReviewForgeTelemetry.TagKind, "pooled"}});
                     CheckoutTelemetry.CheckoutEvictedBytes.Add(size, PooledKind);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    failed++;
-                    failureDetails.Add($"{path}: {ex.GetType().Name}");
-                    survivors.Add((
+                    accounting.Failed++;
+                    accounting.FailureDetails.Add($"{path}: {ex.GetType().Name}");
+                    survivors.Add(new(
                         path,
                         repoId,
                         head,
@@ -241,11 +244,14 @@ internal sealed class CheckoutEvictionExecutor
             }
         }
 
-        // Phase 2 — global disk budget: evict least-recently-used cross-repo until under budget.
-        var budget = CheckoutEvictionPolicy.SelectBudgetCandidates(
-            survivors.Select(s => new PooledCheckoutMetadata(
-                s.Path, s.RepoId, s.Head, s.LastWrite, s.Size, s.DeletionFailed)).ToArray(),
-            options);
+        return survivors;
+    }
+
+    private long EvictOverBudget(
+        IReadOnlyList<PooledCheckoutMetadata> survivors, CheckoutEvictionOptions options, EvictionAccounting accounting)
+    {
+        // Global disk budget: evict least-recently-used cross-repo until under budget.
+        var budget = CheckoutEvictionPolicy.SelectBudgetCandidates(survivors, options);
         var totalBytes = budget.TotalBytes;
         foreach (var candidate in budget.Candidates)
         {
@@ -257,7 +263,7 @@ internal sealed class CheckoutEvictionExecutor
             using var evictionLease = _Leases.TryAcquirePooled(RepoCheckoutPool.EncodedCheckoutKey(candidate.RepositoryId, candidate.Head));
             if (evictionLease is null)
             {
-                inUse++;
+                accounting.InUse++;
                 continue; // never evict an in-use checkout, even over budget
             }
 
@@ -265,16 +271,16 @@ internal sealed class CheckoutEvictionExecutor
             {
                 _Fs.DeleteDirectory(candidate.Path, recursive: true);
                 _Sizes.Remove(candidate.Path);
-                bytes += candidate.Size;
+                accounting.BytesFreed += candidate.Size;
                 totalBytes -= candidate.Size;
-                deleted++;
+                accounting.Deleted++;
                 CheckoutTelemetry.CheckoutEvicted.Add(
                     1, new TagList {{ReviewForgeTelemetry.TagKind, "pooled"}});
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                failed++;
-                failureDetails.Add($"{candidate.Path}: {ex.GetType().Name}");
+                accounting.Failed++;
+                accounting.FailureDetails.Add($"{candidate.Path}: {ex.GetType().Name}");
             }
             finally
             {
@@ -282,11 +288,24 @@ internal sealed class CheckoutEvictionExecutor
             }
         }
 
-        return new CheckoutEvictionReport(scanned, deleted, inUse, bytes)
-        {
-            BytesRemaining = totalBytes,
-            Failed = failed,
-            FailureDetails = failureDetails,
-        };
+        return totalBytes;
+    }
+
+    private sealed class EvictionAccounting
+    {
+        public int Scanned;
+        public int Deleted;
+        public int InUse;
+        public int Failed;
+        public long BytesFreed;
+        public List<string> FailureDetails { get; } = [];
+
+        public CheckoutEvictionReport ToReport(long bytesRemaining = 0)
+            => new(Scanned, Deleted, InUse, BytesFreed)
+            {
+                BytesRemaining = bytesRemaining,
+                Failed = Failed,
+                FailureDetails = FailureDetails,
+            };
     }
 }
