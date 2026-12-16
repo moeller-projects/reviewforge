@@ -1,8 +1,5 @@
 using System.Diagnostics;
-using System.Runtime.CompilerServices;
-using System.Text.Json;
 using Microsoft.Agents.AI;
-using Microsoft.Agents.AI.Compaction;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using ReviewForge.Core.Analysis;
@@ -85,68 +82,20 @@ public sealed class NativeReviewAgent(
     public AIAgent CreateAgent(AgentRunRequest request)
     {
         Validate(request);
-        return BuildAgent(request, new TokenUsage(request.UsageRecorded), out _);
+        return BuildAgent(request, new AgentTokenUsage(request.UsageRecorded), out _);
     }
 
-    private ChatClientAgent BuildAgent(AgentRunRequest request, TokenUsage usage, out HashLineEditor? editor)
+    private ChatClientAgent BuildAgent(AgentRunRequest request, AgentTokenUsage usage, out HashLineEditor? editor)
     {
-        editor = null;
-        var tools = new List<AITool>();
-        // The agent SDK can dispatch streaming tools outside the client iterator's execution context.
-        // An immutable pass identity joins those dispatches without any shared current-run state.
-        var instructions = request.Profile switch
-        {
-            ToolProfile.Review => SystemPromptComposer.Compose(_Options.PromptOverridePath, request.RuleBook),
-            ToolProfile.Triage => SystemPromptComposer.ComposeTriage(),
-            ToolProfile.Fix => SystemPromptComposer.ComposeFixPass(),
-            ToolProfile.Verification => FindingsVerifierPrompt.System,
-            _ => throw new ArgumentOutOfRangeException(nameof(request.Profile)),
-        };
+        var toolSet = NativeAgentToolSet.Create(request, _Options);
+        editor = toolSet.Editor;
         var effectiveTier = EffectiveTier(request);
         var maxToolRounds = request.VerificationOptions?.MaxToolRounds ?? request.MaxToolRoundsOverride ?? _Options.MaxToolRounds;
-
-        if (request.Profile == ToolProfile.Fix)
-        {
-            editor = new HashLineEditor(new RepoPathGuard(request.RepoDir), request.WritablePaths!);
-            tools.Add(AIFunctionFactory.Create(editor.ReadFileWithHashes));
-            tools.Add(AIFunctionFactory.Create(editor.EditFile));
-            var fixTools = new ReviewTools(request.Collector, request.ContextStore);
-            tools.Add(AIFunctionFactory.Create(fixTools.TaskDone));
-        }
-        else
-        {
-            var repoTools = new RepoReadTools(
-                request.RepoDir, _Options.DenyPatterns, _Options.ReadMaxLines, _Options.GrepExcludeDirs,
-                grepMaxMs: _Options.GrepMaxMs, grepMaxLines: _Options.GrepMaxLines,
-                diffText: request.DiffText, changedFiles: request.ChangedFiles, diff: request.Diff);
-            tools.Add(AIFunctionFactory.Create(repoTools.ReadFile));
-            tools.Add(AIFunctionFactory.Create(repoTools.List));
-            tools.Add(AIFunctionFactory.Create(repoTools.Grep));
-            tools.Add(AIFunctionFactory.Create(repoTools.FileDiff, "repo_file_diff"));
-            tools.Add(AIFunctionFactory.Create(repoTools.FindReferences));
-            var reviewTools = new ReviewTools(request.Collector, request.ContextStore,
-                request.Profile == ToolProfile.Review ? request.RuleBook : null,
-                request.ChangedFiles, request.Diff, resolvedKeys: request.ResolvedKeys);
-            tools.Add(AIFunctionFactory.Create(reviewTools.ReadContext));
-            if (request.Profile == ToolProfile.Review)
-            {
-                tools.Add(AIFunctionFactory.Create(reviewTools.GetRulebook));
-                tools.Add(AIFunctionFactory.Create(reviewTools.RecordFinding));
-                tools.Add(AIFunctionFactory.Create(reviewTools.RecordUncertainty));
-                tools.Add(AIFunctionFactory.Create(reviewTools.TaskDone));
-            }
-            else if (request.Profile == ToolProfile.Triage)
-            {
-                var triageTools = new TriageTools(request.Collector, request.AllowedThreadIds!);
-                tools.Add(AIFunctionFactory.Create(triageTools.RecordVerdict));
-                tools.Add(AIFunctionFactory.Create(triageTools.TaskDone));
-            }
-        }
-
-        var tracked = CreatePipeline(request, usage, effectiveTier, maxToolRounds);
+        var tracked = NativeAgentPipeline.Create(chatClientFactory, _Options, request.Collector,
+            usage, effectiveTier, maxToolRounds, _Logger);
         var chatOptions = chatClientFactory.CreateChatOptions(effectiveTier);
-        chatOptions.Instructions = instructions;
-        chatOptions.Tools = tools;
+        chatOptions.Instructions = toolSet.Instructions;
+        chatOptions.Tools = toolSet.Tools;
         return tracked.AsAIAgent(new ChatClientAgentOptions
         {
             Name = request.Profile switch
@@ -165,22 +114,6 @@ public sealed class NativeReviewAgent(
         });
     }
 
-    private IChatClient CreatePipeline(AgentRunRequest request, TokenUsage usage, ChatTier tier, int maxToolRounds)
-    {
-        IChatClient observed = new UsageObservationChatClient(chatClientFactory.Create(tier), usage);
-        IChatClient guarded = new TaskDoneGuardChatClient(request.Collector, observed);
-        IChatClient retrying = new RetryingChatClient(guarded, chatClientFactory.IsTransientFailure, _Logger);
-        IChatClient invoking = new ChatClientBuilder(retrying)
-            .UseFunctionInvocation(configure: c => c.MaximumIterationsPerRequest = maxToolRounds)
-            .UsePerServiceCallChatHistoryPersistence()
-            // UseProvidedChatClientAsIs disables automatic context decorators. Compact
-            // each loaded request inside history persistence, not the archival history.
-            .UseAIContextProviders(new CompactionProvider(new SlidingWindowCompactionStrategy(
-                CompactionTriggers.TokensExceed(_Options.CompactionTokenThreshold))))
-            .Build();
-        return new UsageTrackingChatClient(invoking, usage, _Logger, _Options.DebugLogging);
-    }
-
     public async Task<ReviewResult> RunAsync(AgentRunRequest request, CancellationToken ct)
     {
         return (await RunCoreAsync(request, ct).ConfigureAwait(false)).Result;
@@ -189,7 +122,7 @@ public sealed class NativeReviewAgent(
     private async Task<AgentRunOutcome> RunCoreAsync(AgentRunRequest request, CancellationToken ct)
     {
         Validate(request);
-        var usage = new TokenUsage(request.UsageRecorded);
+        var usage = new AgentTokenUsage(request.UsageRecorded);
         var agent = BuildAgent(request, usage, out var editor);
         var session = await agent.CreateSessionAsync(cancellationToken: ct).ConfigureAwait(false);
         var capture = _TraceWriter is not null && request.TraceCorrelation is not null;
@@ -260,7 +193,7 @@ public sealed class NativeReviewAgent(
         return last is null || last.Contents.OfType<FunctionCallContent>().Any() ? null : VerdictParser.Parse(last.Text);
     }
 
-    private void EmitTelemetry(AgentRunRequest request, TokenUsage usage)
+    private void EmitTelemetry(AgentRunRequest request, AgentTokenUsage usage)
     {
         var tier = EffectiveTier(request);
         var modelTag = new TagList
@@ -357,133 +290,4 @@ public sealed class NativeReviewAgent(
         long UsageInputTokens,
         long UsageOutputTokens,
         IReadOnlyDictionary<string, FindingsVerifierPrompt.Verdict>? VerificationVerdicts);
-
-    private sealed class TokenUsage(Action<TokenUsageDiagnostic>? recorded = null)
-    {
-        public long InputTokens { get; private set; }
-        public long OutputTokens { get; private set; }
-        public long TotalTokens { get; private set; }
-        public int Turns { get; private set; }
-
-        public void Observe(UsageDetails? details)
-            => recorded?.Invoke(TokenUsageDiagnostic.From(details));
-
-        public void Add(UsageDetails? details)
-        {
-            Turns++;
-            if (details is null) return;
-            InputTokens += details.InputTokenCount ?? 0;
-            OutputTokens += details.OutputTokenCount ?? 0;
-            TotalTokens += details.TotalTokenCount ?? 0;
-        }
-    }
-
-    // Observe real provider responses before tool-loop aggregation or synthetic task-done replies.
-    private sealed class UsageObservationChatClient(IChatClient inner, TokenUsage usage) : DelegatingChatClient(inner)
-    {
-        public override async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages,
-            ChatOptions? options = null, CancellationToken cancellationToken = default)
-        {
-            var response = await base.GetResponseAsync(messages, options, cancellationToken).ConfigureAwait(false);
-            usage.Observe(response.Usage);
-            return response;
-        }
-
-        public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
-            ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
-        {
-            var reported = false;
-            await foreach (var update in base.GetStreamingResponseAsync(messages, options, cancellationToken).ConfigureAwait(false))
-            {
-                foreach (var content in update.Contents.OfType<UsageContent>())
-                {
-                    reported = true;
-                    usage.Observe(content.Details);
-                }
-
-                yield return update;
-            }
-
-            if (!reported) usage.Observe(null);
-        }
-    }
-
-    private sealed class UsageTrackingChatClient(
-        IChatClient inner,
-        TokenUsage usage,
-        ILogger? logger = null,
-        bool debugArgs = false) : DelegatingChatClient(inner)
-    {
-        public override async Task<ChatResponse> GetResponseAsync(
-            IEnumerable<ChatMessage> messages,
-            ChatOptions? options = null,
-            CancellationToken cancellationToken = default)
-        {
-            var sw = Stopwatch.StartNew();
-            var response = await base.GetResponseAsync(messages, options, cancellationToken);
-            usage.Add(response.Usage);
-            var model = options?.ModelId ?? "default";
-            LlmTelemetry.LlmRequests.Add(1, new TagList {{"model", model}});
-            var inputTokens = response.Usage?.InputTokenCount ?? 0;
-            var outputTokens = response.Usage?.OutputTokenCount ?? 0;
-            if (inputTokens > 0)
-            {
-                LlmTelemetry.LlmTokens.Add(inputTokens, new TagList {{"token_type", "input"}, {"model", model}});
-            }
-
-            if (outputTokens > 0)
-            {
-                LlmTelemetry.LlmTokens.Add(outputTokens, new TagList {{"token_type", "output"}, {"model", model}});
-            }
-
-            // Prompt-cache measurement: emitted only when the provider reports cached
-            // input tokens — absence means "unsupported/unknown", never zero-spam.
-            var cachedTokens = response.Usage?.CachedInputTokenCount ?? 0;
-            if (cachedTokens > 0)
-            {
-                LlmTelemetry.LlmCachedTokens.Add(cachedTokens, new TagList {{"model", model}});
-            }
-
-            logger?.LogDebug(
-                "llm call: iteration tokens in={InputTokens} out={OutputTokens} elapsed={ElapsedMs}ms toolCalls={ToolCallCount}",
-                response.Usage?.InputTokenCount ?? 0, response.Usage?.OutputTokenCount ?? 0,
-                sw.ElapsedMilliseconds, response.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>().Count());
-            if (debugArgs)
-            {
-                foreach (var call in response.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>())
-                {
-                    logger?.LogDebug("tool call {Tool} argsLength={ArgsLength}", call.Name,
-                        call.Arguments is null ? 0 : JsonSerializer.Serialize(call.Arguments).Length);
-                }
-            }
-
-            return response;
-        }
-
-        public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
-            IEnumerable<ChatMessage> messages,
-            ChatOptions? options = null,
-            [EnumeratorCancellation] CancellationToken cancellationToken = default)
-        {
-            await foreach (var update in base.GetStreamingResponseAsync(messages, options, cancellationToken))
-            {
-                // Usage arrives as a UsageContent on the terminal streaming update; the
-                // Codex provider is always streaming under the hood, so skipping this
-                // would silently under-count tokens versus the GetResponseAsync path.
-                foreach (var usageContent in update.Contents.OfType<UsageContent>())
-                {
-                    usage.Add(usageContent.Details);
-                    var cachedTokens = usageContent.Details.CachedInputTokenCount ?? 0;
-                    if (cachedTokens > 0)
-                    {
-                        LlmTelemetry.LlmCachedTokens.Add(
-                            cachedTokens,
-                            new TagList {{"model", options?.ModelId ?? "default"}});
-                    }
-                }
-
-                yield return update;
-            }
-        }
-    }
 }
