@@ -96,6 +96,14 @@ After a pass ends, open `<Directory>/<runId:N>/<passId:N>.md` in a trusted local
 viewer or inspect the matching `.json` file in an editor. Each pass gets a new ID, including
 Resolve batches/edit passes and rerun attempts. JSON is authoritative; a failed second write
 may leave JSON without Markdown. Temporary files are not completed artifacts.
+The dashboard's [trace viewer](dashboard.md#summary-and-execution) requests the newest valid export
+for the selected run/kind/stage directly from the Service. No local folder access, file transfer or
+manual selection is required. The [authenticated endpoint](api.md#agent-trace-reads) reads only the
+configured private directory, rejects links and bounds scans/reads. Responses are no-store and
+contain no host paths. Enabling collection also permits these explicit reads by API-key and dashboard
+session holders; treat their access as sensitive. Disabling collection disables endpoint reads of
+existing exports without deleting the files. Older passes remain available to operators through
+the private files, not a general filesystem/download browser.
 
 Scope is ordinary/draft reasoning, verifier sessions (including format repair), Resolve
 triage, and Resolve edits. Direct tool-free comparison calls are not covered. Files show

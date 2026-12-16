@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Reasoning;
 
@@ -15,6 +16,7 @@ public sealed class FileAgentTraceWriter : IAgentTraceWriter
     private const UnixFileMode DirectoryMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
     private const UnixFileMode FileModeBits = UnixFileMode.UserRead | UnixFileMode.UserWrite;
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    private static readonly JsonSerializerOptions ReadOptions = new(JsonOptions) { RespectRequiredConstructorParameters = true };
     private readonly string _Directory;
     private readonly long _MaxPassBytes;
     private readonly long _MaxTotalBytes;
@@ -98,6 +100,80 @@ public sealed class FileAgentTraceWriter : IAgentTraceWriter
             }
         }
         finally { _Gate.Release(); }
+    }
+
+    /// <summary>Explicit, read-only lookup in one generated run directory; never returns host paths or raw JSON.</summary>
+    public async Task<AgentTrace?> ReadLatestAsync(Guid runId, AgentTraceStage stage, RunKind kind, CancellationToken cancellationToken)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(2));
+        var token = deadline.Token;
+        await _Gate.WaitAsync(token);
+        try
+        {
+            var run = Path.Combine(_Directory, runId.ToString("N"));
+            CheckPath(run);
+            if (!Directory.Exists(run)) return null;
+            var watch = Stopwatch.StartNew();
+            var entries = 0;
+            long bytes = 0;
+            AgentTrace? latest = null;
+            // shortcut: exceptionally large runs refuse lookup; add indexed pass discovery if operators hit these budgets.
+            foreach (var path in Directory.EnumerateFileSystemEntries(run))
+            {
+                CheckBudget(watch, token);
+                if (++entries > 512) throw new IOException("Trace read entry budget exceeded.");
+                CheckPath(path);
+                if (Path.GetExtension(path) != ".json" || !Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "N", out var passId)
+                    || (File.GetAttributes(path) & FileAttributes.Directory) != 0) continue;
+                if (File.GetLastWriteTimeUtc(path) < _Clock.GetUtcNow().UtcDateTime.AddDays(-_RetentionDays)) continue;
+                await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                    4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                if (stream.Length > 8 * 1024 * 1024 || (bytes += stream.Length) > 32 * 1024 * 1024)
+                    throw new IOException("Trace read byte budget exceeded.");
+                var content = new byte[checked((int)stream.Length)];
+                await stream.ReadExactlyAsync(content, token);
+                AgentTrace? candidate;
+                try
+                {
+                    using var json = JsonDocument.Parse(content);
+                    if (json.RootElement.ValueKind != JsonValueKind.Object
+                        || !json.RootElement.TryGetProperty("schemaVersion", out var version) || version.ValueKind != JsonValueKind.Number
+                        || !version.TryGetInt32(out var schema) || schema != 1
+                        || !json.RootElement.TryGetProperty("historyCoverage", out var coverage)
+                        || coverage.ValueKind != JsonValueKind.String || coverage.GetString() != "retained-session-history") continue;
+                    candidate = json.RootElement.Deserialize<AgentTrace>(ReadOptions);
+                }
+                catch (JsonException) { continue; }
+                if (candidate is null || !ValidExport(candidate) || candidate.RunId != runId || candidate.PassId != passId
+                    || candidate.Stage != stage.ToString() || candidate.RunKind != kind.ToString()) continue;
+                if (latest is null || candidate.StartedAtUtc > latest.StartedAtUtc
+                    || candidate.StartedAtUtc == latest.StartedAtUtc && (candidate.EndedAtUtc > latest.EndedAtUtc
+                        || candidate.EndedAtUtc == latest.EndedAtUtc && string.CompareOrdinal(candidate.PassId.ToString("N"), latest.PassId.ToString("N")) > 0))
+                    latest = candidate;
+            }
+            CheckBudget(watch, token);
+            return latest;
+        }
+        finally { _Gate.Release(); }
+    }
+
+    private static bool ValidExport(AgentTrace trace)
+    {
+        if (trace.Profile is null || trace.Profile.Length > 128
+            || trace.StartedAtUtc == default || trace.EndedAtUtc < trace.StartedAtUtc
+            || trace.Outcome is not ("returned" or "failed" or "cancelled") || trace.OmittedContentCount < 0
+            || trace.Messages is null || trace.Messages.Count > 256) return false;
+        var count = 0;
+        foreach (var message in trace.Messages)
+        {
+            if (message is null || message.Role is not ("system" or "user" or "assistant" or "tool" or "unsupported")
+                || message.Contents is null || (count += message.Contents.Count) > 1024) return false;
+            foreach (var part in message.Contents)
+                if (part is null || part.Kind is not ("text" or "reasoning-summary" or "tool-call" or "tool-result" or "unsupported")
+                    || part.Text is null || part.Text.Length > 1024 * 1024 || part.CallId?.Length > 16400 || part.Name?.Length > 16400) return false;
+        }
+        return true;
     }
 
     private (byte[] Json, byte[] Markdown) Encode(AgentTrace trace, CancellationToken token)

@@ -1,0 +1,24 @@
+@using ReviewForge.Core.Domain
+
+<button type="button" id="@_TriggerId" class="compact-action" data-view-agent-trace aria-haspopup="dialog" @onclick="() => _Open = true">View agent trace</button>
+@if (_Open)
+{
+    <WorkbenchDialog Label="@($"Agent trace · {StageLabels.Label(Stage)}")" CssClass="stage-trace-dialog" ReturnFocusId="@_TriggerId" aria-live="off" aria-atomic="false">
+        <header class="agent-trace-header">
+            <div>
+                <h2>@StageLabels.Label(Stage)</h2>
+                <p>Agent trace <span>@RunKind</span></p>
+            </div>
+            <button type="button" data-dialog-cancel autofocus @onclick="() => _Open = false">Close trace</button>
+        </header>
+        <StageAgentTraceView RunId="RunId" Stage="@Stage" RunKind="RunKind" />
+    </WorkbenchDialog>
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid RunId { get; set; }
+    [Parameter, EditorRequired] public string Stage { get; set; } = "";
+    [Parameter, EditorRequired] public RunKind RunKind { get; set; }
+    private readonly string _TriggerId = "stage-trace-" + Guid.NewGuid().ToString("N");
+    private bool _Open;
+}

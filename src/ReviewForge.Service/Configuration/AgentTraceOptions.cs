@@ -2,7 +2,7 @@ using System.ComponentModel.DataAnnotations;
 
 namespace ReviewForge.Service;
 
-/// <summary>Explicit opt-in to sensitive, local-only agent history snapshots.</summary>
+/// <summary>Explicit opt-in to sensitive private agent history exports and authenticated reads.</summary>
 public sealed record AgentTraceOptions : IValidatableObject
 {
     public const string SectionName = "AgentTrace";
