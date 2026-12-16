@@ -3,7 +3,6 @@ using System.Diagnostics;
 using Microsoft.Extensions.Options;
 using ModelContextProtocol.Server;
 using ReviewForge.Core.Domain;
-using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
 
 namespace ReviewForge.Service;
@@ -50,7 +49,6 @@ public sealed class ReviewForgeMcpTools(
     RunSubmissionService runs,
     IPullRequestSource source,
     IOptions<ResolveOptions> resolveOptions,
-    IOptions<VerifyFindingsOptions> verifyFindingsOptions,
     DraftReviewService drafts)
 {
     [McpServerTool(Name = "enqueue_review"),
@@ -68,10 +66,9 @@ public sealed class ReviewForgeMcpTools(
         => Submit(org, project, repositoryId, prId, RunKind.Review);
 
     [McpServerTool(Name = "enqueue_review_draft"),
-     Description("Enqueue a read-only review draft. It validates and verifies findings but does "
-                 + "not post comments, apply fixes, or resolve threads. VerifyFindings must be "
-                 + "enabled. Query findings with get_review_findings, then publish explicitly "
-                 + "with publish_review_findings.")]
+     Description("Enqueue a read-only review draft. It validates findings and verifies them when "
+                 + "VerifyFindings is enabled, but does not post comments, apply fixes, or resolve threads. "
+                 + "Query findings with get_review_findings, then publish explicitly with publish_review_findings.")]
     public EnqueueReviewResult EnqueueReviewDraft(
         [Description("Azure DevOps organization name")]
         string org,
@@ -80,9 +77,7 @@ public sealed class ReviewForgeMcpTools(
         [Description("Repository id (name or GUID)")]
         string repositoryId,
         [Description("Pull request number")] int prId)
-        => verifyFindingsOptions.Value.Enabled
-            ? Submit(org, project, repositoryId, prId, RunKind.ReviewDraft)
-            : new EnqueueReviewResult(false, null, null, "review draft requires VerifyFindings:Enabled=true");
+        => Submit(org, project, repositoryId, prId, RunKind.ReviewDraft);
 
     [McpServerTool(Name = "get_review_findings"),
      Description("Get validated findings, including unverified findings, from a completed review draft. "

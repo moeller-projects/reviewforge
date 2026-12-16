@@ -530,6 +530,17 @@ public partial class FakeFindingStore : IFindingStore, IFindingDecisionStore, IR
         => Task.FromResult<IReadOnlyList<ReviewRun>>(
             [.. RecentRuns.Where(r => r.Pr == pr).OrderByDescending(r => r.StartedAt).Take(count)]);
 
+    public Exception? ThrowOnCompletedDraftLookup { get; set; }
+
+    public Task<bool> HasCompletedDraftAsync(PrKey pr, string headSha, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (ThrowOnCompletedDraftLookup is { } error) return Task.FromException<bool>(error);
+        lock (Runs)
+            return Task.FromResult(Runs.Any(r => r.Pr == pr && r.HeadSha == headSha
+                && r.Pipeline == RunKind.ReviewDraft.ToString() && r.Success && r.CompletedAt is not null));
+    }
+
     public Action<Guid>? BeforeGetRun { get; set; }
 
     public virtual Task<ReviewRun?> GetRunAsync(Guid runId, CancellationToken ct)

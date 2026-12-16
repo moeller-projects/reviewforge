@@ -17,6 +17,7 @@
         <dt>Target branch</dt><dd>@Row.PullRequest.Candidate.TargetBranch</dd>
         <dt>Coverage</dt><dd>@Coverage(Row.CurrentHeadReviewed)</dd>
         <dt>Basic automatic-review filters</dt><dd>@(Row.Eligibility?.Status.ToString() ?? "Unknown"): @(Row.Eligibility?.Reason ?? "Metadata unavailable")</dd>
+        <dt>Automatic review kind</dt><dd>@(Row.Eligibility?.Kind?.ToString() ?? "Unknown")</dd>
         <dt>Rerun availability</dt><dd>@Reruns.Context(Row)</dd>
     </dl>
     @foreach (var warning in Row.PullRequest.MetadataWarnings)

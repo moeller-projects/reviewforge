@@ -72,9 +72,10 @@ assignments in PowerShell. Replace placeholders before starting.
    dotnet run --project src/ReviewForge.Service
    ```
 
-4. Open `https://localhost:9090/` and sign in with a configured API key. To inspect a draft
-   without automatic PR-host writes, enable `VerifyFindings__Enabled=true` before startup,
-   then choose **Draft review**. Normal review can publish comments and change votes.
+4. Open `https://localhost:9090/` and sign in with a configured API key. Choose **Draft review**
+   to inspect findings without automatic PR-host writes. Finding verification is optional;
+   enable it with `VerifyFindings__Enabled=true` before startup. Normal review can publish
+   comments and change votes.
 
 The shipped file schedules discovery every 15 minutes but uses a non-authorizing placeholder
 creator ID. Configure that policy deliberately. CLI request arguments do not replace the
@@ -85,13 +86,14 @@ and TLS requirements. Never disable certificate verification.
 
 ## PR review dashboard
 
-Use **New review** to choose Draft (default) or Normal. Drafts require verification and do
-not publish automatically. On a completed draft, inspect evidence, approve/reject/defer,
+Use **New review** to choose Draft (default) or Normal. Drafts optionally verify findings and
+never publish automatically. On a completed draft, inspect evidence, approve/reject/defer,
 then separately confirm **Post approved to Azure DevOps**. Approval is not verification;
 unknown publication outcomes require reconciliation.
 
 **Summary** shows conclusions and provenance; **Execution** shows stage timings and tokens,
-with an approximate token-cost calculator. No conversation transcripts are recorded.
+with an approximate token-cost calculator. Conversations are not stored in the dashboard;
+[local agent traces](docs/operations.md#local-agent-traces) are separately opt-in.
 Sessions expire after at most eight hours and are invalidated on restart.
 See [dashboard workflows, authentication, and release limits](docs/dashboard.md).
 
@@ -178,7 +180,8 @@ See [capacity and restart recovery](docs/operations.md#queue-capacity-and-restar
 ## Observability model
 
 Correlate traces, metrics, and structured logs by run and stage. The review dashboard
-retains stage diagnostics, not agent conversations. OTLP export is opt-in; Compose needs
+retains stage diagnostics, not agent conversations. Optional local agent-history files stay
+separate from dashboard/telemetry. OTLP export is opt-in; Compose needs
 explicit forwarding for collector authentication headers.
 See [monitoring and exporter setup](docs/operations.md#monitor-a-run).
 

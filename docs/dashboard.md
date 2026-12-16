@@ -169,11 +169,12 @@ is an alternative **only** for these API endpoints:
 |---|---|
 | `GET /reviews/dashboard` | PR inventory and advisory operational state for PR selection. |
 | `GET /reviews/history` | Bounded run worklist; `offset`, `count`, `attentionOnly`, and optional complete PR scope. |
-| `GET /reviews/drafts/capability` | Whether strict finding verification permits draft reviews. |
+| `GET /reviews/drafts/capability` | Draft availability: `{available: true, unavailableReason: null}`, independent of finding verification. |
 | `POST /reviews/drafts` | Submit an explicitly requested read-only draft. |
 | `GET /reviews/{runId}` | Safe status read-through from tracker, queue, then durable run. |
 | `GET /reviews/{runId}/details` | Finding payloads, verification evidence, human decisions, and publication audit. |
 | `GET /reviews/{runId}/model-calls?after=0&count=50` | Terminal-only metadata pages; active, legacy, expired, truncated, incomplete and observed-empty states are explicit. |
+| `GET /reviews/{runId}/agent-trace/{stage}` | Explicit, no-store read of the latest retained sanitized export matching the run's kind and stage; see [trace reads](api.md#agent-trace-reads). |
 | `POST /reviews/{runId}/decisions` | Save a revision-scoped decision using its expected version. |
 | `POST /reviews/{runId}/decisions/batch` | Save 1–500 explicit unique findings with per-item versions and outcomes under one PR claim. |
 | `GET /reviews/{runId}/decisions/history?findingId=…` | Latest 100 immutable decisions for one run-local finding, loaded on demand. |
@@ -212,7 +213,8 @@ or nonmanual submission. Only the separate **Same-head rerun** action sets it af
 the normal enqueue action keeps it false.
 Explicit manual read-only ReviewDraft runs independently allow draft PRs and already-reviewed
 heads without `forceReview`; this does not change ordinary automatic-review or Resolve gates.
-Draft reviews require `VerifyFindings:Enabled=true`.
+Draft reviews remain available with `VerifyFindings:Enabled=false`; the option controls only
+the verification stage, not the Start review modes or submission availability.
 
 Submission responses remain: 202 `{runId, statusUrl}`, 400 invalid request/antiforgery,
 401 missing or invalid authentication, 409 another run owns the PR (conflicting `runId`
@@ -229,8 +231,8 @@ documents the browser cookie/antiforgery boundary.
 1. Choose **New review** to open `/dashboard/start`. Search the retrieved PRs,
    including draft PRs and already-reviewed heads, then select a PR. An active PR claim prevents a second run.
 2. Choose between the equally visible **Draft review** (default) and **Normal review** modes, then
-   choose **Enqueue draft review** or **Enqueue normal review**. Draft requires verification and posts
-   nothing automatically. Normal requires confirmation because it can publish findings,
+   choose **Enqueue draft review** or **Enqueue normal review**. Draft posts nothing automatically;
+   finding verification is optional. Normal requires confirmation because it can publish findings,
    deterministic suggestions, and a vote. It never applies code changes. Normal enqueue does not
    force a rerun: draft PRs skip and an
    already-reviewed head may skip. Accepted submission opens `/dashboard/runs/{runId}`; it does not
@@ -368,15 +370,17 @@ A human approval cannot override failed anchor validation, verifier rejection, o
 verification outcome. Unverified findings are eligible for publication after explicit human
 approval for the reviewed head, without changing their verification status. Legacy publish-all
 skips unverified findings until approved; explicitly selecting an unapproved finding is rejected.
-Verification now uses an independent, bounded Fast-tier agent with read-only repository search,
+With verification disabled, accepted model-generated findings remain `Unverified` with `not-run` evidence
+and likelihood `Unknown`. They can still be approved, but are never displayed as confirmed.
+When enabled, verification uses an independent, bounded Fast-tier agent with read-only repository search,
 file/diff/reference reads and staged context. It has no shell, edit or finding-recording tools.
 Objection-driven reinvestigation and confidence assessment remain future work; verification is
 not a confidence score, and an unverified finding must not be displayed as confirmed. Ordinary
 reviews can retain findings when verification fails or context is insufficient. Drafts complete when the model explicitly returns
 `insufficient-context`: the finding remains visible and decidable, and can be published after
 human approval. The verifier's explanation is retained alongside the reason
-code and shown on the finding card. Strict drafts still fail on unavailable preflight evidence,
-missing verdicts, malformed output, or provider errors. Current preflight reasons include
+code and shown on the finding card. With verification enabled, drafts still fail on unavailable
+preflight evidence, missing verdicts, malformed output, or provider errors. Current preflight reasons include
 `context-unavailable` and `rule-unavailable`; model abstention uses `insufficient-context`.
 Older stored evidence can contain the retired `prompt-budget` reason; current verification
 has no starting-prompt character budget. A failed draft remains read-only and cannot be
@@ -405,7 +409,7 @@ counts are shown separately. Rulebook version, review depth, provider/model/tier
 source/target revisions and file counts are captured evidence, not inferred configuration.
 Missing legacy data stays unavailable; bounded context truncation is labeled.
 
-**Execution** is a stage profiler, not a conversation explorer. Switch between **Timeline** and
+**Execution** is a stage profiler. Switch between **Timeline** and
 **Duration table**; the table can sort chronologically or slowest/fastest first. Bars share one
 elapsed-time axis: position is start offset and length is observed duration, not completion progress.
 Select a stage for outcome, duration, token usage and cost details. Up/Down and Home/End navigate stage
@@ -413,6 +417,36 @@ rows; previous/next failed-stage controls appear only for recorded failures. Hum
 are used by default; **Technical details** exposes exact counts, milliseconds, timestamps, failure
 codes and run/trace correlation. Missing or partial timing/usage stays unavailable, not zero.
 Planned stages are separate and do not prove execution.
+
+For **Analyze changes**, **Verify findings**, **Triage comments**, and **Apply fixes**, the stage
+inspector offers **View agent trace** next to its **Technical details** section. The button opens a
+modal labeled with the selected stage. Opening it explicitly requests the newest matching private
+export from the Service's [trace directory](operations.md#local-agent-traces); no local folder or
+file selection is needed. The backend searches only the requested run's directory and matches its
+recorded run kind and stage. Newest means latest pass start time, then end time, then pass ID as a
+deterministic tie-breaker; a newer failed/cancelled pass is never replaced by an older successful one.
+
+**Refresh trace** searches again after an export; there is no background polling. Disabled collection,
+missing/expired exports and read failures have distinct messages. Collection remains opt-in, and
+missing exports are not proof that the stage did not run. Searches refuse partial results on read
+or budget failures; see [trace-read bounds](api.md#agent-trace-reads). For older passes or runs above
+these limits, an operator can still inspect the private exports directly in a trusted editor.
+**Close trace**, Escape, or switching run/stage aborts pending requests and clears the viewer.
+Closing restores focus to its button when that button still exists.
+
+Outcome, profile and message count appear above a chronological reading column. **Pass details**
+exposes the pass ID and UTC times; **About this trace** holds run/stage identifiers and capture
+limitations. User and assistant text is visible with role labels; tool calls/results and
+provider-exposed reasoning summaries are expandable. All content is plain text, not evaluated
+HTML/Markdown. There is no message composer or agent interaction. Missing tool results, truncation
+and reported redaction are explicit. Omission counts are lower bounds; redaction does not guarantee
+removal of all secrets. History is not an exact request log, hidden chain-of-thought, or proof of
+stage/run completion.
+
+The authenticated endpoint serves only the sanitized export projection with `Cache-Control: no-store`,
+never arbitrary paths or raw SDK sessions. Readable content stays in a JavaScript-owned browser view,
+not the Blazor circuit, application logs or browser storage. Closing does not delete the original
+file. Viewing adds no transcript database and never authorizes replay.
 
 ### Aggregate token-cost estimates
 
@@ -536,8 +570,11 @@ missing model provenance stays unavailable. Raw prompts, configuration objects, 
 messages are not diagnostic payloads.
 
 Execution does not record agent conversation transcripts. The execution inspector shows stage
-outcomes, timings and provider-reported token usage; no conversation content is retained,
-searchable or downloadable. Historical metadata remains readable through the legacy model-calls
+outcomes, timings and provider-reported token usage, not conversation content. Separately opt-in
+[local agent traces](operations.md#local-agent-traces) remain private files. The explicit trace
+viewer described above reads bounded sanitized exports through an authenticated, no-store endpoint;
+there is no transcript database or general filesystem browser.
+Historical metadata remains readable through the legacy model-calls
 API; new runs no longer create those profiles. [Model-call profiling](model-profiling.md)
 documents the legacy format and the compatibility behavior for missing profiles.
 

@@ -1,4 +1,5 @@
 using ReviewForge.Core.Domain;
+using ReviewForge.Core.Ports;
 using Xunit;
 
 namespace ReviewForge.Core.Tests;
@@ -8,7 +9,7 @@ public sealed class BasicDiscoveryEligibilityTests
     [Theory]
     [InlineData(true, "main", "id", null, "Ineligible")]
     [InlineData(false, "other", "id", null, "Ineligible")]
-    [InlineData(false, "main", "other", null, "Ineligible")]
+    [InlineData(false, "main", "other", null, "Unknown")]
     [InlineData(false, "main", "id", 0, "Ineligible")]
     [InlineData(false, "main", "id", null, "Unknown")]
     [InlineData(false, "main", "id", 1, "Eligible")]
@@ -25,7 +26,7 @@ public sealed class BasicDiscoveryEligibilityTests
     [InlineData("main", "id", "", "head", 1, false, "Unknown")]
     [InlineData("main", "", "other", "head", 1, false, "Unknown")]
     [InlineData("main", "id", "name", "", 1, false, "Unknown")]
-    [InlineData("", "other", "other", "head", 1, false, "Ineligible")]
+    [InlineData("", "other", "other", "head", 1, false, "Unknown")]
     [InlineData("", "", "", "", 0, false, "Ineligible")]
     [InlineData("", "", "", "", 1, true, "Ineligible")]
     [InlineData("other", "", "", "", 1, false, "Ineligible")]
@@ -36,6 +37,23 @@ public sealed class BasicDiscoveryEligibilityTests
             new(1, "title", null, head, "base", "", draft, creatorId, creatorName), branch, creatorId, creatorName);
         var result = DiscoveryFilter.EvaluateBasic(candidate, links, null, new(["main"], ["id"]));
         Assert.Equal(expected, result.Status.ToString());
+    }
+
+    [Theory]
+    [InlineData(false, null, RunKind.ReviewDraft)]
+    [InlineData(false, false, RunKind.ReviewDraft)]
+    [InlineData(false, true, RunKind.ReviewDraft)]
+    [InlineData(true, true, RunKind.Review)]
+    public void Basic_routing_matches_discovery_without_treating_normal_coverage_as_draft_coverage(
+        bool allowAll, bool? comments, RunKind expected)
+    {
+        var candidate = new PullRequestCandidate(new("o", "p", "r", 1),
+            new(1, "title", null, "head", "base", "", false, "bob", "Bob"), "main", "bob", "Bob");
+        var rules = new DiscoveryRules(["main"], ["alice"], AllowAllCreators: allowAll);
+        var result = DiscoveryFilter.EvaluateBasic(candidate, 1, "head", rules, comments);
+        Assert.Equal(BasicEligibilityStatus.Eligible, result.Status);
+        Assert.Equal(expected, result.Kind);
+        Assert.Equal(expected, DiscoveryFilter.Evaluate(candidate, 1, null, rules).Kind);
     }
 
     [Theory]

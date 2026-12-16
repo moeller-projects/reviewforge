@@ -110,6 +110,24 @@ public class OptionsValidationTests
     }
 
     [Fact]
+    public void Review_summary_is_published_by_default()
+    {
+        using var provider = Build([.. ValidConfig()]);
+
+        Assert.True(provider.GetRequiredService<IOptions<ReviewOptions>>().Value.PublishSummary);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Review_options_bind_summary_publication(bool publish)
+    {
+        using var provider = Build([.. With(ValidConfig(), ("Review:PublishSummary", publish.ToString()))]);
+
+        Assert.Equal(publish, provider.GetRequiredService<IOptions<ReviewOptions>>().Value.PublishSummary);
+    }
+
+    [Fact]
     public void Suggested_fix_prose_is_included_by_default()
     {
         using var provider = Build([.. ValidConfig()]);
@@ -315,8 +333,8 @@ public class OptionsValidationTests
             ("Reasoning:Models:Full:Model", "full"), ("Review:ReasoningEffort", legacyEffort))]);
         var factory = provider.GetRequiredService<IChatClientFactory>();
 
-        Assert.Null(factory.CreateChatOptions(ChatTier.Full).Reasoning);
-        Assert.Null(factory.CreateChatOptions(ChatTier.Fast).Reasoning);
+        Assert.Null(factory.CreateChatOptions(ChatTier.Full).Reasoning!.Effort);
+        Assert.Null(factory.CreateChatOptions(ChatTier.Fast).Reasoning!.Effort);
     }
 
     [Fact]
@@ -339,8 +357,8 @@ public class OptionsValidationTests
 
         Assert.Equal("full", factory.CreateChatOptions(ChatTier.Full).ModelId);
         Assert.Equal("fast", factory.CreateChatOptions(ChatTier.Fast).ModelId);
-        Assert.Null(factory.CreateChatOptions(ChatTier.Full).Reasoning);
-        Assert.Null(factory.CreateChatOptions(ChatTier.Fast).Reasoning);
+        Assert.Null(factory.CreateChatOptions(ChatTier.Full).Reasoning!.Effort);
+        Assert.Null(factory.CreateChatOptions(ChatTier.Fast).Reasoning!.Effort);
     }
 
     [Fact]
@@ -417,8 +435,8 @@ public class OptionsValidationTests
 
         Assert.Equal("full", factory.CreateChatOptions(ChatTier.Full).ModelId);
         Assert.Equal("full", factory.CreateChatOptions(ChatTier.Fast).ModelId);
-        Assert.Null(factory.CreateChatOptions(ChatTier.Full).Reasoning);
-        Assert.Null(factory.CreateChatOptions(ChatTier.Fast).Reasoning);
+        Assert.Null(factory.CreateChatOptions(ChatTier.Full).Reasoning!.Effort);
+        Assert.Null(factory.CreateChatOptions(ChatTier.Fast).Reasoning!.Effort);
     }
 
     [Theory]

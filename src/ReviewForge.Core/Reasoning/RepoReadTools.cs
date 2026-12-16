@@ -1,7 +1,5 @@
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Text;
-using System.Text.RegularExpressions;
 using ReviewForge.Core.Analysis;
 using ReviewForge.Core.Domain;
 
@@ -34,13 +32,9 @@ public class RepoReadTools
     ];
 
     private readonly RepoPathGuard _Guard;
-    private readonly HashSet<string> _ExcludeDirs;
-    private readonly long _MaxGrepFileBytes;
+    private readonly RepoSearch _Search;
     private readonly int _MaxLines;
-    private readonly int _GrepMaxMs;
-    private readonly int _GrepMaxLines;
     private readonly string? _DiffText;
-    private readonly IReadOnlySet<string> _ChangedFiles;
     private readonly DiffIndex? _Diff;
     private IReadOnlyList<DiffBlock>? _DiffBlocks;
 
@@ -80,14 +74,9 @@ public class RepoReadTools
 
         _Guard = new RepoPathGuard(rootDir, denyPatterns);
         _MaxLines = maxLines;
-        _ExcludeDirs = new HashSet<string>(excludeDirs ?? DefaultExcludeDirs, StringComparer.OrdinalIgnoreCase);
-        _MaxGrepFileBytes = maxGrepFileBytes;
-        _GrepMaxMs = grepMaxMs;
-        _GrepMaxLines = grepMaxLines;
+        _Search = new RepoSearch(_Guard, excludeDirs ?? DefaultExcludeDirs, maxGrepFileBytes,
+            grepMaxMs, grepMaxLines, changedFiles, ReadLinesSafe);
         _DiffText = diffText;
-        _ChangedFiles = changedFiles is null
-            ? new HashSet<string>(RepoPath.PathComparer)
-            : changedFiles.Select(RepoPath.Normalize).ToHashSet(RepoPath.PathComparer);
         _Diff = diff;
     }
 
@@ -226,123 +215,7 @@ public class RepoReadTools
         [Description("Optional file glob, e.g. *.cs")]
         string? glob = null,
         CancellationToken cancellationToken = default)
-    {
-        Regex matcher;
-        var patternFallback = false;
-        try
-        {
-            // Linear-time engine: a model-supplied catastrophic pattern cannot backtrack.
-            // Constructs it rejects (lookarounds, backreferences) fall back below.
-            matcher = new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
-        }
-        catch (NotSupportedException)
-        {
-            patternFallback = true;
-            matcher = new Regex(pattern, RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
-        }
-        catch (ArgumentException ex)
-        {
-            return $"invalid pattern: {ex.Message}";
-        }
-
-        var dir = Resolve(path, out var error);
-        if (dir is null)
-        {
-            return error!;
-        }
-
-        if (!Directory.Exists(dir))
-        {
-            return $"not a directory: {path}";
-        }
-
-        var sb = new StringBuilder();
-        var matches = 0;
-        var totalLines = 0;
-        string? budget = null;
-        var (rootReal, rootLinks) = _Guard.ResolveRoot();
-        var stopwatch = Stopwatch.StartNew();
-        foreach (var file in EnumerateSearchableFiles(dir, glob ?? "*"))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var full = file.FullName;
-            var rel = Path.GetRelativePath(Root, full).Replace('\\', '/');
-            if (_Guard.IsDenied(rel))
-            {
-                continue;
-            }
-
-            try
-            {
-                if (!PathContainment.IsContained(Root, full))
-                {
-                    continue; // escaping
-                }
-
-                // A symlinked file can point at a contained-but-denied target, so the deny
-                // list is re-applied to the resolved path; symlink-traversed files are
-                // refused outright. Resolution (per-component stat'ing) is
-                // reserved for symlinked files only: enumeration never descends into
-                // reparse-point directories, so a regular file (LinkTarget null) shares
-                // the root's outside-the-checkout prefix — it resolves to itself, and
-                // IsResolvedDenied would reduce to the lexical IsDenied already applied.
-                if ((file.LinkTarget is not null && _Guard.IsResolvedDenied(full, rootReal, rootLinks))
-                    || file.Length > _MaxGrepFileBytes)
-                {
-                    continue; // resolved-denied, symlinked, or oversized/generated output
-                }
-
-                var lineNo = 0;
-                foreach (var line in ReadLinesSafe(full))
-                {
-                    lineNo++;
-                    totalLines++;
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (totalLines >= _GrepMaxLines || stopwatch.ElapsedMilliseconds >= _GrepMaxMs)
-                    {
-                        budget = totalLines >= _GrepMaxLines ? "budget-lines" : "budget-time";
-                        break;
-                    }
-
-                    if (line.Contains('\0'))
-                    {
-                        break; // binary
-                    }
-
-                    if (matcher.IsMatch(line))
-                    {
-                        sb.Append(rel).Append(':').Append(lineNo).Append(": ").AppendLine(line.Trim());
-                        if (++matches >= MaxMatches)
-                        {
-                            sb.AppendLine("…[match cap reached]");
-                            return AppendTrailers(sb, patternFallback);
-                        }
-                    }
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // File vanished or became unreadable mid-scan — skip it.
-            }
-
-            if (budget is not null)
-            {
-                break;
-            }
-        }
-
-        if (matches == 0 && budget is null)
-        {
-            return "no matches";
-        }
-
-        if (budget is not null)
-        {
-            sb.AppendLine($"…[truncated: {budget}]");
-        }
-
-        return AppendTrailers(sb, patternFallback);
-    }
+        => _Search.Grep(pattern, path, glob, cancellationToken);
 
     /// <summary>Finds usages of an identifier across unchanged repository files.</summary>
     [Description("Find usages of an identifier across the repository's unchanged files. Use "
@@ -352,124 +225,7 @@ public class RepoReadTools
         [Description("Identifier to find (e.g. ParseConfig or Config.Parse)")]
         string identifier,
         CancellationToken cancellationToken = default)
-    {
-        if (!ReferenceScanner.IsValidIdentifier(identifier))
-        {
-            return "invalid identifier";
-        }
-
-        var sb = new StringBuilder();
-        var shown = 0;
-        var total = 0;
-        var changedHits = 0;
-        var totalLines = 0;
-        string? budget = null;
-        var (rootReal, rootLinks) = _Guard.ResolveRoot();
-        var stopwatch = Stopwatch.StartNew();
-        foreach (var file in EnumerateSearchableFiles(Root, "*"))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var full = file.FullName;
-            var rel = RepoPath.Normalize(Path.GetRelativePath(Root, full).Replace('\\', '/'));
-            if (_Guard.IsDenied(rel)
-                || (file.LinkTarget is not null && _Guard.IsResolvedDenied(full, rootReal, rootLinks))
-                || file.Length > _MaxGrepFileBytes)
-            {
-                continue;
-            }
-
-            var changed = _ChangedFiles.Contains(rel);
-            try
-            {
-                var lineNo = 0;
-                foreach (var line in ReadLinesSafe(full))
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (totalLines >= _GrepMaxLines || stopwatch.ElapsedMilliseconds >= _GrepMaxMs)
-                    {
-                        budget = totalLines >= _GrepMaxLines ? "budget-lines" : "budget-time";
-                        break;
-                    }
-
-                    lineNo++;
-                    totalLines++;
-
-                    if (line.Contains('\0'))
-                    {
-                        break;
-                    }
-
-                    foreach (var _ in ReferenceScanner.ScanLines([line], identifier))
-                    {
-                        if (changed)
-                        {
-                            changedHits++;
-                        }
-                        else
-                        {
-                            total++;
-                        }
-
-                        if (!changed && shown < MaxReferenceResults)
-                        {
-                            sb.Append(rel).Append(':').Append(lineNo).Append(": ")
-                                .AppendLine(PromptText.Clean(line.Trim()));
-                            shown++;
-                        }
-                    }
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // File vanished or became unreadable during the scan.
-            }
-
-            if (budget is not null)
-            {
-                break;
-            }
-        }
-
-        if (total == 0 && changedHits == 0 && budget is null)
-        {
-            return "no references";
-        }
-
-        if (budget is not null)
-        {
-            sb.AppendLine($"…[truncated: {budget}]");
-        }
-
-        if (total > 0 || changedHits > 0)
-        {
-            sb.Append(total).Append(", showing first ").Append(MaxReferenceResults).Append(" references");
-            if (changedHits > 0)
-            {
-                sb.Append(" (+").Append(changedHits).Append(" in PR-changed files)");
-            }
-
-            sb.AppendLine();
-        }
-
-        var output = sb.ToString();
-        if (output.Length <= MaxReferenceChars)
-        {
-            return output;
-        }
-
-        const string marker = "…[truncated: result-chars]\n";
-        return output[..(MaxReferenceChars - marker.Length)] + marker;
-    }
-
-    private static string AppendTrailers(StringBuilder sb, bool patternFallback)
-    {
-        if (patternFallback)
-        {
-            sb.AppendLine("…[pattern-fallback]");
-        }
-
-        return sb.ToString();
-    }
+        => _Search.FindReferences(identifier, cancellationToken);
 
     /// <summary>Resolves a repo-relative path to an absolute path inside the root; null + error when denied or escaping.</summary>
     private string? Resolve(string? relativePath, out string? error)
@@ -482,52 +238,6 @@ public class RepoReadTools
         while (reader.ReadLine() is { } line)
         {
             yield return line;
-        }
-    }
-
-    /// <summary>Recursive enumeration that never descends into excluded directory names.
-    /// Yields FileInfo so the per-file size check reuses the enumeration's stat instead of
-    /// re-statting.</summary>
-    private IEnumerable<FileInfo> EnumerateSearchableFiles(string startDir, string glob)
-    {
-        var pending = new Stack<string>();
-        pending.Push(startDir);
-        while (pending.Count > 0)
-        {
-            var current = pending.Pop();
-            string[] subdirs;
-            FileInfo[] files;
-            try
-            {
-                subdirs = Directory.GetDirectories(current);
-                files = new DirectoryInfo(current).GetFiles(glob);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                continue;
-            }
-
-            foreach (var sub in subdirs)
-            {
-                if (_ExcludeDirs.Contains(Path.GetFileName(sub)))
-                {
-                    continue;
-                }
-
-                // Never descend into a reparse point (symlinked directory): it can point
-                // outside the workspace root and bypass lexical containment.
-                if ((File.GetAttributes(sub) & FileAttributes.ReparsePoint) != 0)
-                {
-                    continue;
-                }
-
-                pending.Push(sub);
-            }
-
-            foreach (var file in files)
-            {
-                yield return file;
-            }
         }
     }
 }

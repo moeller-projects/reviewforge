@@ -48,8 +48,10 @@ public sealed class ResolveStageBoundaryTests : IDisposable
             ("TaskDone", new Dictionary<string, object?> { [parameter] = "done" }));
         var script = new ScriptedChatClient(
             Done("summary"), Done("summary"), Done("reviewSummary"), Done("reviewSummary"));
-        var agent = new NativeReviewAgent(new FakeChatClientFactory(script));
+        var writer = new FakeAgentTraceWriter();
+        var agent = new NativeReviewAgent(new FakeChatClientFactory(script), traceWriter: writer);
         var ctx = Context();
+        ctx.RunKind = RunKind.Resolve;
         ctx.Resolve!.ResolvableComments = [Comment(1, true, new ThreadAnchor("src/A.cs", 1, 1)), Comment(2, true, new ThreadAnchor("src/B.cs", 1, 1))];
         await new TriageCommentsStage(agent, batchSize: 1).ExecuteAsync(ctx, CancellationToken.None);
         ctx.Resolve.ResolvePlan = new ResolvePlan([
@@ -57,6 +59,14 @@ public sealed class ResolveStageBoundaryTests : IDisposable
             new PlannedFix(2, new ThreadAnchor("B.cs", 1, 1), "fix", "B.cs:1", ["B.cs"])], new HashSet<string> { "A.cs", "B.cs" }, []);
         await new ApplyFixesStage(agent, 2).ExecuteAsync(ctx, CancellationToken.None);
         Assert.Equal(4, script.Calls);
+        Assert.Equal(4, writer.Traces.Count);
+        Assert.Equal(4, writer.Traces.Select(trace => trace.PassId).Distinct().Count());
+        Assert.All(writer.Traces, trace =>
+        {
+            Assert.Equal(ctx.RunId, trace.RunId);
+            Assert.Equal("Resolve", trace.RunKind);
+        });
+        Assert.Equal(["TriageComments", "TriageComments", "ApplyFixes", "ApplyFixes"], writer.Traces.Select(trace => trace.Stage));
     }
 
     [Fact]

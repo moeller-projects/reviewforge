@@ -51,6 +51,7 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
         // Development config enables features and uses values unsuitable for isolated tests.
         _Environment.SetIfUnset("Resolve__Enabled", "false");
         _Environment.SetIfUnset("ApiDocs__Enabled", "false");
+        _Environment.Set("AgentTrace__Enabled", "false");
         _Environment.Set("Discovery__Creators__0", "alice");
         _Environment.Set("AutoFix__MaxFixesPerRun", "3");
     }
@@ -90,6 +91,13 @@ public class ReviewForgeFactory : WebApplicationFactory<Program>
     {
         _Environment.Set(ApiKeyOptions.KeysEnvironmentVariable, null);
         _Environment.Set("Api__AllowUnauthenticatedForDevelopment", "true");
+        return this;
+    }
+
+    public ReviewForgeFactory WithAgentTrace(string directory)
+    {
+        _Environment.Set("AgentTrace__Enabled", "true");
+        _Environment.Set("AgentTrace__Directory", directory);
         return this;
     }
 

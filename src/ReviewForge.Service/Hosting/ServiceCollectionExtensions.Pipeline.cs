@@ -23,6 +23,9 @@ public static partial class ServiceCollectionExtensions
 
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<DiscoveryOptions>>().Value);
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<PersistenceOptions>>().Value.Retention);
+        services.AddSingleton<DiscoveryCandidateEvaluator>();
+        services.AddSingleton<DiscoveryRunScheduler>();
+        services.AddSingleton<DiscoveryWarmup>();
         services.AddSingleton<DiscoveryService>();
         services.AddSingleton<ResolvePushRecoveryService>();
         var discovery = configuration.GetSection(DiscoveryOptions.SectionName).Get<DiscoveryOptions>() ?? new DiscoveryOptions();
@@ -60,6 +63,8 @@ public static partial class ServiceCollectionExtensions
 
         // Schema preparation must finish before any consumer starts.
         services.Configure<Microsoft.Extensions.Hosting.HostOptions>(options => options.ServicesStartConcurrently = false);
+        if (configuration.GetValue<bool>($"{AgentTraceOptions.SectionName}:Enabled"))
+            services.AddHostedService<AgentTraceStartupTask>();
         services.AddHostedService<WorkspaceStartupTask>();
         services.AddHostedService<PersistenceStartupTask>();
         services.AddHostedService<ReviewWorker>();

@@ -584,7 +584,8 @@ public sealed class HashLineEditorTests : IDisposable
             () => InvokeWriteAtomic(editor, "src", directory, (byte[])[0x01, 0x02]));
         Assert.True(bytesError.InnerException is IOException or UnauthorizedAccessException,
             $"unexpected inner exception: {bytesError.InnerException}");
-        Assert.Empty(Directory.GetFiles(directory, ".rf-edit-*.tmp"));
+        Assert.False(File.Exists(Path.Combine(_Root, ".src.rf-edit.tmp")));
+        Assert.False(File.Exists(Path.Combine(_Root, ".src.rf-revert.tmp")));
     }
 
     [Fact]
@@ -665,6 +666,93 @@ public sealed class HashLineEditorTests : IDisposable
         Assert.Equal(
             $"hash {H("nope")} not present in src/Foo.cs — the file changed since your last read; re-read and retry",
             editor.EditFile("src/Foo.cs", [new LineEdit(H("nope"), null, null, null, "x")]));
+    }
+
+    [Theory]
+    [InlineData("\uFEFFalpha  \r\nbeta\r\ngamma\r\ndelta")]
+    [InlineData("alpha\nbeta\r\ngamma\ndelta")]
+    public void RevertFile_restores_first_observed_bytes_and_clears_session(string original)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes(original);
+        File.WriteAllBytes(FilePath, bytes);
+        var editor = Editor();
+        editor.ReadFileWithHashes("src/Foo.cs");
+        File.WriteAllText(FilePath, "alpha\nbeta\ngamma\ndelta\n");
+        Assert.Contains("applied 1 edits", editor.EditFile("src/Foo.cs",
+            [new LineEdit(H("beta"), null, null, null, "B")]));
+
+        editor.RevertFile("src/Foo.cs");
+
+        Assert.Equal(bytes, File.ReadAllBytes(FilePath));
+        Assert.Null(editor.GetSessionChange("src/Foo.cs"));
+    }
+
+    [Fact]
+    public void Binary_refusal_still_captures_original_before_cache_acquisition()
+    {
+        byte[] original = [0x61, 0x00, 0x62];
+        File.WriteAllBytes(FilePath, original);
+        var editor = Editor();
+        Assert.Equal("refused: binary file", editor.ReadFileWithHashes("src/Foo.cs"));
+        File.WriteAllText(FilePath, "text\n");
+        Assert.Contains("applied 1 edits", editor.EditFile("src/Foo.cs",
+            [new LineEdit(H("text"), null, null, null, "changed")]));
+
+        editor.RevertFile("src/Foo.cs");
+
+        Assert.Equal(original, File.ReadAllBytes(FilePath));
+    }
+
+    [Theory]
+    [InlineData(8191, true)]
+    [InlineData(8192, false)]
+    public void Binary_scan_is_limited_to_first_8192_bytes(int nulOffset, bool refused)
+    {
+        File.WriteAllText(FilePath, new string('a', nulOffset) + "\0");
+        var output = Editor().ReadFileWithHashes("src/Foo.cs");
+        Assert.Equal(refused, output == "refused: binary file");
+        if (!refused) Assert.Contains("\0", output);
+    }
+
+    [Theory]
+    [InlineData(9, true)]
+    [InlineData(10, false)]
+    public void Editable_ending_requires_strictly_more_than_ninety_percent(int lfLines, bool refused)
+    {
+        var original = string.Concat(Enumerable.Repeat("same\n", lfLines)) + "last\r\n";
+        File.WriteAllText(FilePath, original);
+        var output = Editor().EditFile("src/Foo.cs", [new LineEdit(null, null, 1, 1, "changed")]);
+        Assert.Equal(refused, output == "refused: mixed line endings");
+        Assert.Equal(refused ? original : "changed\n" + string.Concat(Enumerable.Repeat("same\n", lfLines - 1)) + "last\n",
+            File.ReadAllText(FilePath));
+    }
+
+    [Fact]
+    public void Cache_identity_includes_terminators_even_when_normalized_hashes_match()
+    {
+        var editor = Editor();
+        var calls = 0;
+        editor.HashFunction = line => { calls++; return H(line); };
+        editor.ReadFileWithHashes("src/Foo.cs");
+        File.WriteAllText(FilePath, "alpha\r\nbeta\r\ngamma\r\ndelta\r\n");
+        editor.ReadFileWithHashes("src/Foo.cs");
+        Assert.Equal(8, calls);
+        editor.ReadFileWithHashes("src/Foo.cs");
+        Assert.Equal(8, calls);
+    }
+
+    [Fact]
+    public void Deletion_session_keeps_empty_current_range_and_revert_invalidates_hashes()
+    {
+        var editor = Editor();
+        Assert.Contains("applied 1 edits", editor.EditFile("src/Foo.cs",
+            [new LineEdit(H("beta"), H("gamma"), null, null, "")]));
+        Assert.Equal((2, 1, ""), editor.GetSessionChange("src/Foo.cs")!.Value);
+        editor.RevertFile("src/Foo.cs");
+        var calls = 0;
+        editor.HashFunction = line => { calls++; return H(line); };
+        editor.ReadFileWithHashes("src/Foo.cs");
+        Assert.Equal(4, calls);
     }
 
     private static void AssertStablePathRejected(HashLineEditor editor, string rel, string full, string expected)

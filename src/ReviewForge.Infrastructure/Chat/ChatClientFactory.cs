@@ -49,7 +49,7 @@ public sealed class ChatClientFactory : IChatClientFactory, IDisposable
         return new ChatOptions
         {
             ModelId = ModelName(tier),
-            Reasoning = effort is { } value ? new ReasoningOptions { Effort = value } : null,
+            Reasoning = new ReasoningOptions { Effort = effort, Output = ReasoningOutput.Full },
         };
     }
 

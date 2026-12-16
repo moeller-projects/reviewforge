@@ -56,6 +56,7 @@ public class ChatClientFactoryTests
 
         Assert.Equal(tier == ChatTier.Full ? "full" : "fast", options.ModelId);
         Assert.Equal(expected, options.Reasoning!.Effort);
+        Assert.Equal(ReasoningOutput.Full, options.Reasoning.Output);
         Assert.Equal(expected, port.CreateChatOptions(tier).Reasoning!.Effort);
         Assert.NotSame(factory.Create(ChatTier.Full), factory.Create(ChatTier.Fast));
     }
@@ -108,7 +109,10 @@ public class ChatClientFactoryTests
             Provider = ChatProviderKind.OpenAi, Models = new() { Full = new() { Model = "full" } },
         });
 
-        Assert.Null(factory.CreateChatOptions(tier).Reasoning);
+        var reasoning = factory.CreateChatOptions(tier).Reasoning;
+        Assert.NotNull(reasoning);
+        Assert.Null(reasoning.Effort);
+        Assert.Equal(ReasoningOutput.Full, reasoning.Output);
     }
 
     [Theory]

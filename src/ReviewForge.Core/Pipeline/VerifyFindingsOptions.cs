@@ -10,6 +10,7 @@ public sealed class VerifyFindingsOptions
 {
     public const string SectionName = "VerifyFindings";
 
+    /// <summary>Includes verification in normal and draft reviews; never gates draft availability.</summary>
     public bool Enabled { get; init; } = false;
 
     /// <summary>File context lines quoted above and below each finding anchor.</summary>

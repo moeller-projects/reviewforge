@@ -165,6 +165,10 @@
                                 <dt>Failure code</dt><dd><code>@SafeFailureCode(selected.Stage.FailureCode)</code></dd>
                             </dl>
                         </details>
+                        @if (selected.Stage.Stage is "ExecuteReasoning" or "VerifyFindings" or "TriageComments" or "ApplyFixes")
+                        {
+                            <StageAgentTraceDialog @key="(Status.RunId, selected.Stage.Stage)" RunId="Status.RunId" Stage="@selected.Stage.Stage" RunKind="Status.Kind" />
+                        }
                         @if (!selected.HasBar)
                         {
                             <p class="worklist-muted">Partial or invalid timing: a complete aligned interval is unavailable. Missing measurements are not zero.</p>

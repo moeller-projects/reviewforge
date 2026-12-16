@@ -33,7 +33,7 @@ public class CoverageGapTests : IDisposable
         IReviewStage[] stages =
         [
             new FetchPrContextStage(source, store),
-            new ReviewGateStage(),
+            new ReviewGateStage(store),
             new PrepareRepositoryStage(new RepoCheckoutPool(new FakeGitOps(), new FakeWorkspaceFs(), _PoolRoot), NullLogger<PrepareRepositoryStage>.Instance),
             new ClassifyRunStage(source),
             new EnrichContextStage(null, NullLogger<EnrichContextStage>.Instance),

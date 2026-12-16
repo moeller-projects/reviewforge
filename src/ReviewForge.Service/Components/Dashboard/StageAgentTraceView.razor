@@ -1,0 +1,66 @@
+@using Microsoft.JSInterop
+@using ReviewForge.Core.Domain
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<section class="stage-agent-trace" aria-label="Agent trace: @StageLabels.Label(Stage)" @ref="_Root">
+    <div class="agent-trace-toolbar">
+        <div>
+            <strong>Latest recorded pass</strong>
+            <p data-trace-status role="status" aria-live="polite">@(_Unavailable ? "Trace viewer unavailable. Close and reopen the trace to try again." : "Connecting to the trace viewer…")</p>
+        </div>
+        <button type="button" data-trace-find disabled="@(!_Ready)">Refresh trace</button>
+    </div>
+    @* JavaScript owns this empty subtree; trace content must never enter circuit state. *@
+    <div class="agent-trace-output" data-trace-output role="region" aria-label="Retained agent history" tabindex="0"></div>
+    <details class="agent-trace-about">
+        <summary>About this trace</summary>
+        <p>Read-only retained session history, not exact requests or proof of stage completion. Tool payloads and reasoning summaries are expandable. Separately configured system instructions are not included. Reasoning summaries are provider-exposed text, not hidden chain-of-thought.</p>
+        <p>Loaded from private exports on the Service. Content is sensitive, even after redaction. Nothing is saved in browser storage.</p>
+        <dl class="run-context-metadata">
+            <dt>Run</dt><dd><code>@RunId</code></dd>
+            <dt>Stage</dt><dd><code>@Stage</code></dd>
+        </dl>
+    </details>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public Guid RunId { get; set; }
+    [Parameter, EditorRequired] public string Stage { get; set; } = "";
+    [Parameter, EditorRequired] public RunKind RunKind { get; set; }
+    private ElementReference _Root;
+    private IJSObjectReference? _Module, _Controller;
+    private bool _Ready, _Unavailable, _Disposed;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            _Module = await JS.InvokeAsync<IJSObjectReference>("import", "./dashboard-agent-trace.js");
+            if (_Disposed) { await _Module.DisposeAsync(); return; }
+            _Controller = await _Module.InvokeAsync<IJSObjectReference>("attach", _Root, RunId.ToString(), Stage, RunKind.ToString());
+            if (_Disposed)
+            {
+                if (_Controller is not null) { await _Controller.InvokeVoidAsync("dispose"); await _Controller.DisposeAsync(); }
+                return;
+            }
+            _Ready = _Controller is not null;
+        }
+        catch (JSDisconnectedException) { }
+        catch (JSException) { _Unavailable = true; }
+        if (!_Disposed) await InvokeAsync(StateHasChanged);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_Disposed) return;
+        _Disposed = true;
+        try
+        {
+            if (_Controller is not null) { await _Controller.InvokeVoidAsync("dispose"); await _Controller.DisposeAsync(); }
+            if (_Module is not null) await _Module.DisposeAsync();
+        }
+        catch (JSDisconnectedException) { /* The retired document owns its remaining content. */ }
+    }
+}

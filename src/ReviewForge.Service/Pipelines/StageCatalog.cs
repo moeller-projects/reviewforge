@@ -98,7 +98,7 @@ public sealed class StageCatalog
             StageId.FetchPrContext => new FetchPrContextStage(
                 _Source, _Store, _LoggerFactory.CreateLogger<FetchPrContextStage>()),
             StageId.ReviewGate => new ReviewGateStage(
-                _Clock, _LoggerFactory.CreateLogger<ReviewGateStage>()),
+                _Store, _Clock, _LoggerFactory.CreateLogger<ReviewGateStage>()),
             StageId.BeginDraftRun => new BeginDraftRunStage(
                 _Store, _LoggerFactory.CreateLogger<BeginDraftRunStage>()),
             StageId.ResolveGate => new ResolveGateStage(
@@ -145,7 +145,8 @@ public sealed class StageCatalog
                 _Store,
                 _LoggerFactory.CreateLogger<PublishFindingsStage>(),
                 features.CleanRunVote,
-                includeSuggestedFix: _ReviewOptions.IncludeSuggestedFix),
+                includeSuggestedFix: _ReviewOptions.IncludeSuggestedFix,
+                publishSummary: _ReviewOptions.PublishSummary),
             StageId.CollectComments => new CollectCommentsStage(
                 _Source,
                 _Store,

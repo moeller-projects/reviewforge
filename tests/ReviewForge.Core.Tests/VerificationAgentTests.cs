@@ -89,7 +89,8 @@ public sealed class VerificationAgentTests : IDisposable
                 Description = "claim", Anchor = new("code.cs", 1, 1),
             }] },
         };
-        var stage = new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(chat)),
+        var writer = new FakeAgentTraceWriter();
+        var stage = new VerifyFindingsStage(new NativeReviewAgent(new FakeChatClientFactory(chat), traceWriter: writer),
             new() { Enabled = true, MaxToolRounds = 1 });
 
         var error = await Record.ExceptionAsync(() => stage.ExecuteAsync(ctx, TestContext.Current.CancellationToken));
@@ -97,6 +98,11 @@ public sealed class VerificationAgentTests : IDisposable
         if (strict) Assert.IsType<InvalidOperationException>(error);
         else Assert.Null(error);
         Assert.Equal(3, chat.Calls); // One tool turn, a final response, then the separate format-repair run.
+        var trace = Assert.Single(writer.Traces);
+        Assert.Equal(ctx.RunId, trace.RunId);
+        Assert.Equal("VerifyFindings", trace.Stage);
+        Assert.Equal(strict ? "ReviewDraft" : "Review", trace.RunKind);
+        Assert.Equal("failed", trace.Outcome);
         Assert.Contains(chat.Received[1].SelectMany(m => m.Contents).OfType<FunctionResultContent>(),
             r => r.Result?.ToString()?.Contains("Query(raw);") == true);
         Assert.Contains(chat.Received[2], m => m.Role == ChatRole.User && m.Text!.Contains("previous answer was not parseable"));

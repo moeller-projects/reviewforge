@@ -72,6 +72,9 @@ ReasoningEffort = "Low"
 - Effort values are `None`, `Low`, `Medium`, `High`, and `ExtraHigh`. Omit effort to keep
   the inherited setting or, if none is configured, the provider default. `None` is an
   explicit setting, not inheritance. Providers/models may restrict effort support.
+- Reasoning output defaults to `ReasoningOutput.Full` for both tiers, even when effort is
+  omitted. This requests provider-exposed reasoning output; it does not expose private
+  chain-of-thought or guarantee that every response includes readable reasoning.
 - Request options, not separate transports, carry reasoning effort. Different effort
   alone does not require a separate client when the Fast model is omitted.
 - Full reviews and Resolve triage use Full; follow-up reviews, verification, finding
@@ -161,6 +164,35 @@ Sources: [WorkspaceOptions](../src/ReviewForge.Service/Configuration/WorkspaceOp
 [CheckoutEvictionOptions](../src/ReviewForge.Core/Workspaces/CheckoutEvictionOptions.cs),
 [PersistenceOptions](../src/ReviewForge.Service/Configuration/PersistenceOptions.cs).
 
+### Local agent traces
+
+`AgentTrace` enables sensitive local JSON/Markdown snapshots after each owned agent pass.
+It is independent of historical `ModelProfiling`; `SessionTranscripts.*` remains retired.
+
+| Key under `AgentTrace` | Omitted default / validation |
+|---|---|
+| `Enabled` | false; disabled mode does no trace projection or directory access |
+| `Directory` | unset; required absolute, dedicated private directory when enabled |
+| `MaxPassBytes` | 8 MiB; 64 KiB–64 MiB combined JSON + Markdown per pass |
+| `MaxTotalBytes` | 256 MiB; at least `MaxPassBytes`, at most 10 GiB |
+| `RetentionDays` | 3; 1–30 days |
+
+Restart after changes. Startup rejects paths overlapping the source tree, application/web
+root, or workspace and verifies storage before workers start. With tracing enabled, linked
+workspace/application/web-root paths or ancestors are rejected rather than relying on lexical
+separation from their physical targets. Unix trace directories are
+made owner-only; Windows requires an operator-restricted inherited ACL. Use a separate
+service-owned directory outside the source/build context; shared untrusted directories
+are unsupported. Runtime export failures warn without changing execution outcomes.
+
+Traces contain allowed prompt/tool content and remain sensitive after best-effort
+redaction. They are post-pass archival history, not exact per-call requests, live logs,
+private model thoughts, or resumable sessions. Retention runs at enabled startup and
+exports, not on an idle timer. See [operating local traces](operations.md#local-agent-traces)
+for scope, reading, quotas, and cleanup limits.
+
+Source: [AgentTraceOptions](../src/ReviewForge.Service/Configuration/AgentTraceOptions.cs).
+
 ### Review
 
 | Key under `Review` | Omitted default / meaning |
@@ -171,6 +203,7 @@ Sources: [WorkspaceOptions](../src/ReviewForge.Service/Configuration/WorkspaceOp
 | `GrepMaxMs` / `GrepMaxLines` | 10000 / 200000 per Grep call |
 | `CleanRunVote` | `NoResponse`; also `Approved`, `ApprovedWithSuggestions`, `None` |
 | `IncludeSuggestedFix` | true; false hides suggested-fix prose, not actual deterministic suggestion blocks |
+| `PublishSummary` | true; false omits normal-review summary threads without changing finding comments or votes; Resolve summaries are unaffected |
 | `TrivialDiffSkipEnabled` | true |
 | `AgentDebugLogging` | false; breadcrumbs also require the reasoning logging category at Debug |
 | `PromptOverridePath` | unset; literal Markdown override for the review prompt only |
@@ -215,6 +248,11 @@ not manual resolution submission.
 AutoFix requires allowed authors and eligible registered rules. `Enabled=true` with
 `AllowedRuleIds=[]` and `AllowAllRules=false` selects none. It publishes suggestions only;
 Resolve is the sole code-edit/commit/push path.
+
+`VerifyFindings:Enabled` controls only inclusion of the verification stage in normal and draft
+reviews. Draft submission and discovery scheduling remain available when it is false. Model-generated
+findings without verification remain unverified; draft publication still requires current-head human approval.
+When enabled, draft verification retains its fail-closed error policy.
 
 Verification has no separate aggregate tool-call, token or starting-prompt character budget.
 Context compaction uses `Review:CompactionTokenThreshold`; tool-round and timeout controls remain active.
@@ -262,13 +300,18 @@ Sources: [ResolveOptions](../src/ReviewForge.Service/Resolutions/ResolveOptions.
 |---|---|
 | `Discovery` | `TargetBranches=["main","develop"]`, `Creators=[]`, `AllowAllCreators=false`, `SweepInterval` unset (background discovery disabled), `MaxEnqueuesPerSweep=20`, `MaxDegreeOfParallelism=4`, `WarmupConcurrency=2`, `WarmupEnabled=false`, `WarmupMaxPerSweep=5`, `FailureBackoffBase="00:30:00"`, `FailureBackoffMax="08:00:00"` |
 | `Api` | `AllowUnauthenticatedForDevelopment=false`, `SubmitPermitLimit=10`, `SubmitWindowSeconds=60`, `StatusPermitLimit=600`, `StatusWindowSeconds=60` |
-| `ModelProfiling` | `CleanupBatchSize=10`, `CleanupIntervalMinutes=60`; historical cleanup only, no new-run transcripts |
+| `ModelProfiling` | `CleanupBatchSize=10`, `CleanupIntervalMinutes=60`; historical cleanup only, unrelated to opt-in local `AgentTrace` files |
 
 The shipped discovery schedule is explicitly 15 minutes with a non-authorizing placeholder
 creator. Production must supply the intended allowlist. Do not turn on `AllowAllCreators`
 to bypass a configuration migration. To disable scheduled sweeps, remove/unset the interval
 from every effective source; omitting it in a higher-priority file alone leaves the base
 value in place. Optional-feature allowlists authorize different operations and remain separate.
+
+`Discovery:Creators` selects creators for normal reviews. Other creators' relevant non-draft
+PRs receive read-only draft reviews regardless of `VerifyFindings:Enabled`. Successful drafts
+suppress repeat drafts at the same head without establishing ordinary-review coverage. `AllowAllCreators=true` selects normal reviews for every creator,
+even when `Creators` is populated. Drafts never authorize Resolve or automatic publication.
 
 `Ado.OrgUrl` and `Ado.Project` remain required. ADO PAT, API keys, and OpenAI credentials
 come from `REVIEWFORGE_ADO_PAT`, `REVIEWFORGE_API_KEYS`, and `OPENAI_API_KEY`; do not move
@@ -285,7 +328,7 @@ Remove these entries; their presence does not restore the retired behavior:
 
 | Old key | Migration |
 |---|---|
-| `SessionTranscripts.*` | Remove; no new execution transcript recording |
+| `SessionTranscripts.*` | Remove; no database/API transcript recording. Local files use the separate opt-in `AgentTrace` section |
 | `Persistence.QueueMode` | Remove; queue is durable SQLite |
 | `Review.SkillDirectories` | Remove; no equivalent skill-directory loading setting |
 | `AutoFix.PublishMode`, `CommitGranularity`, `EnableThreadFixCommands`, `FixPassMaxIterations` | Remove; pushed review fixes and `/fixit` are retired |

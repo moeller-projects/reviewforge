@@ -66,22 +66,26 @@ public sealed class PipelineDefinitionTests
             verified.Stages);
     }
 
-    [Fact]
-    public void Review_draft_is_read_only_and_requires_finding_verification()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Review_draft_is_read_only_with_optional_finding_verification(bool verify)
     {
-        var draft = Pipelines.ReviewDraft(new VerifyFindingsOptions {Enabled = true});
+        var draft = Pipelines.ReviewDraft(new VerifyFindingsOptions {Enabled = verify});
+        StageId[] verifiedStages =
+        [
+            StageId.FetchPrContext, StageId.ReviewGate, StageId.BeginDraftRun, StageId.PrepareRepository, StageId.ClassifyRun,
+            StageId.EnrichContext, StageId.ExecuteReasoning, StageId.ValidateFindings,
+            StageId.VerifyFindings, StageId.CompareFindings, StageId.PersistDraftRun,
+        ];
 
-        Assert.Equal(
-            [
-                StageId.FetchPrContext, StageId.ReviewGate, StageId.BeginDraftRun, StageId.PrepareRepository, StageId.ClassifyRun,
-                StageId.EnrichContext, StageId.ExecuteReasoning, StageId.ValidateFindings,
-                StageId.VerifyFindings, StageId.CompareFindings, StageId.PersistDraftRun
-            ],
-            draft.Stages);
+        Assert.Equal(verifiedStages.Where(stage => verify || stage != StageId.VerifyFindings), draft.Stages);
+        Assert.Equal(RunKind.ReviewDraft, draft.Kind);
+        Assert.Equal(verify, draft.Features.IncludeVerifyFindings);
+        Assert.Equal(CheckoutMode.Pooled, draft.Features.CheckoutMode);
         Assert.DoesNotContain(StageId.AutoFixFindings, draft.Stages);
         Assert.DoesNotContain(StageId.TriageThreads, draft.Stages);
         Assert.DoesNotContain(StageId.PublishFindings, draft.Stages);
-        Assert.Throws<InvalidOperationException>(() => Pipelines.ReviewDraft(new VerifyFindingsOptions()));
     }
 
     [Fact]

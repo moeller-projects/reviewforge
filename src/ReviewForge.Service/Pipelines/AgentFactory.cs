@@ -9,7 +9,8 @@ public sealed class AgentFactory(
     IChatClientFactory chatClientFactory,
     IOptions<ReviewOptions> options,
     ILoggerFactory loggerFactory,
-    IExternalRepositoryCache? externalRepositories = null)
+    IExternalRepositoryCache? externalRepositories = null,
+    IAgentTraceWriter? traceWriter = null)
 {
     public NativeReviewAgent Create(PrKey? currentPr = null, Func<string?>? canonicalRepositoryId = null)
     {
@@ -25,7 +26,8 @@ public sealed class AgentFactory(
             GrepMaxLines = review.GrepMaxLines,
         };
         return new NativeReviewAgent(chatClientFactory, agentOptions, loggerFactory.CreateLogger<NativeReviewAgent>(),
-            externalRepositories is not null && currentPr is not null
-                ? new ExternalRepositoryTools(externalRepositories, currentPr, agentOptions, canonicalRepositoryId) : null);
+            externalRepositories: externalRepositories is not null && currentPr is not null
+                ? new ExternalRepositoryTools(externalRepositories, currentPr, agentOptions, canonicalRepositoryId) : null,
+            traceWriter: traceWriter);
     }
 }

@@ -59,11 +59,12 @@ public partial class ReviewWorkerTests
         }
     }
 
-    private sealed class ObservedLease(bool throws = false) : IDisposable
+    private sealed class ObservedLease(bool throws = false, Action? onDispose = null) : IDisposable
     {
         public TaskCompletionSource Disposed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public void Dispose()
         {
+            onDispose?.Invoke();
             Disposed.TrySetResult();
             if (throws) throw new IOException("checkout disposal failed");
         }
@@ -407,6 +408,70 @@ public partial class ReviewWorkerTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    [Fact]
+    public async Task Completing_one_consumer_attempt_does_not_cancel_or_release_another()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var queue = new ObservedDeliveryQueue(new InMemoryReviewQueue());
+        var claims = new InFlightClaims();
+        var store = new FakeFindingStore();
+        var first = new ReviewRequest(Guid.NewGuid(), Key, DateTimeOffset.UtcNow);
+        var second = new ReviewRequest(Guid.NewGuid(), Key with { PrId = 2 }, DateTimeOffset.UtcNow);
+        var firstEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSecond = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondLease = new ObservedLease();
+        ReviewContext? secondContext = null;
+        CancellationToken secondToken = default;
+        var stage = new LifecycleStage(async (ctx, token) =>
+        {
+            if (ctx.RunId == first.RunId)
+            {
+                firstEntered.TrySetResult();
+                await releaseFirst.Task.WaitAsync(token);
+            }
+            else
+            {
+                secondContext = ctx;
+                ctx.RepoLease = secondLease;
+                secondToken = token;
+                secondEntered.TrySetResult();
+                await releaseSecond.Task.WaitAsync(token);
+            }
+            ctx.Terminate("test gate skip");
+        });
+        Assert.True(queue.TryEnqueue(first).Accepted);
+        Assert.True(queue.TryEnqueue(second).Accepted);
+        using var worker = new ReviewWorker(queue, Options.Create(new HostOptions { WorkerCount = 2 }), new RunTracker(),
+            new TestPipelineBuilder([stage]), claims, store, NullLogger<ReviewWorker>.Instance);
+        await worker.StartAsync(ct);
+        try
+        {
+            await Task.WhenAll(firstEntered.Task, secondEntered.Task).WaitAsync(TimeSpan.FromSeconds(5), ct);
+            releaseFirst.TrySetResult();
+            await queue.Processed.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            Assert.False(claims.IsClaimed(first.Pr));
+            Assert.True(claims.IsHeldBy(second.Pr, second.RunId));
+            Assert.False(secondToken.IsCancellationRequested);
+            Assert.NotNull(secondContext);
+            Assert.False(secondContext.Terminated);
+            Assert.True(secondContext.PublishGuard!());
+            Assert.False(secondLease.Disposed.Task.IsCompleted);
+            Assert.Empty(store.Runs);
+            releaseSecond.TrySetResult();
+            await secondLease.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        }
+        finally
+        {
+            releaseFirst.TrySetResult();
+            releaseSecond.TrySetResult();
+            await worker.StopAsync(CancellationToken.None);
+        }
+        Assert.False(claims.IsClaimed(second.Pr));
+        Assert.Empty(store.Runs);
+    }
+
     [Theory]
     [InlineData(false, true)]
     [InlineData(true, false)]
@@ -418,9 +483,13 @@ public partial class ReviewWorkerTests
         var request = new ReviewRequest(Guid.NewGuid(), Key, clock.GetUtcNow());
         var claims = new InFlightClaims();
         Assert.True(claims.TryClaim(Key, request.RunId, out _));
-        var lease = new ObservedLease(disposeThrows);
         var queue = new FailingLeaseQueue(new InMemoryReviewQueue(), clock, TimeSpan.FromMinutes(10), "healthy")
         { ThrowOnAcknowledge = ackThrows };
+        var lease = new ObservedLease(disposeThrows, () =>
+        {
+            Assert.Equal(1, queue.AcknowledgeCalls); // acknowledgement precedes checkout disposal, even when it throws
+            Assert.True(claims.IsHeldBy(Key, request.RunId)); // release must follow disposal
+        });
         Assert.True(queue.TryEnqueue(request).Accepted);
         var stage = new LifecycleStage((ctx, _) =>
         {

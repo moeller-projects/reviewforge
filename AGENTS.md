@@ -21,8 +21,8 @@ names or treat their test results as evidence for the current change.
 ## What this is
 
 Automated PR review and autonomous comment resolution as a service (.NET 11, ASP.NET
-minimal API). Normal reviews run 13 stages plus optional finding verification. Drafts require
-verification and omit automatic PR-host writes. Resolve uses a separate private-checkout
+minimal API). Normal reviews run 13 stages plus optional finding verification. Drafts also use
+optional verification and omit automatic PR-host writes. Resolve uses a separate private-checkout
 pipeline with read-only triage, bounded edits, optional host verification, guarded commit/push,
 and replies. See [review stages](docs/reviews.md#normal-review-pipeline) and
 [Resolve boundaries](docs/resolution.md#pipeline-and-edit-boundaries).
@@ -140,18 +140,23 @@ with their existing implementations.
    persisted before replies so recovery can reconcile them. Human-authored threads always remain
    open; `SetFixedStatus` may mark only eligible bot-owned finding threads Fixed. Never resolve
    another person's thread. Never leave a pooled checkout dirty.
-9. **No conversation transcripts.** New executions record no agent conversation transcript and
-   have no transcript store, endpoints or retention settings. Preserve the independent durable
-   completion rule: `IRunExecutionStore` completion markers must remain independent of any
-   diagnostic payload, expiry or execution content, and execution finalization must not depend on
-   diagnostic persistence. See `docs/model-profiling.md` for historical metadata profiles.
+9. **Local agent traces are explicitly opt-in.** `AgentTrace` may export bounded, sanitized
+   session-history snapshots to private local JSON/Markdown files only, disabled by default.
+   Never export raw sessions, opaque/protected reasoning data, credentials, or raw SDK state;
+   add no transcript database, endpoints, or automatic publication. Files remain sensitive.
+   Trace failures produce content-free warnings and must not change agent outcomes, cancellation,
+   verification policy, or Resolve recovery. This is a diagnostic exception, not an engine fallback.
+   Preserve the independent durable completion rule: `IRunExecutionStore` completion markers must
+   remain independent of any diagnostic payload, expiry or execution content, and execution
+   finalization must not depend on diagnostic persistence. Trace files never authorize replay.
+   See `docs/model-profiling.md` for historical metadata profiles.
 
 ## Conventions
 
 - `Directory.Build.props`: `net11.0`, nullable enable, implicit usings, `LangVersion=latest`.
   Experimental APIs suppressed centrally (`MAAI001`, `OPENAI001`, `MEAI001`).
 - Options are typed records/classes with DataAnnotations, validated fail-fast at startup.
-  Config sections: `Ado`, `Api`, `ApiDocs`, `AutoFix`, `Discovery`, `Git`, `Host`, `ModelProfiling`,
+  Config sections: `Ado`, `AgentTrace`, `Api`, `ApiDocs`, `AutoFix`, `Discovery`, `Git`, `Host`, `ModelProfiling`,
   `Persistence`, `Reasoning`, `Resolve`, `Review` (incl. `Review:Enrichment`), `VerifyFindings`, `Workspace`.
   Environment overrides use double underscore, e.g. `Review__MaxToolRounds=50`.
   Keep TOML examples minimal; supported advanced overrides and defaults are documented in

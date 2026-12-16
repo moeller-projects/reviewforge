@@ -24,6 +24,7 @@ For the person responsible for credentials, data, and external writes:
 | Configure providers, model tiers, limits, and authorization | [Configuration reference](configuration.md) |
 | Deploy HTTPS and configure client trust | [HTTPS and deployment](dashboard.md#https-and-deployment) |
 | Set up discovery, storage, monitoring, and restart recovery | [Operations](operations.md) |
+| Opt in to sensitive, local-only agent session-history files | [Local agent traces](operations.md#local-agent-traces) and [settings](configuration.md#local-agent-traces) |
 | Enable code editing or investigate an uncertain push | [Resolution rollout and recovery](resolution.md) |
 | Create or upgrade the database | [SQLite migrations](database-migrations.md) |
 | Inspect retained metadata from older executions | [Legacy model-call profiling](model-profiling.md) |
@@ -37,6 +38,8 @@ and change votes. Resolve can push commits when enabled.
 For contributors and coding agents:
 
 - [Development](development.md): project layout, local workflow, tests, and extension seams.
+- [Large-component refactoring analysis](plans/large-component-refactoring-draft.md): source-backed candidates and safety constraints.
+- [Refactoring execution plan](plans/large-component-refactoring-execution.md) and [ledger](plans/large-component-refactoring-progress.md): ten implemented candidate layers, static reviews, and passing integrated Windows build/test evidence.
 - [AGENTS.md](../AGENTS.md): mandatory repository constraints for coding agents.
 - [Text templates](../src/ReviewForge.Core/Templates/README.md): embedded prompts and comments.
 - [Review-policy evaluation](review-policy-evaluation.md): synthetic cases and live-model evaluation gates.

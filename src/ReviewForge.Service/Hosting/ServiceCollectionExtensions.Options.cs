@@ -48,6 +48,7 @@ public static partial class ServiceCollectionExtensions
             })
             .ValidateDataAnnotations()
             .ValidateOnStart();
+        AddValidatedOptions<AgentTraceOptions>(services, configuration, AgentTraceOptions.SectionName);
         AddValidatedOptions<ModelProfilingOptions>(services, configuration, ModelProfilingOptions.SectionName);
         AddValidatedOptions<WorkspaceOptions>(services, configuration, WorkspaceOptions.SectionName);
         services.AddOptions<PersistenceOptions>()

@@ -52,7 +52,66 @@ internal sealed class DraftFindingPublisher(
         CancellationToken ct)
     {
         var outcomes = selected.Select(s => new PublishFindingOutcome(s.Id, PublishFindingStatus.NotAttempted)).ToArray();
-        var index = 0;
+        PublicationBatch batch;
+        try
+        {
+            var prepared = await PrepareBatchAsync(run, claimId, throwOnFailure, compare, ct).ConfigureAwait(false);
+            if (prepared.ErrorCode is not null) return new(false, prepared.ErrorCode, outcomes);
+            batch = prepared.Batch!;
+        }
+        catch (Exception) when (!throwOnFailure)
+        {
+            if (outcomes.Length > 0)
+                outcomes[0] = new(selected[0].Id, PublishFindingStatus.Failed);
+            return new(false, "publication-failed", outcomes);
+        }
+
+        for (var index = 0; index < selected.Count; index++)
+        {
+            var attempt = await PublishFindingAsync(run, selected[index], batch, claimId, throwOnFailure, ct).ConfigureAwait(false);
+            outcomes[index] = attempt.Outcome;
+            if (attempt.ErrorCode is not null) return new(false, attempt.ErrorCode, outcomes);
+        }
+        var code = outcomes.Any(o => o.Status == PublishFindingStatus.Unknown) ? "publication-unknown" : null;
+        return new(code is null, code, outcomes);
+    }
+
+    // Preparation never creates an intent: every comparison must finish and persist before any attempt.
+    private async Task<(PublicationBatch? Batch, string? ErrorCode)> PrepareBatchAsync(ReviewRun run,
+        Guid claimId, bool throwOnFailure,
+        Func<CancellationToken, Task<(IReadOnlyList<RichFinding> Findings, IReadOnlyList<ReviewThread> Threads)>> compare,
+        CancellationToken ct)
+    {
+        if (!claims.IsHeldBy(run.Pr, claimId, claimId)) return (null, "busy");
+        var initialPr = await source.GetPullRequestAsync(run.Pr, ct).ConfigureAwait(false);
+        if (!string.Equals(initialPr.SourceCommitSha, run.HeadSha, StringComparison.OrdinalIgnoreCase))
+            return (null, "head-changed");
+        Dictionary<string, RichFinding> comparedFindings;
+        IReadOnlyList<ReviewThread> threads;
+        try
+        {
+            var compared = await compare(ct).ConfigureAwait(false);
+            comparedFindings = compared.Findings.ToDictionary(f => f.DedupeKey!, StringComparer.Ordinal);
+            threads = compared.Threads;
+            if (!claims.IsHeldBy(run.Pr, claimId, claimId)) return (null, "busy");
+            if (comparedFindings.Count > 0)
+                await store.SaveFindingComparisonsAsync(run.Id, run.HeadSha,
+                    comparedFindings.ToDictionary(f => f.Key, f => f.Value.Comparison!, StringComparer.Ordinal), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!throwOnFailure && !ct.IsCancellationRequested)
+        {
+            return (null, ex is TimeoutException or OperationCanceledException ? "comparison-timeout" : "comparison-unavailable");
+        }
+        var botId = (await source.GetCurrentUserAsync(ct).ConfigureAwait(false)).Id;
+        return (new(comparedFindings, threads, botId), null);
+    }
+
+    /// <summary>Owns one intent, host-call admission, confirmation, and definitive prewrite cleanup.
+    /// No exception after host-call admission authorizes another write.</summary>
+    private async Task<(PublishFindingOutcome Outcome, string? ErrorCode)> PublishFindingAsync(ReviewRun run,
+        (string Id, StoredFinding Row) selected, PublicationBatch batch, Guid claimId, bool throwOnFailure, CancellationToken ct)
+    {
+        var (id, row) = selected;
         var externalStarted = false;
         string? intentKey = null;
         int? observedThreadId = null;
@@ -65,134 +124,102 @@ internal sealed class DraftFindingPublisher(
             await SetPublicationIntentAsync(run.Id, key, attempted: false).ConfigureAwait(false);
         }
 
-        async Task<PublishSelectedDraftResult> ResultAsync(string? code = null)
+        async Task<(PublishFindingOutcome Outcome, string? ErrorCode)> ResultAsync(PublishFindingOutcome outcome, string? code = null)
         {
             try { await ClearPrewriteIntentAsync().ConfigureAwait(false); }
             catch (Exception) when (!throwOnFailure)
             {
-                // The durable intent is now uncertain, not permission to repost. Keep
-                // all earlier confirmations and leave later selections unattempted.
-                outcomes[index] = new(selected[index].Id, PublishFindingStatus.Unknown);
+                // Cleanup uncertainty requires reconciliation, not permission to repost.
+                outcome = new(id, PublishFindingStatus.Unknown);
                 code = "publication-unknown";
             }
-            return new(code is null, code, outcomes);
+            return (outcome, code);
         }
+
+        Task<(PublishFindingOutcome Outcome, string? ErrorCode)> StopAsync(string code)
+            => ResultAsync(new(id, PublishFindingStatus.NotAttempted), code);
 
         try
         {
-            if (!claims.IsHeldBy(run.Pr, claimId, claimId)) return await ResultAsync("busy").ConfigureAwait(false);
-            var initialPr = await source.GetPullRequestAsync(run.Pr, ct).ConfigureAwait(false);
-            if (!string.Equals(initialPr.SourceCommitSha, run.HeadSha, StringComparison.OrdinalIgnoreCase))
-                return await ResultAsync("head-changed").ConfigureAwait(false);
-            Dictionary<string, RichFinding> comparedFindings;
-            IReadOnlyList<ReviewThread> currentThreads;
-            try
+            if (!claims.IsHeldBy(run.Pr, claimId, claimId)) return await StopAsync("busy").ConfigureAwait(false);
+            if (row.Published || batch.CompletedKeys.ContainsKey(row.DedupeKey))
+                return await ResultAsync(new(id, PublishFindingStatus.AlreadyPosted,
+                    row.ThreadId ?? batch.CompletedKeys.GetValueOrDefault(row.DedupeKey))).ConfigureAwait(false);
+            var previouslyAttempted = row.PublicationAttempted ||
+                run.FindingObservations?.Any(o => o.DedupeKey == row.DedupeKey && o.PublicationAttempted) == true;
+            var existing = FindPublication(run, row, batch.Threads, batch.BotId, previouslyAttempted);
+            if (existing is not null)
             {
-                var compared = await compare(ct).ConfigureAwait(false);
-                comparedFindings = compared.Findings.ToDictionary(f => f.DedupeKey!, StringComparer.Ordinal);
-                currentThreads = compared.Threads;
-                if (!claims.IsHeldBy(run.Pr, claimId, claimId)) return await ResultAsync("busy").ConfigureAwait(false);
-                if (comparedFindings.Count > 0)
-                    await store.SaveFindingComparisonsAsync(run.Id, run.HeadSha,
-                        comparedFindings.ToDictionary(f => f.Key, f => f.Value.Comparison!, StringComparer.Ordinal), ct).ConfigureAwait(false);
+                await PersistPublicationAsync(run.Id, row.DedupeKey, existing.Id, newlyPosted: false).ConfigureAwait(false);
+                batch.CompletedKeys[row.DedupeKey] = existing.Id;
+                return await ResultAsync(new(id, PublishFindingStatus.AlreadyPosted, existing.Id)).ConfigureAwait(false);
             }
-            catch (Exception ex) when (!throwOnFailure && !ct.IsCancellationRequested)
+            // Thread visibility may lag a prior write; absence never authorizes replay.
+            if (previouslyAttempted)
+                return await ResultAsync(new(id, PublishFindingStatus.Unknown)).ConfigureAwait(false);
+            var finding = batch.Findings[row.DedupeKey];
+            if (finding.IsDuplicate)
+                return await ResultAsync(new(id, PublishFindingStatus.SuppressedDuplicate) { Comparison = finding.Comparison }).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (!claims.IsHeldBy(run.Pr, claimId, claimId)) return await StopAsync("busy").ConfigureAwait(false);
+            var currentPr = await source.GetPullRequestAsync(run.Pr, ct).ConfigureAwait(false);
+            if (!string.Equals(currentPr.SourceCommitSha, run.HeadSha, StringComparison.OrdinalIgnoreCase))
+                return await StopAsync("head-changed").ConfigureAwait(false);
+            if (!claims.IsHeldBy(run.Pr, claimId, claimId)) return await StopAsync("busy").ConfigureAwait(false);
+            finding.PublicationMarker = FindingPublication.Marker(run.Id, run.HeadSha, finding);
+            var update = FindingPublication.FindUpdateTarget(batch.Threads, finding, batch.BotId);
+            if (!reviewOptions.Value.IncludeSuggestedFix)
+                finding = finding with { Suggestion = null };
+            intentKey = row.DedupeKey;
+            await SetPublicationIntentAsync(run.Id, intentKey, attempted: true).ConfigureAwait(false);
+            if (!claims.IsHeldBy(run.Pr, claimId, claimId)) return await StopAsync("busy").ConfigureAwait(false);
+            if (update is not null)
             {
-                return new(false, ex is TimeoutException or OperationCanceledException ? "comparison-timeout" : "comparison-unavailable", outcomes);
+                batch.Threads = await source.GetThreadsAsync(run.Pr, ct).ConfigureAwait(false);
+                update = FindingPublication.FindUpdateTarget(batch.Threads, finding, batch.BotId)
+                    ?? throw new InvalidOperationException("Finding update target is no longer an owned open thread.");
             }
-            var botId = (await source.GetCurrentUserAsync(ct).ConfigureAwait(false)).Id;
-            var completedKeys = new Dictionary<string, int?>(StringComparer.Ordinal);
-            for (; index < selected.Count; index++)
+            var pinned = await source.GetPullRequestAsync(run.Pr, ct).ConfigureAwait(false);
+            if (!string.Equals(pinned.SourceCommitSha, run.HeadSha, StringComparison.OrdinalIgnoreCase))
+                return await StopAsync("head-changed").ConfigureAwait(false);
+            if (!claims.IsHeldBy(run.Pr, claimId, claimId)) return await StopAsync("busy").ConfigureAwait(false);
+            // From the moment the host call begins, any exception is ambiguous: reconcile on retry.
+            externalStarted = true;
+            int threadId;
+            if (update is not null)
             {
-                externalStarted = false;
-                intentKey = null;
-                observedThreadId = null;
-                if (!claims.IsHeldBy(run.Pr, claimId, claimId)) return await ResultAsync("busy").ConfigureAwait(false);
-                var row = selected[index].Row;
-                if (row.Published || completedKeys.ContainsKey(row.DedupeKey))
-                {
-                    outcomes[index] = new(selected[index].Id, PublishFindingStatus.AlreadyPosted,
-                        row.ThreadId ?? completedKeys.GetValueOrDefault(row.DedupeKey));
-                    continue;
-                }
-                var previouslyAttempted = row.PublicationAttempted ||
-                    run.FindingObservations?.Any(o => o.DedupeKey == row.DedupeKey && o.PublicationAttempted) == true;
-                var existing = FindPublication(run, row, currentThreads, botId, previouslyAttempted);
-                if (existing is not null)
-                {
-                    await PersistPublicationAsync(run.Id, row.DedupeKey, existing.Id, newlyPosted: false).ConfigureAwait(false);
-                    outcomes[index] = new(selected[index].Id, PublishFindingStatus.AlreadyPosted, existing.Id);
-                    completedKeys[row.DedupeKey] = existing.Id;
-                    continue;
-                }
-                // A prior durable intent with no confirmed thread is an unknown outcome,
-                // not permission to retry the host write while thread visibility may lag.
-                if (previouslyAttempted)
-                {
-                    outcomes[index] = new(selected[index].Id, PublishFindingStatus.Unknown);
-                    continue;
-                }
-                var finding = comparedFindings[row.DedupeKey];
-                if (finding.IsDuplicate)
-                {
-                    outcomes[index] = new(selected[index].Id, PublishFindingStatus.SuppressedDuplicate) { Comparison = finding.Comparison };
-                    continue;
-                }
-                ct.ThrowIfCancellationRequested();
-                if (!claims.IsHeldBy(run.Pr, claimId, claimId)) return await ResultAsync("busy").ConfigureAwait(false);
-                var currentPr = await source.GetPullRequestAsync(run.Pr, ct).ConfigureAwait(false);
-                if (!string.Equals(currentPr.SourceCommitSha, run.HeadSha, StringComparison.OrdinalIgnoreCase))
-                    return await ResultAsync("head-changed").ConfigureAwait(false);
-                if (!claims.IsHeldBy(run.Pr, claimId, claimId)) return await ResultAsync("busy").ConfigureAwait(false);
-                finding.PublicationMarker = FindingPublication.Marker(run.Id, run.HeadSha, finding);
-                var update = FindingPublication.FindUpdateTarget(currentThreads, finding, botId);
-                if (!reviewOptions.Value.IncludeSuggestedFix)
-                    finding = finding with { Suggestion = null };
-                intentKey = row.DedupeKey;
-                await SetPublicationIntentAsync(run.Id, intentKey, attempted: true).ConfigureAwait(false);
-                if (!claims.IsHeldBy(run.Pr, claimId, claimId)) return await ResultAsync("busy").ConfigureAwait(false);
-                if (update is not null)
-                {
-                    currentThreads = await source.GetThreadsAsync(run.Pr, ct).ConfigureAwait(false);
-                    update = FindingPublication.FindUpdateTarget(currentThreads, finding, botId)
-                        ?? throw new InvalidOperationException("Finding update target is no longer an owned open thread.");
-                }
-                var pinned = await source.GetPullRequestAsync(run.Pr, ct).ConfigureAwait(false);
-                if (!string.Equals(pinned.SourceCommitSha, run.HeadSha, StringComparison.OrdinalIgnoreCase))
-                    return await ResultAsync("head-changed").ConfigureAwait(false);
-                if (!claims.IsHeldBy(run.Pr, claimId, claimId)) return await ResultAsync("busy").ConfigureAwait(false);
-                // From the moment the host call begins, any exception is ambiguous: reconcile on retry.
-                externalStarted = true;
-                int threadId;
-                if (update is not null)
-                {
-                    await source.ReplyToThreadAsync(run.Pr, update.Id, FindingPublication.FormatUpdate(finding), ct).ConfigureAwait(false);
-                    threadId = update.Id;
-                }
-                else
-                    threadId = finding.Anchor is not null && !finding.AnchorDowngraded
-                        ? await source.PostFindingThreadAsync(run.Pr, finding, ct).ConfigureAwait(false)
-                        : await source.PostGeneralCommentAsync(run.Pr, CommentFormatter.FormatFinding(finding), row.DedupeKey, ct).ConfigureAwait(false);
-                observedThreadId = threadId;
-                await PersistPublicationAsync(run.Id, row.DedupeKey, threadId, newlyPosted: update is null).ConfigureAwait(false);
-                outcomes[index] = new(selected[index].Id, PublishFindingStatus.Posted, threadId);
-                completedKeys[row.DedupeKey] = threadId;
+                await source.ReplyToThreadAsync(run.Pr, update.Id, FindingPublication.FormatUpdate(finding), ct).ConfigureAwait(false);
+                threadId = update.Id;
             }
-            return await ResultAsync(outcomes.Any(o => o.Status == PublishFindingStatus.Unknown) ? "publication-unknown" : null).ConfigureAwait(false);
+            else
+                threadId = finding.Anchor is not null && !finding.AnchorDowngraded
+                    ? await source.PostFindingThreadAsync(run.Pr, finding, ct).ConfigureAwait(false)
+                    : await source.PostGeneralCommentAsync(run.Pr, CommentFormatter.FormatFinding(finding), row.DedupeKey, ct).ConfigureAwait(false);
+            observedThreadId = threadId;
+            await PersistPublicationAsync(run.Id, row.DedupeKey, threadId, newlyPosted: update is null).ConfigureAwait(false);
+            batch.CompletedKeys[row.DedupeKey] = threadId;
+            return await ResultAsync(new(id, PublishFindingStatus.Posted, threadId)).ConfigureAwait(false);
         }
         catch (Exception)
         {
             if (throwOnFailure) throw;
-            if (index < outcomes.Length)
-                outcomes[index] = new(selected[index].Id, externalStarted ? PublishFindingStatus.Unknown : PublishFindingStatus.Failed, observedThreadId);
-            return await ResultAsync(externalStarted ? "publication-unknown" : "publication-failed").ConfigureAwait(false);
+            return await ResultAsync(new(id, externalStarted ? PublishFindingStatus.Unknown : PublishFindingStatus.Failed, observedThreadId),
+                externalStarted ? "publication-unknown" : "publication-failed").ConfigureAwait(false);
         }
         finally
         {
-            // Also clean up before rethrowing on the legacy publication boundary.
-            // Structured results have already finalized cleanup inside ResultAsync.
+            // Legacy exceptions also finalize prewrite cleanup before escaping the facade.
             await ClearPrewriteIntentAsync().ConfigureAwait(false);
         }
+    }
+
+    private sealed class PublicationBatch(
+        IReadOnlyDictionary<string, RichFinding> findings, IReadOnlyList<ReviewThread> threads, string botId)
+    {
+        internal IReadOnlyDictionary<string, RichFinding> Findings { get; } = findings;
+        internal IReadOnlyList<ReviewThread> Threads { get; set; } = threads;
+        internal string BotId { get; } = botId;
+        internal Dictionary<string, int?> CompletedKeys { get; } = new(StringComparer.Ordinal);
     }
 
     private static ReviewThread? FindPublication(ReviewRun run, StoredFinding row, IEnumerable<ReviewThread> threads, string botId, bool attempted)

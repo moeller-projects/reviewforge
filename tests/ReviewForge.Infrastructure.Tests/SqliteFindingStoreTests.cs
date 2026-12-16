@@ -557,6 +557,24 @@ public class SqliteFindingStoreTests : IDisposable
         Assert.Equal(["k2"], last.FindingKeys);
     }
 
+    [Theory]
+    [InlineData("ReviewDraft", "head", true, true, true)]
+    [InlineData("Review", "head", true, true, false)]
+    [InlineData("Resolve", "head", true, true, false)]
+    [InlineData("ReviewDraft", "old-head", true, true, false)]
+    [InlineData("ReviewDraft", "head", false, true, false)]
+    [InlineData("ReviewDraft", "head", true, false, false)]
+    public async Task Completed_draft_lookup_is_scoped_to_pr_head_and_success(
+        string pipeline, string head, bool success, bool completed, bool expected)
+    {
+        var now = DateTimeOffset.UtcNow;
+        await _Store.SaveRunAsync(new ReviewRun(Guid.NewGuid(), Key, head, ReviewKind.Full,
+            now.AddMinutes(-1), completed ? now : null, success, [], Pipeline: pipeline), CancellationToken.None);
+
+        Assert.Equal(expected, await _Store.HasCompletedDraftAsync(Key, "head", CancellationToken.None));
+        Assert.False(await _Store.HasCompletedDraftAsync(Key with { PrId = Key.PrId + 1 }, "head", CancellationToken.None));
+    }
+
     [Fact]
     public async Task GetLastCompletedRun_returns_finding_rows()
     {

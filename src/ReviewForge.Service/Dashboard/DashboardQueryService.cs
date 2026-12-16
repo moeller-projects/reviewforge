@@ -87,7 +87,7 @@ public sealed class DashboardQueryService(DashboardInventoryCache inventory, Run
                 blocker = Latest(candidates.Where(IsActive));
             var options = discovery ?? new DiscoveryOptions();
             var eligibility = DiscoveryFilter.EvaluateBasic(pr.Candidate, pr.LinkedWorkItemCount,
-                success?.HeadSha, new(options.TargetBranches, options.Creators));
+                success?.HeadSha, new(options.TargetBranches, options.Creators, AllowAllCreators: options.AllowAllCreators));
             return new DashboardRow(pr, success is not null, blocker is null, success, attempt, blocker, eligibility)
             {
                 LatestPrAttempt = Latest(candidates.Where(r => r.Kind == RunKind.Review)),

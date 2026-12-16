@@ -14,7 +14,7 @@ public sealed class DiscoverySnapshotTests
         var clock = new FakeTimeProvider();
         var source = new FakePullRequestSource();
         var store = new FakeFindingStore();
-        var service = new DiscoveryService(source, store, new InMemoryReviewQueue(), new RunTracker(), new InFlightClaims(),
+        var service = DiscoveryTestFactory.Create(source, store, new InMemoryReviewQueue(), new RunTracker(), new InFlightClaims(),
             new DiscoveryOptions(), new RetentionOptions(), clock: clock);
         Assert.Null(service.LatestCompletedSweep);
 
@@ -36,7 +36,7 @@ public sealed class DiscoverySnapshotTests
         Assert.Same(second, service.LatestCompletedSweep!.Report);
         Assert.Equal(clock.GetUtcNow(), service.LatestCompletedSweep.CompletedAt);
         Assert.NotSame(snapshot, service.LatestCompletedSweep);
-        var restarted = new DiscoveryService(source, store, new InMemoryReviewQueue(), new RunTracker(), new InFlightClaims(),
+        var restarted = DiscoveryTestFactory.Create(source, store, new InMemoryReviewQueue(), new RunTracker(), new InFlightClaims(),
             new DiscoveryOptions(), new RetentionOptions());
         Assert.Null(restarted.LatestCompletedSweep);
     }

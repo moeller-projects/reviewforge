@@ -21,9 +21,8 @@ public class HashLineEditor
 
     private readonly RepoPathGuard _Guard;
     private readonly HashSet<string> _Writable;
-    private readonly Dictionary<string, SessionRange> _Sessions = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, FileSnapshot> _RawCache = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, byte[]> _OriginalRaw = new(StringComparer.Ordinal);
+    private readonly EditSessionChanges _Sessions = new();
+    private readonly EditFileSnapshots _Snapshots = new();
 
     /// <summary>Per-line hash function; the test seam counts computations. Production is
     /// always <see cref="HashLine.Of"/>.</summary>
@@ -117,7 +116,7 @@ public class HashLineEditor
             return readError;
         }
 
-        if (!TryCheckEditable(raw!, out var endingsError, out var newLine))
+        if (!EditFileSnapshots.TryCheckEditable(raw!, out var endingsError, out var newLine))
         {
             return endingsError!;
         }
@@ -130,8 +129,8 @@ public class HashLineEditor
         }
 
         WriteAtomic(rel, full!, newLines, newLine!);
-        RecordSession(rel, result.Outcomes);
-        _RawCache.Remove(rel);
+        _Sessions.Record(rel, result.Outcomes);
+        _Snapshots.Invalidate(rel);
         return FormatApplied(rel, edits.Length, result.Outcomes, result.NewFileHash!);
     }
 
@@ -177,7 +176,7 @@ public class HashLineEditor
             return new EditResult(false, readError, [], null);
         }
 
-        if (!TryCheckEditable(raw!, out var endingsError, out var newLine))
+        if (!EditFileSnapshots.TryCheckEditable(raw!, out var endingsError, out var newLine))
         {
             return new EditResult(false, endingsError, [], null);
         }
@@ -206,8 +205,8 @@ public class HashLineEditor
         }
 
         WriteAtomic(rel, full!, newLines, newLine!);
-        RecordSession(rel, result.Outcomes);
-        _RawCache.Remove(rel);
+        _Sessions.Record(rel, result.Outcomes);
+        _Snapshots.Invalidate(rel);
         return result;
     }
 
@@ -223,17 +222,17 @@ public class HashLineEditor
             throw new InvalidOperationException(denyError ?? $"access denied: {relativePath}");
         }
 
-        if (TryGetOriginalBytes(rel, lines, out var original))
+        if (_Snapshots.TryGetOriginalBytes(rel, lines, out var original))
         {
             WriteAtomic(rel, full!, original);
             return;
         }
 
-        _RawCache.TryGetValue(rel, out var cached);
+        var cached = _Snapshots.CachedRaw(rel);
         var newLine = "\n";
-        if (cached is {Raw.Length: > 0})
+        if (cached is {Length: > 0})
         {
-            newLine = HashLine.DetectNewLine(cached.Raw);
+            newLine = HashLine.DetectNewLine(cached);
         }
         else if (File.Exists(full))
         {
@@ -255,11 +254,11 @@ public class HashLineEditor
         var rel = RepoPath.Normalize(relativePath);
         if (!TryResolveWritable(relativePath, out _, out var full, out var error))
             throw new InvalidOperationException(error ?? $"access denied: {relativePath}");
-        if (!_OriginalRaw.TryGetValue(rel, out var original))
+        if (!_Snapshots.TryGetOriginal(rel, out var original))
             throw new InvalidOperationException($"no original snapshot is available for {rel}");
         WriteAtomic(rel, full!, original);
         _Sessions.Remove(rel);
-        _RawCache.Remove(rel);
+        _Snapshots.Invalidate(rel);
     }
 
     /// <summary>The merged change this editor session produced on a file: the contiguous
@@ -268,7 +267,8 @@ public class HashLineEditor
     public virtual (int StartLine, int EndLine, string Replacement)? GetSessionChange(string relativePath)
     {
         var rel = RepoPath.Normalize(relativePath);
-        if (!_Sessions.TryGetValue(rel, out var range))
+        var range = _Sessions.GetRange(rel);
+        if (range is null)
         {
             return null;
         }
@@ -324,36 +324,6 @@ public class HashLineEditor
         return true;
     }
 
-    /// <summary>Editable only when one ending family holds >90% of terminated lines.</summary>
-    private static bool TryCheckEditable(IReadOnlyList<string> rawLines, out string? error, out string? newLine)
-    {
-        error = null;
-        var crlf = 0;
-        var lf = 0;
-        foreach (var l in rawLines)
-        {
-            if (l.EndsWith("\r\n", StringComparison.Ordinal))
-            {
-                crlf++;
-            }
-            else if (l.EndsWith("\n", StringComparison.Ordinal))
-            {
-                lf++;
-            }
-        }
-
-        var terminated = crlf + lf;
-        if (terminated > 0 && !(lf > terminated * 0.9) && !(crlf > terminated * 0.9))
-        {
-            error = "refused: mixed line endings";
-            newLine = null;
-            return false;
-        }
-
-        newLine = crlf > lf ? "\r\n" : "\n";
-        return true;
-    }
-
     /// <summary>Reads raw lines WITH their terminators; binary/unreadable/missing refusal
     /// parity with RepoReadTools.ReadFile. Caches the raw lines (for byte-exact reverts)
     /// together with their per-line hashes, computed once per content change and reused by
@@ -385,51 +355,7 @@ public class HashLineEditor
             return (null, null, $"unreadable: {rel}");
         }
 
-        if (!_OriginalRaw.ContainsKey(rel))
-        {
-            _OriginalRaw[rel] = bytes;
-        }
-
-        var scanLength = Math.Min(bytes.Length, 8192);
-        for (var i = 0; i < scanLength; i++)
-        {
-            if (bytes[i] == 0)
-            {
-                return (null, null, "refused: binary file");
-            }
-        }
-
-        if (_RawCache.TryGetValue(rel, out var snapshot) && snapshot.Bytes.AsSpan().SequenceEqual(bytes))
-        {
-            return (snapshot.Raw, snapshot.Hashes, null);
-        }
-
-        var text = Encoding.UTF8.GetString(bytes);
-        var lines = SplitKeepEndings(text);
-        var hashes = lines.Select(HashFunction).ToArray();
-        _RawCache[rel] = new FileSnapshot(bytes, lines, hashes);
-        return (lines, hashes, null);
-    }
-
-    private static string[] SplitKeepEndings(string text)
-    {
-        var lines = new List<string>();
-        var start = 0;
-        for (var i = 0; i < text.Length; i++)
-        {
-            if (text[i] == '\n')
-            {
-                lines.Add(text[start..(i + 1)]);
-                start = i + 1;
-            }
-        }
-
-        if (start < text.Length)
-        {
-            lines.Add(text[start..]);
-        }
-
-        return [.. lines];
+        return _Snapshots.Observe(rel, bytes, HashFunction);
     }
 
     private void WriteAtomic(string rel, string full, string[] lines, string newLine)
@@ -549,64 +475,6 @@ public class HashLineEditor
         return true;
     }
 
-    private bool TryGetOriginalBytes(string rel, IReadOnlyList<string> lines, out byte[] bytes)
-    {
-        bytes = [];
-        if (!_OriginalRaw.TryGetValue(rel, out var original))
-        {
-            return false;
-        }
-
-        var originalLines = SplitKeepEndings(Encoding.UTF8.GetString(original));
-        if (originalLines.Length != lines.Count ||
-            originalLines.Where((line, index) =>
-                !string.Equals(HashLine.Normalize(line), lines[index], StringComparison.Ordinal)).Any())
-        {
-            return false;
-        }
-
-        bytes = original;
-        return true;
-    }
-
-    private void RecordSession(string rel, IReadOnlyList<EditOutcome> outcomes)
-    {
-        foreach (var o in outcomes.OrderByDescending(o => o.FromLine))
-        {
-            var f = o.FromLine;
-            var t = o.ToLine;
-            var replacement = o.ReplacementLineCount;
-            if (!_Sessions.TryGetValue(rel, out var current))
-            {
-                _Sessions[rel] = new SessionRange(f, f + replacement - 1);
-                continue;
-            }
-
-            var delta = replacement - (t - f + 1);
-            if (f > current.EndLine)
-            {
-                _Sessions[rel] = current with {EndLine = Math.Max(current.EndLine, f + replacement - 1)};
-            }
-            else if (current.StartLine > t)
-            {
-                _Sessions[rel] = new SessionRange(
-                    current.StartLine + delta, current.EndLine + delta);
-            }
-            else
-            {
-                var shiftedStart = ShiftBoundary(current.StartLine, f, t, delta);
-                var shiftedEnd = ShiftBoundary(current.EndLine, f, t, delta);
-                _Sessions[rel] = new SessionRange(
-                    Math.Min(shiftedStart, f),
-                    Math.Max(shiftedEnd, f + replacement - 1));
-            }
-        }
-    }
-
-    private static int ShiftBoundary(int boundary, int from, int to, int delta)
-        => boundary > to ? boundary + delta : boundary >= from ? from : boundary;
-
-
     private static string FormatApplied(
         string rel, int editCount, IReadOnlyList<EditOutcome> outcomes, string newFileHash)
     {
@@ -632,11 +500,4 @@ public class HashLineEditor
         sb.Append("new file hash: ").Append(newFileHash).AppendLine("  (call read_file_with_hashes to verify)");
         return sb.ToString();
     }
-
-    private sealed record SessionRange(int StartLine, int EndLine);
-
-    /// <summary>One cached file read: the exact bytes observed, the raw lines split from
-    /// them, and the per-line content hashes. Bytes make cache reuse byte-exact — no
-    /// timestamp or length heuristics.</summary>
-    private sealed record FileSnapshot(byte[] Bytes, string[] Raw, string[] Hashes);
 }
