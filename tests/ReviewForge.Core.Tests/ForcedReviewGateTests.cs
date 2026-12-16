@@ -15,6 +15,8 @@ public sealed class ForcedReviewGateTests
     [InlineData(true, false, RunKind.Review, EnqueueTrigger.Discovery, false)]
     [InlineData(true, false, RunKind.Review, EnqueueTrigger.ResolveCommand, false)]
     [InlineData(true, false, RunKind.ReviewDraft, EnqueueTrigger.Manual, true)]
+    [InlineData(false, false, RunKind.ReviewDraft, EnqueueTrigger.Discovery, true)]
+    [InlineData(false, true, RunKind.ReviewDraft, EnqueueTrigger.Discovery, false)]
     [InlineData(true, false, RunKind.Resolve, EnqueueTrigger.Manual, false)]
     public async Task Force_only_affects_manual_ordinary_reviews_while_manual_drafts_are_always_read_only_eligible(
         bool force, bool draft, RunKind kind, EnqueueTrigger trigger, bool shouldReview)

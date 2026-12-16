@@ -104,6 +104,14 @@ public sealed partial class SqliteFindingStore : IFindingStore, IFindingDecision
         return result;
     }
 
+    public async Task<bool> HasCompletedDraftAsync(PrKey pr, string headSha, CancellationToken ct)
+    {
+        await using var db = CreateContext();
+        return await db.Runs.AnyAsync(r => r.Org == pr.Org && r.Project == pr.Project
+            && r.RepositoryId == pr.RepositoryId && r.PrId == pr.PrId && r.HeadSha == headSha
+            && r.Pipeline == "ReviewDraft" && r.Success && r.CompletedAt != null, ct).ConfigureAwait(false);
+    }
+
     public async Task<PriorRun?> GetLastCompletedRunAsync(PrKey pr, CancellationToken ct)
     {
         await using var db = CreateContext();

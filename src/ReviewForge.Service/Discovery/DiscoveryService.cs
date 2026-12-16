@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
+using Microsoft.Extensions.Options;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
@@ -42,11 +43,12 @@ public sealed class DiscoveryService(
     ILogger<DiscoveryService>? logger = null,
     TimeProvider? clock = null,
     ResolveOptions? resolveOptions = null,
-    ResolvePushRecoveryService? resolvePushRecovery = null)
+    ResolvePushRecoveryService? resolvePushRecovery = null,
+    IOptions<VerifyFindingsOptions>? verifyFindings = null)
 {
     private const int RecoveryPageSize = 100;
     private readonly TimeProvider _Clock = clock ?? TimeProvider.System;
-    private readonly DiscoveryRules _Rules = new(options.TargetBranches, options.Creators, options.MaxEnqueuesPerSweep);
+    private readonly DiscoveryRules _Rules = new(options.TargetBranches, [], options.MaxEnqueuesPerSweep);
     private readonly RepoCheckoutPool? _Pool = pool;
     private readonly ResolveOptions? _Resolve = resolveOptions;
     private readonly ResolvePushRecoveryService? _ResolvePushRecovery = resolvePushRecovery;
@@ -191,16 +193,25 @@ public sealed class DiscoveryService(
 
         async Task EvaluateCandidateAsync(PullRequestCandidate candidate, CancellationToken token)
         {
+            var draftRun = !options.AllowAllCreators && options.Creators.Length > 0
+                && !options.Creators.Any(creator =>
+                    string.Equals(creator, candidate.CreatorId, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(creator, candidate.CreatorName, StringComparison.OrdinalIgnoreCase));
             var cheap = DiscoveryFilter.Evaluate(candidate, linkedWorkItemCount: 1, lastReviewedHeadSha: null, _Rules);
             if (!cheap.Interesting)
             {
                 Skip(candidate.Key, cheap.Reason);
                 return;
             }
+            if (draftRun && verifyFindings?.Value.Enabled != true)
+            {
+                Skip(candidate.Key, "draft reviews require finding verification");
+                return;
+            }
             IReadOnlyList<ReviewThread>? threads = null;
             ResolveCommand? resolveCommand = null;
             var resolveRun = false;
-            if (_Resolve is {Enabled: true} && !candidate.Pr.IsDraft
+            if (!draftRun && _Resolve is {Enabled: true} && !candidate.Pr.IsDraft
                                             && _Resolve.AllowedAuthors.Contains(candidate.Pr.CreatorId, StringComparer.OrdinalIgnoreCase))
             {
                 var previousResolve = await store.GetLastCompletedResolveRunAsync(candidate.Key, token);
@@ -238,7 +249,13 @@ public sealed class DiscoveryService(
                 return;
             }
 
-            var prior = await store.GetLastCompletedRunAsync(candidate.Key, token);
+            if (draftRun && await store.HasCompletedDraftAsync(candidate.Key, candidate.Pr.SourceCommitSha, token))
+            {
+                Skip(candidate.Key, "head already reviewed");
+                return;
+            }
+
+            var prior = draftRun ? null : await store.GetLastCompletedRunAsync(candidate.Key, token);
             var hasNewHumanComments = false;
             if (prior is not null
                 && string.Equals(candidate.Pr.SourceCommitSha, prior.HeadSha, StringComparison.Ordinal))
@@ -308,7 +325,7 @@ public sealed class DiscoveryService(
 
                 // Track-then-enqueue: Queued is recorded before the channel write so a
                 // fast worker can never resurrect a finished run with a stale write.
-                var kind = resolveRun ? RunKind.Resolve : RunKind.Review;
+                var kind = resolveRun ? RunKind.Resolve : draftRun ? RunKind.ReviewDraft : RunKind.Review;
                 var request = new ReviewRequest(
                     runId,
                     candidate.Key,
@@ -409,6 +426,11 @@ public sealed class DiscoveryService(
     /// <summary>Maps a skip reason to a bounded, low-cardinality label for metrics.</summary>
     internal static string NormalizeReason(string reason)
     {
+        if (reason == "draft reviews require finding verification")
+        {
+            return "draft-verification-disabled";
+        }
+
         if (reason == "draft")
         {
             return "draft";

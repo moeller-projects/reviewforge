@@ -30,9 +30,8 @@ public sealed class ManualDraftGateTests
     [InlineData(RunKind.Review, EnqueueTrigger.Manual, false, true)]
     [InlineData(RunKind.Review, EnqueueTrigger.Discovery, true, false)]
     [InlineData(RunKind.ReviewDraft, EnqueueTrigger.Discovery, true, false)]
-    [InlineData(RunKind.ReviewDraft, EnqueueTrigger.Discovery, false, true)]
     [InlineData(RunKind.Resolve, EnqueueTrigger.Manual, true, false)]
-    public async Task Other_run_kinds_and_non_manual_drafts_retain_the_shared_gate(
+    public async Task Ordinary_reviews_and_draft_pr_discovery_retain_the_shared_gate(
         RunKind kind, EnqueueTrigger trigger, bool draftPr, bool previouslyReviewed)
     {
         using var ctx = Context(kind, trigger, draftPr, previouslyReviewed);

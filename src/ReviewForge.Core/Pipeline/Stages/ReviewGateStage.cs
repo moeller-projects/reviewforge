@@ -15,12 +15,12 @@ public sealed class ReviewGateStage(TimeProvider? clock = null, ILogger<ReviewGa
     public Task ExecuteAsync(ReviewContext ctx, CancellationToken ct)
     {
         var pr = ctx.RequirePullRequest();
-        // An explicit read-only preview is useful even for draft PRs and already-reviewed
-        // heads. Ordinary/discovered reviews retain their gates; this grants no publish,
-        // fix, vote, or coverage privileges to the draft pipeline.
+        // Manual drafts may inspect draft PRs; discovery drafts still reject them.
+        // Ordinary-review coverage never suppresses drafts; discovery checks draft coverage before enqueue.
         ctx.Gate = ctx.RunKind == RunKind.ReviewDraft && ctx.Trigger == EnqueueTrigger.Manual
             ? GateDecision.Review()
-            : ReviewGate.Evaluate(pr, ctx.Fetch.PriorRun, ctx.Fetch.Threads, _Clock.GetUtcNow(),
+            : ReviewGate.Evaluate(pr, ctx.RunKind == RunKind.ReviewDraft ? null : ctx.Fetch.PriorRun,
+                ctx.Fetch.Threads, _Clock.GetUtcNow(),
                 forceReview: ctx.ForceReview && ctx.RunKind == RunKind.Review && ctx.Trigger == EnqueueTrigger.Manual);
         logger?.LogDebug("gate decision for {Pr}: shouldReview={ShouldReview}, reason={Reason}, hasPriorRun={HasPriorRun}, threadCount={ThreadCount}",
             ctx.Pr, ctx.Gate.ShouldReview, ctx.Gate.Reason, ctx.Fetch.PriorRun is not null, ctx.Fetch.Threads.Count);

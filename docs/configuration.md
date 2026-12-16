@@ -287,6 +287,12 @@ to bypass a configuration migration. To disable scheduled sweeps, remove/unset t
 from every effective source; omitting it in a higher-priority file alone leaves the base
 value in place. Optional-feature allowlists authorize different operations and remain separate.
 
+`Discovery:Creators` selects creators for normal reviews. Other creators' relevant non-draft
+PRs receive read-only draft reviews when `VerifyFindings:Enabled=true`; otherwise discovery
+skips them. Successful drafts suppress repeat drafts at the same head without establishing
+ordinary-review coverage. `AllowAllCreators=true` selects normal reviews for every creator,
+even when `Creators` is populated. Drafts never authorize Resolve or automatic publication.
+
 `Ado.OrgUrl` and `Ado.Project` remain required. ADO PAT, API keys, and OpenAI credentials
 come from `REVIEWFORGE_ADO_PAT`, `REVIEWFORGE_API_KEYS`, and `OPENAI_API_KEY`; do not move
 secrets into TOML. `Api.Keys` cannot supply runtime keys. Keep development authentication

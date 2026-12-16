@@ -50,6 +50,14 @@ Gate-terminated attempts do not create review history or mark a head reviewed.
 
 ## Draft review and publication
 
+Discovery queues normal reviews for `Discovery:Creators` and read-only drafts for other
+creators whose non-draft PRs pass the target-branch and linked-work-item filters. Draft
+scheduling requires `VerifyFindings:Enabled=true`; otherwise those candidates are skipped.
+A successful completed draft suppresses further discovery drafts at that exact head, even
+with new comments; a changed head is eligible again. Failed drafts retain failure backoff.
+Claims and per-sweep limits are shared across run kinds. `Discovery:AllowAllCreators=true`
+explicitly enables normal reviews for all creators instead. Resolve authorization is unchanged.
+
 Drafts persist their own run shell after the gate, then prepare, classify, enrich, reason,
 validate, verify, compare, and persist findings. They omit auto-fix, thread triage, and
 publication. Their findings do not establish ordinary-review dedupe history or head coverage.
