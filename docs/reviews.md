@@ -12,8 +12,9 @@ Use the [dashboard guide](dashboard.md#start-inspect-and-decide) to perform a re
 | Draft review | Inspect findings before deciding what to publish | No automatic PR-host writes; later explicit publication can post eligible findings |
 | Resolve | Respond to existing comments with bounded code changes | Can edit a private checkout, commit, push, and reply; disabled by default |
 
-Draft review requires `VerifyFindings:Enabled=true`. Manual drafts may inspect draft PRs and
-already-reviewed heads. Normal reviews still skip draft PRs. `forceReview=true` bypasses only
+Draft reviews are available regardless of `VerifyFindings:Enabled`; the option controls only
+whether the verification stage runs in normal and draft reviews. Manual drafts may inspect
+draft PRs and already-reviewed heads. Normal reviews still skip draft PRs. `forceReview=true` bypasses only
 same-head suppression for a manual normal review; it does not bypass draft checks or write guards.
 See [autonomous resolution](resolution.md) for the separate code-edit path.
 
@@ -55,15 +56,15 @@ Gate-terminated attempts do not create review history or mark a head reviewed.
 ## Draft review and publication
 
 Discovery queues normal reviews for `Discovery:Creators` and read-only drafts for other
-creators whose non-draft PRs pass the target-branch and linked-work-item filters. Draft
-scheduling requires `VerifyFindings:Enabled=true`; otherwise those candidates are skipped.
-A successful completed draft suppresses further discovery drafts at that exact head, even
-with new comments; a changed head is eligible again. Failed drafts retain failure backoff.
+creators whose non-draft PRs pass the target-branch and linked-work-item filters, regardless
+of whether finding verification is enabled. A successful completed draft suppresses further
+discovery drafts at that exact head, even with new comments; a changed head is eligible again.
+Failed drafts retain failure backoff.
 Claims and per-sweep limits are shared across run kinds. `Discovery:AllowAllCreators=true`
 explicitly enables normal reviews for all creators instead. Resolve authorization is unchanged.
 
 Drafts persist their own run shell after the gate, then prepare, classify, enrich, reason,
-validate, verify, compare, and persist findings. They omit auto-fix, thread triage, and
+validate, optionally verify, compare, and persist findings. They omit auto-fix, thread triage, and
 publication. Their findings do not establish ordinary-review dedupe history or head coverage.
 
 Inspect results in the dashboard or with MCP `get_review_findings(runId)`. Publication is a
@@ -102,8 +103,11 @@ provider failures stop the run or publication visibly. See [comparison limits](c
 
 ## Finding verification
 
-Verification is off by default. When enabled, an independent Fast-tier agent receives the
-claim, suggested fix, captured operator rule definition, and an anchor slice. The omitted
+Verification is off by default for both normal and draft reviews. With the stage absent,
+accepted model-generated findings remain `Unverified` with reason `not-run` and likelihood `Unknown`;
+this is not confirmation. Draft publication still requires current-head human approval.
+When enabled, an independent Fast-tier agent receives the claim, suggested fix, captured
+operator rule definition, and an anchor slice. The omitted
 `VerifyFindings:ContextLines` default is 20 lines above and below the anchor. It can read/search
 the checkout, inspect diffs and references, and read staged context. It has no shell, edits,
 finding-recording tools, or reused reviewer conversation. `Review:PromptOverridePath` does not
@@ -118,9 +122,9 @@ replace its fixed instructions.
 Missing/unusable slices record `context-unavailable`; an unavailable captured rule records
 `rule-unavailable`. Model abstention records `insufficient-context` with a separate explanation. Original observations remain intact.
 Ordinary reviews retain skipped/abstained findings and fail open on provider verification
-errors. Strict drafts fail on unavailable preflight evidence, missing verdicts, malformed
-output, or provider errors. Explicit model abstention can complete a draft; human approval
-for that reviewed head can authorize publication of an unverified finding without changing
+errors. When verification is enabled, drafts fail on unavailable preflight evidence, missing
+verdicts, malformed output, or provider errors. Explicit model abstention can complete a draft;
+human approval for that reviewed head can authorize publication of an unverified finding without changing
 its verification status. Failed or rejected verification cannot be overridden by approval.
 MCP publish-all skips unapproved unverified findings.
 

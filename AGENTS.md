@@ -21,8 +21,8 @@ names or treat their test results as evidence for the current change.
 ## What this is
 
 Automated PR review and autonomous comment resolution as a service (.NET 11, ASP.NET
-minimal API). Normal reviews run 13 stages plus optional finding verification. Drafts require
-verification and omit automatic PR-host writes. Resolve uses a separate private-checkout
+minimal API). Normal reviews run 13 stages plus optional finding verification. Drafts also use
+optional verification and omit automatic PR-host writes. Resolve uses a separate private-checkout
 pipeline with read-only triage, bounded edits, optional host verification, guarded commit/push,
 and replies. See [review stages](docs/reviews.md#normal-review-pipeline) and
 [Resolve boundaries](docs/resolution.md#pipeline-and-edit-boundaries).

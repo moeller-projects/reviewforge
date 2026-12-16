@@ -9,7 +9,7 @@ public sealed class DiscoveryOptions
     public string[] TargetBranches { get; init; } = ["main", "develop"];
 
     /// <summary>Creators eligible for normal review (matches id or name); other creators receive
-    /// read-only drafts when verification is enabled. REQUIRED when SweepInterval is set,
+    /// read-only drafts independently of verification. REQUIRED when SweepInterval is set,
     /// unless AllowAllCreators is explicitly true.</summary>
     public string[] Creators { get; init; } = [];
 

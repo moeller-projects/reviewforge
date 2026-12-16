@@ -2,7 +2,6 @@ using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
 using Microsoft.Extensions.Options;
 using ReviewForge.Core.Domain;
-using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Reasoning;
 using ReviewForge.Infrastructure.Filesystem;
@@ -78,9 +77,8 @@ public static class Endpoints
             .Produces<SubmitReviewResponse>(202)
             .Produces<TechnicianErrorResponse>(503);
 
-        reviews.MapGet("/drafts/capability", (IOptions<VerifyFindingsOptions> options) =>
-                TypedResults.Ok(new DraftCapabilityResponse(options.Value.Enabled,
-                    options.Value.Enabled ? null : "Lightweight finding verification is disabled.")))
+        reviews.MapGet("/drafts/capability", () =>
+                TypedResults.Ok(new DraftCapabilityResponse(true, null)))
             .WithMetadata(new DashboardSessionAccess())
             .RequireRateLimiting(ApiKeyOptions.StatusPolicy);
 
@@ -180,10 +178,8 @@ public static class Endpoints
     private static IResult SubmitReview(SubmitReviewRequest request, RunSubmissionService runs)
         => Submit(request, RunKind.Review, runs);
 
-    private static IResult SubmitDraft(SubmitReviewRequest request, RunSubmissionService runs,
-        IOptions<VerifyFindingsOptions> options)
-        => options.Value.Enabled ? Submit(request, RunKind.ReviewDraft, runs)
-            : TypedResults.Json(new TechnicianErrorResponse("verification-disabled"), statusCode: 503);
+    private static IResult SubmitDraft(SubmitReviewRequest request, RunSubmissionService runs)
+        => Submit(request, RunKind.ReviewDraft, runs);
 
     private static async Task<IResult> GetModelCalls(Guid runId, RunSubmissionService runs,
         IModelProfileStore profiles, TimeProvider clock, CancellationToken ct,

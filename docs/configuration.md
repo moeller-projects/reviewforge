@@ -235,6 +235,11 @@ AutoFix requires allowed authors and eligible registered rules. `Enabled=true` w
 `AllowedRuleIds=[]` and `AllowAllRules=false` selects none. It publishes suggestions only;
 Resolve is the sole code-edit/commit/push path.
 
+`VerifyFindings:Enabled` controls only inclusion of the verification stage in normal and draft
+reviews. Draft submission and discovery scheduling remain available when it is false. Model-generated
+findings without verification remain unverified; draft publication still requires current-head human approval.
+When enabled, draft verification retains its fail-closed error policy.
+
 Verification has no separate aggregate tool-call, token or starting-prompt character budget.
 Context compaction uses `Review:CompactionTokenThreshold`; tool-round and timeout controls remain active.
 The removed `VerifyFindings:MaxToolCalls`, `MaxTokens` and `MaxPromptChars` keys have no effect
@@ -289,9 +294,8 @@ from every effective source; omitting it in a higher-priority file alone leaves 
 value in place. Optional-feature allowlists authorize different operations and remain separate.
 
 `Discovery:Creators` selects creators for normal reviews. Other creators' relevant non-draft
-PRs receive read-only draft reviews when `VerifyFindings:Enabled=true`; otherwise discovery
-skips them. Successful drafts suppress repeat drafts at the same head without establishing
-ordinary-review coverage. `AllowAllCreators=true` selects normal reviews for every creator,
+PRs receive read-only draft reviews regardless of `VerifyFindings:Enabled`. Successful drafts
+suppress repeat drafts at the same head without establishing ordinary-review coverage. `AllowAllCreators=true` selects normal reviews for every creator,
 even when `Creators` is populated. Drafts never authorize Resolve or automatic publication.
 
 `Ado.OrgUrl` and `Ado.Project` remain required. ADO PAT, API keys, and OpenAI credentials

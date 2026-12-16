@@ -427,7 +427,7 @@ public sealed class FindingComparisonPublicationTests
         var (run, _) = await Draft();
         Discussion();
         Verdict("Duplicate");
-        var tools = new ReviewForgeMcpTools(_Runs, _Source, Options.Create(new ResolveOptions()), Options.Create(new VerifyFindingsOptions { Enabled = true }), _Drafts);
+        var tools = new ReviewForgeMcpTools(_Runs, _Source, Options.Create(new ResolveOptions()), _Drafts);
         var result = await tools.PublishReviewFindings(run.Id, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(result.Accepted);
         Assert.Equal(0, result.PublishedCount);

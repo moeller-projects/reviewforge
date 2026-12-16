@@ -21,8 +21,7 @@ public sealed class StartReviewPageTests
         return new(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, true, [], [row, second]);
     }
 
-    private static BunitContext Context(bool capability = true, int inventoryStatus = 200,
-        int capabilityStatus = 200, DashboardResponse? inventory = null, string? mode = null)
+    private static BunitContext Context(int inventoryStatus = 200, DashboardResponse? inventory = null, string? mode = null)
     {
         var context = new BunitContext();
         context.Services.AddScoped<DashboardConfirmation>();
@@ -31,8 +30,6 @@ public sealed class StartReviewPageTests
         var module = context.JSInterop.SetupModule("./dashboard-http.js");
         module.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], "/reviews/dashboard"))
             .SetResult(new(inventoryStatus, JsonSerializer.SerializeToElement(inventory ?? Inventory())));
-        module.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], "/reviews/drafts/capability"))
-            .SetResult(new(capabilityStatus, JsonSerializer.SerializeToElement(new DraftCapabilityResponse(capability, capability ? null : "verification-disabled"))));
         context.Services.GetRequiredService<NavigationManager>().NavigateTo("/dashboard/start" + (mode is null ? "" : "?mode=" + mode));
         return context;
     }
@@ -169,17 +166,16 @@ public sealed class StartReviewPageTests
         Assert.True(page.Find("button[aria-label='Rerun review']").HasAttribute("disabled"));
     }
 
-    [Theory]
-    [InlineData(false, 200)]
-    [InlineData(true, 503)]
-    [InlineData(true, 0)]
-    public async Task Draft_capability_failure_does_not_block_normal(bool capability, int status)
+    [Fact]
+    public async Task Both_modes_are_available_without_a_verification_capability_lookup()
     {
-        await using var context = Context(capability: capability, capabilityStatus: status);
+        await using var context = Context();
         var page = RenderReady(context);
         SelectFirst(page);
-        Assert.True(page.Find("button[data-enqueue]").HasAttribute("disabled"));
-        Assert.Contains("draft", page.Find("[data-draft-availability]").TextContent, StringComparison.OrdinalIgnoreCase);
+        Assert.False(page.Find("button[data-enqueue]").HasAttribute("disabled"));
+        Assert.Empty(page.FindAll("[data-draft-availability]"));
+        Assert.DoesNotContain(context.JSInterop.Invocations, i => i.Identifier == "send"
+            && Equals(i.Arguments[2], "/reviews/drafts/capability"));
         Mode(page, "normal");
         Assert.False(page.Find("button[data-enqueue]").HasAttribute("disabled"));
         page.Find("button[data-enqueue]").Click();
@@ -190,20 +186,9 @@ public sealed class StartReviewPageTests
     [Theory]
     [InlineData(401)]
     [InlineData(403)]
-    public async Task Capability_auth_failure_blocks_both_modes(int status)
+    public async Task Inventory_auth_failure_never_offers_prs(int status)
     {
-        await using var context = Context(capabilityStatus: status);
-        var page = RenderReady(context);
-        page.WaitForAssertion(() => Assert.Contains("Session expired", page.Markup));
-        Mode(page, "normal");
-        Assert.True(page.Find("button[data-enqueue]").HasAttribute("disabled"));
-        Assert.Empty(Posts(context));
-    }
-
-    [Fact]
-    public async Task Inventory_auth_failure_never_offers_prs()
-    {
-        await using var context = Context(inventoryStatus: 401);
+        await using var context = Context(inventoryStatus: status);
         var page = context.Render<StartReview>();
         page.WaitForAssertion(() => Assert.Contains("Session expired", page.Markup));
         Assert.Empty(page.FindAll("button.draft-pr-choice"));

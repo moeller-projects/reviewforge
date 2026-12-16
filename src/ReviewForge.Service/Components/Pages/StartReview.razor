@@ -46,10 +46,6 @@
                     <label><input type="radio" name="review-mode" value="normal" checked="@(_Mode == "normal")" disabled="@(_Loading || Busy || AuthenticationExpired)" @onchange='() => SelectMode("normal")' /> Normal review</label>
                     <p>Can publish findings and apply configured, author-authorized fixes without draft approval.</p>
                 </fieldset>
-                @if (_Capability?.Available != true)
-                {
-                    <p class="notice" role="status" data-draft-availability>@(_DraftUnavailable ?? "Draft reviews require finding verification to be enabled.") Normal review remains separately available unless your session expired.</p>
-                }
                 @if (SelectedRow is not null && _Mode == "normal")
                 {
                     <p class="worklist-muted" data-submission-reason>Draft PRs and already-reviewed heads may skip. Use the separate rerun to force a same-head review. Claims and authorization still apply.</p>
@@ -75,11 +71,10 @@
 @code {
     [SupplyParameterFromQuery(Name = "mode")] public string? Mode { get; set; }
     private DashboardResponse? _Inventory;
-    private DraftCapabilityResponse? _Capability;
     private readonly DashboardRerunState _Reruns = new();
     private readonly CancellationTokenSource _Lifetime = new();
     private bool _Loading = true, _Submitting, _AuthenticationExpired, _Disposed, _Accepted;
-    private string? _Error, _DraftUnavailable, _LastQueryMode;
+    private string? _Error, _LastQueryMode;
     private string _Mode = "draft";
     private PrKey? _SelectedKey;
     private Task _Work = Task.CompletedTask, _Submission = Task.CompletedTask;
@@ -90,10 +85,9 @@
         (SelectedRow is { CanRerun: true, ActiveBlocker: null } row && !_Reruns.CanBegin(row));
     private string? BlockedReason => AuthenticationExpired ? "Session expired or access denied. Log in again."
         : Busy ? "Confirmation or submission pending, or a run was already accepted."
-        : _Loading ? "Loading pull requests and review availability."
+        : _Loading ? "Loading pull requests."
         : SelectedRow is not { } row ? "Select a pull request before enqueuing."
         : row.ActiveBlocker is not null ? "A run is already in flight for this PR. Refresh before retrying."
-        : _Mode == "draft" && _Capability?.Available != true ? _DraftUnavailable ?? "Draft reviews require finding verification to be enabled."
         : null;
 
     protected override void OnInitialized() => _Reruns.Changed += RerunsChanged;
@@ -119,17 +113,9 @@
                 Fail(inventory.Outcome, "Could not load pull requests. Refresh to try again.");
                 return;
             }
-            var capability = await Browser.GetDraftCapabilityAsync(_Lifetime.Token);
-            if (_Disposed) return;
             _Inventory = inventory.Value;
             _Reruns.Reconcile(_Inventory);
-            _Capability = capability.Outcome == BrowserOutcome.Ok ? capability.Value : null;
-            _DraftUnavailable = _Capability?.Available == true ? null : "Could not confirm draft availability. Refresh before starting a draft review.";
-            if (_Capability is { Available: false, UnavailableReason: "verification-disabled" })
-                _DraftUnavailable = "Draft reviews require finding verification to be enabled.";
-            if (capability.Outcome is BrowserOutcome.Unauthenticated or BrowserOutcome.Forbidden)
-                Fail(capability.Outcome, "Could not confirm draft availability.");
-            else _Error = null;
+            _Error = null;
         }
         finally { if (!_Disposed) { _Loading = false; StateHasChanged(); } }
     }

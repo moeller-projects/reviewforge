@@ -76,12 +76,9 @@ public static class Pipelines
 
     public static PipelineDefinition ReviewDraft(VerifyFindingsOptions verifyFindings)
     {
-        if (!verifyFindings.Enabled)
-            throw new InvalidOperationException("ReviewDraft requires VerifyFindings:Enabled=true");
-
         var features = new PipelineFeatures(
             CheckoutMode: CheckoutMode.Pooled,
-            IncludeVerifyFindings: true,
+            IncludeVerifyFindings: verifyFindings.Enabled,
             IncludeVerifyBuild: false,
             CleanRunVote: null);
         var stages = new List<StageId>
@@ -94,10 +91,10 @@ public static class Pipelines
             StageId.EnrichContext,
             StageId.ExecuteReasoning,
             StageId.ValidateFindings,
-            StageId.VerifyFindings,
-            StageId.CompareFindings,
-            StageId.PersistDraftRun,
         };
+        if (features.IncludeVerifyFindings)
+            stages.Add(StageId.VerifyFindings);
+        stages.AddRange([StageId.CompareFindings, StageId.PersistDraftRun]);
         return new PipelineDefinition(RunKind.ReviewDraft, stages, features);
     }
 

@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
-using Microsoft.Extensions.Options;
 using ReviewForge.Core.Domain;
 using ReviewForge.Core.Pipeline;
 using ReviewForge.Core.Ports;
@@ -43,8 +42,7 @@ public sealed class DiscoveryService(
     ILogger<DiscoveryService>? logger = null,
     TimeProvider? clock = null,
     ResolveOptions? resolveOptions = null,
-    ResolvePushRecoveryService? resolvePushRecovery = null,
-    IOptions<VerifyFindingsOptions>? verifyFindings = null)
+    ResolvePushRecoveryService? resolvePushRecovery = null)
 {
     private const int RecoveryPageSize = 100;
     private readonly TimeProvider _Clock = clock ?? TimeProvider.System;
@@ -201,11 +199,6 @@ public sealed class DiscoveryService(
             if (!cheap.Interesting)
             {
                 Skip(candidate.Key, cheap.Reason);
-                return;
-            }
-            if (draftRun && verifyFindings?.Value.Enabled != true)
-            {
-                Skip(candidate.Key, "draft reviews require finding verification");
                 return;
             }
             IReadOnlyList<ReviewThread>? threads = null;
@@ -426,11 +419,6 @@ public sealed class DiscoveryService(
     /// <summary>Maps a skip reason to a bounded, low-cardinality label for metrics.</summary>
     internal static string NormalizeReason(string reason)
     {
-        if (reason == "draft reviews require finding verification")
-        {
-            return "draft-verification-disabled";
-        }
-
         if (reason == "draft")
         {
             return "draft";

@@ -29,10 +29,8 @@ public class DiscoveryServiceTests
 
     private static DiscoveryService Service(
         FakePullRequestSource source, FakeFindingStore store, InMemoryReviewQueue queue, RunTracker tracker,
-        DiscoveryOptions? options = null, InFlightClaims? claims = null, ResolveOptions? resolveOptions = null,
-        bool verifyFindings = false)
-        => new(source, store, queue, tracker, claims ?? new InFlightClaims(), options ?? new DiscoveryOptions {TargetBranches = ["main"]}, new RetentionOptions(), resolveOptions: resolveOptions,
-            verifyFindings: Microsoft.Extensions.Options.Options.Create(new VerifyFindingsOptions { Enabled = verifyFindings }));
+        DiscoveryOptions? options = null, InFlightClaims? claims = null, ResolveOptions? resolveOptions = null)
+        => new(source, store, queue, tracker, claims ?? new InFlightClaims(), options ?? new DiscoveryOptions {TargetBranches = ["main"]}, new RetentionOptions(), resolveOptions: resolveOptions);
 
     [Theory]
     [InlineData(ReviewThreadStatus.WontFix, false)]
@@ -98,8 +96,7 @@ public class DiscoveryServiceTests
         var queue = new InMemoryReviewQueue();
         var tracker = new RunTracker();
         var report = await Service(source, new FakeFindingStore(), queue, tracker,
-            new DiscoveryOptions { Creators = ["alice"], AllowAllCreators = allowAll },
-            verifyFindings: true).RunSweepAsync(CancellationToken.None);
+            new DiscoveryOptions { Creators = ["alice"], AllowAllCreators = allowAll }).RunSweepAsync(CancellationToken.None);
 
         Assert.Equal(candidate.Key, Assert.Single(report.Enqueued));
         var run = Assert.Single(tracker.Snapshot());
@@ -136,7 +133,7 @@ public class DiscoveryServiceTests
         var tracker = new RunTracker();
         var report = await Service(source, store, new InMemoryReviewQueue(), tracker,
             new DiscoveryOptions { Creators = ["alice"], MaxEnqueuesPerSweep = guard == "cap" ? 0 : 20 },
-            claims, verifyFindings: true).RunSweepAsync(CancellationToken.None);
+            claims).RunSweepAsync(CancellationToken.None);
 
         Assert.Empty(report.Enqueued);
         Assert.Single(report.Skipped);
@@ -158,22 +155,20 @@ public class DiscoveryServiceTests
         var tracker = new RunTracker();
         await Service(source, new FakeFindingStore(), new InMemoryReviewQueue(), tracker,
             new DiscoveryOptions { Creators = ["alice"] },
-            resolveOptions: new ResolveOptions { Enabled = true, AllowedAuthors = ["bob"] },
-            verifyFindings: true).RunSweepAsync(CancellationToken.None);
+            resolveOptions: new ResolveOptions { Enabled = true, AllowedAuthors = ["bob"] }).RunSweepAsync(CancellationToken.None);
 
         Assert.Equal(RunKind.ReviewDraft, Assert.Single(tracker.Snapshot()).Kind);
         Assert.Empty(source.Replies);
     }
 
     [Theory]
-    [InlineData(true, "ReviewDraft", "head", true, true, false)]
-    [InlineData(false, "ReviewDraft", "head", true, true, false)]
-    [InlineData(true, "ReviewDraft", "old-head", true, true, true)]
-    [InlineData(true, "Review", "head", true, true, true)]
-    [InlineData(true, "ReviewDraft", "head", false, true, true)]
-    [InlineData(true, "ReviewDraft", "head", true, false, true)]
-    public async Task Sweep_draft_requires_verification_and_suppresses_only_successful_same_head_drafts(
-        bool verify, string pipeline, string head, bool success, bool completed, bool enqueue)
+    [InlineData("ReviewDraft", "head", true, true, false)]
+    [InlineData("ReviewDraft", "old-head", true, true, true)]
+    [InlineData("Review", "head", true, true, true)]
+    [InlineData("ReviewDraft", "head", false, true, true)]
+    [InlineData("ReviewDraft", "head", true, false, true)]
+    public async Task Sweep_draft_suppresses_only_successful_same_head_drafts(
+        string pipeline, string head, bool success, bool completed, bool enqueue)
     {
         var candidate = Candidate(91, creatorId: "bob", creatorName: "Bob");
         var source = new FakePullRequestSource
@@ -187,14 +182,12 @@ public class DiscoveryServiceTests
             now.AddHours(-2), completed ? now.AddHours(-1) : null, success, [], Pipeline: pipeline));
         var tracker = new RunTracker();
         var report = await Service(source, store, new InMemoryReviewQueue(), tracker,
-            new DiscoveryOptions { Creators = ["alice"] }, verifyFindings: verify)
-            .RunSweepAsync(CancellationToken.None);
+            new DiscoveryOptions { Creators = ["alice"] }).RunSweepAsync(CancellationToken.None);
 
         Assert.Equal(enqueue ? 1 : 0, report.Enqueued.Count);
         Assert.Equal(enqueue ? 1 : 0, tracker.Snapshot().Count);
         if (!enqueue)
-            Assert.Contains(report.Skipped, s => s.Reason == (verify
-                ? "head already reviewed" : "draft reviews require finding verification"));
+            Assert.Contains(report.Skipped, s => s.Reason == "head already reviewed");
     }
 
     [Fact]
@@ -455,7 +448,7 @@ public class DiscoveryServiceTests
     }
 
     [Fact]
-    public async Task Sweep_skips_draft_branch_and_creator_but_enqueues_survivor()
+    public async Task Sweep_skips_draft_pr_and_branch_but_enqueues_review_and_unverified_draft()
     {
         var source = new FakePullRequestSource
         {
@@ -477,12 +470,19 @@ public class DiscoveryServiceTests
         var report = await service.RunSweepAsync(CancellationToken.None);
 
         Assert.Equal(4, report.Candidates);
-        Assert.Equal(1, report.Interesting);
-        Assert.Equal(new PrKey("o", "p", "r", 4), Assert.Single(report.Enqueued));
-        Assert.Equal(3, report.Skipped.Count);
+        Assert.Equal(2, report.Interesting);
+        Assert.Equal([new PrKey("o", "p", "r", 3), new PrKey("o", "p", "r", 4)], report.Enqueued);
+        Assert.Equal(2, report.Skipped.Count);
         Assert.Contains(report.Skipped, s => s.Reason == "draft");
         Assert.Contains(report.Skipped, s => s.Reason == "target branch 'feature/x' not in filter");
-        Assert.Contains(report.Skipped, s => s.Reason == "draft reviews require finding verification");
+        var runs = tracker.Snapshot();
+        var draft = Assert.Single(runs, run => run.Pr.PrId == 3);
+        var review = Assert.Single(runs, run => run.Pr.PrId == 4);
+        Assert.Equal(RunKind.ReviewDraft, draft.Kind);
+        Assert.Equal(RunKind.ReviewDraft, queue.TryGetQueued(draft.RunId)!.Kind);
+        Assert.Equal(RunKind.Review, review.Kind);
+        Assert.Equal(RunKind.Review, queue.TryGetQueued(review.RunId)!.Kind);
+        Assert.Empty(source.Replies);
     }
 
     [Fact]
@@ -809,7 +809,6 @@ public class DiscoveryServiceTests
     public void NormalizeReason_maps_known_reasons_to_bounded_buckets()
     {
         Assert.Equal("draft", DiscoveryService.NormalizeReason("draft"));
-        Assert.Equal("draft-verification-disabled", DiscoveryService.NormalizeReason("draft reviews require finding verification"));
         Assert.Equal("target-branch-not-watched", DiscoveryService.NormalizeReason("target branch 'feature/x' not in filter"));
         Assert.Equal("creator-not-allowlisted", DiscoveryService.NormalizeReason("creator 'mallory' not in filter"));
         Assert.Equal("no-linked-work-items", DiscoveryService.NormalizeReason("no linked work items"));

@@ -59,15 +59,24 @@ public sealed class TechnicianEndpointTests
         Assert.Equal(HttpStatusCode.TooManyRequests, (await HttpClientJsonExtensions.PostAsJsonAsync(client, path, request, Ct)).StatusCode);
     }
 
-    [Fact]
-    public async Task Disabled_verifier_disables_capability_and_rejects_draft_without_enqueue()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Draft_capability_and_submission_are_available_regardless_of_verification(bool verify)
     {
-        using var factory = new ReviewForgeFactory().WithoutWorkers().WithFindingVerification(false);
+        using var factory = new ReviewForgeFactory().WithoutWorkers().WithFindingVerification(verify);
         using var client = factory.CreateClient();
         var capability = await client.GetFromJsonAsync<DraftCapabilityResponse>("/reviews/drafts/capability", Ct);
-        Assert.False(capability!.Available);
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await HttpClientJsonExtensions.PostAsJsonAsync(client, "/reviews/drafts", new SubmitReviewRequest("o", "p", "r", 1), Ct)).StatusCode);
-        Assert.Equal(0, factory.Services.GetRequiredService<IReviewQueue>().ApproximateDepth);
+        Assert.True(capability!.Available);
+        Assert.Null(capability.UnavailableReason);
+        var response = await HttpClientJsonExtensions.PostAsJsonAsync(client, "/reviews/drafts", new SubmitReviewRequest("o", "p", "r", 1), Ct);
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        var submitted = (await response.Content.ReadFromJsonAsync<SubmitReviewResponse>(Ct))!;
+        Assert.Equal($"/reviews/{submitted.RunId}", submitted.StatusUrl);
+        var queue = factory.Services.GetRequiredService<IReviewQueue>();
+        Assert.Equal(1, queue.ApproximateDepth);
+        Assert.Equal(RunKind.ReviewDraft, queue.TryGetQueued(submitted.RunId)!.Kind);
+        Assert.Equal(RunKind.ReviewDraft, (await client.GetFromJsonAsync<RunStatus>(submitted.StatusUrl, Ct))!.Kind);
     }
 
     [Fact]
