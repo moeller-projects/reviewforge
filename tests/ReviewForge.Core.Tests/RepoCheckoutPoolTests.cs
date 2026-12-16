@@ -768,6 +768,98 @@ public sealed class RepoCheckoutPoolTests : IDisposable
     }
 
     [Fact]
+    public void Evict_private_pass_runs_without_pooled_root_and_disabled_sweep_does_nothing()
+    {
+        var pool = Pool(new TestGitOps());
+        var path = pool.PrivatePath(Guid.NewGuid());
+        CreateCheckout(path, 17, DateTime.UtcNow);
+        Directory.SetCreationTimeUtc(path, DateTime.UtcNow.AddHours(-2));
+        Directory.Delete(Path.Combine(_Root, "checkouts"), recursive: true);
+
+        var disabled = pool.Evict(new CheckoutEvictionOptions {Enabled = false}, TimeProvider.System);
+        Assert.Equal((0, 0, 0, 0L, 0L, 0),
+            (disabled.Scanned, disabled.Deleted, disabled.SkippedInUse, disabled.BytesFreed, disabled.BytesRemaining, disabled.Failed));
+        Assert.Empty(disabled.FailureDetails);
+        Assert.True(Directory.Exists(path));
+
+        var report = pool.Evict(new CheckoutEvictionOptions(), TimeProvider.System);
+        Assert.Equal(1, report.Scanned);
+        Assert.Equal(1, report.Deleted);
+        Assert.Equal(17, report.BytesFreed);
+        Assert.Equal(0, report.BytesRemaining);
+        Assert.Equal(0, report.SkippedInUse);
+        Assert.Equal(0, report.Failed);
+        Assert.Empty(report.FailureDetails);
+        Assert.False(Directory.Exists(path));
+    }
+
+    [Fact]
+    public void Evict_failure_details_follow_private_then_pooled_then_budget_order_without_retrying_failed_survivors()
+    {
+        var fs = new FakeWorkspaceFs {ThrowOnDeleteDirectory = new UnauthorizedAccessException("locked")};
+        var pool = new RepoCheckoutPool(new TestGitOps(), fs, _Root);
+        var privatePath = pool.PrivatePath(Guid.NewGuid());
+        var stale = pool.CheckoutPath("repo", "stale");
+        var fresh = pool.CheckoutPath("repo", "fresh");
+        CreateCheckout(privatePath, 7, DateTime.UtcNow);
+        Directory.SetCreationTimeUtc(privatePath, DateTime.UtcNow.AddHours(-2));
+        CreateCheckout(stale, 11, DateTime.UtcNow.AddDays(-10));
+        CreateCheckout(fresh, 13, DateTime.UtcNow);
+        var options = new CheckoutEvictionOptions {MaxAge = TimeSpan.FromDays(1), MaxTotalBytes = 1};
+
+        var report = pool.Evict(options, TimeProvider.System);
+
+        Assert.Equal(3, report.Scanned);
+        Assert.Equal(0, report.Deleted);
+        Assert.Equal(0, report.SkippedInUse);
+        Assert.Equal(0, report.BytesFreed);
+        Assert.Equal(24, report.BytesRemaining); // private bytes are outside the pooled budget
+        Assert.Equal(3, report.Failed);
+        Assert.Equal(new[] {privatePath, stale, fresh}.Select(path => $"{path}: UnauthorizedAccessException"), report.FailureDetails);
+
+        // The next invocation starts fresh and can reacquire every lease after failures.
+        fs.ThrowOnDeleteDirectory = null;
+        var retry = pool.Evict(options, TimeProvider.System);
+        Assert.Equal(3, retry.Deleted);
+        Assert.Equal(31, retry.BytesFreed);
+        Assert.Equal(0, retry.BytesRemaining);
+        Assert.Equal(0, retry.Failed);
+        Assert.Empty(retry.FailureDetails);
+        Assert.True(Directory.Exists(Path.GetDirectoryName(stale)!)); // budget deletion does not repeat repository cleanup
+    }
+
+    [Fact]
+    public void Evict_measurement_failure_keeps_pooled_candidate_and_reports_private_failure_without_pooled_root()
+    {
+        var fs = new FakeWorkspaceFs {ThrowOnEnumerateFilesRecursive = new IOException("size failed")};
+        var pool = new RepoCheckoutPool(new TestGitOps(), fs, _Root);
+        var path = pool.CheckoutPath("repo", "head");
+        CreateCheckout(path, 11, DateTime.UtcNow.AddDays(-10));
+        var options = new CheckoutEvictionOptions {MaxAge = TimeSpan.FromDays(1), MaxTotalBytes = 1};
+
+        var pooled = pool.Evict(options, TimeProvider.System);
+        Assert.Equal(1, pooled.Scanned);
+        Assert.Equal(1, pooled.Failed);
+        Assert.Equal(0, pooled.Deleted);
+        Assert.Equal(0, pooled.BytesRemaining);
+        Assert.Equal(new[] {$"{path}: IOException"}, pooled.FailureDetails);
+        Assert.True(Directory.Exists(path));
+
+        Directory.Delete(Path.Combine(_Root, "checkouts"), recursive: true);
+        var privatePath = pool.PrivatePath(Guid.NewGuid());
+        CreateCheckout(privatePath, 7, DateTime.UtcNow);
+        Directory.SetCreationTimeUtc(privatePath, DateTime.UtcNow.AddHours(-2));
+        var privateReport = pool.Evict(options, TimeProvider.System);
+        Assert.Equal(1, privateReport.Scanned);
+        Assert.Equal(1, privateReport.Failed);
+        Assert.Equal(0, privateReport.Deleted);
+        Assert.Equal(0, privateReport.BytesFreed);
+        Assert.Equal(0, privateReport.BytesRemaining);
+        Assert.Equal(new[] {$"{privatePath}: IOException"}, privateReport.FailureDetails);
+        Assert.True(Directory.Exists(privatePath));
+    }
+
+    [Fact]
     public void Evict_returns_empty_when_disabled_or_checkout_root_missing()
     {
         var pool = Pool(new TestGitOps());
