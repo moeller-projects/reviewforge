@@ -20,8 +20,8 @@
 | C1 publication | Committed `0d5aa4da` | Fresh independent static review: approve, no findings | Not run — not authorized |
 | C2 worker | Committed on its layer (original `e6bc8414`, subject to upstack replay) | Fresh independent static review: approve, no findings | Not run — not authorized |
 | C3 drafts | Committed on its layer (original `164ee0a9`, subject to upstack replay) | Fresh independent static review: approve, no findings | Not run — not authorized |
-| C4 search | Next: branch after replay | Pending | Not run — not authorized |
-| C5 edit sessions | Pending | Pending | Not run — not authorized |
+| C4 search | Committed on its layer (original `2fd44cc6`, subject to upstack replay) | Fresh independent static review: approve, no findings | Not run — not authorized |
+| C5 edit sessions | Next: branch after replay | Pending | Not run — not authorized |
 | C6 native agent | Pending | Pending | Not run — not authorized |
 | C7 trace encoding | Pending | Pending | Not run — not authorized |
 | C8 checkout eviction | Pending | Pending | Not run — not authorized |
@@ -57,4 +57,11 @@
   with no findings; `git diff --check` clean. Nonblocking gap: three-finding variant proving
   Posted/Failed/NotAttempted at the extracted batch boundary. Original commit `164ee0a9` is
   subject to local replay after this C1-owned ledger update. No runtime or coverage evidence.
+- C4 extracted internal `RepoSearch` for safe enumeration/shared bounded streaming, preserving
+  tool facade, virtual read dispatch, differing budget edges, guards, exception placement and
+  output semantics. Added budget/cap/sanitization/truncation/exclusion/cancellation characterizations.
+  Independent static review approved full diff from `6277e610` without findings. Nonblocking
+  gaps: cancellation after emitted reference results, dedicated unreadable-stream and deterministic
+  time-budget reset assertions. Whitespace clean; compilation/runtime/Windows-Linux/coverage unrun.
+  Original C4 commit `2fd44cc6` is subject to local replay after this ledger update.
 - Whole-change review: pending.
