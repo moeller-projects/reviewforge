@@ -26,7 +26,7 @@
 | C7 trace encoding | Committed on its layer (original `64aa12d9`, subject to upstack replay) | Fresh independent static review: approve, no findings | Not run — not authorized |
 | C8 checkout eviction | Committed on its layer (original `4dbda973`, subject to upstack replay) | Fresh independent static review: approve, no findings | Not run — not authorized |
 | C9 verification | Committed on its layer (original `2122b2eb`, subject to upstack replay) | Fresh independent static review: approve, no findings | Not run — not authorized |
-| C10 run details | Next: branch after replay | Pending | Not run — not authorized |
+| C10 run details | Committed on its layer (original `09002e6a`, subject to upstack replay) | Fresh independent static review: approve, no findings | Not run — not authorized |
 
 ## Rulings and evidence
 
@@ -95,4 +95,11 @@
   Fresh independent static review approved full diff from `0563e084` without findings;
   whitespace clean. Nonblocking gap: direct deadline exhaustion and failure/duration/rejection
   telemetry assertions. Runtime/platform/coverage unrun. Original `2122b2eb` subject to replay.
-- Whole-change review: pending.
+- C10 extracted run-local publication state and workspace decision-result cleanup, retaining
+  page route-generation/cancellation/refresh/authentication/guards and Razor accessibility.
+  Added state/page characterizations; fresh independent static review approved full diff from
+  `300a7084` without findings. Nonblocking gap: direct late batch-result route-change test
+  for outcome/rejection cleanup isolation. Whitespace clean; Razor/runtime/browser/coverage unrun.
+  Original `09002e6a` subject to local replay after this ledger update.
+- All ten candidate implementations have passed separate fresh static reviews. Combined
+  verification remains unauthorized; whole-stack fresh-context review: pending.
