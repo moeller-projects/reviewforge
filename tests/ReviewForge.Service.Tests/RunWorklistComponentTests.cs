@@ -27,6 +27,79 @@ public sealed class RunWorklistComponentTests
         Assert.DoesNotContain("<progress", component.Markup);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Summary_uses_view_appropriate_run_but_time_always_explains_group_order(bool attentionOnly)
+    {
+        await using var context = new BunitContext();
+        var recent = Item("new", Now.AddMinutes(-10));
+        var failure = Item("new", Now.AddHours(-2));
+        failure = failure with { Run = failure.Run with { State = RunState.Failed } };
+        var component = context.Render<RunWorklist>(p => p.Add(x => x.Items, [failure, recent])
+            .Add(x => x.AttentionOnly, attentionOnly).Add(x => x.Now, Now));
+
+        var summary = component.Find(".worklist-pr-summary");
+        var selected = attentionOnly ? failure : recent;
+        var expectedUrl = $"/dashboard/runs/{selected.Run.RunId}" + (attentionOnly ? "?section=execution" : "");
+        Assert.Equal(expectedUrl, summary.QuerySelector(".worklist-primary")!.GetAttribute("href"));
+        Assert.Equal(attentionOnly ? "Inspect failure" : "Continue review", summary.QuerySelector(".worklist-next")!.TextContent);
+        Assert.Equal(attentionOnly ? "Failed" : "Completed", summary.QuerySelector(".badge")!.TextContent);
+        Assert.Contains("10m ago", summary.TextContent);
+        Assert.Equal(DashboardPresentation.Time(recent.ObservedAt), summary.QuerySelector("span[aria-label]")!.GetAttribute("aria-label"));
+    }
+
+    [Fact]
+    public async Task Superseded_draft_has_no_attention_badge_and_remains_collapsed_in_all_recent()
+    {
+        await using var context = new BunitContext();
+        var old = Item("old", Now.AddHours(-1), pending: 1);
+        var recent = Item("new", Now);
+        var component = context.Render<RunWorklist>(p => p.Add(x => x.Items, [old, recent]).Add(x => x.AttentionOnly, false));
+
+        Assert.Equal("false", component.Find(".worklist-pr-toggle").GetAttribute("aria-expanded"));
+        component.Find(".worklist-pr-toggle").Click();
+        Assert.DoesNotContain("Needs attention", component.Find(".worklist-history").TextContent);
+        Assert.All(component.FindAll(".worklist-revision-toggle"), button => Assert.Equal("false", button.GetAttribute("aria-expanded")));
+        component.FindAll(".worklist-revision-toggle")[1].Click();
+        Assert.Contains("1 pending decisions", component.Markup);
+        Assert.Contains(component.FindAll("a"), a => a.GetAttribute("href") == $"/dashboard/runs/{old.Run.RunId}");
+    }
+
+    [Theory]
+    [InlineData(null, "new")]
+    [InlineData("head", null)]
+    [InlineData("head", " ")]
+    public async Task Uncertain_head_attention_is_explicit_in_summary_and_revision(string? head, string? currentHead)
+    {
+        await using var context = new BunitContext();
+        var item = Item(head, Now, pending: 1) with { CurrentHeadSha = currentHead };
+        var component = context.Render<RunWorklist>(p => p.Add(x => x.Items, [item]));
+
+        Assert.Contains("Head status unknown", component.Find(".worklist-pr-summary").TextContent);
+        component.Find(".worklist-pr-toggle").Click();
+        var revision = component.Find(".worklist-revision-toggle");
+        Assert.Contains("Head status unknown", revision.TextContent);
+        Assert.Contains("Needs attention", revision.TextContent);
+        Assert.DoesNotContain("Current head", revision.TextContent);
+    }
+
+    [Theory]
+    [InlineData(PullRequestState.Completed, "PR completed")]
+    [InlineData(PullRequestState.Abandoned, "PR abandoned")]
+    [InlineData(PullRequestState.Unknown, "PR status unknown")]
+    public async Task History_labels_pr_lifecycle_separately_from_run_completion(PullRequestState state, string label)
+    {
+        await using var context = new BunitContext();
+        var item = Item("new", Now, pending: 1) with { PullRequestState = state };
+        var component = context.Render<RunWorklist>(p => p.Add(x => x.Items, [item]).Add(x => x.AttentionOnly, false));
+        Assert.Contains(label, component.Find(".worklist-pr-summary").TextContent);
+        Assert.Contains("Completed", component.Find(".worklist-pr-summary .badge").TextContent);
+        Assert.Equal(state == PullRequestState.Unknown ? "Review 1 findings" : "Open historical run", component.Find(".worklist-next").TextContent);
+        component.Render(p => p.Add(x => x.AttentionOnly, true));
+        Assert.Equal(state == PullRequestState.Unknown ? 1 : 0, component.FindAll(".worklist-pr-summary").Count);
+    }
+
     [Fact]
     public async Task User_collapse_survives_refresh()
     {
@@ -137,7 +210,8 @@ public sealed class RunWorklistComponentTests
     {
         await using var context = new BunitContext();
         var draft = Item("new", Now) with { PendingDecisions = null, ApprovedUnpublished = null };
-        var incomplete = draft with { Run = draft.Run with { RunId = Guid.NewGuid(), State = null, IsClaimed = true, IsIncomplete = true } };
+        var incomplete = draft with { Run = draft.Run with { RunId = Guid.NewGuid(), State = null,
+            StartedAt = Now.AddMinutes(1), CompletedAt = null, IsClaimed = true, IsIncomplete = true } };
         var component = context.Render<RunWorklist>(p => p.Add(x => x.Items, [draft, incomplete]).Add(x => x.AttentionOnly, false));
         Assert.Contains("Decisions unavailable", component.Markup);
         Assert.Contains("Publication status unavailable", component.Markup);

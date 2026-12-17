@@ -118,6 +118,33 @@ public class DashboardComponentTests
     }
 
     [Fact]
+    public async Task Worklist_panel_offers_recent_runs_outside_the_attention_view_and_preserves_shortcut_preferences()
+    {
+        await using var c = Context();
+        var attention = Item();
+        var recent = Item(2, "Recent repository", RunState.Completed);
+        var http = c.JSInterop.SetupModule("./dashboard-http.js");
+        http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => ((string)i.Arguments[2]!).Contains("attentionOnly=true"))
+            .SetResult(new(200, JsonSerializer.SerializeToElement(Data(attention))));
+        http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => ((string)i.Arguments[2]!).Contains("attentionOnly=false"))
+            .SetResult(new(200, JsonSerializer.SerializeToElement(Data(recent))));
+        var commands = c.JSInterop.SetupModule("./dashboard-commands.js");
+        commands.Setup<FindingWorkspace.CommandPreferences?>("scopePreferences", _ => true).SetResult(new(false, false));
+        var page = c.Render<Dashboard>();
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".worklist-pr-toggle")));
+        page.Find("#dashboard-command-entry button").Click();
+        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll("[data-palette-run]").Count));
+        Assert.False(page.Find("[aria-label='Single-letter shortcuts']").HasAttribute("checked"));
+        page.Find("[aria-label='Single-letter shortcuts']").Change(true);
+        Assert.Contains(commands.Invocations, i => i.Identifier == "savePreferences" && Equals(i.Arguments[1], true) && Equals(i.Arguments[2], false));
+        page.Find("[data-palette-search]").Input("Recent repository");
+        page.Find("[data-palette-run]").Click();
+        Assert.EndsWith($"/dashboard/runs/{recent.Run.RunId}", c.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().Uri);
+        Assert.Empty(page.FindAll("dialog"));
+        Assert.All(c.JSInterop.Invocations.Where(i => i.Identifier == "send"), i => Assert.Equal("GET", i.Arguments[1]));
+    }
+
+    [Fact]
     public async Task Landing_uses_browser_history_search_and_attention_toggle_without_publication()
     {
         await using var c = Context();
@@ -130,6 +157,7 @@ public class DashboardComponentTests
         Assert.DoesNotContain("Current-head coverage", page.Markup);
         page.Find("button[aria-label='Show all recent runs']").Click();
         page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".worklist-pr-toggle").Count));
+        Assert.Equal("All recent runs", page.Find("h1").TextContent);
         page.Find("input[aria-label='Search runs']").Input("Closed repo");
         Assert.Single(page.FindAll(".worklist-pr-toggle"));
         page.Find("input[aria-label='Search runs']").Input("<script>");
@@ -163,10 +191,13 @@ public class DashboardComponentTests
         Assert.Equal("Project", page.Find("input[aria-label='Search runs']").GetAttribute("value"));
     }
 
-    [Fact]
-    public async Task Timer_refresh_retains_displaced_history_and_a_later_page_failure_is_atomic()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Timer_refresh_is_atomic_and_only_all_recent_retains_displaced_history(bool attentionOnly)
     {
         await using var c = Context();
+        c.Services.GetRequiredService<DashboardWorklistState>().AttentionOnly = attentionOnly;
         var clock = (FakeTimeProvider)c.Services.GetRequiredService<TimeProvider>();
         var first = Item();
         var second = Item(2);
@@ -186,10 +217,114 @@ public class DashboardComponentTests
         Assert.Equal(2, page.FindAll(".worklist-pr-toggle").Count);
         tail.SetResult(new(200, JsonSerializer.SerializeToElement(Data(second) with { Offset = 50 })));
         page.Find("button[aria-label='Refresh dashboard']").Click();
-        page.WaitForAssertion(() => Assert.Equal(3, page.FindAll(".worklist-pr-toggle").Count));
-        var warning = page.Find(".retained-history-warning");
-        Assert.Contains("outside the refreshed window", warning.TextContent);
-        Assert.Null(warning.Closest("details"));
+        page.WaitForAssertion(() => Assert.Equal(attentionOnly ? 2 : 3, page.FindAll(".worklist-pr-toggle").Count));
+        if (attentionOnly) Assert.Empty(page.FindAll(".retained-history-warning"));
+        else
+        {
+            var warning = page.Find(".retained-history-warning");
+            Assert.Contains("outside the refreshed window", warning.TextContent);
+            Assert.Null(warning.Closest("details"));
+        }
+    }
+
+    [Fact]
+    public async Task Attention_refresh_removes_obsolete_items_without_losing_search_or_expansion_choices()
+    {
+        await using var c = Context();
+        var state = c.Services.GetRequiredService<DashboardWorklistState>();
+        var item = Item(state: RunState.Completed) with { CurrentHeadSha = "head", PendingDecisions = 1 };
+        var send = c.JSInterop.SetupModule("./dashboard-http.js").Setup<DashboardBrowserClient.BrowserHttpResponse>("send", _ => true);
+        send.SetResult(new(200, JsonSerializer.SerializeToElement(Data(item))));
+        var page = c.Render<Dashboard>();
+        page.WaitForAssertion(() => Assert.Single(page.FindAll(".worklist-pr-toggle")));
+        page.Find("input[aria-label='Search runs']").Input("Project");
+        page.Find(".worklist-pr-toggle").Click();
+        Assert.True(state.PrExpanded[item.Pr]);
+        Assert.Contains("1 known attention items", page.Markup);
+
+        // The server no longer returns the draft after its head is superseded or its decisions are complete.
+        send.SetResult(new(200, JsonSerializer.SerializeToElement(Data())));
+        page.Find("button[aria-label='Refresh dashboard']").Click();
+        page.WaitForAssertion(() => Assert.Empty(state.Items));
+        Assert.Empty(page.FindAll(".worklist-pr-toggle"));
+        Assert.Contains("0 known attention items", page.Markup);
+        Assert.Contains("No runs need attention", page.Markup);
+        Assert.Equal("Project", page.Find("input[aria-label='Search runs']").GetAttribute("value"));
+        Assert.True(state.PrExpanded[item.Pr]);
+        Assert.Empty(page.FindAll(".retained-history-warning"));
+    }
+
+    [Fact]
+    public async Task All_recent_refresh_updates_head_comparison_on_retained_runs_and_counts()
+    {
+        await using var c = Context();
+        var state = c.Services.GetRequiredService<DashboardWorklistState>();
+        state.AttentionOnly = false;
+        var old = Item(state: RunState.Completed) with { CurrentHeadSha = "head", PendingDecisions = 1 };
+        var send = c.JSInterop.SetupModule("./dashboard-http.js").Setup<DashboardBrowserClient.BrowserHttpResponse>("send", _ => true);
+        send.SetResult(new(200, JsonSerializer.SerializeToElement(Data(old))));
+        var page = c.Render<Dashboard>();
+        page.WaitForAssertion(() => Assert.Contains("1 known attention items", page.Markup));
+        var current = old with { Run = old.Run with { RunId = Guid.NewGuid(), HeadSha = "new", StartedAt = DateTimeOffset.UtcNow.AddMinutes(1) },
+            CurrentHeadSha = "new", PendingDecisions = 0 };
+
+        send.SetResult(new(200, JsonSerializer.SerializeToElement(Data(current))));
+        page.Find("button[aria-label='Refresh dashboard']").Click();
+        page.WaitForAssertion(() => Assert.Equal(2, state.Items.Count));
+        Assert.Contains("0 known attention items", page.Markup);
+        Assert.All(state.Items, i => Assert.Equal("new", i.CurrentHeadSha));
+        Assert.Contains("outside the refreshed window", page.Find(".retained-history-warning").TextContent);
+        page.Find(".worklist-pr-toggle").Click();
+        Assert.DoesNotContain("Needs attention", page.Find(".worklist-history").TextContent);
+    }
+
+    [Fact]
+    public async Task All_recent_refresh_updates_closed_pr_state_on_retained_history_and_attention_counts()
+    {
+        await using var c = Context();
+        var state = c.Services.GetRequiredService<DashboardWorklistState>();
+        state.AttentionOnly = false;
+        var old = Item(state: RunState.Completed) with { CurrentHeadSha = "head", PendingDecisions = 1, PullRequestState = PullRequestState.Active };
+        var send = c.JSInterop.SetupModule("./dashboard-http.js").Setup<DashboardBrowserClient.BrowserHttpResponse>("send", _ => true);
+        send.SetResult(new(200, JsonSerializer.SerializeToElement(Data(old))));
+        var page = c.Render<Dashboard>();
+        page.WaitForAssertion(() => Assert.Contains("1 known attention items", page.Markup));
+        var current = old with { Run = old.Run with { RunId = Guid.NewGuid(), StartedAt = DateTimeOffset.UtcNow.AddMinutes(1) },
+            Title = "Completed PR title", RepositoryName = "Named repository", PullRequestState = PullRequestState.Completed, PendingDecisions = 0 };
+        send.SetResult(new(200, JsonSerializer.SerializeToElement(Data(current))));
+        page.Find("button[aria-label='Refresh dashboard']").Click();
+        page.WaitForAssertion(() => Assert.Equal(2, state.Items.Count));
+        Assert.Contains("0 known attention items", page.Markup);
+        Assert.All(state.Items, i =>
+        {
+            Assert.Equal(PullRequestState.Completed, i.PullRequestState);
+            Assert.Equal("Completed PR title", i.Title);
+            Assert.Equal("Named repository", i.RepositoryName);
+        });
+        Assert.Contains("PR completed", page.Find(".worklist-pr-summary").TextContent);
+    }
+
+    [Fact]
+    public async Task Lifecycle_metadata_from_a_later_loaded_page_updates_newer_runs_of_the_same_pr()
+    {
+        await using var c = Context();
+        var state = c.Services.GetRequiredService<DashboardWorklistState>();
+        state.AttentionOnly = false;
+        var newer = Item(state: RunState.Completed) with { CurrentHeadSha = "head", PendingDecisions = 1, PullRequestState = PullRequestState.Active };
+        var older = newer with { Run = newer.Run with { RunId = Guid.NewGuid(), StartedAt = DateTimeOffset.UtcNow.AddHours(-1) },
+            Title = "Historical title", PullRequestState = PullRequestState.Completed };
+        var module = c.JSInterop.SetupModule("./dashboard-http.js");
+        module.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => ((string)i.Arguments[2]!).Contains("offset=0&"))
+            .SetResult(new(200, JsonSerializer.SerializeToElement(Data(newer) with { HasMore = true })));
+        module.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => ((string)i.Arguments[2]!).Contains("offset=50&"))
+            .SetResult(new(200, JsonSerializer.SerializeToElement(Data(older) with { Offset = 50 })));
+        var page = c.Render<Dashboard>();
+        page.WaitForAssertion(() => Assert.Contains("1 known attention items", page.Markup));
+        page.Find("button[aria-label='Load more runs']").Click();
+        page.WaitForAssertion(() => Assert.Equal(2, state.Items.Count));
+        Assert.All(state.Items, i => Assert.Equal(PullRequestState.Completed, i.PullRequestState));
+        Assert.Contains("0 known attention items", page.Markup);
+        Assert.Contains("Historical title", page.Find(".worklist-pr-summary").TextContent);
     }
 
     [Fact]

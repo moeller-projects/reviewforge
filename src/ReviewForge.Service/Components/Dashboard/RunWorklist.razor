@@ -4,17 +4,19 @@
     @if (_Groups.Count == 0) { <p class="worklist-empty" role="status">@(AttentionOnly ? "No runs need attention in this loaded window." : "No recent runs in this loaded window.") Unknown decision and publication status may still need inspection.</p> }
     @foreach (var group in _Groups)
     {
-        var latest = group.Revisions.SelectMany(r => r.Runs).FirstOrDefault(i => i.NeedsAttention) ?? group.Revisions[0].Runs[0];
+        var latest = AttentionOnly ? group.Revisions.SelectMany(r => r.Runs).First(i => i.NeedsAttention) : group.Revisions[0].Runs[0];
         <section class="worklist-pr" @key="group.Pr">
             <div class="worklist-pr-summary">
                 <a data-worklist-row class="worklist-primary" href="@RunUrl(latest)"><strong>@(group.Title ?? $"PR #{group.Pr.PrId}")</strong><span>@(group.RepositoryName ?? group.Pr.RepositoryId) / #@group.Pr.PrId</span>@if (latest.Findings is null) { <small class="worklist-muted">Findings unavailable</small> }
                     @if (latest.Run.State is RunState.Queued or RunState.Running) { <small class="worklist-muted">@Stage(latest.Run)@StagePosition(latest.Run)</small> }
+                    <small class="worklist-muted">@PullRequestLabel(group.PullRequestState)</small>
+                    @if (latest.IsCurrentHead is null) { <small class="worklist-muted">Head status unknown</small> }
                     @if (latest.Run.IsIncomplete) { <small>Execution incomplete</small> }
                     @if (latest.Run.IsClaimed || latest.Run.IsPending) { <small>Active or awaiting worker</small> }
                 </a>
                 <span class="badge state state-@latest.Run.State">@Outcome(latest.Run)</span>
                 <a data-worklist-row class="worklist-next" href="@RunUrl(latest)">@NextAction(latest)</a>
-                <span class="worklist-muted" aria-label="@Time(latest.ObservedAt)">@Relative(latest.ObservedAt, Now)</span>
+                <span class="worklist-muted" aria-label="@Time(group.LastObservedAt)">@Relative(group.LastObservedAt, Now)</span>
                 <button type="button" data-worklist-row class="worklist-pr-toggle" aria-expanded="@Expanded(group.Pr).ToString().ToLowerInvariant()" @onclick="() => Toggle(group.Pr)">History (@group.Revisions.Sum(r => r.Runs.Count))</button>
             </div>
             @if (Expanded(group.Pr))
@@ -26,6 +28,7 @@
                         <button type="button" data-worklist-row class="worklist-revision-toggle hstack w-100" aria-expanded="@Expanded(group.Pr, revision.HeadSha).ToString().ToLowerInvariant()" @onclick="() => Toggle(group.Pr, revision.HeadSha)">
                             <span aria-hidden="true">@(Expanded(group.Pr, revision.HeadSha) ? "▾" : "▸")</span><code aria-label="@revision.HeadSha">@ShortHead(revision.HeadSha)</code>
                             @if (revision.IsCurrentHead) { <span class="badge state">Current head</span> }
+                            else if (revision.Runs.All(i => i.IsCurrentHead is null)) { <span class="badge state">Head status unknown</span> }
                             @if (revision.NeedsAttention) { <span class="badge state">Needs attention</span> }
                             <span>@revision.Runs.Count @(revision.Runs.Count == 1 ? "run" : "runs")</span>
                         </button>
@@ -73,8 +76,7 @@
     private void Toggle(PrKey pr) => State.PrExpanded[pr] = !Expanded(pr);
     private void Toggle(PrKey pr, string? head) => State.RevisionExpanded[(pr, Key(head))] = !Expanded(pr, head);
     private static string ShortHead(string? head) => head is null ? "Unknown revision" : head[..Math.Min(10, head.Length)];
-    private static string RunUrl(RunWorklistItem item) => Reviewable(item) ? $"/dashboard/runs/{item.Run.RunId}" : $"/dashboard/runs/{item.Run.RunId}?section=execution";
-    private static string NextAction(RunWorklistItem item) => item.Run.State == RunState.Failed ? "Inspect failure" : item.Run.State is RunState.Queued or RunState.Running ? "View execution"
+    private static string NextAction(RunWorklistItem item) => item.IsPullRequestClosed ? "Open historical run" : item.Run.State == RunState.Failed ? "Inspect failure" : item.Run.State is RunState.Queued or RunState.Running ? "View execution"
         : Reviewable(item) && item.PendingDecisions is > 0 ? $"Review {item.PendingDecisions} findings" : Reviewable(item) && item.ApprovedUnpublished is > 0 ? $"Post {item.ApprovedUnpublished} approved findings" : Reviewable(item) ? "Continue review" : "Open execution";
     private static string StagePosition(DashboardRun run)
     {

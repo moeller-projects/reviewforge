@@ -1,6 +1,7 @@
 @page "/dashboard"
 @attribute [Authorize]
 @using System.Globalization
+@using ReviewForge.Core.Domain
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.JSInterop
 @using static Components.Dashboard.DashboardPresentation
@@ -14,22 +15,24 @@
 <main class="dashboard technician-dashboard" data-shortcut-keys="@DashboardCommand.Keys(DashboardCommand.NewReviews)" tabindex="-1" @ref="_Root" aria-busy="@_Loading.ToString().ToLowerInvariant()">
     <span class="sr-only" role="status" aria-live="polite">@_Announcement</span>
     <header class="dashboard-header hstack">
-        <div><h1>Runs needing attention</h1></div>
+        <div><h1>@(_AttentionOnly ? "Runs needing attention" : "All recent runs")</h1></div>
         <div class="dashboard-actions hstack">
             <a class="button dashboard-start" href="/dashboard/start">New review</a>
             <button type="button" @onclick="RequestRefreshAsync" disabled="@(_Loading || _AuthExpired)" aria-label="Refresh dashboard">Refresh</button>
             <form method="post" action="/dashboard/logout"><AntiforgeryToken /><button type="submit">Log out</button></form>
         </div>
     </header>
-    <span id="dashboard-command-entry" tabindex="-1"><button type="button" @onclick="() => _CommandsOpen = true">Commands &amp; keyboard help <kbd>Ctrl/⌘ K</kbd></button></span>
+    <span id="dashboard-command-entry" tabindex="-1"><button type="button" @onclick='() => ExecuteCommand("commands")'>Commands &amp; keyboard help <kbd>Ctrl/⌘ K</kbd></button></span>
     @if (_CommandsOpen)
     {
         <WorkbenchDialog Id="worklist-commands-help" Label="Worklist commands and keyboard help" data-command-scope="worklist" ReturnFocusId="dashboard-command-entry" OnDismiss="() => _CommandsOpen = false">
             <h2>Worklist commands</h2>
             <p>Up/Down moves between visible rows. Home/End moves to the first/last row. Left/Right collapses or expands groups. Enter opens a run; Enter or Space toggles a group. Tab reaches every action.</p>
-            <p>Search covers loaded history only. Navigation never starts a review or posts comments.</p>
-            <CommandPalette Commands="@([new DashboardCommand("search", "Search loaded runs", "/"), .. DashboardCommand.NewReviews])" OnCommand="command => ExecuteCommand(command)" />
-            <button type="button" commandfor="worklist-commands-help" command="close" autofocus>Close commands</button>
+            <p>Worklist search covers loaded history only. Commands searches its own bounded run snapshots. Navigation never starts a review or posts comments.</p>
+            <CommandPalette Commands="@([new DashboardCommand("search", "Search loaded runs", "/"), .. DashboardCommand.NewReviews])" OnCommand="command => ExecuteCommand(command)"
+                IncludeRuns="true" RunNavigationBlockReason="@(_AuthExpired ? "Log in again to open runs." : null)" OnOpenRun="OpenRun" />
+            <label><input type="checkbox" aria-label="Single-letter shortcuts" checked="@_SingleLetter" @onchange="LettersChanged" /> Enable N to open New review</label>
+            <button type="button" commandfor="worklist-commands-help" command="close">Close commands</button>
         </WorkbenchDialog>
     }
     <section class="worklist-toolbar hstack" aria-label="Filter runs">
@@ -73,8 +76,8 @@
         <details class="service-status"><summary>Service status and discovery recovery</summary><DiscoveryRecoverySummary Summary="data.Discovery" /></details>
         <details class="worklist-metadata">
             <summary>Snapshot and source information@((data.InventoryStale || !data.InventoryComplete || data.SourceWarnings.Count > 0) ? " · warnings" : "")</summary>
-            <p>Revisions are ordered by newest observed run, not provider revision numbers. Older revisions stay collapsed unless they need attention.</p>
-            <p>History is a bounded snapshot, not a full archive. Refresh re-reads loaded pages; previously loaded rows displaced by newer runs are retained within this circuit. Counts above describe loaded runs only. Closed or unavailable PRs remain accessible by identity.</p>
+            <p>PRs and revisions are ordered by newest observed run, not attention priority or provider revision numbers. Confirmed completed/abandoned PRs and superseded terminal runs remain in history without flagging the PR. Active or incomplete runs on active/unknown PRs still need attention. Missing metadata is not proof of closure.</p>
+            <p>History is a bounded snapshot, not a full archive. Refresh re-reads loaded pages and replaces the attention window. All recent retains previously loaded rows displaced by newer runs within this circuit. Counts above describe loaded runs only. Closed or unavailable PRs remain accessible by identity.</p>
             @if (_Items.Count >= MaxItems || _PageCount >= MaxPages) { <p>History limit reached. This circuit retains its loaded window; a new session may reload the newest window. Use run links for older details.</p> }
             <p>Source inventory @Time(data.InventoryFetchedAt). Unknown finding and decision counts are not treated as zero. Legacy and gate-skipped history may be unavailable after restart.</p>
             @if (data.InventoryStale) { <p>Source inventory is stale; current-head metadata may be outdated.</p> }
@@ -98,7 +101,7 @@
     private ElementReference _Root;
     private IJSObjectReference? _Commands;
     private DotNetObjectReference<Dashboard>? _Callback;
-    private bool _CommandsOpen, _FocusSearch;
+    private bool _CommandsOpen, _FocusSearch, _SingleLetter;
     private DashboardRefreshLoop? _Refresh;
     private bool _Loading = true, _Disposed, _AuthExpired;
     private int _RequestedPages = 1, _ViewGeneration;
@@ -107,10 +110,22 @@
     private string? _Error;
     protected override void OnInitialized() => _RequestedPages = _PageCount;
     [JSInvokable] public void RememberScroll(double y) { if (!_Disposed) Context.ScrollY = Math.Max(0, y); }
-    [JSInvokable] public Task ExecuteCommand(string command, bool range = false)
+    [JSInvokable] public async Task ExecuteCommand(string command, bool range = false)
     {
-        if (_Disposed) return Task.CompletedTask;
-        if (command == "commands") _CommandsOpen = true;
+        if (_Disposed) return;
+        if (command == "commands")
+        {
+            _CommandsOpen = true;
+            if (_Commands is not null)
+            {
+                try
+                {
+                    var preferences = await _Commands.InvokeAsync<FindingWorkspace.CommandPreferences?>("scopePreferences", _Root);
+                    if (preferences is not null) _SingleLetter = preferences.SingleLetter;
+                }
+                catch (JSDisconnectedException) { }
+            }
+        }
         else if (command == "search")
         {
             _CommandsOpen = false;
@@ -122,7 +137,25 @@
             Navigation.NavigateTo(command == "new-review" ? "/dashboard/start" : $"/dashboard/start?mode={(command == "new-normal" ? "normal" : "draft")}");
         }
         StateHasChanged();
-        return Task.CompletedTask;
+    }
+    private void OpenRun(RunWorklistItem item)
+    {
+        if (_Disposed || _AuthExpired) return;
+        _CommandsOpen = false;
+        Navigation.NavigateTo(RunUrl(item));
+    }
+    private async Task LettersChanged(ChangeEventArgs args)
+    {
+        _SingleLetter = args.Value is true;
+        try
+        {
+            if (_Commands is not null)
+            {
+                var preferences = await _Commands.InvokeAsync<FindingWorkspace.CommandPreferences?>("scopePreferences", _Root);
+                await _Commands.InvokeVoidAsync("savePreferences", _Root, _SingleLetter, preferences?.Advance ?? true);
+            }
+        }
+        catch (JSDisconnectedException) { }
     }
     private IReadOnlyList<RunWorklistItem> Filtered => string.IsNullOrWhiteSpace(_Search) ? _Items : _Items.Where(i =>
         Contains(i.Title) || Contains(i.Pr.PrId.ToString(CultureInfo.InvariantCulture)) ||
@@ -158,7 +191,8 @@
                 _Commands = await JS.InvokeAsync<IJSObjectReference>("import", "./dashboard-commands.js");
                 if (_Disposed) { await _Commands.DisposeAsync(); return; }
                 _Callback = DotNetObjectReference.Create(this);
-                await _Commands.InvokeVoidAsync("attachWorklist", _Root, _Callback, Context.ScrollY);
+                var preferences = await _Commands.InvokeAsync<FindingWorkspace.CommandPreferences?>("attachWorklist", _Root, _Callback, Context.ScrollY);
+                _SingleLetter = preferences?.SingleLetter == true;
                 _Refresh = new(Clock, IsActive, ct => InvokeAsync(() => LoadAsync(ct)));
                 _Refresh.Start();
             }
@@ -179,6 +213,7 @@
         var viewGeneration = _ViewGeneration;
         var attentionOnly = _AttentionOnly;
         var fresh = new Dictionary<Guid, RunWorklistItem>();
+        var metadata = new Dictionary<PrKey, RunWorklistItem>();
         RunWorklistResponse? latest = null;
         var warnings = new HashSet<string>(StringComparer.Ordinal);
         var requested = Math.Min(MaxPages, _RequestedPages);
@@ -206,21 +241,29 @@
                 return; // Atomic snapshot: a later-page failure must not discard loaded history.
             }
             latest = value;
-            foreach (var item in value.Items) fresh[item.Run.RunId] = item;
+            foreach (var item in value.Items)
+            {
+                fresh[item.Run.RunId] = item;
+                metadata[item.Pr] = item;
+            }
             foreach (var warning in value.SourceWarnings) warnings.Add(warning);
             pages++;
             if (!value.HasMore) break;
         }
         if (latest is not null)
         {
-            // Retain every loaded identity, updating it when present. Bound new identities without
-            // silently deleting loaded history when offsets shift underneath a timer refresh.
-            var merged = _ReplaceHistoryOnLoad ? new Dictionary<Guid, RunWorklistItem>() : _Items.ToDictionary(i => i.Run.RunId);
+            // Attention is a fresh window so completed/superseded work cannot linger as actionable.
+            // All recent retains displaced history, using refreshed PR metadata where available.
+            var merged = _ReplaceHistoryOnLoad || attentionOnly ? new Dictionary<Guid, RunWorklistItem>() : _Items.ToDictionary(i => i.Run.RunId);
             _RetainedHistory = merged.Keys.Any(id => !fresh.ContainsKey(id));
             _ReplaceHistoryOnLoad = false;
             foreach (var item in fresh.Values)
                 if (merged.ContainsKey(item.Run.RunId) || merged.Count < MaxItems) merged[item.Run.RunId] = item;
-            _Items = merged.Values.ToArray();
+            _Items = merged.Values.Select(i => metadata.TryGetValue(i.Pr, out var pr) ? i with
+            {
+                Title = pr.Title ?? i.Title, RepositoryName = pr.RepositoryName ?? i.RepositoryName,
+                BrowserUrl = pr.BrowserUrl ?? i.BrowserUrl, CurrentHeadSha = pr.CurrentHeadSha, PullRequestState = pr.PullRequestState,
+            } : i).ToArray();
             _Data = latest with { SourceWarnings = warnings.ToArray() };
             _PageCount = Math.Max(_PageCount, pages);
             _RequestedPages = _PageCount;
