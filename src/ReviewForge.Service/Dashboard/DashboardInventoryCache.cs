@@ -13,7 +13,7 @@ public sealed record CachedInventory(PullRequestInventory Inventory, DateTimeOff
 /// <summary>Demand-driven single-flight stale-while-revalidate metadata cache. Only cold loads wait.
 /// Fetches have a localized two-minute budget (organization-wide paging can be slow), independent of
 /// individual waiters, and are cancelled on host stop/disposal. No review/discovery effects.</summary>
-public sealed class DashboardInventoryCache : IDisposable
+public sealed partial class DashboardInventoryCache : IDisposable
 {
     private readonly IPullRequestSource _Source;
     private readonly TimeProvider _Clock;
