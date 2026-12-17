@@ -313,13 +313,29 @@ and assistive-technology validation remain release gates.
 On a focused board card, Up/Down and Home/End navigate matching findings; Enter opens details.
 Escape closes commands or finding details without silently discarding an unsaved reason.
 `/` focuses loaded-finding search. **Commands** or Ctrl/Cmd+K opens a searchable, scoped command
-palette with ordinary button alternatives and reasons for unavailable actions. Enter in palette search
-runs the first available matching command. Commands include individual decisions, matching-Pending
-batches, posting approved findings, and New review / New draft review / New normal review.
+palette with ordinary button alternatives and reasons for unavailable actions. Type to filter;
+Up/Down moves focus through enabled results, Home/End moves to the first/last result when a result
+is focused, and Enter activates the focused result. Enter in palette search opens the first available
+match only after server-side filtering catches up. Tab reaches every action. Commands include
+individual decisions, matching-Pending batches, posting approved findings, and New review / New
+draft review / New normal review.
+
+Every command panel also offers **Needs attention** and **Recent runs** sections, independent of
+the current worklist view. Opening Commands reads two authenticated snapshots of up to 20 runs
+apiece; typing filters those snapshots by PR title, full PR identity, repository, run ID, head, kind,
+and state without more HTTP reads. Duplicate run IDs appear once, using the newer response's
+observation, and each section is newest first. Newer PR metadata updates all loaded runs with that
+full PR identity, including runs seen only in the older snapshot. This is not a full-archive search. Metadata warnings,
+unknown heads and loading failures remain explicit; closing the panel cancels pending reads, and
+reopening refreshes the snapshots. Run selection only navigates to the same destination as its
+worklist link. It never submits a review, changes a decision or posts findings, and is blocked while
+unsaved decision reasons or an in-flight save need attention.
 
 Single-letter shortcuts are **off by default**. Enable them in Commands for J/K navigation,
-A approve, R reject, D defer, N New review (not publication), and ? help. Letter commands do not
-capture typing or IME composition in editable fields. Ctrl/Cmd+K remains the explicit palette chord.
+A approve, R reject, D defer, N New review (not publication), and ? help. The worklist and navigation
+panels also expose the setting for N; it preserves the independent advance-after-save preference.
+Letter commands do not capture typing or IME composition in editable fields. Ctrl/Cmd+K remains
+the primary command entry point; `/` focuses search without enabling letter shortcuts.
 Scopes are modal-aware: finding commands can run within their own details modal, but an unrelated
 confirmation or rejection dialog blocks background commands; palette typing does not trigger actions.
 
@@ -487,25 +503,44 @@ needed. Detailed profiling and transcript capture remain disabled.
 
 - **Grouping:** full PR identity (organization/project/repository/PR ID), then reviewed head,
   then runs. Numeric PR IDs from different scopes never merge.
-- **Ordering:** revisions use the newest observed run timestamp, not lexical SHA order or a
-  provider revision number. Runs are newest first. Unknown-head attempts have a separate group.
-- **Needs attention:** active/failed runs and completed drafts with pending decisions or approved
-  unpublished findings. The server filters attention before pagination. A completed review with
-  findings is not an execution failure. Deferred decisions remain accessible through history.
+- **Ordering:** PR groups use their newest observed run timestamp, without attention priority.
+  The displayed age uses that same timestamp. **All recent** summarizes the newest run;
+  **Needs attention** links to an actionable run. Revisions and runs are newest first, not
+  lexical SHA order or provider revision number. Unknown-head attempts have a separate group.
+- **Needs attention:** confirmed completed or abandoned PRs never qualify, regardless of run
+  outcome or outstanding draft decisions. This is a worklist filter: it does not delete history,
+  cancel queued/running work, release claims, or alter discovery recovery. For active or unknown
+  PR states, queued/running/incomplete executions remain visible on any head. Failures and completed
+  drafts with pending decisions or approved unpublished findings qualify only on the current head,
+  or when head comparison is unknown. Superseded terminal runs remain accessible in history without
+  flagging the PR. Missing source or reviewed-head metadata shows **Head status unknown**; the
+  newest reviewed revision is never assumed to be current. SQL selects attention candidates; the
+  server applies lifecycle and head filtering before response pagination, scanning further candidates
+  as needed. A completed review with findings is not an execution failure.
 - **Expansion:** attention groups/revisions open initially; older loaded history stays collapsed.
   Manual expansion choices survive polling and search/view changes. Search, expansion, the loaded
   window and scroll are restored when returning within the same circuit; a new circuit may reload
   the bounded window. Successful drafts offer **Continue review**; other runs open Execution.
+  Closed PRs offer **Open historical run**, preserving access without suggesting pending work.
   History does not establish technical publication eligibility or reconciliation outcomes: follow
   **Check publication / reconciliation** into the run for authoritative details.
 - **Bounds:** load more up to 500 run identities across ten pages per view. Changing attention/all
   view starts a new bounded window. Search applies to loaded rows, not the entire database.
-  Within a view, refreshed rows displaced by newer arrivals remain as explicitly labeled snapshots.
+  A successful attention refresh replaces the loaded window so resolved or superseded items
+  disappear; a failed refresh keeps the previous snapshot. **All recent** retains rows displaced
+  by newer arrivals as explicitly labeled snapshots and updates their PR title, repository, lifecycle,
+  and head comparison when fresh metadata for that PR is present in the loaded pages.
 - **Counts:** candidates, accepted/rejected outcomes, and newly posted findings describe this run.
   Carried-forward dedupe identities are not new discoveries. Missing legacy evidence/counts remain
   unavailable rather than being shown as zero or reconstructed as fact.
-- **Source metadata:** closed or inaccessible PRs do not remove durable run history. The current-head
-  label is based on latest observed source metadata, not a publication-time guarantee.
+- **Source metadata:** PR lifecycle labels are separate from run outcomes: **PR active**, **PR
+  completed**, **PR abandoned**, or **PR status unknown**. PRs missing from open inventory receive a
+  cheap per-PR host lookup for title, repository, link, head and authoritative state, including closed
+  PRs. Missing/inaccessible metadata is unknown, never evidence of closure—even if the retrieved
+  open inventory is complete. **All recent** and command-panel recent history retain named, labeled
+  closed runs when metadata is available. The current-head/lifecycle observations do not establish
+  publication eligibility or authorize any host write. History items expose `pullRequestState` as
+  `0` Unknown, `1` Active, `2` Completed, or `3` Abandoned, separately from `run.state`.
 
 Only successful ordinary reviews establish current-head coverage. Draft and Resolve runs do not;
 failed reruns do not erase earlier successful ordinary coverage. The inventory API retains its
@@ -528,6 +563,15 @@ operational updates once inventory exists. It is not an ADO latency SLA or an au
 schedule. Fetch cancellation uses `TimeProvider` and is independent of individual HTTP waiters;
 host stopping or cache disposal cancels shared work. Even a source ignoring cancellation cannot
 keep the cache's pending refresh alive beyond that budget.
+
+The worklist's per-PR metadata cache is separately bounded to **500 PR identities**, with at most
+**four** host lookups in flight and a **ten-second** budget per lookup, including its wait for a
+slot. Both known and unavailable results expire after 30 seconds; concurrent readers share a
+lookup, and one cancelled HTTP waiter does not cancel other readers. After ten seconds a history
+request starts no further lookup batches; unchecked states remain unknown with a safe warning.
+Timeouts, capacity limits, missing/forbidden PRs and failed lookups never imply closure. Host stop
+or cache disposal cancels shared lookups. Source metadata is observational and can lag host changes;
+refresh/reopening command panels re-reads it subject to these cache lifetimes.
 
 Operational queue/tracker/store state is merged on each read; the UI refreshes approximately
 every **3 seconds while active**, or **25 seconds while idle**, without overlapping refreshes.

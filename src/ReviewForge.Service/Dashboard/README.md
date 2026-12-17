@@ -66,8 +66,13 @@ failures remain JSON/status errors, never HTML login redirects.
 
 `/dashboard` groups runs by full PR identity, observed head chronology and run chronology;
 `/dashboard/start` owns submission separately from worklist polling. Run detail links use
-`/dashboard/runs/{runId}`. Human decisions, lightweight verification and publication state
-are separate concepts. See [technician workflow](../../../docs/dashboard.md#start-inspect-and-decide).
+`/dashboard/runs/{runId}`. Missing open-inventory entries use the bounded per-PR metadata cache
+and `IPullRequestSource.GetPullRequestMetadataAsync`; only authoritative completed/abandoned
+states suppress attention. Unknown/inaccessible PRs remain unknown, and all durable history stays
+navigable. Lifecycle/head filtering precedes response pagination; metadata failures produce safe
+warnings while durable-store failures still fail the read. The new lookup is list enrichment, not
+publication authorization or a review-engine fallback. Human decisions, lightweight verification
+and publication state are separate concepts. See [technician workflow](../../../docs/dashboard.md#start-inspect-and-decide).
 
 Framework, theme, dialog and adapter assets are public, manifest-listed, and contain no secrets
 or personalized data. Personalized responses retain no-store and nosniff headers. The
@@ -92,7 +97,12 @@ publication needs explicit read-and-audit reconciliation, never reposting.
 Escape, `/` and Ctrl/Cmd+K; J/K, A/R/D, N and ? are opt-in. Worklist controls use Up/Down,
 Home/End and Left/Right expansion with native activation. Typing, composition, repeats, unrelated
 native controls and dialogs keep their keys, except the explicit palette shortcut. The innermost
-active scope owns each command; the palette supports search and native button activation.
+active scope owns each command. The palette supports search, Up/Down result focus, Home/End
+on results and native button activation. `RunCommandPicker` reads bounded attention/recent
+snapshots through the browser adapter only after interactive render, cancels reads on disposal,
+and delegates run navigation to the owning scope so unsaved-reason/save guards remain authoritative.
+`DashboardPresentation.RunUrl` keeps palette and worklist destinations aligned. Panel run search
+is independent of the loaded worklist view and makes no per-keystroke requests.
 Listeners and late callbacks retire on disposal/hidden-section transitions. Returning from the
 palette restores details-heading or board-card focus. The stage inspector has its own focus scope.
 
