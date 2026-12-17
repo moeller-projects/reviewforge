@@ -17,6 +17,10 @@ public interface IPullRequestSource
     /// Returns explicit completeness and safe warnings; cancellation must propagate.</summary>
     Task<PullRequestInventory> GetOpenPullRequestInventoryAsync(CancellationToken ct);
 
+    /// <summary>Cheap metadata for one PR, including completed/abandoned PRs, without clone or
+    /// work-item enrichment. Null means unavailable, never closed; cancellation must propagate.</summary>
+    Task<PullRequestMetadata?> GetPullRequestMetadataAsync(PrKey pr, CancellationToken ct);
+
     /// <summary>Linked work items, including acceptance criteria, bug repro/system fields and non-deleted comments with timestamps.</summary>
     Task<IReadOnlyList<WorkItem>> GetLinkedWorkItemsAsync(PrKey pr, CancellationToken ct);
 

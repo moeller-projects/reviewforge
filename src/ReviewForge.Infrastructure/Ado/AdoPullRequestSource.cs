@@ -96,6 +96,15 @@ public sealed class AdoPullRequestSource : IPullRequestSource
             gpr.SourceRefName);
     }
 
+    public Task<PullRequestMetadata?> GetPullRequestMetadataAsync(PrKey pr, CancellationToken ct)
+        => new AdoPullRequestMetadataReader(_Org, _OrganizationUrl, (key, token) => _Retry.ExecuteAsync(
+            async attemptCt =>
+            {
+                var git = await GitClientAsync(attemptCt).ConfigureAwait(false);
+                return await git.GetPullRequestAsync(key.Project, key.RepositoryId, key.PrId,
+                    cancellationToken: attemptCt).ConfigureAwait(false);
+            }, "GetPullRequestMetadata", token)).ReadAsync(pr, ct);
+
     public async Task<IReadOnlyList<PullRequestCandidate>> GetOpenPullRequestsAsync(CancellationToken ct)
     {
         var projectClient = await _Connection.GetClientAsync<ProjectHttpClient>(ct).ConfigureAwait(false);

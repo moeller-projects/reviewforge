@@ -90,6 +90,21 @@ public class FakePullRequestSource : IPullRequestSource
         return Task.FromResult<IReadOnlyList<PullRequestCandidate>>(OpenPullRequests);
     }
 
+    public Dictionary<PrKey, PullRequestMetadata> PullRequestMetadata { get; } = [];
+    public Exception? ThrowOnGetPullRequestMetadata { get; set; }
+    public Func<PrKey, CancellationToken, Task>? BeforeGetPullRequestMetadata { get; set; }
+    private int _PullRequestMetadataFetches;
+    public int PullRequestMetadataFetches => _PullRequestMetadataFetches;
+
+    public virtual async Task<PullRequestMetadata?> GetPullRequestMetadataAsync(PrKey pr, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        Interlocked.Increment(ref _PullRequestMetadataFetches);
+        if (BeforeGetPullRequestMetadata is { } before) await before(pr, ct);
+        if (ThrowOnGetPullRequestMetadata is { } error) throw error;
+        return PullRequestMetadata.GetValueOrDefault(pr);
+    }
+
     public PullRequestInventory Inventory { get; set; } = new([], true, []);
     public int InventoryFetches { get; private set; }
 
