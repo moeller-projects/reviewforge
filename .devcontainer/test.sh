@@ -3,6 +3,10 @@
 set -euo pipefail
 
 source_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+grep -Fq 'source=reviewforge-nuget-${devcontainerId},target=/home/vscode/.nuget/packages,type=volume' "$source_dir/devcontainer.json" || {
+    printf 'NuGet cache must be scoped to the dev container ID.\n' >&2
+    exit 1
+}
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$scratch/bin" "$scratch/repo/.devcontainer" "$scratch/repo/tests/First" "$scratch/repo/tests/Last"

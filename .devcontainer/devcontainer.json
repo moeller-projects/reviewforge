@@ -14,7 +14,7 @@
   "remoteUser": "vscode",
   "updateRemoteUserUID": true,
   "mounts": [
-    "source=reviewforge-nuget,target=/home/vscode/.nuget/packages,type=volume",
+    "source=reviewforge-nuget-${devcontainerId},target=/home/vscode/.nuget/packages,type=volume",
     "source=reviewforge-work-${devcontainerId},target=/home/vscode/.local/share/reviewforge,type=volume",
     "source=reviewforge-db-${devcontainerId},target=${containerWorkspaceFolder}/src/ReviewForge.Service/work,type=volume",
     "source=reviewforge-usersecrets-${devcontainerId},target=/home/vscode/.microsoft/usersecrets,type=volume"

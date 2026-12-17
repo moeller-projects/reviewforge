@@ -189,7 +189,8 @@ not reproduce GitHub artifact publishing or claim that Ubuntu 26.04 is CI's runn
 Plain `dotnet test` and the collector-based `build-and-test.ps1` do not activate that
 per-project MSBuild coverage gate on their own.
 
-The lifecycle and gate scripts have a separate hermetic regression check:
+The configuration, lifecycle and gate scripts have a separate hermetic regression check,
+also run by the Linux CI job:
 
 ```bash
 bash .devcontainer/test.sh
@@ -198,12 +199,17 @@ bash .devcontainer/test.sh
 It uses disposable command stubs, not real SDK installs, tests, network calls or credentials;
 it cannot establish container runtime compatibility.
 
-The shared `reviewforge-nuget` volume caches packages. Checkouts and run artifacts live at
+The workspace-scoped `reviewforge-nuget-<devcontainerId>` volume caches packages.
+Checkouts and run artifacts live at
 `/home/vscode/.local/share/reviewforge` in `reviewforge-work-<devcontainerId>`; SQLite uses
 `src/ReviewForge.Service/work` in `reviewforge-db-<devcontainerId>`. AppHost secrets live in
 `reviewforge-usersecrets-<devcontainerId>`. The identifier isolates
 worktrees and remains stable across rebuilds. These named volumes are intended to survive
 container recreation on the same Docker daemon, not deletion of that daemon or a Codespace.
+Each workspace gets its own package cache, so different developer UIDs do not share package
+directories. Changing UID within the same workspace still requires ownership migration;
+setup does not recursively change existing files. Old shared `reviewforge-nuget` volumes
+are left untouched; the first restore into a new workspace cache downloads packages again.
 Run only one Service per database volume, including when switching between Service and AppHost.
 
 A normal rebuild should retain these volumes. For a deliberate reset, stop the Service
