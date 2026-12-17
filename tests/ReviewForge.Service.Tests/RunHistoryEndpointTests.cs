@@ -58,6 +58,51 @@ public sealed class RunHistoryEndpointTests
     }
 
     [Fact]
+    public async Task Superseded_failure_is_excluded_from_attention_but_remains_in_history()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var factory = new ReviewForgeFactory().WithoutWorkers();
+        var pr = new PrKey("org", "project", "repo", 42);
+        factory.Source.Inventory = new([new(new(pr, factory.Source.Pr, "main", "creator", "Creator"), "Repo", "https://example.com/pr")], true, []);
+        using var client = factory.CreateClient();
+        var at = DateTimeOffset.UtcNow;
+        var old = new ReviewRun(Guid.NewGuid(), pr, "old", ReviewKind.Full, at.AddMinutes(-2), at, false, []);
+        await factory.Store.SaveRunAsync(old, ct);
+        await factory.Store.SaveRunAsync(old with { Id = Guid.NewGuid(), HeadSha = factory.Source.Pr.SourceCommitSha, StartedAt = at, Success = true }, ct);
+
+        var attention = (await client.GetFromJsonAsync<RunWorklistResponse>("/reviews/history?attentionOnly=true", ct))!;
+        Assert.Empty(attention.Items);
+        Assert.False(attention.HasMore);
+        var all = (await client.GetFromJsonAsync<RunWorklistResponse>("/reviews/history", ct))!;
+        Assert.Equal(2, all.Items.Count);
+        Assert.Contains(all.Items, i => i.Run.RunId == old.Id && !i.NeedsAttention);
+    }
+
+    [Theory]
+    [InlineData(PullRequestState.Completed)]
+    [InlineData(PullRequestState.Abandoned)]
+    public async Task Closed_pr_is_filtered_from_attention_but_keeps_labeled_history(PullRequestState state)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var factory = new ReviewForgeFactory().WithoutWorkers();
+        var pr = new PrKey("org", "project", "repo", 42);
+        factory.Source.PullRequestMetadata[pr] = new(pr, "Historical PR title", "Repository", "https://example.com/pr", "head", state);
+        using var client = factory.CreateClient();
+        await factory.Store.SaveRunAsync(new(Guid.NewGuid(), pr, "head", ReviewKind.Full, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, true,
+            [new("key", "rule", "warning", "Title", "a.cs", 1, null, FindingJson: "{}")], Pipeline: "ReviewDraft"), ct);
+
+        var attention = (await client.GetFromJsonAsync<RunWorklistResponse>("/reviews/history?attentionOnly=true", ct))!;
+        Assert.Empty(attention.Items);
+        Assert.False(attention.HasMore);
+        var history = (await client.GetFromJsonAsync<RunWorklistResponse>("/reviews/history", ct))!;
+        var item = Assert.Single(history.Items);
+        Assert.Equal(state, item.PullRequestState);
+        Assert.Equal("Historical PR title", item.Title);
+        Assert.Equal("Repository", item.RepositoryName);
+        Assert.False(item.NeedsAttention);
+    }
+
+    [Fact]
     public async Task History_is_inventory_independent_and_scoped_by_full_identity()
     {
         using var factory = new ReviewForgeFactory().WithoutWorkers();

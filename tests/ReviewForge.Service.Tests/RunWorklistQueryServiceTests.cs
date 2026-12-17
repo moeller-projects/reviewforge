@@ -205,6 +205,62 @@ public sealed class RunWorklistQueryServiceTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task Head_filter_precedes_pagination_and_scans_past_superseded_candidates(bool sqlite)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var path = Path.Combine(Path.GetTempPath(), $"worklist-heads-{Guid.NewGuid():N}.db");
+        var connection = $"Data Source={path};Pooling=False";
+        try
+        {
+            var pr = new PrKey("org", "project", "repo", 42);
+            var source = new FakePullRequestSource();
+            source.Inventory = new([new(new(pr, source.Pr, "main", "creator", "Creator"), "Repo", "https://example.com/pr")], true, []);
+            using var cache = new DashboardInventoryCache(source, TimeProvider.System);
+            if (sqlite) await new SqliteDatabaseInitializer(connection).InitializeAsync(ct);
+            IFindingStore store = sqlite ? new SqliteFindingStore(connection) : new FakeFindingStore();
+            var at = DateTimeOffset.UtcNow.AddDays(-1);
+            var currentDraft = new ReviewRun(Guid.NewGuid(), pr, source.Pr.SourceCommitSha.ToUpperInvariant(), ReviewKind.Full,
+                at, at.AddMinutes(1), true,
+                [new("key", "rule", "warning", "Title", "a.cs", 1, null, FindingJson: "{}")], Pipeline: "ReviewDraft");
+            var currentFailure = currentDraft with { Id = Guid.NewGuid(), StartedAt = at.AddMinutes(2), Success = false, Findings = [] };
+            await store.SaveRunAsync(currentDraft, ct);
+            await store.SaveRunAsync(currentFailure, ct);
+            for (var i = 0; i < 105; i++)
+                await store.SaveRunAsync(currentFailure with { Id = Guid.NewGuid(), HeadSha = "superseded", StartedAt = at.AddMinutes(i + 10) }, ct);
+            var clean = currentFailure with { Id = Guid.NewGuid(), StartedAt = at.AddMinutes(200), Success = true };
+            await store.SaveRunAsync(clean, ct);
+            var queue = new InMemoryReviewQueue();
+            var active = new ReviewRequest(Guid.NewGuid(), pr, at.AddMinutes(201), HeadSha: "superseded");
+            Assert.True(queue.TryEnqueue(active).Accepted);
+            var service = new RunWorklistQueryService(cache, new RunTracker(), queue, new InFlightClaims(), (IRunHistoryStore)store, TimeProvider.System);
+
+            var first = await service.GetAsync(0, 1, pr, true, ct);
+            Assert.Equal(active.RunId, Assert.Single(first.Items).Run.RunId);
+            Assert.True(first.HasMore);
+            var second = await service.GetAsync(1, 1, pr, true, ct);
+            Assert.Equal(currentFailure.Id, Assert.Single(second.Items).Run.RunId);
+            Assert.True(second.HasMore);
+            var third = await service.GetAsync(2, 1, pr, true, ct);
+            Assert.Equal(currentDraft.Id, Assert.Single(third.Items).Run.RunId);
+            Assert.Equal(1, third.Items[0].PendingDecisions);
+            Assert.Equal(source.Pr.SourceCommitSha, third.Items[0].CurrentHeadSha);
+            Assert.False(third.HasMore);
+            var empty = await service.GetAsync(3, 1, pr, true, ct);
+            Assert.Empty(empty.Items);
+            Assert.False(empty.HasMore);
+            var all = await service.GetAsync(0, 100, pr, false, ct);
+            Assert.Contains(all.Items, i => i.Run.HeadSha == "superseded" && i.Run.State == RunState.Failed && !i.NeedsAttention);
+            Assert.Contains(all.Items, i => i.Run.RunId == clean.Id);
+        }
+        finally
+        {
+            foreach (var suffix in new[] { "", "-wal", "-shm" }) File.Delete(path + suffix);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task Global_pending_snapshot_is_bounded_without_inventory_keys(bool sqlite)
     {
         var ct = TestContext.Current.CancellationToken;

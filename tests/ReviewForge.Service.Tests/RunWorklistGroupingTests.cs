@@ -23,6 +23,19 @@ public sealed class RunWorklistGroupingTests
     }
 
     [Fact]
+    public void All_recent_sorts_prs_by_newest_observed_run_not_attention_priority()
+    {
+        var oldAttention = Item("0001", Now.AddHours(-2)) with { PendingDecisions = 1 };
+        var newestClean = Item("0001", Now) with { Pr = Key with { PrId = 43 } };
+        var recentAttention = Item("0001", Now.AddHours(-1)) with { Pr = Key with { PrId = 44 }, ApprovedUnpublished = 1 };
+
+        var all = RunWorklistGrouping.Group([oldAttention, newestClean, recentAttention], false);
+        Assert.Equal([newestClean.Pr, recentAttention.Pr, oldAttention.Pr], all.Select(g => g.Pr));
+        var attention = RunWorklistGrouping.Group([oldAttention, newestClean, recentAttention], true);
+        Assert.Equal([recentAttention.Pr, oldAttention.Pr], attention.Select(g => g.Pr));
+    }
+
+    [Fact]
     public void Full_pr_identity_prevents_cross_repository_project_and_organization_collisions()
     {
         var row = Item("head", Now);
@@ -63,9 +76,57 @@ public sealed class RunWorklistGroupingTests
     public void Attention_distinguishes_execution_from_human_decisions(
         RunState state, RunKind kind, int pending, int approved, bool expected)
     {
-        var item = Item("head", Now);
+        var item = Item("0001", Now);
         item = item with { Run = item.Run with { State = state, Kind = kind }, PendingDecisions = pending, ApprovedUnpublished = approved };
         Assert.Equal(expected, item.NeedsAttention);
+    }
+
+    [Theory]
+    [InlineData(RunState.Failed, "old", "current", false)]
+    [InlineData(RunState.Completed, "old", "current", false)]
+    [InlineData(RunState.Queued, "old", "current", true)]
+    [InlineData(RunState.Running, "old", "current", true)]
+    [InlineData(null, "old", "current", true)]
+    [InlineData(RunState.Completed, "HEAD", "head", true)]
+    [InlineData(RunState.Completed, "head", null, true)]
+    [InlineData(RunState.Completed, "head", " ", true)]
+    [InlineData(RunState.Completed, null, "current", true)]
+    [InlineData(RunState.Failed, null, null, true)]
+    public void Attention_ignores_superseded_terminal_work_but_not_active_or_unknown_heads(
+        RunState? state, string? head, string? currentHead, bool expected)
+    {
+        var item = Item(head, Now) with { CurrentHeadSha = currentHead, PendingDecisions = 1, ApprovedUnpublished = 1 };
+        item = item with { Run = item.Run with { State = state, IsIncomplete = state is null } };
+
+        Assert.Equal(expected, item.NeedsAttention);
+        Assert.Equal(expected, RunWorklistGrouping.Group([item], true).Count == 1);
+    }
+
+    [Fact]
+    public void Superseded_pending_draft_is_history_not_attention_even_without_a_current_head_run()
+    {
+        var old = Item("old", Now) with { PendingDecisions = 2 };
+
+        Assert.Empty(RunWorklistGrouping.Group([old], true));
+        var revision = Assert.Single(Assert.Single(RunWorklistGrouping.Group([old], false)).Revisions);
+        Assert.False(revision.NeedsAttention);
+        Assert.False(revision.InitiallyExpanded);
+        Assert.Equal(old.Run.RunId, Assert.Single(revision.Runs).Run.RunId);
+    }
+
+    [Theory]
+    [InlineData(PullRequestState.Completed, RunState.Completed)]
+    [InlineData(PullRequestState.Completed, RunState.Failed)]
+    [InlineData(PullRequestState.Completed, RunState.Queued)]
+    [InlineData(PullRequestState.Abandoned, RunState.Running)]
+    [InlineData(PullRequestState.Abandoned, null)]
+    public void Closed_pr_state_suppresses_attention_without_hiding_history(PullRequestState prState, RunState? state)
+    {
+        var item = Item("0001", Now) with { PullRequestState = prState, PendingDecisions = 1, ApprovedUnpublished = 1 };
+        item = item with { Run = item.Run with { State = state, IsIncomplete = state is null } };
+        Assert.False(item.NeedsAttention);
+        Assert.Empty(RunWorklistGrouping.Group([item], true));
+        Assert.Single(RunWorklistGrouping.Group([item], false));
     }
 
     [Fact]

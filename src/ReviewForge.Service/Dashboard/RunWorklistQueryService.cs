@@ -17,9 +17,10 @@ public sealed record DiscoverySweepSummary(DateTimeOffset CompletedAt, int Enque
     int Posted, int Observed, int Confirmed, int Unresolved, int Busy, int Failed,
     IReadOnlyList<DiscoveryRecoveryRow> Recoveries, int RemainingRecoveries);
 
-/// <summary>Durable global history with bounded operational overlays. Source inventory enriches
-/// rows only; missing/closed PR metadata never removes a run. Offset is capped at 10,000 to bound
-/// reconciliation work; each database page contains at most 100 scalar summaries.</summary>
+/// <summary>Durable history with bounded operational overlays and optional source enrichment.
+/// Confirmed closed PRs and superseded terminal runs do not need attention; unknown metadata
+/// never proves closure. History remains accessible. Offset is capped at 10,000; each database
+/// page contains at most 100 scalar summaries, and metadata batches have a shared time budget.</summary>
 public sealed class RunWorklistQueryService(DashboardInventoryCache inventory, RunTracker tracker,
     IReviewQueue queue, InFlightClaims claims, IRunHistoryStore store, TimeProvider clock, DiscoveryService? discovery = null)
 {
@@ -77,11 +78,38 @@ public sealed class RunWorklistQueryService(DashboardInventoryCache inventory, R
                 }, Findings: prior?.Findings, PendingDecisions: prior?.PendingDecisions, ApprovedUnpublished: prior?.ApprovedUnpublished);
             }
         }
-        RunWorklistItem[] Ordered() => rows.Values.Where(i => !attentionOnly || i.NeedsAttention)
+        var metadata = cached.Inventory.Candidates.GroupBy(p => p.Candidate.Key).ToDictionary(g => g.Key,
+            g => (PullRequestMetadata?)new PullRequestMetadata(g.Key, g.First().Candidate.Pr.Title,
+                g.First().RepositoryName, g.First().BrowserUrl, g.First().Candidate.Pr.SourceCommitSha, PullRequestState.Active));
+        var warnings = new HashSet<string>(cached.Inventory.SourceWarnings);
+        var metadataDeadline = clock.GetUtcNow() + DashboardInventoryCache.MetadataTimeout;
+        async Task EnrichMissingMetadataAsync()
+        {
+            var missing = rows.Values.Select(i => i.Pr).Distinct().Where(key => !metadata.ContainsKey(key)).ToArray();
+            if (missing.Length == 0) return;
+            if (clock.GetUtcNow() >= metadataDeadline)
+            {
+                foreach (var key in missing) metadata[key] = null;
+                warnings.Add("PR metadata lookup budget reached; unchecked PR statuses remain unknown.");
+                return;
+            }
+            var lookups = await Task.WhenAll(missing.Select(async key =>
+                (Key: key, Result: await inventory.GetPullRequestMetadataAsync(key, ct).ConfigureAwait(false)))).ConfigureAwait(false);
+            foreach (var lookup in lookups)
+            {
+                metadata[lookup.Key] = lookup.Result.Metadata;
+                if (lookup.Result.Warning is { } warning) warnings.Add(warning);
+            }
+        }
+        RunWorklistItem[] Ordered() => rows.Values.Select(i => metadata.GetValueOrDefault(i.Pr) is { } p
+                ? i with { Title = p.Title, RepositoryName = p.RepositoryName, BrowserUrl = p.BrowserUrl,
+                    CurrentHeadSha = p.HeadSha, PullRequestState = p.State }
+                : i)
+            .Where(i => !attentionOnly || i.NeedsAttention)
             .OrderByDescending(i => i.ObservedAt).ThenByDescending(i => i.Run.RunId.ToString("D"), StringComparer.Ordinal).ToArray();
 
         // Start at the beginning so inserted live runs and terminal corrections cannot create
-        // duplicate/gapped pages. Attention is filtered IN SQL, not in an arbitrary recent window.
+        // duplicate/gapped pages. SQL selects candidates; lifecycle/head filtering precedes paging here.
         var durableOffset = 0;
         bool durableHasMore;
         RunWorklistItem[] ordered;
@@ -104,6 +132,7 @@ public sealed class RunWorklistQueryService(DashboardInventoryCache inventory, R
             durableOffset += page.Items.Count;
             durableHasMore = page.HasMore;
             Overlay();
+            await EnrichMissingMetadataAsync().ConfigureAwait(false);
             ordered = Ordered();
             // A tracker may move chronology backwards (enqueue precedes durable start).
             // Continue until even the lookahead sorts ahead of the unread durable tail.
@@ -117,15 +146,11 @@ public sealed class RunWorklistQueryService(DashboardInventoryCache inventory, R
             }
         } while (durableHasMore && !prefixComplete);
 
-        var metadata = cached.Inventory.Candidates.GroupBy(p => p.Candidate.Key).ToDictionary(g => g.Key, g => g.First());
-        var items = ordered.Skip(offset).Take(count).Select(i => metadata.TryGetValue(i.Pr, out var p)
-            ? i with { Title = p.Candidate.Pr.Title, RepositoryName = p.RepositoryName, BrowserUrl = p.BrowserUrl, CurrentHeadSha = p.Candidate.Pr.SourceCommitSha }
-            : i).ToArray();
-        var warnings = cached.Inventory.SourceWarnings.ToList();
+        var items = ordered.Skip(offset).Take(count).ToArray();
         if (cached.RefreshFailed) warnings.Add("Inventory refresh failed; showing stale source metadata.");
         if (pending.Count == 1000) warnings.Add("Pending queue snapshot reached its bound; additional queued runs may be omitted.");
         return new(items, durableHasMore || ordered.Length > offset + count, offset, count, clock.GetUtcNow(),
-            cached.FetchedAt, cached.IsStale, cached.Inventory.IsComplete, warnings)
+            cached.FetchedAt, cached.IsStale, cached.Inventory.IsComplete, warnings.ToArray())
         {
             Discovery = RecoverySummary(),
         };

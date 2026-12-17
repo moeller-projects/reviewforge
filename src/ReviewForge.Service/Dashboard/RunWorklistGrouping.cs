@@ -9,10 +9,16 @@ public sealed record RunWorklistItem(PrKey Pr, DashboardRun Run,
     string? CurrentHeadSha = null, FindingObservationCounts? Findings = null,
     int? PendingDecisions = null, int? ApprovedUnpublished = null)
 {
-    public bool NeedsAttention => Run.State is RunState.Queued or RunState.Running or RunState.Failed
+    public PullRequestState PullRequestState { get; init; }
+    public bool IsPullRequestClosed => PullRequestState is PullRequestState.Completed or PullRequestState.Abandoned;
+    public bool? IsCurrentHead => string.IsNullOrWhiteSpace(Run.HeadSha) || string.IsNullOrWhiteSpace(CurrentHeadSha)
+        ? null : string.Equals(Run.HeadSha, CurrentHeadSha, StringComparison.OrdinalIgnoreCase);
+
+    public bool NeedsAttention => !IsPullRequestClosed && (Run.State is RunState.Queued or RunState.Running
         || (Run.State is null && (Run.IsClaimed || Run.IsPending || Run.IsIncomplete))
-        || (Run.Kind == RunKind.ReviewDraft && Run.State == RunState.Completed
-            && (PendingDecisions > 0 || ApprovedUnpublished > 0));
+        || (IsCurrentHead != false && (Run.State == RunState.Failed
+            || (Run.Kind == RunKind.ReviewDraft && Run.State == RunState.Completed
+                && (PendingDecisions > 0 || ApprovedUnpublished > 0)))));
 
     public DateTimeOffset? ObservedAt => Run.EnqueuedAt ?? Run.StartedAt ?? Run.UpdatedAt ?? Run.CompletedAt;
 }
@@ -29,6 +35,7 @@ public sealed record RunWorklistPrGroup(PrKey Pr, string? Title, string? Reposit
 {
     public bool NeedsAttention => Revisions.Any(r => r.NeedsAttention);
     public DateTimeOffset? LastObservedAt => Revisions.FirstOrDefault()?.LastObservedAt;
+    public PullRequestState PullRequestState => Revisions[0].Runs[0].PullRequestState;
 }
 
 /// <summary>Presentation grouping only. Revision ordering is newest OBSERVED run chronology,
@@ -54,7 +61,7 @@ public static class RunWorklistGrouping
                 ordered.Select(i => i.RepositoryName).FirstOrDefault(t => !string.IsNullOrWhiteSpace(t)),
                 ordered.Select(i => i.BrowserUrl).FirstOrDefault(t => !string.IsNullOrWhiteSpace(t)), revisions);
         }).Where(g => !attentionOnly || g.NeedsAttention)
-        .OrderByDescending(g => g.NeedsAttention).ThenByDescending(g => g.LastObservedAt)
+        .OrderByDescending(g => g.LastObservedAt)
         .ThenBy(g => g.Pr.Org, StringComparer.Ordinal).ThenBy(g => g.Pr.Project, StringComparer.Ordinal)
         .ThenBy(g => g.Pr.RepositoryId, StringComparer.Ordinal).ThenBy(g => g.Pr.PrId).ToArray();
 }
