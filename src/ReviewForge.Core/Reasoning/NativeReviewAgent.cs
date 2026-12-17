@@ -70,6 +70,7 @@ public sealed class NativeReviewAgent(
     IChatClientFactory chatClientFactory,
     AgentOptions? options = null,
     ILogger<NativeReviewAgent>? logger = null,
+    ExternalRepositoryTools? externalRepositories = null,
     IAgentTraceWriter? traceWriter = null)
 {
     private readonly ILogger<NativeReviewAgent>? _Logger = logger;
@@ -87,7 +88,7 @@ public sealed class NativeReviewAgent(
 
     private ChatClientAgent BuildAgent(AgentRunRequest request, AgentTokenUsage usage, out HashLineEditor? editor)
     {
-        var toolSet = NativeAgentToolSet.Create(request, _Options);
+        var toolSet = NativeAgentToolSet.Create(request, _Options, externalRepositories);
         editor = toolSet.Editor;
         var effectiveTier = EffectiveTier(request);
         var maxToolRounds = request.VerificationOptions?.MaxToolRounds ?? request.MaxToolRoundsOverride ?? _Options.MaxToolRounds;

@@ -20,7 +20,8 @@ public sealed record PullRequest(
     bool IsDraft,
     string CreatorId,
     string CreatorName,
-    string? SourceRefName = null);  // "refs/heads/feature/x" — null when the provider doesn't expose it
+    string? SourceRefName = null, // "refs/heads/feature/x" — null when the provider doesn't expose it
+    string? RepositoryId = null); // Canonical provider identity, independent of submitted names/renames
 
 [ExcludeFromCodeCoverage]
 public sealed record WorkItem(

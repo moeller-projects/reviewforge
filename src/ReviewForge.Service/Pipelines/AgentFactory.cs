@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Options;
+using ReviewForge.Core.Domain;
 using ReviewForge.Core.Ports;
 using ReviewForge.Core.Reasoning;
 
@@ -8,12 +9,13 @@ public sealed class AgentFactory(
     IChatClientFactory chatClientFactory,
     IOptions<ReviewOptions> options,
     ILoggerFactory loggerFactory,
+    IExternalRepositoryCache? externalRepositories = null,
     IAgentTraceWriter? traceWriter = null)
 {
-    public NativeReviewAgent Create()
+    public NativeReviewAgent Create(PrKey? currentPr = null, Func<string?>? canonicalRepositoryId = null)
     {
         var review = options.Value;
-        return new NativeReviewAgent(chatClientFactory, new AgentOptions
+        var agentOptions = new AgentOptions
         {
             CompactionTokenThreshold = review.CompactionTokenThreshold,
             MaxToolRounds = review.MaxToolRounds,
@@ -22,6 +24,10 @@ public sealed class AgentFactory(
             DebugLogging = review.AgentDebugLogging,
             GrepMaxMs = review.GrepMaxMs,
             GrepMaxLines = review.GrepMaxLines,
-        }, loggerFactory.CreateLogger<NativeReviewAgent>(), traceWriter);
+        };
+        return new NativeReviewAgent(chatClientFactory, agentOptions, loggerFactory.CreateLogger<NativeReviewAgent>(),
+            externalRepositories: externalRepositories is not null && currentPr is not null
+                ? new ExternalRepositoryTools(externalRepositories, currentPr, agentOptions, canonicalRepositoryId) : null,
+            traceWriter: traceWriter);
     }
 }

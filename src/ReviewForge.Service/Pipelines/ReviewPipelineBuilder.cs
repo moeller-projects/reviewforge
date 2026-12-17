@@ -42,7 +42,8 @@ public sealed class ReviewPipelineBuilder(
         if (kind == RunKind.Resolve)
             resolveContextInitializer.Initialize(request, context);
 
-        var build = new PipelineBuildContext(definition, request, agentFactory.Create());
+        var build = new PipelineBuildContext(definition, request, agentFactory.Create(request.Pr,
+            () => context.Fetch.PullRequest?.RepositoryId));
         var stages = definition.Stages.Select(id =>
         {
             var stage = stageCatalog.Create(id, build);

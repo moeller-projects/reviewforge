@@ -1,12 +1,14 @@
 using Microsoft.Extensions.AI;
 using ReviewForge.Core.Editing;
+using ReviewForge.Core.Templates;
 
 namespace ReviewForge.Core.Reasoning;
 
 /// <summary>Pass-local tool bindings and instructions; the fix result retains this exact editor.</summary>
 internal sealed record NativeAgentToolSet(string Instructions, IList<AITool> Tools, HashLineEditor? Editor)
 {
-    public static NativeAgentToolSet Create(AgentRunRequest request, AgentOptions options)
+    public static NativeAgentToolSet Create(AgentRunRequest request, AgentOptions options,
+        ExternalRepositoryTools? externalRepositories = null)
     {
         HashLineEditor? editor = null;
         var tools = new List<AITool>();
@@ -18,6 +20,14 @@ internal sealed record NativeAgentToolSet(string Instructions, IList<AITool> Too
             ToolProfile.Verification => FindingsVerifierPrompt.System,
             _ => throw new ArgumentOutOfRangeException(nameof(request.Profile)),
         };
+
+        if (externalRepositories is not null)
+        {
+            instructions += "\n" + ScribanTextTemplateRenderer.Default.Render("Prompts/external-repositories-instructions");
+            tools.Add(AIFunctionFactory.Create(externalRepositories.List, "external_repo_list"));
+            tools.Add(AIFunctionFactory.Create(externalRepositories.ReadFile, "external_repo_read_file"));
+            tools.Add(AIFunctionFactory.Create(externalRepositories.Grep, "external_repo_grep"));
+        }
 
         if (request.Profile == ToolProfile.Fix)
         {
