@@ -1,0 +1,62 @@
+{
+  "name": "ReviewForge",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": "."
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/node:2.1.2": {
+      "version": "24",
+      "nodeGypDependencies": false,
+      "pnpmVersion": "none"
+    }
+  },
+  "remoteUser": "vscode",
+  "updateRemoteUserUID": true,
+  "mounts": [
+    "source=reviewforge-nuget-${devcontainerId},target=/home/vscode/.nuget/packages,type=volume",
+    "source=reviewforge-work-${devcontainerId},target=/home/vscode/.local/share/reviewforge,type=volume",
+    "source=reviewforge-db-${devcontainerId},target=${containerWorkspaceFolder}/src/ReviewForge.Service/work,type=volume",
+    "source=reviewforge-usersecrets-${devcontainerId},target=/home/vscode/.microsoft/usersecrets,type=volume"
+  ],
+  "containerEnv": {
+    "DOTNET_NOLOGO": "1",
+    "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+    "DOTNET_ENVIRONMENT": "Development",
+    "Workspace__WorkDir": "/home/vscode/.local/share/reviewforge",
+    "SSL_CERT_DIR": "/home/vscode/.aspnet/dev-certs/trust:/usr/lib/ssl/certs",
+    "NODE_EXTRA_CA_CERTS": "/home/vscode/.aspnet/dev-certs/reviewforge.pem"
+  },
+  "remoteEnv": {
+    "REVIEWFORGE_ADO_PAT": "${localEnv:REVIEWFORGE_ADO_PAT}",
+    "REVIEWFORGE_API_KEYS": "${localEnv:REVIEWFORGE_API_KEYS}",
+    "OPENAI_API_KEY": "${localEnv:OPENAI_API_KEY}",
+    "PATH": "${containerEnv:PATH}:/home/vscode/.aspire/bin:/home/vscode/.dotnet/tools"
+  },
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "postStartCommand": "bash .devcontainer/post-start.sh",
+  "waitFor": "postStartCommand",
+  "forwardPorts": [9090, 17091],
+  "portsAttributes": {
+    "9090": {
+      "label": "ReviewForge (HTTPS)",
+      "protocol": "https",
+      "requireLocalPort": true
+    },
+    "17091": {
+      "label": "Aspire dashboard (HTTPS)",
+      "protocol": "https",
+      "requireLocalPort": true
+    }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-dotnettools.csdevkit",
+        "ms-vscode.powershell",
+        "tamasfe.even-better-toml",
+        "microsoft-aspire.aspire-vscode"
+      ]
+    }
+  }
+}

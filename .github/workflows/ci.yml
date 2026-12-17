@@ -24,12 +24,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Test dev container scripts
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash .devcontainer/test.sh
+
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "11.0.x"
 
-      # AppHost uses the CLI bundle; keep this version aligned with Aspire.Hosting.AppHost.
+      # AppHost uses the CLI bundle; keep this version aligned with Aspire.Hosting.AppHost
+      # and .devcontainer/post-create.sh. Linux gate commands also live in .devcontainer/run-ci-checks.sh.
       - name: Install Aspire CLI (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
