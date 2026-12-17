@@ -37,6 +37,7 @@ and change votes. Resolve can push commits when enabled.
 For contributors and coding agents:
 
 - [Development](development.md): project layout, local workflow, tests, and extension seams.
+- [Dev container](development.md#dev-container): VS Code/Linux-WSL toolchain, HTTPS, credentials, and state.
 - [Large-component refactoring analysis](plans/large-component-refactoring-draft.md): source-backed candidates and safety constraints.
 - [Refactoring execution plan](plans/large-component-refactoring-execution.md) and [ledger](plans/large-component-refactoring-progress.md): ten implemented candidate layers, static reviews, and passing integrated Windows build/test evidence.
 - [AGENTS.md](../AGENTS.md): mandatory repository constraints for coding agents.

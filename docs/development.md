@@ -65,6 +65,154 @@ dotnet build
 dotnet run --project src/ReviewForge.Service
 ```
 
+### Dev container
+
+The initial target is VS Code with Docker on Linux, or VS Code opened **through WSL**
+with the repository in its Linux filesystem. Install the VS Code Dev Containers extension
+on the host, then choose **Dev Containers: Reopen in Container**. Docker Desktop's WSL
+backend alone does not put a Windows-opened workspace inside WSL.
+
+The development image pins a stable .NET 11 SDK image (including PowerShell) by digest
+and installs Node 24, Aspire CLI and matching global EF tooling. The Node Feature implementation
+is also pinned by the CLI-generated `devcontainer-lock.json`. Post-create performs a locked
+restore and Release warning-as-error build; post-start creates/trusts the development
+certificate. Neither step starts the Service or needs application credentials. Setup
+failures stop the lifecycle command rather than silently skipping a prerequisite.
+
+This is a development toolchain, not the production container. Production Dockerfile and
+Compose security constraints are unchanged. No Docker socket, nested Docker daemon or
+agent CLI is installed by this configuration. Rider and Codespaces are not yet validated;
+in particular, Codespaces cannot reuse ordinary laptop bind mounts. Headless Podman validation
+has exercised image build, lifecycle scripts, Linux gates, in-container Service/Aspire HTTPS,
+and named-volume reuse by a fresh container. IDE forwarding and the fresh-clone **Reopen in
+Container** workflow remain unverified. Native Windows Podman cold-start also stalled in the
+Dev Containers CLI after creating the container; rerunning against that container completed
+setup. See the [verification record](plans/dev-container-progress.md#podman-verification) for limits.
+
+#### Private settings and credentials
+
+The container selects `Development`, so private non-secret settings belong in the
+Git-ignored `src/ReviewForge.Service/config.Development.toml`. Configure the real ADO
+organization/project and an available model as described in [local setup](../README.md#run-it).
+`Workspace__WorkDir` keeps checkout source outside the project so SDK globs cannot compile
+reviewed repositories into the Service. A separate volume covers the shipped SQLite path
+under `src/ReviewForge.Service/work`; changing database paths can bypass it. No global
+connection-string override is set, so configuration tests can still select their fixture TOML.
+
+For a plain Service run, either set `REVIEWFORGE_ADO_PAT`, `REVIEWFORGE_API_KEYS` and, for
+the OpenAI provider, `OPENAI_API_KEY` privately in the container terminal, or export them
+on the Linux/WSL host **before launching VS Code**. The configuration passes only those
+credential variables through `remoteEnv`; restart VS Code after changing its host
+process environment. Do not put credential values in `devcontainer.json`, TOML, dotfiles
+committed to Git, or shell history. Do not dump the full container environment or configuration.
+An unset host key does not enable unauthenticated access; API-key validation remains enabled.
+
+For Aspire, configure all three `Parameters:*` user-secrets using the [Aspire workflow](#aspire)
+inside the container. Its user-secrets directory is a private development-state volume,
+not an encrypted secret store. The plain Service does not read AppHost user-secrets.
+Do not share this volume or point the container at a deployed database.
+
+For the shipped Codex provider, provision `/home/vscode/.codex/auth.json` privately inside
+the container, or opt in to sharing host credentials:
+
+1. On the Linux/WSL host, ensure `$HOME/.codex` exists and contains the intended credentials.
+2. Add this entry to the local `mounts` array in `.devcontainer/devcontainer.json`, then
+   rebuild the container. Keep this machine-specific customization out of commits:
+
+   ```json
+   "source=${localEnv:HOME}/.codex,target=/home/vscode/.codex,type=bind"
+   ```
+
+3. Check that the container user can write that directory without changing host ownership.
+   Mount the **directory**, read-write, never just `auth.json`: refresh uses temporary-file
+   creation and atomic replacement. Do not exercise a real token refresh merely as a setup test.
+
+There is no host credential mount or host-directory creation in the default configuration.
+A container-local Codex login is lost on rebuild unless you arrange private persistence.
+Every process running as the developer user can access shared credentials; this is not
+an isolation boundary for untrusted coding agents. Install optional agent CLIs per developer.
+
+#### HTTPS and running
+
+After supplying private configuration and credentials, start **one** launch path:
+
+```bash
+dotnet run --project src/ReviewForge.Service
+# Or, after configuring AppHost user-secrets:
+# dotnet run --project src/ReviewForge.AppHost
+```
+
+Ports 9090 (Service) and 17091 (Aspire dashboard) are explicitly forwarded as HTTPS.
+VS Code requires those same local ports; stop a conflicting local instance rather than
+silently accepting a different origin. Aspire's internal telemetry/resource-service ports
+are not explicitly forwarded. Check readiness from a container terminal:
+
+```bash
+curl --fail --silent --show-error https://localhost:9090/health
+```
+
+`SSL_CERT_DIR` includes the generated certificate's OpenSSL trust directory. Post-start
+also exports a public PEM for Node via `NODE_EXTRA_CA_CERTS`; Node's system-CA mode did
+not accept the colon-separated directory list in validation. Trust errors must be fixed, not bypassed with
+`curl -k`, disabled Node TLS verification, or ignored lifecycle failures.
+
+The host browser has a separate trust store and may show a certificate warning. To trust
+this container's certificate on the host, export **only the public certificate**, copy it
+out, and import it using the host OS/browser's trust procedure:
+
+```bash
+dotnet dev-certs https --export-path /tmp/reviewforge-dev-ca.pem --format PEM
+```
+
+Do not export a private key for this step. Rebuilding can create a different certificate,
+requiring host trust again. Reusing the host's PFX is not a supported mode yet; selecting
+the same certificate for both Aspire and its Service still needs verification.
+
+Starting the Service does not authorize real PR writes. The shipped TOML schedules
+background discovery; private settings and retained queue rows can authorize work even
+when your manual submission is a draft. Use an isolated test organization/repository,
+check discovery/Resolve policy before adding live credentials, and never reuse production state.
+
+#### Checks, persistence and reset
+
+From the repository root inside the container:
+
+```bash
+bash .devcontainer/run-ci-checks.sh
+```
+
+This runs the Linux CI gate commands: locked restore, transitive vulnerability audit,
+Node dashboard tests, Release warning-as-error build, and per-project tests with
+`-p:CollectCoverage=true`. Failed test projects do not prevent the remaining projects
+from running; the command fails if any test project or coverage threshold fails. It does
+not reproduce GitHub artifact publishing or claim that Ubuntu 26.04 is CI's runner image.
+Plain `dotnet test` and the collector-based `build-and-test.ps1` do not activate that
+per-project MSBuild coverage gate on their own.
+
+The lifecycle and gate scripts have a separate hermetic regression check:
+
+```bash
+bash .devcontainer/test.sh
+```
+
+It uses disposable command stubs, not real SDK installs, tests, network calls or credentials;
+it cannot establish container runtime compatibility.
+
+The shared `reviewforge-nuget` volume caches packages. Checkouts and run artifacts live at
+`/home/vscode/.local/share/reviewforge` in `reviewforge-work-<devcontainerId>`; SQLite uses
+`src/ReviewForge.Service/work` in `reviewforge-db-<devcontainerId>`. AppHost secrets live in
+`reviewforge-usersecrets-<devcontainerId>`. The identifier isolates
+worktrees and remains stable across rebuilds. These named volumes are intended to survive
+container recreation on the same Docker daemon, not deletion of that daemon or a Codespace.
+Run only one Service per database volume, including when switching between Service and AppHost.
+
+A normal rebuild should retain these volumes. For a deliberate reset, stop the Service
+and container, identify the exact workspace-scoped volume in Docker, and back up needed
+data before approving its deletion. Deleting the database volume destroys local history;
+deleting the work volume destroys checkouts and run artifacts. Deleting user-secrets
+requires re-entering the Aspire parameters.
+Never delete volumes by a broad prefix, or touch the opt-in host Codex directory during reset.
+
 ### Aspire
 
 Aspire starts the Service with a separate telemetry dashboard. Set its three secret

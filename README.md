@@ -46,6 +46,8 @@ See [comparison behavior and limits](docs/reviews.md#duplicate-discussion-compar
 
 ## Run it
 
+For a container-based toolchain, see [Dev container setup](docs/development.md#dev-container).
+
 For local development, install the SDK selected by [global.json](global.json), currently
 .NET 11.0.100. Run the following from the repository root in Bash; use equivalent environment
 assignments in PowerShell. Replace placeholders before starting.
