@@ -32,7 +32,8 @@ Production Dockerfile/Compose, application behavior and database schema are out 
 - Keep checkouts outside the source tree using `Workspace__WorkDir` and the work volume.
   Mount a separate database volume at `src/ReviewForge.Service/work`, preserving the
   shipped SQLite path. Scope work, database and user-secrets volumes by `devcontainerId`;
-  share only the NuGet cache. Static review rejected a global connection-string override:
+  the review follow-up below also scopes the initially shared NuGet cache. Static review
+  rejected a global connection-string override:
   it would override fixture TOML in `DesignTimeConfigurationTests.Factory_uses_environment_toml_and_anchors_relative_paths_without_creating_a_database`.
   Putting checkouts in the project instead would expose them to SDK source globs. One
   extra volume avoids both problems without application changes or test-environment cleanup.
@@ -131,3 +132,29 @@ Runtime discoveries and limits:
 - HTTPS probes ran inside the container. They do not prove host browser forwarding.
 - Application startup logs can contain dashboard authentication tokens. Logs stayed local;
   diagnostic excerpts were sanitized rather than publishing raw AppHost startup logs.
+
+## Review follow-up: cache isolation and CI regression checks
+
+- F1: change the cache source to `reviewforge-nuget-${devcontainerId}`, preventing separate
+  workspaces with different developer UIDs from reusing package directories owned by one
+  another. Keep the existing directory-entry ownership setup; do not recursively chown
+  another workspace's cache or delete the old shared volume. Changing UID within the same
+  workspace still needs a separate ownership-migration policy, as documented in the guide.
+- F2: run `bash .devcontainer/test.sh` as a Linux-only step immediately after CI checkout.
+  This requires neither Docker nor SDK setup and remains separate from the gate runner
+  that the regression harness itself exercises.
+- Add a hermetic assertion requiring the NuGet mount to include `devcontainerId`. It
+  failed against the shared-cache configuration and passed after the configuration fix;
+  the complete hermetic suite also passed afterward.
+- Targeted Podman verification used two distinct IDs substituted into the actual mount
+  template and remapped the `vscode` UID to 1000 and 1001 in separate disposable containers.
+  Each restored Newtonsoft.Json 13.0.3 and then 13.0.4 into its own cache with the expected
+  file owner, without recursively changing cache contents. Both passed. The old shared
+  `reviewforge-nuget` volume was never mounted or modified by this check.
+- Verification harness setup was corrected to send LF-only stdin from Windows and retain
+  the `vscode` home when remapping UID, matching the intended container-user model. Failed
+  harness attempts did not modify repository code or the existing shared cache.
+- The full application suite and fresh-clone IDE flow were not rerun for this follow-up;
+  the earlier Podman evidence above predates the cache-source change. Execution of the
+  new GitHub Actions step was not part of local verification. No existing user volumes
+  were deleted.
