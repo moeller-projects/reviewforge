@@ -1,4 +1,7 @@
+using System.Text.Json;
 using Bunit;
+using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
 using ReviewForge.Core.Domain;
 using ReviewForge.Service.Components.Dashboard;
 using Xunit;
@@ -29,6 +32,37 @@ public sealed class FindingCommandTests
         Assert.Equal(0, saves.Last().ExpectedVersion);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Opening_another_run_from_findings_respects_unsaved_drafts_and_inflight_saves(bool dirty)
+    {
+        await using var c = new BunitContext(); c.JSInterop.Mode = JSRuntimeMode.Loose;
+        c.Services.AddScoped<DashboardBrowserClient>();
+        var state = new FindingWorkspaceState { FocusedId = "a" };
+        if (dirty) state.Drafts["a"] = new(0, FindingDecisionState.Rejected, "keep this reason") { Dirty = true };
+        var other = new RunWorklistItem(new("org", "project", "repo", 42),
+            new(Guid.NewGuid(), "head", RunKind.ReviewDraft, RunState.Completed), Title: "Another run");
+        var data = new RunWorklistResponse([other], false, 0, 20, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, false, true, []);
+        c.JSInterop.SetupModule("./dashboard-http.js").Setup<DashboardBrowserClient.BrowserHttpResponse>("send", _ => true)
+            .SetResult(new(200, JsonSerializer.SerializeToElement(data)));
+        var view = c.Render<FindingWorkspace>(p => p.Add(x => x.State, state).Add(x => x.Findings, new[] { Row("a") })
+            .Add(x => x.HeadSha, "head").Add(x => x.Submitting, !dirty));
+        var originalUri = c.Services.GetRequiredService<NavigationManager>().Uri;
+        await view.InvokeAsync(() => view.Instance.ExecuteCommand("commands"));
+        view.WaitForAssertion(() => Assert.Single(view.FindAll("[data-palette-run]")));
+        Assert.True(view.Find("[data-palette-run]").HasAttribute("disabled"));
+        Assert.Contains(dirty ? "Save or discard" : "save is in progress", view.Find("[data-palette-run]").GetAttribute("aria-description"));
+        Assert.Equal(originalUri, c.Services.GetRequiredService<NavigationManager>().Uri);
+        state.Drafts.Clear();
+        view.Render(p => p.Add(x => x.Submitting, false));
+        Assert.False(view.Find("[data-palette-run]").HasAttribute("disabled"));
+        view.Find("[data-palette-run]").Click();
+        Assert.EndsWith($"/dashboard/runs/{other.Run.RunId}", c.Services.GetRequiredService<NavigationManager>().Uri);
+        Assert.Empty(view.FindAll("dialog"));
+        Assert.All(c.JSInterop.Invocations.Where(i => i.Identifier == "send"), i => Assert.Equal("GET", i.Arguments[1]));
+    }
+
     [Fact]
     public async Task Navigation_bounds_and_search_preserve_identity_without_selection()
     {
@@ -54,6 +88,9 @@ public sealed class FindingCommandTests
     public async Task Searchable_palette_preferences_and_guarded_commands_share_handlers()
     {
         await using var c = new BunitContext(); c.JSInterop.Mode = JSRuntimeMode.Loose;
+        c.Services.AddScoped<DashboardBrowserClient>();
+        c.JSInterop.SetupModule("./dashboard-http.js").Setup<DashboardBrowserClient.BrowserHttpResponse>("send", _ => true)
+            .SetResult(new(503, null));
         var state = new FindingWorkspaceState { FocusedId = "a" };
         var view = c.Render<FindingWorkspace>(p => p.Add(x => x.State, state).Add(x => x.Findings, new[] { Row("a"), Row("b") }).Add(x => x.HeadSha, "head"));
         view.Find(".command-help").Click();
@@ -61,7 +98,7 @@ public sealed class FindingCommandTests
         view.Find("[aria-label='Single-letter shortcuts']").Change(true);
         view.Find("[aria-label='Advance after saving']").Change(false);
         Assert.False(state.Advance);
-        view.Find("[aria-label='Find a command']").Input("next finding");
+        view.Find("[data-palette-search]").Input("next finding");
         view.Find("[data-palette-command='next']").Click();
         Assert.Equal("b", state.FocusedId);
         Assert.Empty(view.FindAll("dialog"));

@@ -154,6 +154,8 @@ dt { color: var(--rf-muted); } dd { margin: 0; }
 .command-palette { padding: 24px; }
 .command-list { display: grid; gap: 6px; margin: 16px 0; max-height: 45dvh; overflow: auto; }
 .command-list button { display: flex; justify-content: space-between; gap: 12px; text-align: left; }
+.command-list [data-run-group] { display: grid; gap: 6px; }
+.command-list [data-run-group] h3 { margin: 12px 0 2px; font-size: 1rem; }
 .command-list small { display: block; color: var(--rf-muted); }
 .workbench-dialog > label, .finding-details-dialog > label { display: block; margin: 16px 24px; }
 .rejection-composer textarea { min-width: 0; }

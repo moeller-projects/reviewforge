@@ -1,4 +1,5 @@
 using Bunit;
+using Microsoft.Extensions.DependencyInjection;
 using ReviewForge.Core.Domain;
 using ReviewForge.Service.Components.Dashboard;
 using Xunit;
@@ -14,7 +15,10 @@ public sealed class FindingWorkspaceTests
     private static BunitContext Context()
     {
         var c = new BunitContext();
+        c.Services.AddScoped<DashboardBrowserClient>();
         c.JSInterop.Mode = JSRuntimeMode.Loose;
+        c.JSInterop.SetupModule("./dashboard-http.js").Setup<DashboardBrowserClient.BrowserHttpResponse>("send", _ => true)
+            .SetResult(new(503, null));
         return c;
     }
 

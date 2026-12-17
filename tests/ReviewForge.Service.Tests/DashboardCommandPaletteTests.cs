@@ -8,6 +8,15 @@ namespace ReviewForge.Service.Tests;
 
 public sealed class DashboardCommandPaletteTests
 {
+    private static BunitContext Context()
+    {
+        var c = new BunitContext();
+        c.Services.AddScoped<DashboardBrowserClient>();
+        c.JSInterop.Mode = JSRuntimeMode.Loose;
+        c.JSInterop.SetupModule("./dashboard-http.js").Setup<DashboardBrowserClient.BrowserHttpResponse>("send", _ => true)
+            .SetResult(new(503, null));
+        return c;
+    }
     [Fact]
     public void Search_enter_runs_first_available_command_and_disabled_reasons_are_discoverable()
     {
@@ -32,19 +41,19 @@ public sealed class DashboardCommandPaletteTests
     [InlineData("new-normal", "/dashboard/start?mode=normal")]
     public async Task Global_commands_open_review_flows_without_submission(string command, string expected)
     {
-        await using var c = new BunitContext(); c.JSInterop.Mode = JSRuntimeMode.Loose;
+        await using var c = Context();
         var view = c.Render<NavigationCommands>();
         await view.InvokeAsync(() => view.Instance.ExecuteCommand("commands"));
         view.Find("[data-palette-command='" + command + "']").Click();
         Assert.EndsWith(expected, c.Services.GetRequiredService<NavigationManager>().Uri);
         Assert.Empty(view.FindAll("dialog"));
-        Assert.DoesNotContain(c.JSInterop.Invocations, i => i.Identifier == "send");
+        Assert.All(c.JSInterop.Invocations.Where(i => i.Identifier == "send"), i => Assert.Equal("GET", i.Arguments[1]));
     }
 
     [Fact]
     public async Task Global_preferences_search_escape_and_disposal_are_scoped_and_do_not_replay()
     {
-        await using var c = new BunitContext(); c.JSInterop.Mode = JSRuntimeMode.Loose;
+        await using var c = Context();
         var module = c.JSInterop.SetupModule("./dashboard-commands.js");
         module.Setup<FindingWorkspace.CommandPreferences?>("attach", _ => true).SetResult(new(true, false));
         module.Setup<FindingWorkspace.CommandPreferences?>("scopePreferences", _ => true).SetResult(new(true, false));

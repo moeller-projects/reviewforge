@@ -35,7 +35,21 @@ export function attach(root, callback, mode = 'findings') {
         const row = target?.closest?.(worklist ? '[data-worklist-row]' : '[data-finding-id]');
         const commandPalette = dialog?.querySelector?.('.command-palette');
         if (commandPalette && !palette) {
-            if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.shiftKey && target?.closest?.('[data-palette-search]')) {
+            const search = target?.closest?.('[data-palette-search]');
+            const result = target?.closest?.('[data-palette-command]');
+            if (!event.ctrlKey && !event.metaKey && !event.shiftKey && (search || result)
+                && (['ArrowDown', 'ArrowUp'].includes(event.key) || result && ['Home', 'End'].includes(event.key))) {
+                // Server-side filtering must catch up before focus can enter its results.
+                if (search && commandPalette.dataset?.paletteQuery !== target.value?.trim()) { event.preventDefault(); return; }
+                const results = [...commandPalette.querySelectorAll('[data-palette-command]:not(:disabled)')];
+                const index = results.indexOf(result);
+                const next = event.key === 'Home' ? 0 : event.key === 'End' ? results.length - 1
+                    : event.key === 'ArrowDown' ? Math.min(results.length - 1, index + 1)
+                    : index < 0 ? results.length - 1 : Math.max(0, index - 1);
+                if (results[next]) { event.preventDefault(); results[next].focus(); results[next].scrollIntoView?.({ block: 'nearest' }); }
+                return;
+            }
+            if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.shiftKey && search) {
                 event.preventDefault();
                 // Interactive-server filtering may still be in flight; never execute an old result.
                 if (commandPalette.dataset?.paletteQuery === target.value?.trim())
@@ -103,6 +117,7 @@ export function attachWorklist(root, callback, scrollY) {
     scope.window.scrollTo(0, Math.max(0, scrollY));
     scope.scroll = () => { if (root.isConnected) callback.invokeMethodAsync('RememberScroll', scope.window.scrollY); };
     scope.window.addEventListener('scroll', scope.scroll, { passive: true });
+    return scope.preferences;
 }
 export function focusSearch(root) { root.querySelector('[data-queue-search]')?.focus(); }
 export function focusReason(root) { root.querySelector('.finding-decision-editor textarea')?.focus(); }

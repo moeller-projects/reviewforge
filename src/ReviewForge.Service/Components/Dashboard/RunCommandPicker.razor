@@ -1,0 +1,90 @@
+@using ReviewForge.Core.Domain
+@using static DashboardPresentation
+@implements IDisposable
+@inject DashboardBrowserClient Browser
+@if (_Loading)
+{
+    <p role="status">Loading runs…</p>
+}
+else
+{
+    @if (_SnapshotWarning) { <p role="status">Run snapshots contain stale or incomplete PR metadata.</p> }
+    @foreach (var attention in new[] { true, false })
+    {
+        var matches = Matching.Where(i => i.NeedsAttention == attention).Take(PageSize).ToArray();
+        var error = attention ? _AttentionError : _RecentError;
+        <section data-run-group="@(attention ? "attention" : "recent")" aria-label="@(attention ? "Runs needing attention" : "Recent runs")">
+            <h3>@(attention ? "Needs attention" : "Recent runs")</h3>
+            @if (error is not null) { <p role="status">@error</p> }
+            @foreach (var item in matches)
+            {
+                <button type="button" @key="item.Run.RunId" data-palette-command="@($"run-{item.Run.RunId}")" data-palette-run="@item.Run.RunId"
+                    disabled="@(BlockReason is not null || !OnOpenRun.HasDelegate)" aria-description="@BlockReason" @onclick="() => Open(item)">
+                    <span>@(item.Title ?? $"PR #{item.Pr.PrId}")
+                        <small>@(item.RepositoryName ?? item.Pr.RepositoryId) / #@item.Pr.PrId · @item.Pr.Project · @Outcome(item.Run)</small>
+                        <small>@PullRequestLabel(item.PullRequestState) · @item.Run.Kind · @Time(item.ObservedAt) · Run @(item.Run.RunId.ToString("D")[..8])@if (item.IsCurrentHead is null) { <span> · Head status unknown</span> }</small>
+                    </span>
+                </button>
+            }
+            @if (matches.Length == 0 && error is null) { <p>No matching runs in this snapshot.</p> }
+        </section>
+    }
+    <p class="worklist-muted">Up to @PageSize runs per list, not the full archive. Reopen Commands to refresh. Opening a run never starts a review or posts findings.</p>
+}
+@code {
+    [Parameter] public string Search { get; set; } = "";
+    [Parameter] public string? BlockReason { get; set; }
+    [Parameter] public EventCallback<RunWorklistItem> OnOpenRun { get; set; }
+    private const int PageSize = 20;
+    private readonly CancellationTokenSource _Stop = new();
+    private IReadOnlyList<RunWorklistItem> _Items = [];
+    private bool _Loading = true, _Disposed, _SnapshotWarning;
+    private string? _AttentionError, _RecentError;
+    private IEnumerable<RunWorklistItem> Matching => _Items.Where(i =>
+        $"{(i.NeedsAttention ? "Needs attention" : "Recent run")} {i.Title} {i.Pr} {i.RepositoryName} {i.Run.RunId:D} {i.Run.HeadSha} {i.Run.Kind} {i.Run.State} {PullRequestLabel(i.PullRequestState)}"
+            .Contains(Search.Trim(), StringComparison.OrdinalIgnoreCase));
+    private Task Open(RunWorklistItem item) => _Disposed || BlockReason is not null ? Task.CompletedTask : OnOpenRun.InvokeAsync(item);
+
+    // Only the interactive authenticated browser reads history, once per panel opening.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || _Disposed) return;
+        var results = await Task.WhenAll(
+            Browser.GetRunWorklistAsync(count: PageSize, attentionOnly: true, ct: _Stop.Token),
+            Browser.GetRunWorklistAsync(count: PageSize, attentionOnly: false, ct: _Stop.Token));
+        if (_Disposed) return;
+        _AttentionError = Error(results[0]);
+        _RecentError = Error(results[1]);
+        _SnapshotWarning = results.Any(r => r.Value is { } data && (data.InventoryStale || !data.InventoryComplete || data.SourceWarnings.Count > 0));
+        if (results.FirstOrDefault(r => r.Outcome is BrowserOutcome.Unauthenticated or BrowserOutcome.Forbidden) is { } auth)
+            _AttentionError = _RecentError = Error(auth);
+        else
+        {
+            var snapshots = results.OrderByDescending(r => r.Value?.GeneratedAt).SelectMany(r => r.Value?.Items ?? []).ToArray();
+            var metadata = snapshots.GroupBy(i => i.Pr).ToDictionary(g => g.Key, g => g.First());
+            _Items = snapshots.GroupBy(i => i.Run.RunId).Select(g => g.First()).Select(i =>
+            {
+                var pr = metadata[i.Pr];
+                return i with { Title = pr.Title ?? i.Title, RepositoryName = pr.RepositoryName ?? i.RepositoryName,
+                    BrowserUrl = pr.BrowserUrl ?? i.BrowserUrl, CurrentHeadSha = pr.CurrentHeadSha, PullRequestState = pr.PullRequestState };
+            }).OrderByDescending(i => i.ObservedAt).ThenByDescending(i => i.Run.RunId.ToString("D"), StringComparer.Ordinal).ToArray();
+        }
+        _Loading = false;
+        StateHasChanged();
+    }
+    private static string? Error(BrowserResult<RunWorklistResponse> result) => result.Outcome switch
+    {
+        BrowserOutcome.Ok when result.Value is not null => null,
+        BrowserOutcome.Unauthenticated => "Session expired. Log in again to load runs.",
+        BrowserOutcome.Forbidden => "Access denied. Log in again to load runs.",
+        BrowserOutcome.RateLimited => "Too many requests. Reopen Commands later to load runs.",
+        _ => "Could not load runs. Reopen Commands to retry.",
+    };
+    public void Dispose()
+    {
+        if (_Disposed) return;
+        _Disposed = true;
+        _Stop.Cancel();
+        _Stop.Dispose();
+    }
+}

@@ -51,7 +51,8 @@
             </header>
             @if (_CommandsOpen)
             {
-                <CommandPalette Commands="DashboardCommand.Findings" BlockReason="Unavailable" OnCommand="PaletteCommand" />
+                <CommandPalette Commands="DashboardCommand.Findings" BlockReason="Unavailable" OnCommand="PaletteCommand"
+                    IncludeRuns="true" RunNavigationBlockReason="@RunNavigationReason" OnOpenRun="OpenRun" />
                 <label><input type="checkbox" aria-label="Single-letter shortcuts" checked="@_SingleLetter" @onchange="LettersChanged" /> Enable J/K, A approve, R reject, D defer, N new review</label>
                 <label><input type="checkbox" aria-label="Advance after saving" checked="@State.Advance" @onchange="AdvanceChanged" /> Advance after a confirmed save</label>
             }
@@ -109,6 +110,14 @@
     private IReadOnlyList<PublicationPreviewItem> _Preview = [];
     private string _ApprovalScope = "";
     private bool Dirty => State.FocusedId is { } id && State.Drafts.GetValueOrDefault(id)?.Dirty == true;
+    private string? RunNavigationReason => State.Drafts.Values.Any(d => d.Dirty) ? "Save or discard unsaved decision reasons before opening another run."
+        : _Saving || Submitting ? "A save is in progress." : null;
+    private void OpenRun(RunWorklistItem item)
+    {
+        if (_Disposed || Hidden || State.Rejection is not null || _Approval is not null || RunNavigationReason is not null) return;
+        _CommandsOpen = false;
+        Navigation.NavigateTo(DashboardPresentation.RunUrl(item));
+    }
     private void FiltersChanged()
     {
         State.Complete = false;

@@ -20,7 +20,9 @@ function fixture() {
     return { root, callback, fire, calls, listeners, windowListeners, win, scrolls, active: () => active, expanded: () => expanded };
 }
 test('worklist uses shared listener for arrows, expansion, palette and search, without mutations', () => {
-    const f = fixture(); commands.attachWorklist(f.root, f.callback, 150);
+    const f = fixture();
+    const preferences = commands.attachWorklist(f.root, f.callback, 150);
+    assert.deepEqual(preferences, { singleLetter: false, advance: true });
     assert.equal(f.fire('ArrowDown'), true); assert.equal(f.active(), 1);
     assert.equal(f.fire('ArrowUp', 1), true); assert.equal(f.active(), 0);
     assert.equal(f.fire('End'), true); assert.equal(f.active(), 2);

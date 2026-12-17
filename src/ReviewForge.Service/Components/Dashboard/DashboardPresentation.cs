@@ -1,3 +1,5 @@
+using ReviewForge.Core.Domain;
+
 namespace ReviewForge.Service.Components.Dashboard;
 
 /// <summary>Presentation only; no eligibility or scheduling decisions.</summary>
@@ -24,6 +26,13 @@ public static class DashboardPresentation
     };
     public static string Blocker(DashboardRow row) => row.ActiveBlocker is not { } run ? "No active blocker" :
         $"{(run.HeadSha is null ? "Unknown-head" : run.HeadSha == row.PullRequest.Candidate.Pr.SourceCommitSha ? "Current-head" : "Old-head")} {run.Kind?.ToString() ?? "unknown run kind"} · {Outcome(run)}";
+    public static string PullRequestLabel(PullRequestState state) => state switch
+    {
+        PullRequestState.Active => "PR active", PullRequestState.Completed => "PR completed",
+        PullRequestState.Abandoned => "PR abandoned", _ => "PR status unknown",
+    };
+    public static string RunUrl(RunWorklistItem item) => item.Run.Kind == RunKind.ReviewDraft && item.Run.State == RunState.Completed
+        ? $"/dashboard/runs/{item.Run.RunId}" : $"/dashboard/runs/{item.Run.RunId}?section=execution";
     public static string Time(DateTimeOffset? value) => value?.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss 'UTC'") ?? "Unknown";
     public static string Relative(DateTimeOffset? value, DateTimeOffset now)
     {

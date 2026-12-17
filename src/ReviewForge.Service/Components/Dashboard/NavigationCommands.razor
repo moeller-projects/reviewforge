@@ -7,7 +7,7 @@
     @if (_Open)
     {
         <WorkbenchDialog Label="Navigation commands" data-command-scope="navigation">
-            <CommandPalette Commands="DashboardCommand.NewReviews" OnCommand="Choose" />
+            <CommandPalette Commands="DashboardCommand.NewReviews" OnCommand="Choose" IncludeRuns="true" OnOpenRun="OpenRun" />
             <label><input type="checkbox" aria-label="Enable navigation letter shortcuts" checked="@_Letters" @onchange="LettersChanged" /> Enable N to open New review</label>
             <button type="button" data-dialog-cancel @onclick="() => _Open = false">Close commands</button>
         </WorkbenchDialog>
@@ -20,6 +20,12 @@
     private DotNetObjectReference<NavigationCommands>? _Callback;
     private bool _Open, _Letters, _Disposed;
     private Task Choose(string command) { _Open = false; return ExecuteCommand(command); }
+    private void OpenRun(RunWorklistItem item)
+    {
+        if (_Disposed) return;
+        _Open = false;
+        Navigation.NavigateTo(DashboardPresentation.RunUrl(item));
+    }
     [JSInvokable]
     public async Task ExecuteCommand(string command, bool range = false)
     {

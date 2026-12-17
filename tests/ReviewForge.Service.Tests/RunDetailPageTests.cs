@@ -458,6 +458,8 @@ public sealed class RunDetailPageTests
     {
         await using var c = new BunitContext(); c.Services.AddScoped<DashboardBrowserClient>(); c.Services.AddSingleton(TimeProvider.System); c.JSInterop.Mode = JSRuntimeMode.Loose;
         var http = c.JSInterop.SetupModule("./dashboard-http.js");
+        http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => ((string)i.Arguments[2]!).StartsWith("/reviews/history?", StringComparison.Ordinal))
+            .SetResult(new(503, null));
         var reads = http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/details"));
         reads.SetResult(new(200, JsonSerializer.SerializeToElement(Details(Finding("a", FindingDecisionState.Pending), Finding("b", FindingDecisionState.Pending)))));
         http.Setup<DashboardBrowserClient.BrowserHttpResponse>("send", i => Equals(i.Arguments[2], $"/reviews/{Id:D}/decisions"))

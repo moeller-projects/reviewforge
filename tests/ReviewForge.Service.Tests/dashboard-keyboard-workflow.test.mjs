@@ -47,6 +47,29 @@ test('palette Enter confirms only a non-composed non-repeated event on its own s
     f.fire('Enter',input); assert.equal(clicked,1); // Server-filtered results have not caught up.
     detach(f.root);
 });
+test('palette arrows select enabled action and run results without stealing typing or using stale filtered results', () => {
+    const f=fixture();
+    const input={value:'run',closest:s=>s.includes('input') || s==='[data-palette-search]' ? input : null};
+    const results=Array.from({length:3},(_,i)=>({disabled:i===1,
+        closest:s=>s==='[data-palette-command]' ? results[i] : null,
+        focus(){f.doc.activeElement=this;},click(){throw Error('Arrows must never execute commands');}}));
+    const palette={dataset:{paletteQuery:'run'},querySelectorAll:()=>results.filter(r=>!r.disabled)};
+    f.setModal({dataset:{commandScope:'findings'},contains:t=>t===input || results.includes(t),querySelector:()=>palette});
+    assert.equal(f.fire('ArrowDown',input),true); assert.equal(f.doc.activeElement,results[0]);
+    assert.equal(f.fire('ArrowDown',results[0]),true); assert.equal(f.doc.activeElement,results[2]);
+    assert.equal(f.fire('ArrowUp',results[2]),true); assert.equal(f.doc.activeElement,results[0]);
+    assert.equal(f.fire('ArrowUp',input),true); assert.equal(f.doc.activeElement,results[2]);
+    assert.equal(f.fire('Home',results[2]),true); assert.equal(f.doc.activeElement,results[0]);
+    assert.equal(f.fire('End',results[0]),true); assert.equal(f.doc.activeElement,results[2]);
+    assert.equal(f.fire('Home',input),false); // Native text navigation.
+    assert.equal(f.fire('Enter',results[0]),false); // Native button activation owns selection.
+    input.value='different query';
+    assert.equal(f.fire('ArrowDown',input),true); assert.equal(f.doc.activeElement,results[2]);
+    input.value='run'; palette.querySelectorAll=()=>[];
+    assert.equal(f.fire('ArrowDown',input),false);
+    assert.equal(f.calls.length,0); detach(f.root);
+});
+
 test('body-level palette chooses the visible page scope regardless of registration order', () => {
     for (const order of ['parent-first','child-first']) {
         const handlers=new Set(), calls=[];

@@ -1,6 +1,6 @@
 <section class="command-palette" aria-label="Commands" data-palette-query="@_Search.Trim()">
     <h2>Commands</h2>
-    <label>Find a command<input type="search" data-palette-search autofocus aria-label="Find a command" @bind="_Search" @bind:event="oninput" /></label>
+    <label>Find a command or run<input type="search" data-palette-search autofocus aria-label="Find a command or run" @bind="_Search" @bind:event="oninput" /></label>
     <div class="command-list">
         @foreach (var command in Matching)
         {
@@ -10,14 +10,21 @@
                 @if (command.Key is not null) { <kbd>@command.Key.ToUpperInvariant()</kbd> }
             </button>
         }
-        @if (!Matching.Any()) { <p>No matching commands.</p> }
+        @if (IncludeRuns)
+        {
+            <RunCommandPicker Search="@_Search" BlockReason="@RunNavigationBlockReason" OnOpenRun="OnOpenRun" />
+        }
+        else if (!Matching.Any()) { <p>No matching commands.</p> }
     </div>
-    <p class="worklist-muted">Letter shortcuts are opt-in. Typing and composition keep their native keys. Approval never posts.</p>
+    <p class="worklist-muted">Type to filter. Up/Down selects a result; Enter opens it. Tab reaches every action. Letter shortcuts are opt-in. Approval never posts.</p>
 </section>
 @code {
     [Parameter] public IReadOnlyList<DashboardCommand> Commands { get; set; } = [];
     [Parameter] public Func<string, string?>? BlockReason { get; set; }
     [Parameter] public EventCallback<string> OnCommand { get; set; }
+    [Parameter] public bool IncludeRuns { get; set; }
+    [Parameter] public string? RunNavigationBlockReason { get; set; }
+    [Parameter] public EventCallback<RunWorklistItem> OnOpenRun { get; set; }
     private string _Search = "";
     private IEnumerable<DashboardCommand> Matching => Commands.Where(c => c.Label.Contains(_Search.Trim(), StringComparison.OrdinalIgnoreCase));
 }
