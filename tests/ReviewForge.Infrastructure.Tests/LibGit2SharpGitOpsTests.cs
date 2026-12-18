@@ -27,6 +27,56 @@ public class LibGit2SharpGitOpsTests
     }
 
     [Fact]
+    public async Task Full_fetch_reuses_mirror_after_remote_url_changes()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "reviewforge-git-rename-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var originalPath = Path.Combine(root, "original");
+            Repository.Init(originalPath);
+            var identity = new Signature("author", "author@example.com", DateTimeOffset.UtcNow);
+            using (var source = new Repository(originalPath))
+            {
+                File.WriteAllText(Path.Combine(originalPath, "file.txt"), "before\n");
+                Commands.Stage(source, "file.txt");
+                source.Commit("seed", identity, identity);
+            }
+
+            using var scheduler = new GitOperationScheduler(1);
+            var git = new LibGit2SharpGitOps(targetedFetch: false, scheduler: scheduler);
+            var mirrorPath = Path.Combine(root, "mirror.git");
+            await git.CloneOrOpenAsync(originalPath, Path.Combine(root, "first"), null,
+                TestContext.Current.CancellationToken, mirrorPath);
+            var renamedPath = Path.Combine(root, "renamed");
+            Directory.Move(originalPath, renamedPath);
+            string updatedSha;
+            using (var source = new Repository(renamedPath))
+            {
+                File.WriteAllText(Path.Combine(renamedPath, "file.txt"), "after\n");
+                Commands.Stage(source, "file.txt");
+                updatedSha = source.Commit("update after rename", identity, identity).Sha;
+            }
+
+            var checkout = await git.CloneOrOpenAsync(renamedPath, Path.Combine(root, "second"), null,
+                TestContext.Current.CancellationToken, mirrorPath);
+            await git.CheckoutAsync(checkout, updatedSha, TestContext.Current.CancellationToken);
+            Assert.Equal("after", Assert.Single(File.ReadAllLines(Path.Combine(checkout, "file.txt"))));
+            using var mirror = new Repository(mirrorPath);
+            Assert.Equal(renamedPath, mirror.Network.Remotes["origin"].Url);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+                    File.SetAttributes(file, FileAttributes.Normal);
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public async Task Commit_push_and_remote_tip_use_the_authoritative_bare_remote()
     {
         var root = Path.Combine(Path.GetTempPath(), "reviewforge-git-write-" + Guid.NewGuid().ToString("N"));

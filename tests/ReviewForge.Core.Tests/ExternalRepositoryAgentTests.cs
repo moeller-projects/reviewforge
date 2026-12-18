@@ -31,7 +31,8 @@ public sealed class ExternalRepositoryAgentTests : IDisposable
         var chat = new ScriptedChatClient(
             ScriptedChatClient.FunctionCalls(("external_repo_list", new Dictionary<string, object?>()),
                 ("external_repo_read_file", new Dictionary<string, object?> { ["repositoryId"] = "other", ["path"] = "code.cs" }),
-                ("external_repo_grep", new Dictionary<string, object?> { ["repositoryId"] = "other", ["pattern"] = "context" })),
+                ("external_repo_grep", new Dictionary<string, object?> { ["repositoryId"] = "other", ["pattern"] = "context" }),
+                ("external_repo_grep", new Dictionary<string, object?> { ["pattern"] = "context" })),
             ScriptedChatClient.Text(profile == ToolProfile.Verification ? "[]" : "done"));
         var options = new AgentOptions { PromptOverridePath = overridePath };
         var agent = new NativeReviewAgent(new FakeChatClientFactory(chat), options,
@@ -43,12 +44,18 @@ public sealed class ExternalRepositoryAgentTests : IDisposable
         await agent.RunAsync(request, TestContext.Current.CancellationToken);
         var tools = chat.ReceivedOptions[0]!.Tools!.OfType<AIFunction>().Select(t => t.Name).ToArray();
         Assert.Equal(3, tools.Count(t => t.StartsWith("external_repo_", StringComparison.Ordinal)));
+        var grep = chat.ReceivedOptions[0]!.Tools!.OfType<AIFunction>().Single(t => t.Name == "external_repo_grep");
+        var required = grep.JsonSchema.GetProperty("required").EnumerateArray().Select(p => p.GetString()).ToArray();
+        Assert.Contains("pattern", required);
+        Assert.DoesNotContain("repositoryId", required);
         Assert.Contains("supporting context only", chat.ReceivedOptions[0]!.Instructions);
         Assert.Contains("external consumers alone cannot justify", chat.ReceivedOptions[0]!.Instructions);
         if (profile == ToolProfile.Review) Assert.Contains("CUSTOM REVIEW INSTRUCTIONS", chat.ReceivedOptions[0]!.Instructions);
         var results = chat.Received[1].SelectMany(m => m.Contents).OfType<FunctionResultContent>().ToArray();
         Assert.Contains(results, r => r.Result?.ToString()?.Contains("external context") == true);
         Assert.Contains(results, r => r.Result?.ToString()?.Contains("code.cs:1") == true);
+        Assert.Contains(results, r => r.Result?.ToString() is { } text
+            && text.Contains("\"repositories\"") && text.Contains("code.cs:1"));
         if (profile == ToolProfile.Triage) Assert.DoesNotContain("EditFile", tools);
         Assert.DoesNotContain("external_repo_edit", tools);
     }

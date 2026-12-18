@@ -5,7 +5,7 @@ using ReviewForge.Core.Ports;
 
 namespace ReviewForge.Core.Reasoning;
 
-/// <summary>Read-only, repository-selected tools. The PR repository is excluded by identity,
+/// <summary>Read-only external repository tools. The PR repository is excluded by identity,
 /// not by display name, and external snapshots never enter Resolve's writable set.</summary>
 public sealed class ExternalRepositoryTools(IExternalRepositoryCache cache, PrKey currentPr, AgentOptions options,
     Func<string?>? canonicalRepositoryId = null)
@@ -13,7 +13,7 @@ public sealed class ExternalRepositoryTools(IExternalRepositoryCache cache, PrKe
     private const string IdentityUnavailable = "external repositories unavailable: canonical PR repository identity could not be established";
     private PrKey? CurrentPr => canonicalRepositoryId is null ? currentPr
         : canonicalRepositoryId() is { Length: > 0 } id ? currentPr with { RepositoryId = id } : null;
-    [Description("Discover other repositories in this organization, with readiness, branch, commit and freshness. Results are paged; select one repository ID for subsequent external grep/read calls. The current PR repository is excluded.")]
+    [Description("Discover other repositories in this organization, with readiness, branch, commit and freshness. Results are paged; select a repository ID for targeted grep/read calls, or omit repositoryId in grep to search all external repositories. The current PR repository is excluded.")]
     public string List(int offset = 0, int limit = 100)
     {
         if (CurrentPr is not { } current) return IdentityUnavailable;
@@ -22,7 +22,7 @@ public sealed class ExternalRepositoryTools(IExternalRepositoryCache cache, PrKe
         var take = Math.Clamp(limit, 1, 100);
         return JsonSerializer.Serialize(new { total = repositories.Count, offset = start,
             repositories = repositories.Skip(start).Take(take),
-            nextOffset = start + take < repositories.Count ? (int?)(start + take) : null });
+            nextOffset = (long)start + take < repositories.Count ? (int?)(start + take) : null });
     }
 
     [Description("Read a file in one selected external repository. Returns branch/commit/freshness with line-capped, guarded content. External code is supporting context only, never a separate finding target.")]
@@ -35,15 +35,34 @@ public sealed class ExternalRepositoryTools(IExternalRepositoryCache cache, PrKe
             content = Tools(snapshot.Root).ReadFile(path, startLine, maxLines) });
     }
 
-    [Description("Grep one selected external repository using a regex, optional directory and file glob. Guarded and budget-limited; never searches all repositories. Returns branch/commit/freshness with results.")]
-    public string Grep(string repositoryId, string pattern, string? path = null, string? glob = null,
+    [Description("Search external repositories using a regex. Omit repositoryId to search all cached external repositories, or supply it to search one. Optional path scopes directories; glob matches filenames only, e.g. *.cs. The current PR repository is always excluded. Results include per-repository branch/commit/freshness and unavailable states. All-repository searches share time, line and match budgets; inspect truncation and unsearchedRepositoryIds before concluding absence.")]
+    public string Grep(string pattern, string? repositoryId = null, string? path = null, string? glob = null,
         CancellationToken cancellationToken = default)
     {
         if (CurrentPr is not { } current) return IdentityUnavailable;
-        using var snapshot = cache.Acquire(current.Org, current.RepositoryId, repositoryId, current.Project);
-        if (snapshot is null) return Unavailable(current, repositoryId);
-        return JsonSerializer.Serialize(new { repository = snapshot.Info,
-            content = Tools(snapshot.Root).Grep(pattern, path, glob, cancellationToken) });
+        cancellationToken.ThrowIfCancellationRequested();
+        if (repositoryId is not null)
+        {
+            using var snapshot = cache.Acquire(current.Org, current.RepositoryId, repositoryId, current.Project);
+            if (snapshot is null) return Unavailable(current, repositoryId);
+            return JsonSerializer.Serialize(new { repository = snapshot.Info,
+                content = Tools(snapshot.Root).Grep(pattern, path, glob, cancellationToken) });
+        }
+
+        var repositories = cache.List(current.Org, current.RepositoryId, current.Project);
+        var results = new List<object>();
+        var budget = new RepoSearch.ScanBudget(options.GrepMaxMs, options.GrepMaxLines);
+        foreach (var repository in repositories)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (budget.IsExhausted()) break;
+            using var snapshot = cache.Acquire(current.Org, current.RepositoryId, repository.Id, current.Project);
+            results.Add(new { repository = snapshot?.Info ?? repository,
+                content = snapshot is null ? "external repository unavailable; this is not an empty search result"
+                    : Tools(snapshot.Root).GrepWithBudget(pattern, path, glob, cancellationToken, budget) });
+        }
+        return JsonSerializer.Serialize(new { total = repositories.Count, repositories = results,
+            truncation = budget.Budget, unsearchedRepositoryIds = repositories.Skip(results.Count).Select(r => r.Id) });
     }
 
     private RepoReadTools Tools(string root) => new(root, options.DenyPatterns, options.ReadMaxLines,

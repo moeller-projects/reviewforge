@@ -28,8 +28,12 @@ internal sealed class RepoSearch(
 
     private string Root => guard.Root;
 
-    public string Grep(string pattern, string? path, string? glob, CancellationToken cancellationToken)
+    public string Grep(string pattern, string? path, string? glob, CancellationToken cancellationToken,
+        ScanBudget? budget = null)
     {
+        if (glob is not null && (glob.Contains('/') || glob.Contains('\\')))
+            return "invalid glob: use path for directories and a filename-only glob (for example *.cs)";
+
         Regex matcher;
         var patternFallback = false;
         try
@@ -61,7 +65,7 @@ internal sealed class RepoSearch(
         var sb = new StringBuilder();
         var matches = 0;
         var (rootReal, rootLinks) = guard.ResolveRoot();
-        var scan = new ScanBudget(maxMs, maxLines);
+        var scan = budget ?? new ScanBudget(maxMs, maxLines);
         foreach (var file in EnumerateSearchableFiles(dir, glob ?? "*"))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -92,7 +96,8 @@ internal sealed class RepoSearch(
                     if (matcher.IsMatch(line))
                     {
                         sb.Append(rel).Append(':').Append(lineNo).Append(": ").AppendLine(line.Trim());
-                        if (++matches >= MaxMatches)
+                        matches++;
+                        if (scan.RecordMatch())
                         {
                             sb.AppendLine("…[match cap reached]");
                             return AppendTrailers(sb, patternFallback);
@@ -261,14 +266,23 @@ internal sealed class RepoSearch(
     }
 
     /// <summary>Per-call aggregate budget; line count includes binary lines and changed files.</summary>
-    private sealed class ScanBudget(int maxMs, int maxLines)
+    internal sealed class ScanBudget(int maxMs, int maxLines)
     {
         private readonly Stopwatch _Stopwatch = Stopwatch.StartNew();
+        private int _Matches;
         public int TotalLines { get; set; }
         public string? Budget { get; private set; }
 
+        public bool RecordMatch()
+        {
+            if (++_Matches < MaxMatches) return false;
+            Budget = "budget-matches";
+            return true;
+        }
+
         public bool IsExhausted()
         {
+            if (Budget is not null) return true;
             if (TotalLines >= maxLines || _Stopwatch.ElapsedMilliseconds >= maxMs)
             {
                 Budget = TotalLines >= maxLines ? "budget-lines" : "budget-time";

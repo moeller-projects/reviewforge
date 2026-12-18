@@ -81,9 +81,13 @@ public sealed class ExternalRepositoryCache(
                     var entry = _Entries[key];
                     entry.Info = entry.Info with { Name = repo.Name, Project = repo.Project, ProjectId = repo.ProjectId };
                     if (inventory.AccessDenied || Contains(inventory.DeniedProjects, repo.Project, repo.ProjectId))
-                        MakeUnavailable(_Entries[key], "Repository access denied.");
+                        MakeUnavailable(entry, "Repository access denied.");
                     else if (UnavailableReason(repo) is { } reason)
-                        MakeUnavailable(_Entries[key], reason);
+                        MakeUnavailable(entry, reason);
+                    else if (repo.Error is not null)
+                        MarkFailed(entry, "Repository default-branch head could not be checked.");
+                    else if (entry.Snapshot is not null && !Same(entry.Info.CommitSha, repo.HeadSha))
+                        MarkFailed(entry, "A newer default-branch head is synchronizing; this copy is stale.");
                 }
             }
 
@@ -104,21 +108,14 @@ public sealed class ExternalRepositoryCache(
         lock (_Gate)
         {
             entry = _Entries[Key(repo.Organization, repo.Id)];
-            // All confirmed denials are applied before any downloads, not in queue order.
-            if (UnavailableReason(repo) is not null) return;
-            if (repo.Error is not null)
-            {
-                MarkFailed(entry, "Repository default-branch head could not be checked.");
-                return;
-            }
+            // Readiness and failures are applied before any downloads, not in queue order.
+            if (UnavailableReason(repo) is not null || repo.Error is not null) return;
             if (entry.Snapshot is not null && Same(entry.Info.CommitSha, repo.HeadSha))
             {
                 entry.Info = entry.Info with { Name = repo.Name, Project = repo.Project, DefaultBranch = repo.DefaultBranch,
                     State = "ready", LastCheckedAt = _Clock.GetUtcNow(), Error = null, ProjectId = repo.ProjectId };
                 return;
             }
-            if (entry.Snapshot is not null)
-                MarkFailed(entry, "A newer default-branch head is synchronizing; this copy is stale.");
         }
 
         var path = Path.Combine(_Root, "snapshots", Guid.NewGuid().ToString("N"));

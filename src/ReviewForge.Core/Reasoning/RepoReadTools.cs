@@ -212,10 +212,14 @@ public class RepoReadTools
         [Description("Regex pattern")] string pattern,
         [Description("Subdirectory to search; empty for whole repo")]
         string? path = null,
-        [Description("Optional file glob, e.g. *.cs")]
+        [Description("Optional filename-only glob, e.g. *.cs; use path for directories")]
         string? glob = null,
         CancellationToken cancellationToken = default)
         => _Search.Grep(pattern, path, glob, cancellationToken);
+
+    internal string GrepWithBudget(string pattern, string? path, string? glob,
+        CancellationToken cancellationToken, RepoSearch.ScanBudget budget)
+        => _Search.Grep(pattern, path, glob, cancellationToken, budget);
 
     /// <summary>Finds usages of an identifier across unchanged repository files.</summary>
     [Description("Find usages of an identifier across the repository's unchanged files. Use "

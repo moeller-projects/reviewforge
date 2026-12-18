@@ -174,13 +174,19 @@ verifiers, and Resolve triage/edit agents receive three additional read-only too
 - `external_repo_list`: discover other readable repositories across the configured organization,
   with project, repository ID, branch, commit and readiness/freshness. Results are paged (up to 100);
   follow `nextOffset` to inspect further repositories.
-- `external_repo_grep`: search one selected repository ID, with an optional directory and file glob.
+- `external_repo_grep`: search all cached external repositories in one call when `repositoryId` is
+  omitted, or supply an ID to search only that repository. Optional `path` scopes directories;
+  `glob` matches filenames only (for example `*.cs`), not directory paths.
 - `external_repo_read_file`: read lines from one selected repository ID.
 
 The current PR repository is excluded from discovery and direct external-tool access. Existing
 PR-local tools still inspect its reviewed head. External tools inspect default-branch code, not
-other PR branches. Existing path/secret guards, line caps and grep budgets apply. There is no
-organization-wide grep, shell, external edit tool, or expansion of Resolve writable sets.
+other PR branches. Existing path/secret guards and line caps apply. An all-repository grep shares
+one time budget, scanned-line budget and 200-match cap across repositories, rather than resetting
+limits per repository. Its response groups content with each repository's branch, commit and
+freshness; unavailable repositories are explicit, not empty matches. Check `truncation` and
+`unsearchedRepositoryIds` for incomplete searches, then narrow the regex/path or select a repository
+and retry. There is no shell, external edit tool, or expansion of Resolve writable sets.
 Discussion comparison remains tool-free.
 
 Every call uses the latest completed cached snapshot and pins it only for that call. An hourly
@@ -188,9 +194,10 @@ update can therefore change the commit between grep and read; results report the
 and branch so agents can recheck inconsistent evidence. During initial downloads, repositories
 are listed as `syncing`; failed initial downloads and confirmed lost access are `unavailable`.
 Previously downloaded copies remain readable as `stale` after transient refresh failures, with
-the last successful check/synchronization timestamps and a warning. A known newer head being
-synchronized also makes the older copy stale. Missing, denied, syncing, stale or truncated results
-must not be treated as proof of absence or compatibility.
+the last successful check/synchronization timestamps and a warning. Once inventory reports a newer
+head or a failed head check, the older copy is marked stale before any queued downloads start.
+Missing, denied, syncing, stale or truncated results must not be treated as proof of absence or
+compatibility.
 
 External code is **supporting context only**. Findings must demonstrate breakage within the
 current PR repository; external consumers alone cannot justify a finding. Do not report unrelated

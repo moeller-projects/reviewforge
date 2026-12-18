@@ -215,6 +215,7 @@ public sealed class LibGit2SharpGitOps : IGitOps
             if (!_TargetedFetch)
             {
                 using var existing = new Repository(mirror);
+                existing.Network.Remotes.Update("origin", remote => remote.Url = cloneUrl);
                 Commands.Fetch(existing, "origin", ["+refs/heads/*:refs/remotes/origin/*"], FetchOptions(pat), null);
             }
         }
