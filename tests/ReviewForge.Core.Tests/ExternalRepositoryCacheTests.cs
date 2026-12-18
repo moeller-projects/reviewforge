@@ -115,6 +115,47 @@ public sealed class ExternalRepositoryCacheTests : IDisposable
         Assert.Single(Directory.GetDirectories(Path.Combine(_Root, "snapshots"), "*", SearchOption.TopDirectoryOnly));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Queued_repositories_report_known_staleness_before_unrelated_downloads(bool headCheckFails)
+    {
+        var unchanged = Repo with { Id = "unchanged" };
+        Inventory(Repo, unchanged);
+        var cache = Cache();
+        await cache.RefreshAsync(TestContext.Current.CancellationToken);
+        var checkedAt = _Clock.GetUtcNow();
+        _Clock.Advance(TimeSpan.FromHours(1));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _Git.BeforeClone = async ct => { entered.TrySetResult(); await release.Task.WaitAsync(ct); };
+        Inventory(Repo with { Id = "first" },
+            Repo with { HeadSha = headCheckFails ? null : "head2", Error = headCheckFails ? "sensitive failure" : null },
+            unchanged, Repo with { Id = "failed-new", HeadSha = null, Error = "sensitive failure" });
+        var refresh = cache.RefreshAsync(TestContext.Current.CancellationToken);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            using var queued = cache.Acquire("org", "current", "repo");
+            Assert.NotNull(queued);
+            Assert.Equal("stale", queued.Info.State);
+            Assert.Equal("head1", queued.Info.CommitSha);
+            Assert.Equal(checkedAt, queued.Info.LastCheckedAt);
+            Assert.DoesNotContain("sensitive", queued.Info.Error);
+            Assert.True(Directory.Exists(queued.Root));
+            var listed = cache.List("org", "current");
+            Assert.Equal("stale", listed.Single(r => r.Id == "repo").State);
+            Assert.Equal("ready", listed.Single(r => r.Id == "unchanged").State);
+            Assert.Equal("syncing", listed.Single(r => r.Id == "first").State);
+            Assert.Equal("unavailable", listed.Single(r => r.Id == "failed-new").State);
+            Assert.Null(cache.Acquire("org", "current", "failed-new"));
+        }
+        finally { release.TrySetResult(); await refresh; }
+        var updated = cache.List("org", "current").Single(r => r.Id == "repo");
+        Assert.Equal(headCheckFails ? "stale" : "ready", updated.State);
+        Assert.Equal(headCheckFails ? "head1" : "head2", updated.CommitSha);
+    }
+
     [Fact]
     public async Task Confirmed_denial_is_applied_before_unrelated_downloads()
     {

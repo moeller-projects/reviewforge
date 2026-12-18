@@ -188,9 +188,10 @@ update can therefore change the commit between grep and read; results report the
 and branch so agents can recheck inconsistent evidence. During initial downloads, repositories
 are listed as `syncing`; failed initial downloads and confirmed lost access are `unavailable`.
 Previously downloaded copies remain readable as `stale` after transient refresh failures, with
-the last successful check/synchronization timestamps and a warning. A known newer head being
-synchronized also makes the older copy stale. Missing, denied, syncing, stale or truncated results
-must not be treated as proof of absence or compatibility.
+the last successful check/synchronization timestamps and a warning. Once inventory reports a newer
+head or a failed head check, the older copy is marked stale before any queued downloads start.
+Missing, denied, syncing, stale or truncated results must not be treated as proof of absence or
+compatibility.
 
 External code is **supporting context only**. Findings must demonstrate breakage within the
 current PR repository; external consumers alone cannot justify a finding. Do not report unrelated
