@@ -217,6 +217,10 @@ public class RepoReadTools
         CancellationToken cancellationToken = default)
         => _Search.Grep(pattern, path, glob, cancellationToken);
 
+    internal string GrepWithBudget(string pattern, string? path, string? glob,
+        CancellationToken cancellationToken, RepoSearch.ScanBudget budget)
+        => _Search.Grep(pattern, path, glob, cancellationToken, budget);
+
     /// <summary>Finds usages of an identifier across unchanged repository files.</summary>
     [Description("Find usages of an identifier across the repository's unchanged files. Use "
                  + "BEFORE claiming code is unused, unreferenced, or signature-mismatched. Files changed "
