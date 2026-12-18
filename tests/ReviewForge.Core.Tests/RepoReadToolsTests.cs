@@ -198,6 +198,33 @@ public class RepoReadToolsTests : IDisposable
         Assert.Contains("not a directory", Tools().Grep("x", path: "nope", cancellationToken: TestContext.Current.CancellationToken));
     }
 
+    [Theory]
+    [InlineData("src/*.cs")]
+    [InlineData("src\\*.cs")]
+    [InlineData("../outside/*.txt")]
+    public void Grep_rejects_directory_components_in_globs(string glob)
+    {
+        Assert.StartsWith("invalid glob:", Tools().Grep(".", glob: glob,
+            cancellationToken: TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public void Grep_glob_cannot_follow_a_symlink_to_files_outside_the_checkout()
+    {
+        var outside = _Root + "-outside";
+        Directory.CreateDirectory(outside);
+        try
+        {
+            File.WriteAllText(Path.Combine(outside, "notes.txt"), "OUTSIDE_SENTINEL");
+            if (!TryLink(Path.Combine(_Root, "linked"), outside, directory: true)) return;
+            var result = Tools().Grep("OUTSIDE_SENTINEL", glob: "linked/*.txt",
+                cancellationToken: TestContext.Current.CancellationToken);
+            Assert.StartsWith("invalid glob:", result);
+            Assert.DoesNotContain("OUTSIDE_SENTINEL", result);
+        }
+        finally { Directory.Delete(outside, recursive: true); }
+    }
+
     [Fact]
     public void Custom_deny_patterns_extend_defaults()
     {

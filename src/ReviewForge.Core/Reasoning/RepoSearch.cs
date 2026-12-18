@@ -30,6 +30,9 @@ internal sealed class RepoSearch(
 
     public string Grep(string pattern, string? path, string? glob, CancellationToken cancellationToken)
     {
+        if (glob is not null && (glob.Contains('/') || glob.Contains('\\')))
+            return "invalid glob: use path for directories and a filename-only glob (for example *.cs)";
+
         Regex matcher;
         var patternFallback = false;
         try

@@ -212,7 +212,7 @@ public class RepoReadTools
         [Description("Regex pattern")] string pattern,
         [Description("Subdirectory to search; empty for whole repo")]
         string? path = null,
-        [Description("Optional file glob, e.g. *.cs")]
+        [Description("Optional filename-only glob, e.g. *.cs; use path for directories")]
         string? glob = null,
         CancellationToken cancellationToken = default)
         => _Search.Grep(pattern, path, glob, cancellationToken);
