@@ -11,7 +11,7 @@
     <PackageVersion Include="LukasMoeller.Configuration.Toml" Version="1.0.0" />
     <PackageVersion Include="Microsoft.AspNetCore.App.Internal.Assets" Version="11.0.1" />
     <PackageVersion Include="System.CommandLine" Version="3.0.1" />
-    <PackageVersion Include="Scriban" Version="7.6.1" />
+    <PackageVersion Include="Scriban" Version="7.7.0" />
     <PackageVersion Include="Microsoft.Agents.AI" Version="1.29.0" />
     <PackageVersion Include="Microsoft.Extensions.AI" Version="11.1.0" />
     <PackageVersion Include="Microsoft.Extensions.AI.OpenAI" Version="11.1.0" />
